@@ -17,13 +17,36 @@ type Evidence = ApiPriority['evidence'][number];
 
 const mono = 'font-mono';
 const GRADES = ['P1', 'P2', 'P3', 'P4', 'P5'] as const;
-// What each grade needs, in short words; the rules themselves live in the analysis (priority_v5.py).
-const GRADE_RULE: Record<(typeof GRADES)[number], string> = {
-  P1: 'Logs show sensitive data or a credential crossing an outside segment',
-  P2: 'Outside reach with high impact, a credential in the URL, or an anonymous outside call that writes or returns sensitive data',
-  P3: 'Outside reach with medium impact, high impact with unconfirmed reach, weaker code auth, spec gaps, or outside plain HTTP',
-  P4: 'Something must still be checked before a lower grade',
-  P5: 'Low impact, and every check is done',
+// What each grade needs, one condition per line in the words of the five values: "item + value", "+" is "and".
+// A grade holds when any of its lines holds; the line the stored rule matched is bold. Written from the rules in
+// the analysis (priority_v5.py); the screen only shows which stored rule matched, it never re-derives one.
+const GRADE_LINES: Record<(typeof GRADES)[number], { rules: string[]; text: string }[]> = {
+  P1: [
+    { rules: ['P1_EXTERNAL_HTTP_SENSITIVE'], text: 'Logs: sensitive data sent over outside HTTP' },
+    { rules: ['P1_URL_LONG_CREDENTIAL'], text: 'Logs: long-lived credential sent in a URL' },
+  ],
+  P2: [
+    { rules: ['P2_EXTERNAL_HIGH_IMPACT'], text: 'Outside reach confirmed + data impact high' },
+    { rules: ['P2_URL_CREDENTIAL'], text: 'Credential in a URL' },
+    { rules: ['P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE'], text: 'Outside reach confirmed + anonymous call allowed + (DB write or sensitive response)' },
+  ],
+  P3: [
+    { rules: ['P3_EXTERNAL_MEDIUM_IMPACT'], text: 'Outside reach confirmed + data impact medium' },
+    { rules: ['P3_HIGH_IMPACT_UNKNOWN_REACH'], text: 'Outside reach unconfirmed + data impact high' },
+    { rules: ['P3_AUTH_CONFLICT'], text: 'Code auth weaker than the spec' },
+    { rules: ['P3_MAINTENANCE'], text: 'Differs from the spec (not registered, fields, auth)' },
+    { rules: ['P3_EXTERNAL_HTTP'], text: 'Logs: plain HTTP on an outside segment' },
+  ],
+  P4: [
+    { rules: ['P4_CHECK_DATA'], text: 'Outside reach confirmed + data impact unconfirmed' },
+    { rules: ['P4_CHECK_AUTH'], text: 'Outside reach confirmed + anonymous call unconfirmed + (DB write or sensitive response)' },
+    { rules: ['P4_CHECK_WRITE'], text: 'Outside reach confirmed + anonymous call allowed + DB write unconfirmed' },
+    { rules: ['P4_CHECK_REACHABILITY'], text: 'Outside reach unconfirmed + (data impact medium, or anonymous call allowed with a DB write or sensitive response)' },
+    { rules: ['P4_CHECK_AUTH_COMPARISON', 'P4_CHECK_FIELD_COMPARISON', 'P4_CHECK_METHOD_REACH'], text: 'Code and spec could not be compared (auth, fields, method)' },
+  ],
+  P5: [
+    { rules: ['P5_CHECKS_COMPLETE'], text: 'Data impact low + (login required or no DB write)' },
+  ],
 };
 const SOURCE_WORD = { code: 'Code', spec: 'Spec', log: 'Log', mapping: 'Mapper' } as const;
 
@@ -47,33 +70,40 @@ function Value({ look }: { look: Look }) {
   return look.hint ? <Hint hint={t(look.hint)}>{badge}</Hint> : badge;
 }
 
-const dash = (hint: string): Look => ({ text: DASH, tone: 'quiet', hint });
+// Every value in the same words the grade lines use; one not known is "Unconfirmed", why on hover.
+const unconfirmed = (hint: string): Look => ({ text: 'Unconfirmed', tone: 'quiet', hint });
 const IMPACT: Record<Ladder['impact'], Look> = {
   high: { text: 'High impact', tone: 'danger' },
   medium: { text: 'Medium impact', tone: 'caution' },
   low: { text: 'Low impact', tone: 'quiet', normal: true },
-  unknown: dash('The data this API carries was not classified enough to judge.'),
+  unknown: unconfirmed('The data this API carries was not classified enough to judge.'),
 };
+const IMPACT_SCALE = 'High: credentials or unique identifiers, or personal data written to a DB. Medium: personal or financial data. Low: inspected, no sensitive data.';
 
 // The five values the rules read, in the same place for every API.
 function Values({ ladder, narrow }: { ladder: Ladder; narrow?: boolean }) {
   const t = useInventoryT();
-  const sources = ladder.sensitive_response.map(s => t(s === 'observed' ? 'Observed in traffic' : 'Declared in code or specification')).join(', ');
-  const cells: [string, Look][] = [
-    ['Data impact', IMPACT[ladder.impact]],
-    ['Outside reach', ladder.reachability === 'unknown' ? dash('Outside access was not verified.') : accessScopeLook(ladder.reachability)],
-    ['Anonymous call', ladder.code_anonymous === null ? dash('The code shows no verdict on calls without a login.')
-      : ladder.code_anonymous ? { text: 'Anonymous allowed', tone: 'danger' } : { text: 'Login required', tone: 'quiet' }],
-    ['DB write', ladder.sort.db_write === null ? dash('Whether this API writes to a DB is not confirmed.')
-      : ladder.sort.db_write ? { text: 'Yes', tone: 'caution' } : { text: 'No', tone: 'quiet', normal: true }],
-    ['Sensitive response', sources ? { text: 'Yes', tone: 'danger', hint: sources } : dash('No sensitive response was confirmed.')],
+  const response = ladder.sensitive_response;
+  const sources = response.map(s => t(s === 'observed' ? 'Observed in traffic' : 'Declared in code or specification')).join(', ');
+  const cells: [string, Look, string?][] = [
+    ['Data impact level', IMPACT[ladder.impact], IMPACT_SCALE],
+    ['Outside reach', ladder.reachability === 'unknown' ? unconfirmed('Outside access was not verified.')
+      : { ...accessScopeLook(ladder.reachability), text: 'Reach confirmed' }],
+    ['Anonymous call', ladder.code_anonymous === null ? unconfirmed('The code shows no verdict on calls without a login.')
+      : ladder.code_anonymous ? { text: 'Anonymous call allowed', tone: 'danger' } : { text: 'Login required', tone: 'quiet' }],
+    ['DB write', ladder.sort.db_write === null ? unconfirmed('Whether this API writes to a DB is not confirmed.')
+      : ladder.sort.db_write ? { text: 'DB write present', tone: 'caution' } : { text: 'DB write absent', tone: 'quiet', normal: true }],
+    ['Sensitive response', response.length ? { text: response.includes('observed') ? 'Response observed' : 'Response declared', tone: 'danger', hint: sources }
+      : { text: 'No sensitive response', tone: 'quiet', normal: true, hint: 'Neither the code, the spec nor traffic showed a sensitive response.' }],
   ];
   return (
     // Five columns of one width; in the narrow panel, one row each with the name in a fixed column.
     <div className={cn('grid [&>*]:border-line', narrow ? 'grid-cols-1 [&>*+*]:border-t' : 'grid-cols-5 [&>*+*]:border-l')}>
-      {cells.map(([name, look]) => (
+      {cells.map(([name, look, about]) => (
         <div key={name} className={cn('flex min-w-0 px-4', narrow ? 'items-center gap-3 py-2' : 'flex-col gap-1.5 py-3')} data-value={name}>
-          <span className={cn('truncate text-[12.5px] text-muted-foreground', narrow && 'w-24 shrink-0')}>{t(name)}</span>
+          {about
+            ? <Hint hint={t(about)}><span className={cn('w-fit truncate text-[12.5px] text-muted-foreground underline decoration-dotted decoration-input underline-offset-4', narrow && 'w-24 shrink-0')}>{t(name)}</span></Hint>
+            : <span className={cn('truncate text-[12.5px] text-muted-foreground', narrow && 'w-24 shrink-0')}>{t(name)}</span>}
           <span className="flex min-h-6 items-center"><Value look={look} /></span>
         </div>
       ))}
@@ -136,7 +166,7 @@ export function LadderPriority({ priority, ladder, narrow }: { priority: ApiPrio
   const raw = priority.evidence.filter(e => evidenceIds.has(e.id));
   return (
     <div className="flex flex-col gap-3">
-      <Block title="Decision" aside={<span className="text-[12.5px] text-muted-foreground">{priority.rule_version}</span>}>
+      <Block title="Decision">
         <div className="flex items-center gap-3 px-4 py-3.5" data-decision="">
           {priority.grade ? <span className="rounded-sm bg-foreground px-2 py-0.5 font-semibold text-background">{priority.grade}</span> : <Dash why="Not enough data to judge" />}
           <div className="flex min-w-0 flex-col gap-1">
@@ -161,9 +191,15 @@ export function LadderPriority({ priority, ladder, narrow }: { priority: ApiPrio
             const current = grade === priority.grade;
             return (
               <li key={grade} data-grade={grade} data-current={current ? '' : undefined}
-                className={cn('grid grid-cols-[44px_minmax(0,1fr)] items-center gap-3 border-b border-line px-4 py-2.5 text-[13px] last:border-b-0', current ? 'bg-primary-soft/60 font-medium' : 'text-muted-foreground')}>
-                <span className={cn('w-fit rounded-sm px-1.5 font-semibold', current ? 'bg-foreground text-background' : 'bg-sunk')}>{grade}</span>
-                <span>{t(GRADE_RULE[grade])}</span>
+                className={cn('grid grid-cols-[44px_minmax(0,1fr)] items-start gap-3 border-b border-line px-4 py-2.5 text-[13px] last:border-b-0', current && 'bg-primary-soft/60')}>
+                <span className={cn('mt-px w-fit rounded-sm px-1.5 font-semibold', current ? 'bg-foreground text-background' : 'bg-sunk text-muted-foreground')}>{grade}</span>
+                <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                  {GRADE_LINES[grade].map(line => {
+                    const matched = current && line.rules.some(rule => priority.matched_rules.includes(rule as never));
+                    return <li key={line.text} data-matched={matched ? '' : undefined}
+                      className={matched ? 'font-semibold text-foreground' : 'text-muted-foreground'}>{t(line.text)}</li>;
+                  })}
+                </ul>
               </li>
             );
           })}
@@ -182,6 +218,7 @@ export function LadderPriority({ priority, ladder, narrow }: { priority: ApiPrio
       <details className="rounded-md border border-line bg-card">
         <summary className="cursor-pointer px-4 py-3 text-[14px] font-semibold">{t('Raw evidence')}</summary>
         <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2 border-t border-line px-4 py-3 text-[13px]">
+          <span className="text-muted-foreground">{t('Rule version')}</span><span className={mono}>{priority.rule_version}</span>
           <span className="text-muted-foreground">{t('Environment')}</span><span>{ladder.environment ?? DASH}</span>
           <span className="text-muted-foreground">{t('Deployment version')}</span><span>{ladder.deployment_version ?? DASH}</span>
           <span className="text-muted-foreground">{t('Observation window')}</span>
