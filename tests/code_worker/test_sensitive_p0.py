@@ -170,6 +170,28 @@ def test_an_unmatched_target_api_diagnostic_does_not_fail_classification():
     assert bundle == original
 
 
+def route_bundle():
+    """A Spring Cloud Gateway route edge whose target API was not matched: the Spring analyzer also points
+    TARGET_API_UNRESOLVED at /edges/N/target_api of route edges, which do not carry the key either."""
+    bundle = http_bundle()
+    edge = bundle['flow']['edges'][0]
+    del edge['http_call']
+    edge.update(kind='route', route={'match': {'kind': 'prefix', 'path': '/items', 'methods': None}, 'rewrite': None,
+                                     'payload_passthrough': None})
+    return bundle
+
+
+def test_an_unmatched_target_api_of_a_gateway_route_does_not_fail_classification():
+    bundle = route_bundle()
+    original = copy.deepcopy(bundle)
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    payload = _for_storage(bundle, report)
+    assert report['coverage']['classified_apis'] == ['/apis/0'] and any(p['labels'] for p in payload)
+    assert any(i['code'] == 'INPUT_DIAGNOSTIC_LOCATION_INVALID' and 'target API' in i['detail']
+               for i in report['issues'])
+    assert bundle == original
+
+
 @pytest.mark.parametrize('change', ['other_code', 'not_http', 'edge_missing'])
 def test_a_target_api_location_is_only_excused_for_its_own_diagnostic(change):
     bundle = http_bundle()

@@ -165,8 +165,9 @@ def issue_locations(document, scan, *, flow_diagnostics=None, spec_diagnostics=N
             edge = document['edges'][int(found[1])] if int(found[1]) < len(document['edges']) else {}
             if match and (edge.get('kind') != 'database_access' or match[2] in edge.get('database', {})):
                 raise
-            # TARGET_API_UNRESOLVED names the target_api an HTTP call edge could not be given (linking.py, spring_boot)
-            if target and (edge.get('kind') != 'http_call' or 'target_api' in edge
+            # TARGET_API_UNRESOLVED names the target_api an edge could not be given: an HTTP call (linking.py,
+            # spring_boot) or a gateway route (spring_boot links gateway route edges to their target API as well)
+            if target and (edge.get('kind') not in ('http_call', 'route') or 'target_api' in edge
                            or issue.get('code') != 'TARGET_API_UNRESOLVED'):
                 raise
             flow_diagnostics.append({'code': 'INPUT_DIAGNOSTIC_LOCATION_INVALID',
