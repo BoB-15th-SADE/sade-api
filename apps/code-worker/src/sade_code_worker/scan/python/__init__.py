@@ -388,12 +388,24 @@ def _app_class(values: Values, module: Module, callee, depth: int = 0) -> tuple[
     return None, None
 
 
-def _object_of(project: Project, values: Values, objects: dict, module: Module, node) -> _Obj | None:
-    if node is None:
+def _object_of(project: Project, values: Values, objects: dict, module: Module, node, depth: int = 0) -> _Obj | None:
+    if node is None or depth > 4:
         return None
-    if node.type == "identifier" and f"{module.path}:{module.text(node)}" in objects:
+    local = values.local_import(module, node) if node.type == "identifier" else None
+    if local is False:                                   # imported in the function body, from more than one place
+        return None
+    if local is None and node.type == "identifier" and f"{module.path}:{module.text(node)}" in objects:
         return objects[f"{module.path}:{module.text(node)}"]
-    found = values.resolve(module, node)
+    callee = node.child_by_field_name("function") if node.type == "call" else None
+    if callee is not None and callee.type in ("identifier", "attribute"):
+        # F-API-17 single call chain: `app.include_router(get_router())`, the function's one return gives the object
+        found = values.resolve(module, callee)
+        returns = [item for item in walk(found[2].child_by_field_name("body") or found[2])
+                   if item.type == "return_statement" and _enclosing_def(item) == found[2]] \
+            if found and found[0] == "function" else []
+        return _object_of(project, values, objects, found[1], returns[0].named_children[0], depth + 1) \
+            if len(returns) == 1 and returns[0].named_children else None
+    found = values.resolve(module, node) if node.type in ("identifier", "attribute") else None
     if found and found[0] == "assign":
         return objects.get(f"{found[1].path}:{found[1].text(found[2].parent.child_by_field_name('left'))}") \
             if found[2].parent is not None and found[2].parent.type == "assignment" else None

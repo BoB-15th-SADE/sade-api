@@ -1121,3 +1121,183 @@ app.include_router(b, prefix=settings.OPEN)
     paths = {path for _, path in rows}
     assert "/api/v1/j" in paths and not any("hunter2" in (path or "") for path in paths)
     assert "/i" not in paths and "/v1/i" not in paths
+
+
+def _apis(files: dict) -> set:
+    analysis = analyze_fastapi(files, analyze_compose(files))
+    return {(api["method"], api["path"]) for api in analysis.apis}
+
+
+def test_a_router_a_function_imports_in_its_body_and_returns_reaches_the_app():
+    # F-API-16 (imports read wherever they are) + F-API-17 single call chain: register(app) includes get_router(),
+    # which imports the top router module in its body and returns its router
+    assert _apis({
+        "requirements.txt": "fastapi\n",
+        "pkg/__init__.py": "",
+        "pkg/main.py": '''from fastapi import FastAPI
+from pkg.setup import register_routes
+
+
+def create_app() -> FastAPI:
+    app = FastAPI()
+    register_routes(app)
+    return app
+
+
+app = create_app()
+''',
+        "pkg/setup.py": '''def get_router():
+    from pkg.api.root import router
+    return router
+
+
+def register_routes(app):
+    app.include_router(get_router())
+''',
+        "pkg/api/__init__.py": "",
+        "pkg/api/root.py": '''from fastapi import APIRouter
+from pkg.api import users
+
+router = APIRouter()
+router.include_router(users.router, prefix="/users")
+''',
+        "pkg/api/users.py": '''from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/{user_id}")
+def get_user(user_id: int):
+    return {}
+''',
+    }) == {("GET", "/users/{user_id}")}
+
+
+def test_an_app_only_a_factory_makes_with_its_routers_imported_in_the_factory_body():
+    # F-API-17 / F-API-16: `uvicorn --factory pkg:create_app`, the app made by a module-qualified constructor inside
+    # the factory, which imports its route modules in its body
+    assert _apis({
+        "requirements.txt": "fastapi\nuvicorn\n",
+        "run.sh": "#!/bin/sh\nexec uvicorn --factory pkg:create_app --port 8000\n",
+        "pkg/__init__.py": '''import fastapi
+
+
+def create_app():
+    app = fastapi.FastAPI()
+    from pkg import routes
+    app.include_router(routes.router, prefix="/api")
+    return app
+''',
+        "pkg/routes.py": '''from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/things")
+def things():
+    return []
+''',
+    }) == {("GET", "/api/things")}
+
+
+def test_each_function_body_keeps_its_own_import_of_one_name():
+    # two function bodies import `router` from different places: the call gives its own function's router
+    assert _apis({
+        "requirements.txt": "fastapi\n",
+        "main.py": '''from fastapi import FastAPI
+
+app = FastAPI()
+
+
+def first():
+    from a import router
+    return router
+
+
+def second():
+    from b import router
+    return router
+
+
+app.include_router(first())
+''',
+        "a.py": '''from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/a")
+def a():
+    return {}
+''',
+        "b.py": '''from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/b")
+def b():
+    return {}
+''',
+    }) == {("GET", "/a")}
+
+
+def test_a_function_body_import_binds_only_in_that_function():
+    # Python scoping: `from debug import router` in one function body neither shadows another function's parameter
+    # nor the module's own `router`; inside its function it comes before the module's name
+    routers = {
+        "users.py": '''from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/users")
+def users():
+    return []
+''',
+        "debug.py": '''from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/debug")
+def debug():
+    return {}
+''',
+    }
+    assert _apis({"requirements.txt": "fastapi\n", **routers, "main.py": '''from fastapi import FastAPI
+import users
+
+app = FastAPI()
+
+
+def include(app, router):
+    app.include_router(router, prefix="/v1")
+
+
+def debug_only():
+    from debug import router
+    return router
+
+
+include(app, users.router)
+app.include_router(debug_only(), prefix="/dbg")
+'''}) == {("GET", "/v1/users"), ("GET", "/dbg/debug")}
+    assert _apis({"requirements.txt": "fastapi\n", **routers, "main.py": '''from fastapi import FastAPI, APIRouter
+
+app = FastAPI()
+router = APIRouter()
+
+
+@router.get("/local")
+def local():
+    return {}
+
+
+def get_router():
+    from debug import router
+    return router
+
+
+app.include_router(get_router())
+'''}) == {("GET", "/debug")}

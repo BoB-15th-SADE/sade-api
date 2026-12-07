@@ -35,6 +35,7 @@ class Module:
     functions: dict[str, Node] = field(default_factory=dict)      # module-level def name -> function_definition
     classes: dict[str, Node] = field(default_factory=dict)        # module-level class name -> class_definition
     reassigned: set[str] = field(default_factory=set)             # module names given differing values more than once
+    local_imports: dict[int, dict] = field(default_factory=dict)  # function start byte -> alias -> binding (None: unknown)
 
     def text(self, node: Node | None) -> str:
         return node.text.decode("utf-8", "replace") if node is not None else ""
@@ -102,8 +103,49 @@ def parse(path: str, text: str, name: str) -> Module:
             if definition is not None and definition.type in ("function_definition", "class_definition"):
                 table = module.functions if definition.type == "function_definition" else module.classes
                 table.setdefault(module.text(definition.child_by_field_name("name")), definition)
+    _function_imports(module, package)
     module.reassigned = _reassigned(module)
     return module
+
+
+def _import_bindings(module: Module, node: Node, package: str) -> list[tuple[str, tuple[str, str | None]]]:
+    """(alias, (module, name or None)) an import statement binds, as `parse` reads them at module level."""
+    found = []
+    if node.type == "import_statement":
+        for item in node.children_by_field_name("name"):
+            if item.type == "aliased_import":
+                found.append((module.text(item.child_by_field_name("alias")),
+                              (module.text(item.child_by_field_name("name")), None)))
+            else:
+                head = module.text(item).split(".", 1)[0]
+                found.append((head, (head, None)))
+    elif node.type == "import_from_statement":
+        target = _absolute(module, node.child_by_field_name("module_name"), package)
+        for item in node.children_by_field_name("name"):
+            if item.type == "aliased_import":
+                found.append((module.text(item.child_by_field_name("alias")),
+                              (target, module.text(item.child_by_field_name("name")))))
+            else:
+                found.append((module.text(item).rsplit(".", 1)[-1], (target, module.text(item))))
+    return found
+
+
+def _function_imports(module: Module, package: str) -> None:
+    """F-API-16: an import in a function body (`def get_router(): from .api import router; return router`) binds the
+    name in that function only (and the functions nested in it). Two imports of one name from different places in one
+    function leave it unknown there (None)."""
+    for node in walk(module.root):
+        if node.type not in ("import_statement", "import_from_statement") or node.parent is None or \
+                node.parent.type == "module":
+            continue
+        owner = node.parent
+        while owner is not None and owner.type not in ("function_definition", "class_definition", "module"):
+            owner = owner.parent
+        if owner is None or owner.type != "function_definition":
+            continue
+        table = module.local_imports.setdefault(owner.start_byte, {})
+        for alias, binding in _import_bindings(module, node, package):
+            table[alias] = binding if table.get(alias, binding) == binding else None
 
 
 def _reassigned(module: Module) -> set[str]:
@@ -219,7 +261,10 @@ class Values:
                 return kind, module, table[name]
         if name not in module.imports:
             return None
-        target, attribute = module.imports[name]
+        return self._imported(*module.imports[name], depth)
+
+    def _imported(self, target: str, attribute: str | None, depth: int):
+        """resolve_name of what `import target` / `from target import attribute` binds."""
         if attribute is None:
             return ("module", self.modules[target]) if target in self.modules else ("external", target, None)
         if f"{target}.{attribute}" in self.modules:
@@ -229,8 +274,12 @@ class Values:
         return "external", target, attribute
 
     def resolve(self, module: Module, node: Node, depth: int = 0):
-        """resolve_name for an identifier or a dotted attribute (module.name)."""
+        """resolve_name for an identifier or a dotted attribute (module.name); an import in an enclosing function body
+        comes first."""
         if node.type == "identifier":
+            local = self.local_import(module, node)
+            if local is not None:
+                return self._imported(*local, depth) if local and depth <= MAX_DEPTH else None
             return self.resolve_name(module, module.text(node), depth)
         if node.type == "attribute":
             base = self.resolve(module, node.child_by_field_name("object"), depth + 1)
@@ -239,6 +288,19 @@ class Values:
                 return self.resolve_name(base[1], attribute, depth + 1)
             if base and base[0] == "external":
                 return "external", base[1] + (f".{base[2]}" if base[2] else ""), attribute
+        return None
+
+    def local_import(self, module: Module, node: Node):
+        """(module, name) an import in an enclosing function body binds to an identifier, innermost function first;
+        False when such an import binds it but which one is not known; None when no function body imports it."""
+        if not module.local_imports:
+            return None
+        name, current = module.text(node), node.parent
+        while current is not None:
+            table = module.local_imports.get(current.start_byte) if current.type == "function_definition" else None
+            if table and name in table:
+                return table[name] or False
+            current = current.parent
         return None
 
     def external(self, module: Module, node: Node) -> str | None:
