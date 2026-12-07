@@ -9,6 +9,7 @@ import { Icon } from '../../components/Icon';
 import { PageTabsList, PageTabsTrigger, TabCount } from '../../components/page-tabs';
 import { ErrorState, Loading } from '../../components/states';
 import { Method } from '../../components/values';
+import { PriorityBadge } from '../../components/priority';
 import { useInventoryT } from './words';
 import { DETAIL_TABS, DetailFields, DetailManage, DetailOverview, type DetailTab } from '../api-detail/tabs';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
@@ -53,7 +54,11 @@ export function ApiPanel({ runId, apiRef, onClose }: { runId: string; apiRef: st
         <div className="min-w-0">
           {api && (
             <>
-              <div className="text-[13px] text-muted-foreground">{api.service}</div>
+              <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+                {api.service}
+                {/* Its grade, as on the full page. */}
+                {api.priority?.grade && <span data-fact="Management Priority"><PriorityBadge priority={api.priority} /></span>}
+              </div>
               <h3 className="flex items-baseline gap-2 text-[16px] leading-snug font-semibold [overflow-wrap:anywhere]">
                 <Method method={api.method} className="text-[13.5px]" />
                 <span className="font-mono">{api.path_template}</span>

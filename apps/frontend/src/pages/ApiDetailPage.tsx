@@ -75,7 +75,7 @@ function Detail({ runId, apiRef }: { runId: string; apiRef: string }) {
         sub={
           <span className="flex flex-wrap items-center gap-2.5">
             {/* Its grade; the service, the sources and the state sit in the summary below. */}
-            {api.priority?.grade && <PriorityBadge priority={api.priority} />}
+            {api.priority?.grade && <span data-fact="Management Priority"><PriorityBadge priority={api.priority} /></span>}
           </span>
         }
       />

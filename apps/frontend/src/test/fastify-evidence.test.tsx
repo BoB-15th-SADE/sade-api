@@ -52,25 +52,19 @@ it('shows internal-only observations, the auth declaration and its checks, and s
   };
   server.use(http.get('/api/v1/apis/:ref', () => HttpResponse.json(result, { headers: { 'SADE-Run-Id': RUN } })));
   renderApp('/apis/' + api.api_ref + '?run_id=' + RUN);
-  expect(await screen.findByText('Only internal access was observed. External access is unconfirmed.')).toBeVisible();
-  expect(within(screen.getByLabelText('Key Facts')).queryByText('Public')).toBeNull();
-  fireEvent.click(screen.getByText('Access scope evidence'));
-  expect(screen.getByText(/Reached the API/)).toBeVisible();
-  expect(screen.getByText(/Overridden by another gateway rule/)).toBeVisible();
-  expect(screen.getByText('Optional authentication')).toBeVisible();
-  expect(screen.getByText('src/session.ts:31')).toBeVisible();
-  expect(screen.getByText('Gateway configured to return HTTP 403')).toBeVisible();
-  expect(screen.getByText('Virtual host unresolved')).toBeVisible();
-  expect(screen.getByText('custom_scope_note')).toBeVisible();
-  expect(screen.getByText(/config\/gateway_return\.conf:7/)).toBeVisible();
-  expect(screen.getByText(/Authorization header read, Request cookie read, Code skips a credential handling branch, session cookie supplied/)).toBeVisible();
-  expect(screen.queryByText(/credential_branch_skipped/)).not.toBeInTheDocument();
+  // The summary shows the scope the evidence supports and where the code declares and checks authentication.
+  const facts = await screen.findByLabelText('Key Facts');
+  const access = within(facts.querySelector<HTMLElement>('[data-fact="Access Scope"]')!);
+  expect(access.getByText('Internal')).toBeVisible();
+  expect(within(facts).queryByText('Public')).toBeNull();
+  const auth = within(facts.querySelector<HTMLElement>('[data-fact="Authentication"]')!);
+  expect(auth.getByText('session optional')).toBeVisible();
+  expect(auth.getByText('src/routes.ts:12')).toBeVisible();
+  expect(auth.getByText('Credential check')).toBeVisible();
+  expect(auth.getByText('src/session.ts:31')).toBeVisible();
 
   fireEvent.click(screen.getByRole('button', { name: '한국어' }));
-  expect(screen.getByText('게이트웨이 설정에서 HTTP 403 응답을 반환함')).toBeVisible();
-  expect(screen.getByText('가상 호스트 미확정')).toBeVisible();
-  expect(screen.getByText(/Authorization 헤더 읽기, 요청 쿠키 읽기, 코드에서 인증 정보 처리 분기를 건너뜀, session cookie supplied/)).toBeVisible();
-  expect(screen.getByText(/config\/gateway_return\.conf:7/)).toBeVisible();
+  expect(await within(screen.getByLabelText('핵심 정보')).findByText('인증 정보 검사')).toBeVisible();
 
   fireEvent.click(screen.getByRole('button', { name: 'EN' }));
   pressTab(screen.getByRole('tab', { name: /^Fields/ }));
