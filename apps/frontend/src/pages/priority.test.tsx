@@ -28,7 +28,7 @@ it('reads the v4 matrix, floor, evidence and unknowns from the selected run', as
   expect(row.querySelector('[data-priority]')).toHaveTextContent(/^P3$/);
   fireEvent.click(path);
   await screen.findByLabelText('Key Facts');
-  fireEvent.click(detail().getByRole('button', { name: 'Why' }));
+  pressTab(screen.getByRole('tab', { name: 'Priority Evidence' }));
   const panel = screen;
   expect(await panel.findByText('Medium impact × Unconfirmed → P3')).toBeInTheDocument();
   expect(panel.getByText('P3 floor (Asset maintenance)')).toBeInTheDocument();
@@ -45,7 +45,7 @@ it('shows P5 from the selected ladder run, with its stored reason and the scope 
   expect(link.closest('tr')!.querySelector('[data-priority]')).toHaveTextContent(/^P5$/);
   fireEvent.click(link);
   await screen.findByLabelText('Key Facts');
-  fireEvent.click(detail().getByRole('button', { name: 'Why' }));
+  pressTab(screen.getByRole('tab', { name: 'Priority Evidence' }));
   expect(await screen.findByText('Checks in this assessment')).toBeInTheDocument();
   expect(screen.getByText('Applicable checks completed without a higher-grade reason')).toBeInTheDocument();
   expect(screen.getAllByText('Outside assessment scope')).toHaveLength(2);
@@ -151,7 +151,7 @@ const P2: ApiPriority = { ...structuredClone(LEGACY_PRIORITY), grade: 'P2', stat
   quality: { ...structuredClone(LEGACY_PRIORITY.quality), status: 'partial', sources: { code: 'partial', spec: 'unknown', log: 'not_available' } } };
 const stored = { ...API_DETAILS[0]!, priority: P2 };
 const listRequests = (urls: URL[]) => urls.filter(u => u.pathname === '/api/v1/apis');
-const detail = () => within(screen.getByLabelText('Key Facts').querySelector<HTMLElement>('[data-fact="Management Priority"]')!);
+const detail = () => within(document.querySelector<HTMLElement>('[data-fact="Management Priority"]')!);
 const manage = (priority?: ApiPriority | null, runId: string | null = 'run') =>
   render(<Providers client={testQueryClient()}><MemoryRouter><PriorityManagement priority={priority} runId={runId} /></MemoryRouter></Providers>);
 
@@ -207,7 +207,7 @@ it('keeps the stored grade equal in the side panel and full detail, and opens th
   await screen.findByLabelText('Key Facts');
   expect(detail().getByText('P2')).toBeInTheDocument();
   expect(detail().queryByText('Provisional')).toBeNull();
-  fireEvent.click(detail().getByRole('button', { name: 'Why' }));
+  pressTab(screen.getByRole('tab', { name: 'Priority Evidence' }));
   expect(await screen.findByRole('heading', { level: 2, name: 'Decision' })).toBeInTheDocument();
   // The grade rules are folded; the decided grade's clauses show Met.
   expect(document.querySelector('li[data-grade="P2"]')).toHaveTextContent('Met');
@@ -272,7 +272,7 @@ it('keeps historical run selection through API tabs even when latest is a differ
   server.use(http.get('/api/v1/apis/:ref', ({ params }) => params.ref === stored.api_ref ? HttpResponse.json(old) : undefined));
   renderApp('/apis/' + stored.api_ref + '?run_id=historical-snapshot');
   await screen.findByLabelText('Key Facts');
-  expect(detail().getByLabelText('Unassessed')).toHaveTextContent('—');
+  expect(document.querySelector('[data-fact="Management Priority"]')).toBeNull();
   expect(screen.queryByText('P4')).toBeNull();
   pressTab(screen.getByRole('tab', { name: 'Priority Evidence' }));
   expect(await screen.findByText('This result has no priority assessment. Reanalysis is required.')).toBeInTheDocument();
