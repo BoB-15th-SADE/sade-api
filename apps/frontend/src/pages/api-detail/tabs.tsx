@@ -2,8 +2,9 @@
 // content (11-11). `narrow` fits the panel.
 import type { ApiCode, ApiDetail, DbAccess } from '../../api/types';
 import { KeyValue, KeyValueList } from '../../components/section';
-import { InfoHint, NoValue } from '../../components/values';
+import { Hint, InfoHint, NoValue } from '../../components/values';
 import { useLang } from '../../i18n/i18n';
+import { cn } from '@/lib/utils';
 import { FieldsTab, SensitiveTab, sensitiveFields } from './fields';
 import { useInventoryT } from '../inventory/words';
 import { SpecMatch } from './parts';
@@ -82,6 +83,47 @@ function DatabaseAccessTable({ code }: { code: ApiCode }) {
   </Table>;
 }
 
+// Responses the logs recorded for this API, one line per status code: the code in its class colour, a bar of its
+// share and the count. Columns of fixed width, so codes, bars and counts line up whatever the numbers.
+const CODE_CLASS: Record<string, { name: string; badge: string; bar: string }> = {
+  '2': { name: '2xx: the request succeeded', badge: 'bg-ok-bg text-ok', bar: 'bg-ok' },
+  '3': { name: '3xx: sent to another address', badge: 'bg-sunk text-muted-foreground', bar: 'bg-faint' },
+  '4': { name: '4xx: the request was refused or invalid', badge: 'bg-amber-bg text-amber', bar: 'bg-amber' },
+  '5': { name: '5xx: the server failed', badge: 'bg-danger-bg text-danger', bar: 'bg-danger' },
+};
+const OTHER_CLASS = { name: 'Status code outside the standard classes', badge: 'bg-sunk text-muted-foreground', bar: 'bg-faint' };
+
+function ResponseCodes({ counts }: { counts: Record<string, number> }) {
+  const t = useInventoryT();
+  const rows = Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
+  const total = rows.reduce((sum, [, n]) => sum + n, 0);
+  return (
+    <ul className="m-0 flex w-full max-w-[440px] list-none flex-col gap-1.5 p-0" aria-label={t('Response codes')}>
+      {rows.map(([code, n]) => {
+        const look = CODE_CLASS[code[0] ?? ''] ?? OTHER_CLASS;
+        const share = total ? n / total : 0;
+        return (
+          <li key={code} className="grid grid-cols-[52px_minmax(0,1fr)_128px] items-center gap-3 text-[13px]" data-status={code}>
+            <Hint hint={t(look.name)}>
+              <span className={cn('rounded-sm py-px text-center font-mono font-semibold', look.badge)}>{code}</span>
+            </Hint>
+            <span className="h-2 overflow-hidden rounded-full bg-sunk">
+              <span className={cn('block h-full rounded-full', look.bar)} style={{ width: `${Math.max(share * 100, 2)}%` }} />
+            </span>
+            <span className="text-right tabular-nums">
+              {t('{n} responses', { n: n.toLocaleString('en-US') })}
+              {/* Never 0% or 100% for a share that is neither. */}
+              <span className="ml-1.5 inline-block w-10 text-muted-foreground">
+                {share > 0 && share < 0.01 ? '<1%' : share < 1 && share > 0.99 ? '>99%' : `${Math.round(share * 100)}%`}
+              </span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 // What only some APIs have (12-06): kept off the summary, under one fold.
 function MoreDetails({ api }: { api: ApiDetail }) {
   const t = useInventoryT();
@@ -89,13 +131,17 @@ function MoreDetails({ api }: { api: ApiDetail }) {
   const code = api.code;
   const date = (at: string) => new Intl.DateTimeFormat(lang === 'ko' ? 'ko-KR' : 'en-US', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).format(new Date(at));
   const has = api.hosts.length > 0 || !!code?.registration_chains?.length || !!code?.privacy_taint || !!code?.next_route || !!code?.deployment_registrations?.length || !!code?.request_versions?.length
-    || !!code?.library || !!code?.db_access.length || !!code?.last_change || api.base_urls.length > 0 || api.external_paths.length > 0;
+    || !!code?.library || !!code?.db_access.length || !!code?.last_change || api.base_urls.length > 0 || api.external_paths.length > 0
+    || Object.keys(api.usage.status_counts).length > 0;
   if (!has) return null;
   return (
     <details className="rounded-md border border-line bg-card">
       <summary className="cursor-pointer px-4 py-3 text-[14px] font-semibold">{t('More details')}</summary>
       <div className="border-t border-line"><KeyValueList lined>
         {api.hosts.length > 0 && <KeyValue label={t('Server')} className={mono}>{api.hosts.join(', ')}</KeyValue>}
+        {Object.keys(api.usage.status_counts).length > 0 && <KeyValue label={t('Response codes')}>
+          <ResponseCodes counts={api.usage.status_counts} />
+        </KeyValue>}
         {code?.next_route && <KeyValue label="Next.js">
           {code.next_route.router === 'pages' ? 'Pages Router' : 'App Router'}
         </KeyValue>}
