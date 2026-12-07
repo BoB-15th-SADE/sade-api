@@ -316,6 +316,13 @@ def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *
     else:
         build, build_problems = _read(reader, prefix, snapshot, ARTIFACT_NAME, 1, lambda item: (".sade-ci/",),
                                       expected=expected_build, artifact_id=requested.get("ci_id"))
+        if not build and not build_problems and not requested:
+            # the generated workflow uploads only a build index; a rescan from the UI names no artifact
+            from sade_code_worker.indexed_build_artifact import read_indexed_builds
+            indexed, found, found_origins, indexed_problems = read_indexed_builds(
+                reader, prefix, snapshot, pinned_build, branch=branch)
+            if found:
+                build, modules, origins, build_problems = indexed, found, found_origins, indexed_problems
     if requested and not requested.get("deploy_id"):
         deploy, deploy_problems = {}, set()
     elif index_id is not None or deployment_repo is None or same_repository:

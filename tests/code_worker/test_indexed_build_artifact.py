@@ -31,7 +31,7 @@ def zipped(files):
 @pytest.mark.parametrize("case", ["unchanged", "dependency_changed", "jar_mismatch", "module_forbidden",
                                   "older_with_higher_id", "newer_with_lower_id", "older_unknown_time",
                                   "index_unknown_time", "older_invalid_time", "older_offset_time",
-                                  "eligible_after_ineligible", "newest_index_by_time"])
+                                  "eligible_after_ineligible", "newest_index_by_time", "undeclared"])
 def test_current_and_previous_shards_with_one_changed_service(case):
     paths = {"cart": "1" * 40, "catalog": "2" * 40, "pom.xml": "3" * 40, "shared": "4" * 40}
     previous = {**paths, "cart": "5" * 40, "shared": ("6" if case == "dependency_changed" else "4") * 40}
@@ -114,8 +114,9 @@ def test_current_and_previous_shards_with_one_changed_service(case):
                 "type": "blob" if path == "pom.xml" else "tree"} for path, sha in objects.items()]})
         raise AssertionError(route)
 
-    snapshot = SourceSnapshot(REPO, f"https://github.com/{REPO}", CURRENT, None,
-                              {".github/sade-build-index.yml": "schema_version: 1\n"})
+    # undeclared: a generated workflow uploads only the index, and a rescan from the UI requests no artifact
+    declaration = {} if case == "undeclared" else {".github/sade-build-index.yml": "schema_version: 1\n"}
+    snapshot = SourceSnapshot(REPO, f"https://github.com/{REPO}", CURRENT, None, declaration)
     with httpx.Client(transport=httpx.MockTransport(request)) as client:
         snapshot = add_build_artifact(GitHubSourceReader("https://api.github.com", "token", client=client), snapshot,
                                       branch=BRANCH)
