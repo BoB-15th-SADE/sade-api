@@ -13,7 +13,7 @@ Several candidates link nothing. The API is chosen by the injected match policy 
 
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 from sade_code_worker.scan.api_matching import match_target_api
 
@@ -71,7 +71,8 @@ def call_url(call, settings: dict):
     """(url, value) of a Call: base address joined, then the client's own path suffix appended."""
     value = resolve(call.url, settings, url=True)
     base = resolve(call.base, settings).text if call.base else None
-    url = join_url(base, value.text)
+    url = urljoin(base, value.text) if call.join == "rfc3986" and base and value.text is not None else \
+        join_url(base, value.text)
     if url and call.suffix:
         try:
             parsed = urlparse(url)

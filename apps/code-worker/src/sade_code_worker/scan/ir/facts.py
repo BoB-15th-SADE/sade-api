@@ -115,6 +115,8 @@ class Call:
     entry_api: dict | None = None                     # the API whose handler sends it, when the analyzer knows it
     via: list | None = None                           # the analyzer's internal call path to the site
     after_response: bool = False                      # FastAPI BackgroundTasks: sent after the API answered (G5)
+    join: str = "append"                              # base + url: append (axios, httpx), or "rfc3986" (aiohttp,
+                                                      # Rust Url::join: a leading / replaces the base path)
 
 
 @dataclass

@@ -7,7 +7,7 @@ a method and a URL are read from the call, and the call must be a send (an await
 clients, C-05; .send() for a built request). The client a call is made on is followed through locals, module globals,
 `global` assignments in a startup function, app.state / lifespan state, Depends() dependencies, function arguments and
 service class attributes. URLs stay fragment lists (the calculator joins the base): httpx's join appends; aiohttp's is
-RFC 3986, written here as far as the fragments decide it (see _aiohttp_base).
+RFC 3986 (Call.join), so a base read from the environment is joined right too.
 Calls in middleware are recorded without an API (no evidence ties a middleware to one API); lifespan / startup code
 only creates clients and engines (C-04), and is not walked.
 """
@@ -956,31 +956,8 @@ def _http(ctx: Ctx, frame: Frame, node, verb: str, library: str, client: Client 
         joiner = "&" if any(isinstance(part, Literal) and "?" in part.text for part in url) else "?"
         for position, (key, value) in enumerate(query):
             url += [Literal(("&" if position else joiner) + key + "="), value]
-    if library == "aiohttp" and base:
-        base, reason = _aiohttp_base(base, url)
-        reasons += [reason] if reason else []
-    _record_call(ctx, frame, node, method, url, library, base, reasons)
-
-
-def _aiohttp_base(base: list, url: list):
-    """aiohttp joins base_url and the request URL by RFC 3986 (H-PY-41, H-PY-42); the calculator appends, so the base
-    is cut here where the literal parts decide it. shortcut: a base read from the environment stays whole, with the
-    reason; ir/links.call_url would need an RFC 3986 join mode to settle it."""
-    head = url[0] if url else None
-    if isinstance(head, Literal) and re.match(r"^[a-z][a-z0-9+.-]*://", head.text):
-        return None, None                                       # an absolute URL replaces the base (3.12+)
-    first = base[0]
-    origin = re.match(r"^[a-z][a-z0-9+.-]*://[^/?#]*", first.text) if isinstance(first, Literal) else None
-    if isinstance(head, Literal) and head.text.startswith("/"):
-        if origin and len(base) == 1:
-            return [Literal(origin.group(0))], None
-        return base, "aiohttp joins a URL starting with / to the base_url's origin only (RFC 3986)"
-    last = base[-1]
-    if isinstance(last, Literal) and len(base) == 1 and origin and not last.text.endswith("/") and \
-            "/" in last.text[len(origin.group(0)):]:
-        return [Literal(last.text[:last.text.rindex("/") + 1])], \
-            "aiohttp base_url with a path but no trailing slash (its last segment is replaced)"
-    return base, None
+    _record_call(ctx, frame, node, method, url, library, base, reasons,
+                 "rfc3986" if library == "aiohttp" else "append")
 
 
 def _method(frame: Frame, module: Module, node) -> str | None:
@@ -1079,7 +1056,7 @@ def _query(ctx: Ctx, frame: Frame, module: Module, node) -> list:
     return found
 
 
-def _record_call(ctx: Ctx, frame: Frame, node, method, url, library, base, reasons) -> None:
+def _record_call(ctx: Ctx, frame: Frame, node, method, url, library, base, reasons, join: str = "append") -> None:
     module, settings = frame.module, ctx.settings
     for fragment in [*url, *(base or [])]:
         if isinstance(fragment, ConfigRef) and fragment.default is not None:
@@ -1094,7 +1071,8 @@ def _record_call(ctx: Ctx, frame: Frame, node, method, url, library, base, reaso
     status = Status(UNRESOLVED, unknown.reason) if unknown else \
         Status(PARTIAL, "; ".join(reasons)) if reasons else Status()
     ctx.ledger.call(Call(f"{settings.name}:{module.path}:{node.start_byte}:{label}", settings.name, "fastapi", where,
-                         method, url, library, base=base, status=status, entry_api=ctx.entry, via=list(frame.via)))
+                         method, url, library, base=base, status=status, entry_api=ctx.entry, via=list(frame.via),
+                         join=join))
 
 
 # ---------- databases ----------
