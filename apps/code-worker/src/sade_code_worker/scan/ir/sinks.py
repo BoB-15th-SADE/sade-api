@@ -2,9 +2,10 @@
 calculator, keyed by the Call fact at (file, call start byte) (ir/output.py). The privacy tracking itself is untouched;
 only those three sink fields are computed again.
 
-A flow's sink names its call by file and line; the one Call fact on that line gives the start byte.
-  kept              no Call fact with a start byte on that line (another language's call, or one no adapter records),
-                    or several (the line alone does not say which call)
+A flow's sink names its call by file and start byte (the Python engine), else by file and line: then the one Call fact
+on that line gives the start byte.
+  kept              no Call fact at that start byte or with a start byte on that line (another language's call, or one
+                    no adapter records), or several on the line when the sink gives only the line
   not filled        the link is ambiguous, or the address is unresolved: the sink keeps the analyzer's values
   filled            otherwise: the linked service and the path of the API it reaches (the service's own path, the one
                     its Inventory row carries; decision 6), else the external host and the request path

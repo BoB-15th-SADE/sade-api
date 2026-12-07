@@ -107,7 +107,7 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
         from sade_code_worker.scan.python import analyze_fastapi
         python = isolated("Python", lambda: analyze_fastapi(
             original.files, compose, scan_root=original.scan_root, taken_names=names,
-            compose_issues=not (spring or node or php)))
+            compose_issues=not (spring or node or php), sensitive_rules=sensitive_rules))
         if python is not None:
             names |= {node_["name"] for node_ in python.nodes.values() if node_.get("kind") == "service"}
     if python_rust_present(original, "rust"):

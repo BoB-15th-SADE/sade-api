@@ -396,9 +396,11 @@ def _sinks(analysis, links) -> list[str]:
     changed = set()
     for sink in sinks:
         where = (sink.get("file"), sink.get("line"))
-        if sink.get("kind") != "http" or len(by_line.get(where, ())) != 1:
+        # a sink naming its call's start byte (the Python engine) needs no line: several calls on one line stay apart
+        start = sink.get("start_byte") if (where[0], sink.get("start_byte")) in by_site else             next(iter(by_line[where])) if len(by_line.get(where, ())) == 1 else None
+        if sink.get("kind") != "http" or start is None:
             continue
-        after, _ = proposed(by_site[(where[0], next(iter(by_line[where])))])
+        after, _ = proposed(by_site[(where[0], start)])
         if after is None:
             continue                                    # not filled: the sink keeps its values
         before = {key: sink.get(key) for key in ("target", "method", "path")}

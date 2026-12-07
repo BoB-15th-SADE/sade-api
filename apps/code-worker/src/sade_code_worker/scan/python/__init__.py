@@ -8,8 +8,9 @@ calls, HTTP requests (Call facts: the shared IR links them, ir/output.py) and Po
 (database_access edges).
 Every value passes through ir/sanitize before it is recorded: no user name, password, token, query value or Redis key
 is kept. A route or a handler whose analysis raises is reported (PYTHON_ANALYSIS_FAILED) and the others are kept.
-Not yet read (stage 3): access dependencies, request and response models, app factories returned from functions,
-root_path, add_api_route, mounted sub-applications.
+Stage 3 adds add_api_route / add_route, app.mount, Starlette Route / Mount, registration functions and loops, the
+FastAPI version rules for late includes, the access judgement (access.py), request and response fields (fields.py)
+and the privacy flow engine (privacy.py). WebSocket endpoints are reported, not listed.
 """
 
 import posixpath
