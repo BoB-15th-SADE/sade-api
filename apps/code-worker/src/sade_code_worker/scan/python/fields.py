@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from sade_code_worker.scan.ir.sanitize import safe_text
 from sade_code_worker.scan.python import access
+from sade_code_worker.scan.python.generator import Generator, project_generator
 from sade_code_worker.scan.python.source import Module, Values, arguments, parameters, string_value, walk
 
 MAX_DEPTH = 8
@@ -64,7 +65,7 @@ def _pascal(name: str) -> str:
     return "".join(part[:1].upper() + part[1:] for part in name.split("_"))
 
 
-# pydantic.alias_generators; a project's own generator function is not run (see _generator)
+# pydantic.alias_generators; a project's own generator function is read, not run (generator.py)
 GENERATORS = {"to_camel": lambda name: (lambda text: text[:1].lower() + text[1:])(_pascal(name)),
               "to_pascal": _pascal,
               "to_snake": lambda name: re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", name).lower()}
@@ -429,14 +430,20 @@ class Reader:
             return _unresolved()
         if kind.startswith("enum:"):
             return {"type": kind[5:]}
-        config = self.fields(module, cls)[1]
+        found, config = self.fields(module, cls)
         if view != "py" and config.get("alias_generator") is not None and \
-                config["alias_generator"][1].type != "none" and self._generator(config) is None:
-            # a project's own alias generator: the names the model is sent and read by are not known
-            generator = config["alias_generator"]
-            self.notes.append(f"model {module.text(cls.child_by_field_name('name'))} names its fields with "
-                              f"alias_generator {generator[0].text(generator[1])[:60]}, which the scan does not read")
-            return _unresolved()
+                config["alias_generator"][1].type != "none":
+            generator = self._generator(config)
+            if generator is None or isinstance(generator, Generator) and any(
+                    generator(item.name) is None for item in found.values()
+                    if item.name != "__root__" and not (item.alias or item.serialization or item.validation)):
+                # an alias generator the scan cannot read: the names the model is sent and read by are not known
+                written = config["alias_generator"]
+                why = f" ({generator.reason})" if isinstance(generator, Generator) and generator.reason else ""
+                self.notes.append(f"model {module.text(cls.child_by_field_name('name'))} names its fields with "
+                                  f"alias_generator {written[0].text(written[1])[:60]}, which the scan does not read"
+                                  + why)
+                return _unresolved()
         self.bindings.append({})                     # another class does not see a generic model's type variables
         try:
             if keep is not None:                     # response_model_include / exclude: only this level, inline
@@ -569,8 +576,9 @@ class Reader:
         found = config.get("alias_generator")
         if found is None:
             return None
-        # pydantic.alias_generators functions; a project's own generator is not read (the model is unresolved, _class)
-        return GENERATORS.get(self._external(found[0], found[1], ("pydantic",)))
+        # pydantic.alias_generators functions, or a project function / lambda read by generator.py (F-REQ-08)
+        return GENERATORS.get(self._external(found[0], found[1], ("pydantic",))) or \
+            project_generator(self.values, found[0], _bare(found[1]), GENERATORS)
 
     def _names(self, item: _Field, config: dict, view: str) -> list[list]:
         generator = self._generator(config)
@@ -746,6 +754,10 @@ class Reader:
                 function.type in ("identifier", "attribute") else None
             if made and made[0] == "class":                     # check = Checker(): its __call__ runs
                 found, called = made, True
+        if called and found and found[0] == "function" or not found and target.type == "attribute":
+            made = access.callable_target(self.values, module, target)     # E-12: a factory's result, a method
+            if made is not None:
+                found, called = made[:3], made[3]
         if not found or found[0] not in ("function", "class") or called and found[0] != "class":
             self.skipped.append(f"{where}: dependency {safe_text(module.text(target))[:80]} is not read (a factory's "
                                 "result, an object or outside the project); the parameters it reads are not listed")

@@ -207,6 +207,7 @@ class Values:
     def __init__(self, modules: dict[str, Module], files: dict[str, str] | None = None):
         self.modules = modules
         self.files = files or {}
+        self._subclass_index: dict | None = None
 
     def resolve_name(self, module: Module, name: str, depth: int = 0):
         """("assign"|"function"|"class", module, node) for a name defined in the project, ("module", Module) for a
@@ -497,59 +498,164 @@ class Values:
                     if found_class:
                         return found_class
             return None
-        if found and found[0] == "class":
-            superclasses = found[2].child_by_field_name("superclasses")
-            if superclasses is not None and "BaseSettings" in found[1].text(superclasses):
-                return found[1], found[2]
+        if found and found[0] == "class" and self._is_settings(found[1], found[2]):
+            return found[1], found[2]
         return None
+
+    def _is_settings(self, module: Module, cls: Node, depth: int = 0) -> bool:
+        """A pydantic BaseSettings class: BaseSettings among its bases, or a project base class that is one."""
+        superclasses = cls.child_by_field_name("superclasses")
+        if superclasses is None or depth > MAX_DEPTH:
+            return False
+        if "BaseSettings" in module.text(superclasses):
+            return True
+        for item in superclasses.named_children:
+            found = self.resolve(module, item) if item.type in ("identifier", "attribute") else None
+            if found and found[0] == "class" and self._is_settings(found[1], found[2], depth + 1):
+                return True
+        return False
 
     def settings_field(self, module: Module, node: Node, scope: dict | None = None) -> EnvRef | Unknown | None:
         """`settings.redis_url` where settings is an instance of a pydantic BaseSettings class (also get_settings()
         and a Depends(get_settings) parameter the caller put in scope): the environment variable of that field with
         the field's literal default (clients_db.md H-PY-66): the field name with env_prefix (model_config =
         SettingsConfigDict(...) or pydantic v1 `class Config`), or its alias / validation_alias / v1 Field(env=)
-        without the prefix; upper-cased unless case_sensitive=True. Unknown when that name is not static."""
+        without the prefix; upper-cased unless case_sensitive=True. Unknown when that name is not static.
+        A field of a nested model (`settings.web.prefix`, web: WebCfg = WebCfg()) is the nested model's default
+        (F-API-18). A field a project base class declares is read there; one a project subclass sets to another
+        value is Unknown: which class the code instantiates is not static."""
         base = node.child_by_field_name("object")
-        found = self.settings_class(module, base, scope) if base is not None else None
-        if found is None:
-            return None
-        owner, cls = found
         attribute = module.text(node.child_by_field_name("attribute"))
-        config = _settings_config(owner, cls)
+        found = self.settings_class(module, base, scope) if base is not None else None
+        if found is not None:
+            return self._settings_env(found[0], found[1], attribute)
+        if base is None or base.type != "attribute":
+            return None
+        outer = self.settings_class(module, base.child_by_field_name("object"), scope)
+        if outer is None:
+            return None
+        name = module.text(base.child_by_field_name("attribute"))
+        hit = self._field(outer[0], outer[1], name)
+        inner = self._model_of(hit) if hit else None
+        if inner is None:
+            return None
+        env = self._settings_env(outer[0], outer[1], name)
+        if not isinstance(env, EnvRef):
+            return env
+        value = self._field(inner[0], inner[1], attribute)
+        if value is None:
+            return Unknown(f"{attribute} is not a field of the settings model {name}")
+        changed = self._overridden(inner[0], inner[1], attribute, value)
+        if changed:
+            return changed
+        config = _settings_config(outer[0], outer[1])
+        delimiter = config.get("env_nested_delimiter")
+        if isinstance(delimiter, Unknown):
+            return Unknown(f"env_nested_delimiter of the settings class of {name} is not static")
+        # shortcut: without env_nested_delimiter the deployment can still set the whole model as JSON in one
+        # variable; that is not read, the name below is never set, so the default is used (partial)
+        joined = env.name + (delimiter or ".") + (attribute if config.get("case_sensitive") == "True" else
+                                                  attribute.upper())
+        default = string_value(value[0], value[2].child_by_field_name("right"))
+        return EnvRef(joined, _env_default(joined, default, attribute))
+
+    def _field(self, owner: Module, cls: Node, attribute: str, depth: int = 0):
+        """(module, class, assignment) of a class field, in its body or a project base class's."""
+        if depth > MAX_DEPTH:
+            return None
         for statement in (cls.child_by_field_name("body") or cls).named_children:
             assignment = statement.named_children[0] if statement.type == "expression_statement" and \
                 statement.named_children else None
-            if assignment is None or assignment.type != "assignment" or \
-                    owner.text(assignment.child_by_field_name("left")) != attribute:
-                continue
-            right = assignment.child_by_field_name("right")
-            default, alias = string_value(owner, right), None
-            if right is not None and right.type == "call" and \
-                    owner.text(right.child_by_field_name("function")).rsplit(".", 1)[-1] == "Field":
-                positional, keywords = arguments(right)
-                given = positional[0] if positional else keywords.get("default")
-                factory = keywords.get("default_factory")
-                if given is None and factory is not None and factory.type == "lambda":
-                    given = factory.child_by_field_name("body")
-                default = string_value(owner, given)
-                for key in ("validation_alias", "alias", "env"):
-                    if key in keywords:
-                        alias = string_value(owner, keywords[key])
-                        if alias is None:
-                            return Unknown(f"the environment variable of {attribute} is not static: "
-                                           f"{key}={safe_text(owner.text(keywords[key]))[:80]}")
-                        break
-            unknown = next((key for key in ("env_prefix", "env_prefix_target", "case_sensitive")
-                            if isinstance(config.get(key), Unknown)), None)
-            if unknown:
-                return Unknown(f"{unknown} of the settings class of {attribute} is not static")
-            target = config.get("env_prefix_target") or "variable"
-            prefixed = target in ("all", "alias") if alias else target in ("all", "variable")
-            name = (config.get("env_prefix", "") if prefixed else "") + (alias or attribute)
-            name = name if config.get("case_sensitive") == "True" else name.upper()
-            return EnvRef(name, _env_default(name, default, attribute))
+            if assignment is not None and assignment.type == "assignment" and \
+                    owner.text(assignment.child_by_field_name("left")) == attribute:
+                return owner, cls, assignment
+        superclasses = cls.child_by_field_name("superclasses")
+        for item in superclasses.named_children if superclasses is not None else ():
+            found = self.resolve(owner, item) if item.type in ("identifier", "attribute") else None
+            if found and found[0] == "class":
+                hit = self._field(found[1], found[2], attribute, depth + 1)
+                if hit:
+                    return hit
         return None
 
+    def _overridden(self, owner: Module, cls: Node, attribute: str, hit) -> Unknown | None:
+        """Unknown when a project subclass of cls (at any depth) sets attribute to another value than hit's."""
+        text = hit[0].text(hit[2].child_by_field_name("right")) if hit[2].child_by_field_name("right") else None
+        pending, seen = list(self._subclasses().get((owner.path, cls.start_byte), [])), set()
+        while pending:                                               # subclasses of subclasses too
+            module, klass = pending.pop()
+            if (module.path, klass.start_byte) in seen:
+                continue
+            seen.add((module.path, klass.start_byte))
+            pending.extend(self._subclasses().get((module.path, klass.start_byte), []))
+            own = self._field(module, klass, attribute, MAX_DEPTH)       # its own body only
+            right = own[2].child_by_field_name("right") if own else None
+            if right is not None and module.text(right) != text:
+                return Unknown(f"{attribute} is set differently by {module.text(klass.child_by_field_name('name'))}, "
+                               "a subclass of its settings class; which one the code uses is not static")
+        return None
+
+    def _subclasses(self) -> dict:
+        """(module path, class start byte) -> [(module, class)] of the project's direct subclasses, read once."""
+        if self._subclass_index is None:
+            self._subclass_index = {}
+            for module in sorted(set(self.modules.values()), key=lambda item: item.path):
+                for klass in module.classes.values():
+                    superclasses = klass.child_by_field_name("superclasses")
+                    for item in superclasses.named_children if superclasses is not None else ():
+                        found = self.resolve(module, item) if item.type in ("identifier", "attribute") else None
+                        if found and found[0] == "class":
+                            self._subclass_index.setdefault((found[1].path, found[2].start_byte), []).append(
+                                (module, klass))
+        return self._subclass_index
+
+    def _model_of(self, hit):
+        """(module, class) of the project model a field holds: its default `Model()` or its annotation `Model`."""
+        owner, _, assignment = hit
+        right, kind = assignment.child_by_field_name("right"), assignment.child_by_field_name("type")
+        for node in ((right.child_by_field_name("function") if right is not None and right.type == "call" else None),
+                     kind.named_children[0] if kind is not None and kind.named_children else None):
+            found = self.resolve(owner, node) if node is not None and node.type in ("identifier", "attribute") \
+                else None
+            if found and found[0] == "class":
+                return found[1], found[2]
+        return None
+
+    def _settings_env(self, owner: Module, cls: Node, attribute: str) -> EnvRef | Unknown | None:
+        hit = self._field(owner, cls, attribute)
+        if hit is None:
+            return None
+        changed = self._overridden(hit[0], hit[1], attribute, hit)
+        if changed:
+            return changed
+        where, assignment = hit[0], hit[2]
+        config = _settings_config(owner, cls)
+        right = assignment.child_by_field_name("right")
+        default, alias = string_value(where, right), None
+        if right is not None and right.type == "call" and \
+                where.text(right.child_by_field_name("function")).rsplit(".", 1)[-1] == "Field":
+            positional, keywords = arguments(right)
+            given = positional[0] if positional else keywords.get("default")
+            factory = keywords.get("default_factory")
+            if given is None and factory is not None and factory.type == "lambda":
+                given = factory.child_by_field_name("body")
+            default = string_value(where, given)
+            for key in ("validation_alias", "alias", "env"):
+                if key in keywords:
+                    alias = string_value(where, keywords[key])
+                    if alias is None:
+                        return Unknown(f"the environment variable of {attribute} is not static: "
+                                       f"{key}={safe_text(where.text(keywords[key]))[:80]}")
+                    break
+        unknown = next((key for key in ("env_prefix", "env_prefix_target", "case_sensitive")
+                        if isinstance(config.get(key), Unknown)), None)
+        if unknown:
+            return Unknown(f"{unknown} of the settings class of {attribute} is not static")
+        target = config.get("env_prefix_target") or "variable"
+        prefixed = target in ("all", "alias") if alias else target in ("all", "variable")
+        name = (config.get("env_prefix", "") if prefixed else "") + (alias or attribute)
+        name = name if config.get("case_sensitive") == "True" else name.upper()
+        return EnvRef(name, _env_default(name, default, attribute))
 
 def _settings_config(module: Module, cls: Node) -> dict:
     """env_prefix / env_prefix_target / case_sensitive of a BaseSettings class: literal text, Unknown when written

@@ -653,3 +653,45 @@ def rec(email: str):
     out = _scan(files)
     assert "analysis_limit" in _taint(out, "GET", "/deep")["unresolved"]
     assert "analysis_limit" in _taint(out, "POST", "/rec")["unresolved"]
+
+
+def test_a_middleware_list_a_project_function_returns_is_read(on):
+    # P2-5 / F-REQ-13 E-4: FastAPI(middleware=build_mw()) where build_mw returns the list: the backend's header is a
+    # request parameter and a source of every API
+    files = {"svc/requirements.txt": "fastapi\n", "svc/main.py": '''import logging
+from fastapi import FastAPI
+from starlette.authentication import AuthenticationBackend
+from starlette.middleware import Middleware
+from starlette.middleware.authentication import AuthenticationMiddleware
+
+log = logging.getLogger(__name__)
+
+
+class FooBackend(AuthenticationBackend):
+    async def authenticate(self, conn):
+        log.info(conn.headers.get("x-user-email"))
+
+
+def build_mw():
+    listed = [Middleware(AuthenticationMiddleware, backend=FooBackend())]
+    return listed
+
+
+app = FastAPI(middleware=build_mw())
+
+
+@app.get("/items")
+def get_all():
+    return {}
+
+
+@app.post("/items")
+def add_item():
+    return {}
+'''}
+    out = _scan(files)
+    params = {(api["method"], api["path"]): [(item["in"], item["name"]) for item in api["fields"]["request"]["parameters"]]
+              for api in out["code_inventory.json"]["apis"]}
+    assert params == {("GET", "/items"): [("header", "x-user-email")], ("POST", "/items"): [("header", "x-user-email")]}
+    for method in ("GET", "POST"):
+        assert [item["source"]["field"] for item in _taint(out, method, "/items")["findings"]] == ["x-user-email"]

@@ -24,14 +24,14 @@ from sade_code_worker.pyrs_sources import FASTAPI, PYTHON_EXCLUDED, python_manif
 from sade_code_worker.scan.ir import paths
 from sade_code_worker.scan.python import access, fields
 from sade_code_worker.scan.python.access import project_function
-from sade_code_worker.scan.python.calls import flows
+from sade_code_worker.scan.python.calls import flows, unreached
 from sade_code_worker.scan.ir.facts import Ledger, Literal, Location, Mount, Route, Unknown
 from sade_code_worker.scan.ir.sanitize import safe_env, safe_text
 from sade_code_worker.scan.model import Analysis
 from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.node.settings import _parse_env, resolve_services
-from sade_code_worker.scan.python.source import (PATH_CONVERTER, Module, Values, arguments, module_names,
-                                                 parameters, parse, string_value, walk)
+from sade_code_worker.scan.python.source import (PATH_CONVERTER, Module, Values, arguments, local_scope,
+                                                 module_names, parameters, parse, string_value, walk)
 
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "options", "head", "trace")
 SERVER_PORT = re.compile(r"(?:uvicorn|fastapi\s+(?:run|dev)|hypercorn)\b[^\n]*?--port[ =]+(\d{2,5})|"
@@ -267,6 +267,11 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
                                 {"kind": "service", "name": settings.name, "evidence": evidence})
         if settings.other_names:
             node.setdefault("aliases", settings.other_names)
+        try:                                           # C-02: calls no route reaches, without an API
+            unreached(project, settings, service_node_id(project.directory, settings.name), ledger, nodes, edges,
+                      flow_issues, Values(project.modules, files), _failed)
+        except Exception as error:                     # noqa: BLE001
+            flow_issues.append(_failed(f"calls outside the routes of {project.directory}", error))
         if settings.name_taken is not None:
             inventory_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
                                      "detail": f"Another service of the scan is already named {settings.name_taken}; "
@@ -350,11 +355,13 @@ def _objects(project: Project, values: Values) -> dict[str, _Obj]:
             prefix = [Literal("")]
             if "prefix" in keywords:
                 text = string_value(module, keywords["prefix"])
-                prefix = [Literal(text)] if text is not None else values.fragments(module, keywords["prefix"])
+                prefix = [Literal(text)] if text is not None else \
+                    values.fragments(module, keywords["prefix"], _scope(module, node))
             root_path = None
             if kind == "app" and "root_path" in keywords:
                 text = string_value(module, keywords["root_path"])
-                root_path = [Literal(text)] if text is not None else values.fragments(module, keywords["root_path"])
+                root_path = [Literal(text)] if text is not None else \
+                    values.fragments(module, keywords["root_path"], _scope(module, node))
             if overridden:                 # a project subclass with its own __init__: what it passes on is not read
                 prefix = [Unknown(f"{overridden} overrides __init__; the prefix it gives is not read")]
             found.setdefault(key, _Obj(key, kind, module, right, prefix, root_path, keywords.get("dependencies")))
@@ -471,6 +478,9 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
             found = values.resolve(module, listed) if listed.type == "identifier" else None
             if found and found[0] == "assign" and not _changed(found[1], found[2]):   # m = [...]; FastAPI(middleware=m)
                 module, listed = found[1], found[2]
+            returned = _returned_list(values, module, listed) if listed.type == "call" else None
+            if returned:                                                       # FastAPI(middleware=build_mw())
+                module, listed = returned
             for item in (listed.named_children if listed.type in ("list", "tuple") else [listed]):
                 if item.type == "comment":
                     continue
@@ -543,6 +553,40 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
 
 def _dotted(version) -> str:
     return ".".join(map(str, version))
+
+
+def _returned_list(values: Values, module: Module, call):
+    """(module, list) a project function called without branches gives back: its one `return [...]` (or a local
+    list it returns, never changed in the function). None for anything else (several returns, a changed list)."""
+    found = values.resolve(module, call.child_by_field_name("function"))
+    if not found or found[0] != "function":
+        return None
+    owner, function = found[1], found[2]
+    returns = [node for node in walk(function.child_by_field_name("body") or function)
+               if node.type == "return_statement" and _enclosing_def(node) == function]
+    if len(returns) != 1 or not returns[0].named_children:
+        return None
+    value = returns[0].named_children[0]
+    if value.type == "identifier":
+        name, scope = owner.text(value), local_scope(owner, function)
+        changed = any(node.type in ("attribute", "subscript") and owner.text(node.child_by_field_name(
+            "object" if node.type == "attribute" else "value")) == name for node in walk(function))
+        value = scope.get(name) if not changed else None
+    return (owner, value) if value is not None and value.type in ("list", "tuple") else None
+
+
+def _enclosing_def(node):
+    node = node.parent
+    while node is not None and node.type not in ("function_definition", "lambda"):
+        node = node.parent
+    return node
+
+
+def _scope(module: Module, node) -> dict | None:
+    """The local names of the function a registration is written in (an app factory: cfg = get_cfg())."""
+    while node is not None and node.type != "function_definition":
+        node = node.parent
+    return local_scope(module, node) if node is not None else None
 
 
 def _changed(module: Module, value) -> bool:
@@ -710,7 +754,7 @@ def _include(project, values, module, node, parent, child, keywords, service, in
     project.include_dependencies.setdefault((parent.key, child.key), []).append((module, keywords.get("dependencies")))
     prefix = keywords.get("prefix")
     text = string_value(module, prefix) if prefix is not None else ""
-    path = [Literal(text)] if text is not None else values.fragments(module, prefix)
+    path = [Literal(text)] if text is not None else values.fragments(module, prefix, _scope(module, node))
     if _bad_prefix(path):
         issues.append(_prefix_error(module, node, _bad_prefix(path)))
         return

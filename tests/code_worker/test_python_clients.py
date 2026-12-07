@@ -1100,3 +1100,146 @@ def a(audit: Audit = Depends()):
     return 1
 '''}, "fastapi\nhttpx\n")
     assert _calls(analysis) == {("POST", "http://audit.example/log", "/a")}
+
+
+ITEM_MODELS = '''from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+class Base(DeclarativeBase):
+    pass
+class Item(Base):
+    __tablename__ = "items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+'''
+
+
+def test_library_names_from_submodules_and_aliases_are_the_library_s():
+    # clients_db.md E-10: redis.asyncio.client.Redis is redis.asyncio.Redis; an aliased class is the class
+    analysis = _analyze({"main.py": '''import os
+from httpx import AsyncClient as C
+from redis.asyncio.client import Redis
+from psycopg_pool import ConnectionPool
+from fastapi import FastAPI
+app = FastAPI()
+pool = ConnectionPool("postgresql://db:5432/shop")
+
+@app.get("/ping")
+async def ping():
+    await Redis.from_url(os.environ["CACHE_URL"]).ping()
+    async with C(base_url="http://orders:8000") as c:
+        await c.get("/items")
+    with pool.connection() as conn:
+        conn.execute("SELECT * FROM items")
+'''}, "fastapi\nhttpx\nredis\npsycopg\npsycopg_pool\n")
+    assert _calls(analysis) == {("GET", "http://orders:8000/items", "/ping")}
+    assert _accesses(analysis) == [("ping", None, [], None, None, "/ping"),
+                                   ("execute", "read", ["items"], None, "db", "/ping")]
+
+
+def test_receivers_by_annotation_bound_method_dependencies_and_factories():
+    # E-9 (b): an annotation naming a client class is that client (X | None too, a container's argument is not);
+    # Depends(provider.get_svc) runs the method with its object; Api.session() gives what the classmethod returns
+    analysis = _analyze({"main.py": '''from contextvars import ContextVar
+import aiohttp
+from redis.asyncio import Redis
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import Depends, FastAPI
+from models import Item
+app = FastAPI()
+cache: ContextVar[Redis] = ContextVar("cache")
+
+async def open_db():
+    yield None
+
+async def first(db: AsyncSession | None, q):
+    return (await db.scalars(q)).first()
+
+class Store:
+    def __init__(self, kind, db: AsyncSession):
+        self.kind, self.db = kind, db
+    async def first(self, q):
+        return (await self.db.scalars(q)).first()
+
+class Svc:
+    def __init__(self, store):
+        self.store = store
+
+class Provider:
+    def get_svc(self, s: AsyncSession = Depends(open_db)):
+        return Svc(store=Store(Item, db=s))
+
+class Api:
+    @classmethod
+    def session(cls):
+        return aiohttp.ClientSession()
+
+provider = Provider()
+
+@app.get("/first")
+async def by_function(session=None):
+    await cache.get().get("k")
+    return await first(session, select(Item))
+
+@app.get("/svc")
+async def by_service(service: Svc = Depends(provider.get_svc)):
+    return await service.store.first(select(Item))
+
+@app.get("/f")
+async def by_factory(method: str):
+    async with Api.session() as session:
+        async with session.request(method, "http://orders:8000/items") as r:
+            return await r.json()
+''', "models.py": ITEM_MODELS}, "fastapi\nsqlalchemy\naiohttp\nredis\n")
+    assert sorted(_accesses(analysis), key=str) == [("scalars", "read", ["items"], "Item", None, "/first"),
+                                                    ("scalars", "read", ["items"], "Item", None, "/svc")]
+    assert _calls(analysis) == {(None, "http://orders:8000/items", "/f")}
+
+
+def test_calls_no_route_reaches_are_recorded_without_an_api():
+    # C-02: a function no route reaches; E-9 (d): a partial-made object is not followed from the route, its method
+    # is recorded without an API; startup code (C-04) and test files are not walked; a lifespan-state client's base
+    # joins a relative path with a request value (H-PY-82)
+    analysis = _analyze({"main.py": '''import os
+from contextlib import asynccontextmanager
+from functools import partial
+import aiohttp
+from redis.asyncio.client import Redis
+from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import Depends, FastAPI, Request
+
+@asynccontextmanager
+async def lifespan(app):
+    await Redis.from_url("redis://cache:6379/0").ping()
+    async with aiohttp.ClientSession(base_url="http://orders:8000/api/") as s:
+        yield {"orders": s}
+
+app = FastAPI(lifespan=lifespan)
+
+async def open_db():
+    yield None
+
+class Store:
+    def __init__(self, kind, db: AsyncSession):
+        self.kind, self.db = kind, db
+    async def first(self, q):
+        return (await self.db.scalars(q)).first()
+
+ItemStore = partial(Store, "item")
+
+@app.get("/o/{i}")
+async def o(request: Request, i: int, s: AsyncSession = Depends(open_db)):
+    await ItemStore(db=s).first(i)
+    async with request.state.orders.get(f"rel/{i}") as r:
+        return await r.json()
+
+async def nightly():
+    await Redis.from_url(os.environ["CACHE_URL"]).delete("k")
+''', "test_main.py": '''from redis import Redis
+def test_x():
+    Redis.from_url("redis://cache:6379/0").set("k", 1)
+'''}, "fastapi\naiohttp\nredis\nsqlalchemy\n")
+    assert _calls(analysis) == {("GET", "http://orders:8000/api/rel/{i}", "/o/{i}")}
+    assert sorted(_accesses(analysis), key=str) == [("delete", "write", [], None, None, None),
+                                                    ("scalars", None, None, None, None, None)]
+    unconfirmed = [issue["detail"] for issue in analysis.flow_issues if issue["code"] == "ENTRY_API_UNRESOLVED"]
+    assert unconfirmed == ["No API path confirmed for call at svc/main.py:24",
+                           "No API path confirmed for call at svc/main.py:35"]

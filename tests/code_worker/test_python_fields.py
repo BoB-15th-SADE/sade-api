@@ -71,10 +71,13 @@ def h(user_agent: str = Header(None), x_token: Annotated[list[str] | None, Heade
     assert analysis.openapi_meta[0]["parameters_required"] == [False, False, False, True, False]
 
 
-def test_alias_path_indexes_are_array_levels_and_an_own_alias_generator_is_not_guessed():
+def test_alias_path_indexes_are_array_levels_and_an_own_alias_generator_not_static_is_said():
     rows, analysis = _scan('''
+SUFFIX = open("suffix.txt").read()
+
+
 def shout(name: str) -> str:
-    return name.upper()
+    return name.upper() + SUFFIX
 
 
 class Loud(BaseModel):
@@ -98,8 +101,9 @@ def picked(body: Picked):
 ''')
     assert _body(rows[("POST", "/loud")]) == ("application/json", {"state": "unresolved"})
     assert _response(rows[("POST", "/loud")]) == ("200", ("application/json", {"state": "unresolved"}))
-    assert any("alias_generator shout" in issue["detail"] for issue in analysis.inventory_issues
-               if issue["code"] == "TYPE_UNRESOLVED")
+    assert [issue["detail"] for issue in analysis.inventory_issues if "alias_generator shout" in issue["detail"]] == [
+        "main.py:31: model Loud names its fields with alias_generator shout, which the scan does not read (it reads "
+        "SUFFIX, which is not the field name or a literal)"]
     picked = analysis.definitions[_body(rows[("POST", "/picked")])[1]["$ref"].rsplit("/", 1)[-1]]
     assert picked["properties"] == {
         "names": {"type": "array", "items": {"type": "string"}},
@@ -715,11 +719,29 @@ class Opaque:
 def a(t: str = Depends(tenant("x")), p: int = Depends(Pager()), o=Depends(Opaque())):
     return 1
 ''')
-    assert rows[("GET", "/a")]["fields"]["request"]["parameters"] == [{"in": "query", "name": "page",
-                                                                       "schema": {"type": "integer"}}]
+    # tenant("x") is the read it returns (fastapi.md F-REQ-12 E-12)
+    assert rows[("GET", "/a")]["fields"]["request"]["parameters"] == [
+        {"in": "header", "name": "x-tenant", "schema": {"type": "string"}},
+        {"in": "query", "name": "page", "schema": {"type": "integer"}}]
     partial = [issue["detail"] for issue in analysis.inventory_issues if issue["code"] == "PARAMETERS_PARTIAL"]
-    assert len(partial) == 2 and 'dependency tenant("x") is not read' in partial[0] and \
-        "dependency Opaque() has no __call__" in partial[1]
+    assert len(partial) == 1 and "dependency Opaque() has no __call__" in partial[0]
+
+
+def test_a_dependency_factory_whose_result_is_not_static_is_said():
+    rows, analysis = _scan('''import os
+
+def tenant(header_name: str):
+    def read(x_tenant: str = Header()):
+        return x_tenant
+    return read if os.environ.get(header_name) else None
+
+@app.get("/a")
+def a(t: str = Depends(tenant("x"))):
+    return 1
+''')
+    assert rows[("GET", "/a")]["fields"]["request"]["parameters"] == []
+    partial = [issue["detail"] for issue in analysis.inventory_issues if issue["code"] == "PARAMETERS_PARTIAL"]
+    assert len(partial) == 1 and 'dependency tenant("x") is not read' in partial[0]
 
 
 def test_a_middleware_not_read_or_on_an_app_not_resolved_leaves_the_parameters_partial():
@@ -781,3 +803,91 @@ async def raw():
         "type": "object", "anyOf": [{"$ref": "#/$defs/Cat"}, {"$ref": "#/$defs/Dog"}]}
     # a root model of Any has no type, so a union with it has none either: unresolved, not "object"
     assert inventory["$defs"]["GetResponse"]["properties"]["free"]["state"] == "unresolved"
+
+
+def test_an_own_alias_generator_is_read_without_running_it():
+    # F-REQ-08: the generator names every field without an explicit alias, in the request and the response (F-RES-05);
+    # a v1 Config inherited (class Config(Base.Config)) keeps it; an explicit alias wins
+    rows, analysis = _scan('''
+from pydantic import BaseConfig
+
+def camelize(s: str) -> str:
+    head, *rest = s.split("_")
+    return head + "".join(w.capitalize() for w in rest)
+
+class Base(BaseModel):
+    class Config(BaseConfig):
+        allow_population_by_field_name = True
+        alias_generator = camelize
+
+class ItemOut(Base):
+    item_name: str
+    created_at: str = Field(alias="made")
+
+class ItemsOut(Base):
+    items: list[ItemOut]
+    items_count: int
+
+class ItemIn(Base):
+    item_name: str
+
+class Sub(ItemIn):
+    class Config(Base.Config):
+        pass
+    extra_field: int
+
+class Lambda(BaseModel):
+    model_config = ConfigDict(alias_generator=lambda name: name[:1] + name.replace("_", "-")[1:] if name else name)
+    long_name: str
+
+@app.post("/items", response_model=ItemsOut)
+def add_item(item: ItemIn = Body(..., embed=True, alias="item")): ...
+
+@app.post("/sub", response_model=Sub)
+def sub(body: Sub, other: Lambda): ...
+''')
+    assert _body(rows[("POST", "/items")])[1] == {"type": "object", "properties": {"item": {"$ref": "#/$defs/ItemIn"}}}
+    names = {name: list(definition["properties"]) for name, definition in analysis.definitions.items()}
+    assert names == {"ItemIn": ["itemName"], "ItemOut": ["itemName", "made"], "ItemsOut": ["items", "itemsCount"],
+                     "Sub": ["itemName", "extraField"], "Lambda": ["long-name"]}
+    assert not [issue for issue in analysis.inventory_issues if "alias_generator" in issue["detail"]]
+
+
+def test_an_alias_generator_too_large_or_with_an_escape_is_said_not_a_failed_route():
+    rows, analysis = _scan('''
+def grow(name):
+    s = name * 64
+    s = s + s
+    s = s + s
+    s = s + s
+    s = s + s
+    s = s + s
+    s = s + s
+    return s
+
+def wide(name):
+    return name.ljust(100000000000000000000000)
+
+def tabbed(name):
+    return f"{name}\\t"
+
+class A(BaseModel):
+    model_config = ConfigDict(alias_generator=grow)
+    a_b: str
+
+class B(BaseModel):
+    model_config = ConfigDict(alias_generator=wide)
+    a_b: str
+
+class C(BaseModel):
+    model_config = ConfigDict(alias_generator=tabbed)
+    a_b: str
+
+@app.post("/x")
+def x(a: A, b: B, c: C): ...
+''')
+    assert _body(rows[("POST", "/x")])[1]["properties"] == {name: {"state": "unresolved"} for name in "abc"}
+    notes = [issue["detail"] for issue in analysis.inventory_issues if "alias_generator" in issue["detail"]]
+    assert len(notes) == 3 and sum("too large" in note for note in notes) == 2 and \
+        sum("escape" in note for note in notes) == 1
+    assert not [issue for issue in analysis.inventory_issues if issue["code"] == "PYTHON_ANALYSIS_FAILED"]

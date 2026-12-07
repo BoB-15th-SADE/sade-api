@@ -25,6 +25,7 @@ import re
 from dataclasses import dataclass, field
 
 from sade_code_worker.scan.ir.sanitize import safe_text
+from sade_code_worker.scan.python.generator import Factory
 from sade_code_worker.scan.python.source import arguments, parameters, walk
 
 SCHEMES = {"OAuth2PasswordBearer", "OAuth2AuthorizationCodeBearer", "OAuth2", "OpenIdConnect", "HTTPBearer",
@@ -111,6 +112,8 @@ def follow(values, module, call, scope, found: Found, depth=0, declared_at=None)
     target = positional[0] if positional else keywords.get("dependency")
     declared_at = declared_at or _site(module, call)
     if target is None:
+        target = _annotated_class(module, call)       # form: FooForm = Depends(): the annotated class (F-REQ-12)
+    if target is None:
         found.unread.append(f"{module.path}:{module.line(call)}: Depends() without a dependency")
         return
     before = len(found.schemes), len(found.rejects)
@@ -118,6 +121,27 @@ def follow(values, module, call, scope, found: Found, depth=0, declared_at=None)
     if (len(found.schemes), len(found.rejects)) != before:
         found.declared.append((safe_text(module.text(target))[:100], _site(module, target), scope, declared_at,
                                len(found.schemes) > before[0]))
+
+
+def _annotated_class(module, call):
+    """The class a bare Depends() makes: the parameter's annotation (x: C = Depends()) or the first argument of the
+    Annotated[C, Depends()] it is written in; None otherwise."""
+    node = call.parent
+    while node is not None and node.type in ("type", "type_parameter", "argument_list", "subscript", "generic_type"):
+        if node.type in ("subscript", "generic_type") and node.named_children and \
+                module.text(node.named_children[0]).rsplit(".", 1)[-1] == "Annotated":
+            inner = [child for child in node.named_children[1:] if child.type in ("type_parameter", "type")]
+            first = (inner[0].named_children if inner and inner[0].type == "type_parameter" else
+                     node.named_children[1:])[:1]
+            node = first[0] if first else None
+            break
+        node = node.parent
+    else:
+        node = node.child_by_field_name("type") if node is not None and node.type == "typed_default_parameter" \
+            else None
+    while node is not None and node.type == "type" and node.named_children:
+        node = node.named_children[0]
+    return node if node is not None and node.type in ("identifier", "attribute") else None
 
 
 def _scheme(values, module, node):
@@ -137,9 +161,13 @@ def _reach(values, module, target, scope, found: Found, depth, declared_at) -> N
         found.schemes.append((*inline, "", _site(module, target), declared_at, scope))
         return
     called = target.type == "call"                 # Depends(Checker("admin")): an object FastAPI calls
+    written = target
     if called:
         target = target.child_by_field_name("function")
     resolved = values.resolve(module, target) if target.type in ("identifier", "attribute") else None
+    if not resolved and written.type == "attribute":     # Depends(Provider().get_svc): a bound method (E-12)
+        made = callable_target(values, module, written)
+        resolved = made[:3] if made is not None else None
     if resolved and resolved[0] == "assign":
         scheme = _scheme(values, resolved[1], resolved[2])
         if scheme:
@@ -152,8 +180,8 @@ def _reach(values, module, target, scope, found: Found, depth, declared_at) -> N
         if made and made[0] == "class":
             resolved, called = made, True
     if called and resolved and resolved[0] == "function":     # Depends(require("admin")): the function it returns
-        inner = _returned_function(resolved[1], resolved[2])
-        resolved, called = (("function", resolved[1], inner), False) if inner is not None else (None, called)
+        made = callable_target(values, module, written)               # E-12: a factory's result
+        resolved, called = (made[:3], made[3]) if made is not None else (None, called)
     followable = bool(resolved) and resolved[0] in ("function", "class") and not (called and resolved[0] == "function")
     text = safe_text(module.text(target))[:100]
     if not followable or depth >= DEPTH:
@@ -187,6 +215,39 @@ def _reach(values, module, target, scope, found: Found, depth, declared_at) -> N
         if READS.search(owner.text(default)) or READS.search(owner.text(annotation)):
             found.reads.append(_site(owner, default if default is not None else annotation))
     _checks(values, owner, function, names, found, depth)
+
+
+def callable_target(values, module, target):
+    """fastapi.md F-REQ-12 E-12: what a Depends() argument that is an expression stands for, evaluated once when the
+    module runs: a factory call of the project with static arguments (the callable it returns), or a method of an
+    object of a project class (Provider().get_svc, provider.get_svc). (kind, module, node, called) or None."""
+    if target is None:
+        return None
+    if target.type == "call":
+        callee = target.child_by_field_name("function")
+        found = values.resolve(module, callee) if callee is not None and callee.type in ("identifier", "attribute") \
+            else None
+        if not (found and found[0] == "function"):
+            return None
+        inner = _returned_function(found[1], found[2])   # the same function whatever the arguments
+        if inner is not None:
+            return "function", found[1], inner, False
+        made = Factory(values).result(module, target, found[1], found[2])
+        return (made.kind, made.module, made.node, made.called) if made is not None else None
+    if target.type != "attribute":
+        return None
+    holder, owner = target.child_by_field_name("object"), module
+    if holder.type == "identifier":                      # provider = Provider(); Depends(provider.get_svc)
+        found = values.resolve(module, holder)
+        if not (found and found[0] == "assign"):
+            return None
+        owner, holder = found[1], found[2]
+    if holder.type != "call" or holder.child_by_field_name("function").type not in ("identifier", "attribute"):
+        return None
+    cls = values.resolve(owner, holder.child_by_field_name("function"))
+    method = _method(cls[1], cls[2], module.text(target.child_by_field_name("attribute"))) \
+        if cls and cls[0] == "class" else None
+    return ("function", cls[1], method, False) if method is not None else None
 
 
 def _returned_function(module, factory):
@@ -227,9 +288,9 @@ def _checks(values, module, function, names, found: Found, depth, helper=False) 
                 positional, keywords = arguments(item)
                 if any(module.text(arg).split(".", 1)[0] in names for arg in [*positional, *keywords.values()]):
                     found.opaque.append({**_site(module, item), "call": external})
-            elif not helper and depth < DEPTH and callee is not None and callee.type in ("identifier", "attribute"):
-                target = values.resolve(module, callee)
-                if target and target[0] == "function" and target[2] is not function:
+            elif depth < DEPTH and callee is not None and callee.type in ("identifier", "attribute"):
+                target = values.resolve(module, callee)        # a helper, and the helpers it calls
+                if target and target[0] == "function" and target[2] != function:
                     _checks(values, target[1], target[2], {name for name, *_ in parameters(target[1], target[2])},
                             found, depth + 1, helper=True)
         elif item.type == "raise_statement" and REJECT_ANY.search(module.text(item)):
@@ -350,10 +411,10 @@ def handler_checks(values, module, function, found: Found) -> None:
         if item.type != "raise_statement" or not REJECT.search(module.text(item)):
             continue
         branch = item.parent
-        while branch is not None and branch is not function and \
+        while branch is not None and branch != function and \
                 branch.type not in ("if_statement", "elif_clause", "except_clause", "except_group_clause"):
             branch = branch.parent
-        inside = branch is not None and branch is not function
+        inside = branch is not None and branch != function
         if inside and branch.type in ("except_clause", "except_group_clause") and branch.parent is not None and \
                 _verifies(values, module, branch.parent, names):
             found.required.append(("handler", _site(module, item), _kind(module.text(item)), "handler_method"))
@@ -367,10 +428,37 @@ def handler_checks(values, module, function, found: Found) -> None:
             continue
         on_credential = CREDENTIAL_NAME.search(module.text(condition)) or any(
             node.type == "identifier" and module.text(node) in names for node in walk(condition))
-        if on_credential:
+        # F-AUTH-13: a 401 (the request is not authenticated) checked on the handler's unconditional path
+        if on_credential or _kind(module.text(item)) == "401" and _unconditional(function, branch):
             found.required.append(("handler", _site(module, item), _kind(module.text(item)), "handler_method"))
         else:
             found.partial.append(_site(module, item))
+
+
+def _unconditional(function, branch) -> bool:
+    """The if statement runs on every request of the handler: no branch, loop or except clause around it, and no
+    return before it (if public: return {} skips the check on some requests)."""
+    if branch.type != "if_statement":
+        return False
+    nested = ("function_definition", "lambda", "class_definition")
+    node = branch.parent
+    while node is not None and node != function:
+        if node.type in ("if_statement", "elif_clause", "else_clause", "for_statement", "while_statement",
+                         "except_clause", "except_group_clause", "finally_clause", "match_statement", "case_clause",
+                         *nested):
+            return False
+        node = node.parent
+    if node is None:
+        return False
+    stack = list((function.child_by_field_name("body") or function).named_children)
+    while stack:
+        item = stack.pop()
+        if item.start_byte >= branch.start_byte or item.type in nested:
+            continue
+        if item.type == "return_statement":        # an answer before the check (a raise before it rejects anyway)
+            return False
+        stack.extend(item.named_children)
+    return True
 
 
 MIDDLEWARE_ENTRY = {"class": ("dispatch", "__call__"), "backend": ("authenticate",)}

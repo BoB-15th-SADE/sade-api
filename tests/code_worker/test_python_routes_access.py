@@ -568,7 +568,8 @@ def b():
 
 
 def test_a_middleware_list_the_scan_cannot_read_is_no_proof_of_anonymous_access():
-    # A8 / A11: middleware=[...] kept in a variable is read; one built by a call is not, so access is unknown
+    # A8 / A11: middleware=[...] kept in a variable is read; one built by a function with branches is not, so
+    # access is unknown
     backend = '''from starlette.middleware import Middleware
 from starlette.authentication import AuthenticationBackend
 from starlette.middleware.authentication import AuthenticationMiddleware
@@ -578,7 +579,8 @@ class FooBackend(AuthenticationBackend):
 '''
     for middleware, reason in (("middleware = [Middleware(AuthenticationMiddleware, backend=FooBackend())]\n",
                                 "AuthenticationMiddleware at main.py:8 fills request.user and rejects nothing"),
-                               ("def middleware():\n    return []\n", "middleware at main.py:10 is not read")):
+                               ("def middleware():\n    if DEBUG:\n        return []\n    return []\n",
+                                "middleware at main.py:12 is not read")):
         call = "middleware" if middleware.startswith("middleware =") else "middleware()"
         rows, issues = _scan(backend + middleware + f'''app = FastAPI(middleware={call})
 @app.get("/items")
@@ -612,3 +614,184 @@ def get_all():
     return {{}}
 ''')
         assert _mode(rows, ("GET", "/items")) == "anonymous"
+
+
+SETTINGS = '''from functools import lru_cache
+from pydantic import BaseModel
+from pydantic_settings import BaseSettings
+items_router = APIRouter()
+other_router = APIRouter()
+@items_router.get("/items")
+def items(): return {}
+@other_router.get("/things")
+def things(): return {}
+class WebCfg(BaseModel):
+    item_prefix: str = "/v9"
+class BaseCfg(BaseSettings):
+    root_prefix: str = "/base"
+class Cfg(BaseCfg):
+    kind: str = "dev"
+    web: WebCfg = WebCfg()
+class DevCfg(Cfg): ...
+KINDS = {"dev": DevCfg}
+@lru_cache
+def get_cfg() -> Cfg:
+    return KINDS[Cfg().kind]()
+def make_app() -> FastAPI:
+    cfg = get_cfg()
+    app = FastAPI()
+    app.include_router(items_router, prefix=cfg.root_prefix)
+    app.include_router(other_router, prefix=cfg.web.item_prefix)
+    return app
+app = make_app()
+'''
+
+
+def test_a_prefix_from_a_settings_object_of_an_app_factory():
+    # F-API-17 / F-API-18: a local cfg = get_cfg() (its return annotation), a field of a base class, a field of a
+    # nested model: their defaults are the prefix
+    rows, _ = _scan(SETTINGS)
+    assert set(rows) == {("GET", "/base/items"), ("GET", "/v9/things")}
+    # a project subclass that sets the field to another value: which class is used is not static, no path
+    rows, issues = _scan(SETTINGS.replace("class DevCfg(Cfg): ...", 'class DevCfg(Cfg):\n    root_prefix: str = "/dev"'))
+    assert ("GET", "/v9/things") in rows and ("GET", "/base/items") not in rows and ("GET", "/dev/items") not in rows
+    assert any("root_prefix is set differently by DevCfg" in issue["detail"] for issue in issues)
+
+
+AUTH_FORMS = '''from typing import Annotated
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel
+import jwt
+
+app = FastAPI()
+opt = HTTPBearer(auto_error=False)
+
+def valid(token):
+    return jwt.decode(token, "k", algorithms=["HS256"])
+
+def check_pw(form):
+    return form.password == "x"
+
+class FooForm(BaseModel):
+    user: str
+    password: str
+
+class NeedKey:
+    def __init__(self, c: HTTPAuthorizationCredentials | None = Depends(opt)):
+        if not c:
+            raise HTTPException(401)
+
+def _must(c=Depends(opt)):
+    if not c or not valid(c.credentials):
+        raise HTTPException(403)
+    return c
+
+def _maybe(c=Depends(opt)):
+    return _must(c) if c else None
+
+def make_dep(strict: bool = True):
+    return _must if strict else _maybe
+
+class Provider:
+    def get_svc(self, page: int = 1):
+        return page
+
+router = APIRouter(dependencies=[Depends(NeedKey)])
+
+@router.get("/items")
+def a(svc=Depends(Provider().get_svc)): ...
+
+app.include_router(router)
+
+@app.get("/foo")
+def b(u=Depends(make_dep())): ...
+
+@app.get("/foo/open")
+def c(u=Depends(make_dep(strict=False))): ...
+
+@app.post("/foo/enter")
+def d(form: FooForm = Depends()):
+    if not check_pw(form):
+        raise HTTPException(401)
+
+@app.post("/foo/again")
+def e(form: Annotated[FooForm, Depends()]):
+    if not check_pw(form):
+        raise HTTPException(401)
+    return form
+
+@app.post("/foo/maybe")
+def f(form: FooForm = Depends()):
+    if form.user:
+        if not check_pw(form):
+            raise HTTPException(401)
+'''
+
+
+def test_dependency_factories_bound_methods_bare_depends_and_an_unconditional_401():
+    # fastapi.md F-REQ-12 (E-12) and F-AUTH-13: a factory's returned callable, a method of an object, the annotated
+    # class of a bare Depends(), and a 401 the handler raises on every path through it
+    rows, issues = _scan(AUTH_FORMS, requirements="fastapi\npyjwt\n")
+    evidence = {key: (api["code"]["auth_evidence"]["mode"], api["code"]["auth_evidence"]["conditions"])
+                if api["code"].get("auth_evidence") else (None, None) for key, api in rows.items()}
+    assert evidence[("GET", "/foo")] == ("required", ["token_verification"])
+    assert evidence[("GET", "/foo/open")] == ("optional", ["credential_branch_skipped", "token_verification"])
+    assert evidence[("GET", "/items")] == ("required", ["credential_presence_only"])
+    assert evidence[("POST", "/foo/enter")][0] == "required"
+    assert evidence[("POST", "/foo/again")][0] == "required"
+    assert evidence[("POST", "/foo/maybe")][0] != "required"        # the 401 is under a condition: not proof
+    names = lambda key: [item["name"] for item in rows[key]["fields"]["request"]["parameters"]]
+    assert names(("POST", "/foo/enter")) == names(("POST", "/foo/again")) == ["user", "password"]
+    assert names(("GET", "/items")) == ["page"]
+    assert not _codes(issues, "ACCESS_DECLARATION_UNRESOLVED")
+
+
+def test_a_return_before_the_401_check_and_factory_arguments_bound_like_python():
+    rows, issues = _scan('''from enum import Enum
+from fastapi import Query
+
+app = FastAPI()
+
+class Role(str, Enum):
+    ADMIN = "admin"
+
+def check(x):
+    return x == "ok"
+
+def strictdep(x_token: str = Header()):
+    if x_token != "ok":
+        raise HTTPException(401)
+
+def loosedep(q: str = Query("")):
+    return q
+
+def require(*roles, loose=False):
+    return loosedep if loose else strictdep
+
+def require_role(role):
+    def inner(x_token: str = Header()):
+        if x_token != role:
+            raise HTTPException(401)
+    return inner
+
+@app.get("/a")
+def a(public: bool = False, x: str = ""):
+    if public:
+        return {}
+    if not check(x):
+        raise HTTPException(401)
+
+@app.get("/b")
+def b(u=Depends(require("admin"))): ...
+
+@app.get("/c")
+def c(u=Depends(require_role(Role.ADMIN))): ...
+''')
+    assert _mode(rows, ("GET", "/a")) != "required"        # F-AUTH-13: some requests are answered before it
+    assert _mode(rows, ("GET", "/b")) == "required"        # "admin" goes to *roles, loose stays False
+    assert [item["name"] for item in rows[("GET", "/b")]["fields"]["request"]["parameters"]] == ["x-token"]
+    # the factory returns inner whatever the argument: the same callable for access, fields and calls (E-12)
+    assert _mode(rows, ("GET", "/c")) == "required"
+    assert [item["name"] for item in rows[("GET", "/c")]["fields"]["request"]["parameters"]] == ["x-token"]
+    assert not [detail for detail in _codes(issues, "PARAMETERS_PARTIAL") + _codes(issues, "CALL_TARGET_UNRESOLVED")
+                if "main.py" in detail and ("/c" in detail or "require_role" in detail)]

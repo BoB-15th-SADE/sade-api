@@ -17,7 +17,7 @@ from urllib.parse import urlparse, urljoin
 
 from sade_code_worker.scan.api_matching import match_target_api
 
-from . import policy
+from . import IR_EMITTED, policy
 from .facts import RESOLVED, UNRESOLVED, Call, Literal
 from .values import join_url, resolve
 
@@ -69,7 +69,8 @@ def endpoint(url: str | None):
 
 def call_url(call, settings: dict):
     """(url, value) of a Call: base address joined, then the client's own path suffix appended."""
-    value = resolve(call.url, settings, url=True)
+    # the new languages' relative URL joined to a client's base (the other scanners keep their reading)
+    value = resolve(call.url, settings, url=True, relative=bool(call.base) and call.framework in IR_EMITTED)
     base = resolve(call.base, settings).text if call.base else None
     url = urljoin(base, value.text) if call.join == "rfc3986" and base and value.text is not None else \
         join_url(base, value.text)
