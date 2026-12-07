@@ -110,18 +110,31 @@ export function Leaf({ children }: { children: ReactNode }) {
   return <li className="relative py-0.5 pl-4 text-[12px] leading-[18px] before:absolute before:left-0 before:top-0 before:h-full before:w-px before:bg-line last:before:h-[11px] after:absolute after:left-0 after:top-[11px] after:h-px after:w-2.5 after:bg-line">{children}</li>;
 }
 // A leaf with a name of fixed width, then its value.
-function NamedLeaf({ name, children }: { name: string; children: ReactNode }) {
+// Both are cut with an ellipsis, whole on hover, so a long value never spills over the next card.
+export function NamedLeaf({ name, children }: { name: string; children: string }) {
   const t = useInventoryT();
-  return <Leaf><span className="inline-block w-10 text-muted-foreground">{t(name)}</span><span className={cn('whitespace-nowrap', mono)}>{children}</span></Leaf>;
+  return <Leaf><span className="flex min-w-0">
+    <span className="w-10 shrink-0 truncate text-muted-foreground" title={t(name)}>{t(name)}</span>
+    <span className={cn('min-w-0 truncate', mono)} title={children}>{children}</span>
+  </span></Leaf>;
 }
 
 function AuthCard({ api }: { api: ApiDetail }) {
   const places = useCodePlaces(api);
   const { code, spec } = api.access.auth;
+  // "No declaration" only when there was code or spec to look in and nothing was found there. Auth code that was
+  // found without a verdict (credentials read, no rejection seen) is the dash, with why.
+  const undecided = code === 'unknown' && places.length > 0;
+  const summary = api.access.auth_summary;
+  const look: Look = summary === 'unknown' && !api.sources.code && !api.sources.spec ? { text: DASH, tone: 'quiet', hint: 'No code or spec to check.' }
+    : summary === 'unknown' && undecided ? { text: DASH, tone: 'quiet', hint: 'Auth code was found, but whether it requires a login could not be decided.' }
+    : AUTH_LOOK[summary] ?? AUTH_LOOK.unknown;
   return (
-    <Card id="Authentication" icon={Fingerprint} label="Authentication" value={<Badge look={AUTH_LOOK[api.access.auth_summary] ?? AUTH_LOOK.unknown} />}>
+    <Card id="Authentication" icon={Fingerprint} label="Authentication" value={<Badge look={look} />}>
       <Row name={<SourceTag source="code" on={!!api.sources.code} />}>
-        {api.sources.code ? <span><Badge look={CODE_AUTH[code]} /></span> : <Dash why="Not in the code" />}
+        {!api.sources.code ? <Dash why="Not in the code" />
+          : undecided ? <Dash why="Auth code was found, but whether it requires a login could not be decided." />
+          : <span><Badge look={CODE_AUTH[code]} /></span>}
         {places.length > 0 && <Tree>{places.map((p, i) => <Leaf key={i}>
           <span className={mono}>{p.what}</span>{p.where && <span className={cn('ml-1.5 text-muted-foreground', mono)}>{p.where}</span>}
         </Leaf>)}</Tree>}
@@ -144,8 +157,8 @@ const CATEGORY_ROW: Record<Category, { name: string; icon: LucideIcon }> = {
 function SensitiveCard({ api }: { api: ApiDetail }) {
   const t = useInventoryT();
   const groups = groupLabels(api.sensitive_labels, useLabelCategories());
-  const look = sensitiveLook(api);
-  // No label at all: the same dash on every row, why on hover.
+  // An empty row: the dash, with why the analysis found no label (the same reason with or without labels elsewhere).
+  const look = sensitiveLook({ ...api, sensitive_labels: [] });
   const why = 'empty' in look ? look.empty.hint ?? look.empty.text : undefined;
   const keys: Category[] = ['personal', 'credential', 'financial', ...(groups.some(g => g.key === 'other') ? ['other' as const] : [])];
   return (
@@ -153,10 +166,10 @@ function SensitiveCard({ api }: { api: ApiDetail }) {
       {keys.map(key => {
         const labels = groups.find(g => g.key === key)?.labels;
         const { name, icon: Glyph } = CATEGORY_ROW[key];
-        return <Row key={key} name={<span className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground" data-category={key}>
-          <span className={cn('grid size-5 place-items-center rounded-sm', labels ? 'bg-danger-bg text-danger' : 'bg-sunk text-faint')}>
+        return <Row key={key} name={<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground" data-category={key}>
+          <span className={cn('grid size-5 shrink-0 place-items-center rounded-sm', labels ? 'bg-danger-bg text-danger' : 'bg-sunk text-faint')}>
             <Glyph aria-hidden="true" className="size-3" strokeWidth={2} />
-          </span>{t(name)}
+          </span><span className="min-w-0 truncate" title={t(name)}>{t(name)}</span>
         </span>}>
           {labels ? <span className="flex flex-wrap gap-1">{labels.map(l =>
             <span key={l} className="rounded-sm bg-danger-bg px-1.5 py-px font-mono text-[12px] text-danger">{l}</span>)}</span>
@@ -197,9 +210,10 @@ function AccessCard({ api }: { api: ApiDetail }) {
           ['Gateway host', pick(e => e.host)],
           ['Code place', pick(e => evidenceLocation(e.location))],
         ] as const).filter(([, value]) => value);
-        const scope = api.access_scope ?? 'unknown';
+        // The log rows tell what the source IPs showed: the exposure, not the scope the gateway evidence may widen.
+        const scope = api.exposure ?? 'unknown';
         const what = from === 'log_ip' && scope !== 'unknown' ? CALLED_FROM[scope] : from === 'log_service' && scope !== 'unknown' ? SERVICE_CALLED_FROM[scope] : EXPOSURE_TAG[from];
-        return <Row key={from} name={source ? <SourceTag source={source} on /> : <span className={normalClass}>{t('Config file')}</span>}>
+        return <Row key={from} name={source ? <SourceTag source={source} on /> : <span className={normalClass}>{t('Gateway setting')}</span>}>
           <span>{t(what)}</span>
           {leaves.length > 0 && <Tree>{leaves.map(([name, value]) => <NamedLeaf key={name} name={name}>{value}</NamedLeaf>)}</Tree>}
         </Row>;
