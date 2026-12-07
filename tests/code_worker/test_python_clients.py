@@ -1,0 +1,636 @@
+"""FastAPI calls stage 3: the HTTP clients, value forms, client injection paths, PostgreSQL / Redis patterns and
+BackgroundTasks of clients_db.md A-C and fastapi.md 5 (the IDs are in each test's name or comment). Every S3CR3T
+value is a planted secret that must not reach any output."""
+
+import pytest
+
+from .pyrs_fixtures import dump, snapshot
+from sade_code_worker.scan import scan_snapshot
+from sade_code_worker.scan.compose_config import analyze_compose
+from sade_code_worker.scan.contract_validation import validate_artifacts
+from sade_code_worker.scan.ir.links import call_url
+from sade_code_worker.scan.python import analyze_fastapi
+
+APP = "from fastapi import FastAPI\n\napp = FastAPI()\n"
+
+
+@pytest.fixture
+def on(monkeypatch):
+    monkeypatch.setenv("SADE_LANG_PYTHON", "1")
+
+
+def _analyze(code: dict[str, str], requirements: str = "fastapi\n", extra: dict | None = None):
+    files = {"svc/requirements.txt": requirements, **{f"svc/{path}": text for path, text in code.items()},
+             **(extra or {})}
+    return analyze_fastapi(files, analyze_compose(files))
+
+
+def _calls(analysis) -> set:
+    ledger = analysis.ir_ledger
+    found = set()
+    for call in ledger.calls.values():
+        url, _ = call_url(call, ledger.settings(call.service))
+        found.add((call.method, url, call.entry_api["path"] if call.entry_api else None))
+    return found
+
+
+def _accesses(analysis) -> list:
+    rows = []
+    for edge in analysis.edges:
+        if edge["kind"] != "database_access":
+            continue
+        database = edge["database"]
+        node = analysis.nodes.get(edge["to"]) if edge["to"] else None
+        tables = None if database["tables"] is None else \
+            [".".join(filter(None, (table.get("schema"), table["name"]))) for table in database["tables"]]
+        rows.append((database["execution"]["method_name"], database["operation"], tables,
+                     database.get("entity_type"), node["host"] if node else None,
+                     (edge.get("entry_api") or {}).get("path")))
+    return rows
+
+
+def test_aiohttp_session_base_url_absolute_url_and_module_request():
+    # H-PY-40 / 41 / 42 / 43: RFC 3986 join, an absolute URL replaces the base, unsent calls are not requests (C-05)
+    analysis = _analyze({"main.py": "import aiohttp\n" + APP + '''
+
+@app.get("/a")
+async def a():
+    async with aiohttp.ClientSession(base_url="http://example.com/foo/") as s:
+        async with s.get("bar") as r:
+            pass
+        await s.get("/bar")
+        await s.post("https://b.example/x")
+        s.get("unsent")
+    async with aiohttp.request("GET", "http://c.example/y") as r:
+        pass
+'''})
+    assert _calls(analysis) == {("GET", "http://example.com/foo/bar", "/a"), ("GET", "http://example.com/bar", "/a"),
+                                ("POST", "https://b.example/x", "/a"), ("GET", "http://c.example/y", "/a")}
+
+
+def test_urllib_urlopen_data_and_request_method_rules():
+    # H-PY-50 / 51 / 52
+    analysis = _analyze({"main.py": "import urllib.request\nfrom urllib.request import Request, urlopen\n" + APP + '''
+
+@app.get("/u")
+def u(payload: bytes):
+    urllib.request.urlopen("http://www.example.com/")
+    urlopen("http://h.example/p", data=b"x=1")
+    req = Request("https://h.example/post", data=b"spam=1")
+    urlopen(req)
+    req2 = Request("http://localhost:8080/put", data=b"d", method="PUT")
+    urlopen(req2)
+    urlopen("http://h.example/maybe", data=payload)
+    Request("http://never.example/")
+'''})
+    assert _calls(analysis) == {("GET", "http://www.example.com/", "/u"), ("POST", "http://h.example/p", "/u"),
+                                ("POST", "https://h.example/post", "/u"), ("PUT", "http://localhost:8080/put", "/u"),
+                                (None, "http://h.example/maybe", "/u")}
+
+
+def test_built_requests_streams_params_and_in_process_transports():
+    # H-PY-11 stream, H-PY-15 build_request + send, H-PY-16 params merge, H-PY-17 ASGITransport, H-PY-32 prepare + send
+    analysis = _analyze({"main.py": "import httpx\nimport requests\n" + APP + '''
+API_KEY = "S3CR3T-QUERY-KEY"
+
+
+@app.get("/h")
+def h(n: int):
+    c = httpx.Client(base_url="https://api.example.com/v1", params={"client_id": "abc"})
+    req = c.build_request("GET", "/items")
+    c.send(req)
+    c.build_request("POST", "/never")
+    with httpx.stream("GET", "https://s.example/stream") as r:
+        pass
+    httpx.stream("GET", "https://s.example/not-entered")
+    c.get("/q", params={"api_key": API_KEY, "page": n})
+    s = requests.Session()
+    prepped = s.prepare_request(requests.Request("DELETE", "https://r.example/x"))
+    s.send(prepped)
+    r2 = requests.Request("PUT", "https://r.example/y").prepare()
+    s.send(r2)
+    t = httpx.Client(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    t.get("/internal")
+'''})
+    assert _calls(analysis) == {
+        ("GET", "https://api.example.com/v1/items?client_id=abc", "/h"), ("GET", "https://s.example/stream", "/h"),
+        ("GET", "https://api.example.com/v1/q?client_id=abc&api_key=REDACTED&page={page}", "/h"),
+        ("DELETE", "https://r.example/x", "/h"), ("PUT", "https://r.example/y", "/h")}
+    assert "S3CR3T" not in repr(analysis.ir_ledger.calls)
+
+
+VALUES = "import configparser\nimport json\nfrom functools import lru_cache\nfrom typing import Annotated\n" \
+         "from urllib.parse import urljoin\n\nimport httpx\nimport yaml\nfrom fastapi import Depends, FastAPI\n" \
+         "from pydantic_settings import BaseSettings\n\napp = FastAPI()\n" + '''
+
+class Settings(BaseSettings):
+    payment_url: str = "http://payment:8080"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+BASE = "http://base.example"
+CFG = yaml.safe_load(open("config.yaml"))
+JSON = json.load(open("conf/app.json"))
+INI = configparser.ConfigParser()
+INI.read("settings.ini")
+
+
+@app.get("/v/{item_id}")
+async def v(item_id: str, s: Annotated[Settings, Depends(get_settings)]):
+    async with httpx.AsyncClient() as c:
+        await c.get("{}/items/{}".format(BASE, item_id))
+        await c.get("{base}/named/{id}".format(base=BASE, id=item_id))
+        await c.get("%s/pct/%s" % (BASE, item_id))
+        await c.get("/".join([BASE, "joined", item_id]))
+        await c.get(urljoin("http://j.example/b/c", "d"))
+        await c.get(urljoin(BASE + "/x/", item_id))
+        await c.post(f"{s.payment_url}/charge")
+        await c.post(get_settings().payment_url + "/direct")
+        await c.get(CFG["services"]["payment"]["url"] + "/yaml")
+        await c.get(JSON.get("api") + "/json")
+        await c.get(INI["upstream"]["url"] + "/ini")
+'''
+CONFIGS = {"svc/config.yaml": "services:\n  payment:\n    url: http://user:S3CR3T-YAML@pay.example:9000\n"
+                              "    token: S3CR3T-YAML-TOKEN\n",
+           "svc/conf/app.json": '{"api": "http://json.example", "api_key": "S3CR3T-JSON"}',
+           "svc/settings.ini": "[upstream]\nurl = http://ini.example\npassword = S3CR3T-INI\n"}
+
+
+def test_value_forms_settings_injection_and_configuration_files():
+    # H-PY-62 format / % / join, H-PY-67 Depends(get_settings) and lru_cache get_settings(), H-PY-68, H-PY-69
+    analysis = _analyze({"main.py": VALUES}, extra=CONFIGS)
+    path = "/v/{item_id}"
+    assert _calls(analysis) == {
+        ("GET", "http://base.example/items/{item_id}", path), ("GET", "http://base.example/named/{item_id}", path),
+        ("GET", "http://base.example/pct/{item_id}", path), ("GET", "http://base.example/joined/{item_id}", path),
+        ("GET", "http://j.example/b/d", path), ("GET", "http://base.example/x/{item_id}", path),
+        ("POST", "http://payment:8080/charge", path), ("POST", "http://payment:8080/direct", path),
+        ("GET", "http://pay.example:9000/yaml", path), ("GET", "http://json.example/json", path),
+        ("GET", "http://ini.example/ini", path)}
+    assert "S3CR3T" not in repr(analysis.ir_ledger)
+
+
+INJECTED = "import os\nfrom contextlib import asynccontextmanager\nfrom typing import Annotated\n\nimport httpx\n" \
+           "from fastapi import Depends, FastAPI, Request\n" + '''
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.http = httpx.AsyncClient(base_url=os.getenv("UP", "http://up:80"))
+    async with httpx.AsyncClient(base_url="http://z.example") as c:
+        yield {"lhttp": c}
+    await app.state.http.aclose()
+
+
+app = FastAPI(lifespan=lifespan)
+legacy = None
+
+
+@app.on_event("startup")
+async def startup():
+    global legacy
+    legacy = httpx.AsyncClient(base_url="http://legacy.example")
+
+
+async def get_client(request: Request) -> httpx.AsyncClient:
+    return request.app.state.http
+
+
+async def get_client2():
+    async with httpx.AsyncClient(base_url="http://dep.example") as c:
+        yield c
+
+
+ClientDep = Annotated[httpx.AsyncClient, Depends(get_client2)]
+
+
+class PaymentClient:
+    def __init__(self, client: httpx.AsyncClient):
+        self._c = client
+
+    async def charge(self, oid):
+        return await self._c.post(f"/orders/{oid}/charge")
+
+
+async def helper(client: httpx.AsyncClient, oid: str):
+    await client.delete(f"/h/{oid}")
+
+
+@app.get("/b/{oid}")
+async def b(oid: str, request: Request, cl: Annotated[httpx.AsyncClient, Depends(get_client)], c2: ClientDep):
+    await request.app.state.http.get("/y")
+    await request.state.lhttp.get("/lifespan")
+    await cl.get("/dep")
+    await c2.get("/z")
+    await PaymentClient(request.app.state.http).charge(oid)
+    await helper(request.app.state.http, oid)
+    await legacy.get("/old")
+
+
+@app.get("/p")
+async def p(svc: Annotated[PaymentClient, Depends()]):
+    await svc.charge("1")
+'''
+
+
+def test_clients_injected_by_lifespan_state_depends_classes_arguments_and_startup():
+    # H-PY-81 app.state, H-PY-82 lifespan state, H-PY-83 Depends / Annotated alias, H-PY-84 class attribute and
+    # function argument (and unresolved base kept as a path), H-PY-85 on_event("startup") global
+    analysis = _analyze({"main.py": INJECTED})
+    path = "/b/{oid}"
+    assert _calls(analysis) == {
+        ("GET", "http://up:80/y", path), ("GET", "http://z.example/lifespan", path), ("GET", "http://up:80/dep", path),
+        ("GET", "http://dep.example/z", path), ("POST", "http://up:80/orders/{oid}/charge", path),
+        ("DELETE", "http://up:80/h/{oid}", path), ("GET", "http://legacy.example/old", path),
+        ("POST", "/orders/{oid}/charge", "/p")}
+    unresolved = [call for call in analysis.ir_ledger.calls.values() if call.entry_api["path"] == "/p"]
+    assert unresolved[0].base[0].reason == "client base_url unresolved: self._c"
+
+
+def test_unsupported_python_http_libraries_are_reported_on_the_flow_side(on):
+    # H-PY-90: direct dependencies (PEP 503 names) and imports; a dev requirements file is not read
+    files = {"svc/requirements.txt": "fastapi\nurllib3==2\nRequests_Toolbelt\n",
+             "svc/requirements-dev.txt": "pycurl\n",
+             "svc/main.py": "import http.client\nfrom requests_toolbelt.sessions import BaseUrlSession\n" + APP +
+                            '\n\n@app.get("/x")\ndef x():\n    return {}\n'}
+    out = scan_snapshot(snapshot(files), "scan-1")
+    validate_artifacts(out)
+    found = sorted(issue["detail"] for issue in out["code_flow.json"]["scan"]["issues"]
+                   if issue["code"] == "FRAMEWORK_UNSUPPORTED")
+    assert found == [
+        "http.client is imported at svc/main.py:1; its HTTP calls are not listed",
+        "requests-toolbelt is a dependency of svc/requirements.txt (svc/requirements.txt:3); its HTTP calls are not "
+        "listed",
+        "urllib3 is a dependency of svc/requirements.txt (svc/requirements.txt:2); its HTTP calls are not listed"]
+    assert not [issue for issue in out["code_inventory.json"]["scan"]["issues"]
+                if issue["code"] == "FRAMEWORK_UNSUPPORTED"]
+
+
+MODELS = '''import os
+
+from sqlalchemy import Column, Integer, MetaData, Table, create_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, declared_attr, sessionmaker
+from sqlmodel import Field, SQLModel
+
+engine = create_engine("postgresql+psycopg2://app:S3CR3T-ORM@main-db:5432/app")
+reports = create_engine("postgresql://reports-db:5432/reports")
+aengine = create_async_engine(os.environ["DATABASE_URL"])
+SessionLocal = sessionmaker(bind=engine)
+ReportSession = sessionmaker(reports)
+AsyncLocal = async_sessionmaker(aengine, expire_on_commit=False)
+metadata = MetaData(schema="billing")
+invoices = Table("invoices", metadata, Column("id", Integer))
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+
+class Admin(User):
+    pass
+
+
+class Employee(User):
+    __tablename__ = "employees"
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    __table_args__ = {"schema": "shop"}
+
+
+class Legacy(Base):
+    __table__ = Table("legacy_items", Base.metadata, Column("id", Integer))
+
+
+class Auto(DeclarativeBase):
+    @declared_attr.directive
+    def __tablename__(cls):
+        return cls.__name__.lower()
+
+
+class Widget(Auto):
+    pass
+
+
+class Hero(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+'''
+ROUTES = '''from fastapi import Depends, FastAPI
+from sqlalchemy import insert, select, text, update
+from sqlalchemy.orm import Session
+
+from app.models import (Admin, AsyncLocal, Employee, Hero, Legacy, Order, ReportSession, User, Widget, engine,
+                        get_db, invoices)
+
+app = FastAPI()
+
+
+@app.get("/users/{uid}")
+def read_user(uid: int, table: str, db: Session = Depends(get_db)):
+    db.get(User, uid)
+    db.execute(select(User).where(User.id == uid).join(Order))
+    db.query(Admin).filter(Admin.id == uid).first()
+    db.query(User).filter(User.id == uid).delete()
+    db.query(User)
+    db.add(Employee(name="x"))
+    db.add_all([Order(), Order()])
+    db.delete(Legacy())
+    db.merge(Widget())
+    db.execute(update(User).where(User.id == uid).values(active=False))
+    db.execute(insert(invoices).values(id=1))
+    with engine.connect() as conn:
+        conn.execute(invoices.delete())
+    db.execute(text(f"SELECT * FROM {table} WHERE id = :id"))
+
+
+@app.get("/reports")
+def reports_route():
+    with ReportSession() as s:
+        s.execute(text("SELECT id FROM monthly"))
+
+
+@app.get("/heroes")
+async def heroes():
+    async with AsyncLocal() as session:
+        await session.execute(select(Hero))
+        session.execute(select(User))
+'''
+
+
+def test_sqlalchemy_orm_core_sessions_engines_and_table_names():
+    # D-PG-02 dynamic SQL, D-PG-11 sessionmaker binding, several engines (D-PG-13 / 14), D-PG-20..27 ORM,
+    # D-PG-30..35 table names, D-PG-40 Core Table
+    analysis = _analyze({"app/__init__.py": "", "app/models.py": MODELS, "app/main.py": ROUTES},
+                        "fastapi\nsqlalchemy\nsqlmodel\npsycopg2\n")
+    path = "/users/{uid}"
+    assert _accesses(analysis) == [
+        ("get", "read", ["users"], "User", "main-db", path),
+        ("execute", "read", ["users", "shop.orders"], "User", "main-db", path),
+        ("query.first", "read", ["users"], "Admin", "main-db", path),
+        ("query.delete", "write", ["users"], "User", "main-db", path),
+        ("add", "write", ["employees", "users"], "Employee", "main-db", path),
+        ("add_all", "write", ["shop.orders"], "Order", "main-db", path),
+        ("delete", "write", ["legacy_items"], "Legacy", "main-db", path),
+        ("merge", "write", ["widget"], "Widget", "main-db", path),
+        ("execute", "write", ["users"], "User", "main-db", path),
+        ("execute", "write", ["billing.invoices"], None, "main-db", path),
+        ("execute", "write", ["billing.invoices"], None, "main-db", path),
+        ("execute", "read", None, None, "main-db", path),
+        ("execute", "read", ["monthly"], None, "reports-db", "/reports"),
+        ("execute", "read", ["hero"], "Hero", None, "/heroes")]
+    dynamic = [issue for issue in analysis.flow_issues if issue["code"] == "QUERY_UNRESOLVED"]
+    assert dynamic == [{"code": "QUERY_UNRESOLVED", "at": "/edges/11/database",
+                        "detail": "svc/app/main.py:26: SQL is built at run time: table"}]
+    assert analysis.edges[-1]["database"]["technology"] == "sqlalchemy"
+    assert "S3CR3T" not in repr(analysis.edges) + repr(analysis.nodes) + repr(analysis.flow_issues)
+
+
+PSYCOPG = "import asyncpg\nimport psycopg\nfrom psycopg import sql\n" + APP + '''
+
+@app.post("/copy")
+async def copy_route(f):
+    with psycopg.connect("host=pg dbname=app user=u password=S3CR3T-PSY") as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql.SQL("SELECT * FROM {} WHERE id = %s").format(sql.Identifier("users")), (1,))
+            cur.copy_expert("COPY events TO STDOUT WITH CSV", f)
+            with cur.copy("COPY events (a, b) FROM STDIN") as cp:
+                pass
+            cur.copy_from(f, "events")
+    pool = await asyncpg.create_pool(dsn="postgresql://u:S3CR3T-APG@apg:5432/logs")
+    await pool.copy_to_table("events", source=f, schema_name="audit")
+'''
+
+
+def test_psycopg_composition_and_copy():
+    # D-PG-12 key=value conninfo, D-PG-52 COPY, D-PG-53 psycopg.sql, D-PG-61 asyncpg COPY
+    analysis = _analyze({"main.py": PSYCOPG}, "fastapi\npsycopg\nasyncpg\n")
+    assert _accesses(analysis) == [
+        ("execute", "read", ["users"], None, "pg", "/copy"), ("copy_expert", "read", ["events"], None, "pg", "/copy"),
+        ("copy", "write", ["events"], None, "pg", "/copy"), ("copy_from", "write", ["events"], None, "pg", "/copy"),
+        ("copy_to_table", "write", ["audit.events"], None, "apg", "/copy")]
+    assert "S3CR3T" not in repr(analysis.edges) + repr(analysis.nodes)
+
+
+REDIS = "import redis\nimport redis.asyncio as aioredis\nfrom contextlib import asynccontextmanager\n" \
+        "from fastapi import FastAPI, Request\n" + '''
+
+pool = redis.ConnectionPool(host="cache", port=6380, db=2)
+sync_r = redis.Redis(connection_pool=pool)
+cluster = redis.cluster.RedisCluster(host="c1", port=7000)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    app.state.r = aioredis.from_url("redis://:S3CR3T-RL@cache:6379/0")
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/r")
+async def r(request: Request):
+    ar = request.app.state.r
+    await ar.get("k")
+    await ar.set("k", "v", ex=60)
+    await ar.set("k", "v", get=True)
+    await ar.getdel("k")
+    await ar.delete("k")
+    await ar.publish("events", "S3CR3T-MESSAGE")
+    await ar.getex("k", ex=5)
+    ar.get("unawaited")
+    async with ar.pipeline(transaction=True) as p:
+        await p.set("a", 1).get("a").execute()
+    pipe2 = ar.pipeline()
+    pipe2.incr("never")
+    ps = ar.pubsub()
+    await ps.subscribe("events")
+    await ar.execute_command("HSET", "h", "f", "v")
+    await ar.eval("return 1", 0)
+
+
+def work(pipe):
+    pipe.lpush("q", 1)
+
+
+@app.get("/s")
+def s():
+    sync_r.hgetall("h")
+    pipe = sync_r.pipeline()
+    pipe.incr("k").expire("k", 60)
+    pipe.execute()
+    sync_r.transaction(work, "k")
+    cluster.get("x")
+'''
+
+
+def test_redis_commands_pipelines_transactions_pub_sub_pools_and_clusters():
+    # D-RD-03 pool, D-RD-05 lifespan app.state, D-RD-10 command table, D-RD-11 set expiry, D-RD-20 pipeline,
+    # D-RD-21 transaction(), D-RD-22 pub/sub, D-RD-23 cluster (address not read)
+    analysis = _analyze({"main.py": REDIS}, "fastapi\nredis\n")
+    rows = [(method, operation, host, entry) for method, operation, _, _, host, entry in _accesses(analysis)]
+    assert rows == [
+        ("get", "read", "cache", "/r"), ("set", "write", "cache", "/r"), ("set", "read_write", "cache", "/r"),
+        ("getdel", "read_write", "cache", "/r"), ("delete", "write", "cache", "/r"),
+        ("publish", "write", "cache", "/r"), ("getex", "read_write", "cache", "/r"),
+        ("get", "read", "cache", "/r"), ("set", "write", "cache", "/r"), ("subscribe", "read", "cache", "/r"),
+        ("execute_command", "write", "cache", "/r"), ("eval", None, "cache", "/r"),
+        ("hgetall", "read", "cache", "/s"), ("expire", "write", "cache", "/s"), ("incr", "write", "cache", "/s"),
+        ("lpush", "write", "cache", "/s"), ("get", "read", None, "/s")]
+    types = {edge["database"]["execution"]["type_name"] for edge in analysis.edges}
+    assert {"redis.asyncio.client.Pipeline", "redis.client.Pipeline", "redis.asyncio.client.PubSub"} <= types
+    unresolved = [issue["detail"] for issue in analysis.flow_issues if issue["code"] == "DATABASE_UNRESOLVED"]
+    line = REDIS.splitlines().index('    cluster.get("x")') + 1
+    assert unresolved == [f"Database address of svc is not statically known at svc/main.py:{line}: Redis Cluster "
+                          "addresses are not read"]
+    assert "S3CR3T" not in repr(analysis.edges) + repr(analysis.nodes) + repr(analysis.flow_issues)
+
+
+def test_a_redis_database_index_is_kept_as_the_name_like_node_js():
+    # the label "0" is the shared bug filed apart; the index keeps the Mapper node id stable between scans
+    analysis = _analyze({"main.py": REDIS}, "fastapi\nredis\n")
+    redis_nodes = sorted((node_id, node["host"], node["port"], node["name"]) for node_id, node in analysis.nodes.items()
+                         if node["kind"] == "database")
+    assert redis_nodes == [("database_svc_redis_cache_0", "cache", 6379, "0"),
+                           ("database_svc_redis_cache_2", "cache", 6380, "2")]
+
+
+BACKGROUND = "import httpx\nfrom fastapi import BackgroundTasks, Depends\nfrom fastapi.responses import JSONResponse\n" \
+             "from starlette.background import BackgroundTask\n" + APP + '''
+
+async def notify():
+    async with httpx.AsyncClient() as c:
+        await c.post("http://notify:9000/n")
+
+
+async def audit():
+    async with httpx.AsyncClient() as c:
+        await c.post("http://audit:9000/a")
+
+
+def with_task(tasks: BackgroundTasks):
+    tasks.add_task(notify)
+
+
+@app.post("/x", dependencies=[Depends(with_task)])
+async def x():
+    return {}
+
+
+@app.post("/y")
+async def y():
+    return JSONResponse({}, background=BackgroundTask(audit))
+
+
+@app.post("/z")
+async def z(_=Depends(with_task)):
+    return {}
+'''
+
+
+def test_background_tasks_of_a_dependency_and_of_a_response_run_after_it():
+    # F-BG-02 add_task in a dependency (decorator dependencies= and a parameter), F-BG-03 BackgroundTask(fn)
+    analysis = _analyze({"main.py": BACKGROUND})
+    found = {(call.url[0].text, call.entry_api["path"], call.after_response)
+             for call in analysis.ir_ledger.calls.values()}
+    assert found == {("http://notify:9000/n", "/x", True), ("http://audit:9000/a", "/y", True),
+                     ("http://notify:9000/n", "/z", True)}
+
+
+MIDDLEWARE = "import httpx\nimport requests\nfrom starlette.middleware.base import BaseHTTPMiddleware\n" + APP + '''
+
+@app.middleware("http")
+async def log_requests(request, call_next):
+    async with httpx.AsyncClient() as c:
+        await c.post("http://log:9000/l")
+    return await call_next(request)
+
+
+class Timing(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        requests.get("http://metrics:9000/m")
+        return await call_next(request)
+
+
+app.add_middleware(Timing)
+
+
+@app.get("/one")
+def one():
+    return {}
+
+
+@app.get("/two")
+def two():
+    return {}
+'''
+
+
+def test_calls_in_middleware_are_recorded_once_without_an_api():
+    analysis = _analyze({"main.py": MIDDLEWARE})
+    assert _calls(analysis) == {("POST", "http://log:9000/l", None), ("GET", "http://metrics:9000/m", None)}
+    assert len(analysis.ir_ledger.calls) == 2
+
+
+SECRET_ERROR = "connect postgresql://app:S3CR3T-DIAG@db:5432/x?password=S3CR3T-DIAG-Q failed; token=S3CR3T-DIAG-T"
+
+
+def _raise(*args, **kwargs):
+    raise ValueError(SECRET_ERROR)
+
+
+def test_no_secret_of_any_new_path_reaches_the_output_or_the_log(on, caplog):
+    # config file, code literal, Compose env, query params, Redis values: the whole scan's artifacts and log
+    caplog.set_level("DEBUG")
+    files = {"compose.yaml": "services:\n  svc:\n    build: ./svc\n    environment:\n"
+                             "      UP: http://u:S3CR3T-COMPOSE@up:80/?token=S3CR3T-COMPOSE-Q\n"
+                             "      DATABASE_URL: postgresql://app:S3CR3T-PGENV@pg:5432/app\n",
+             "svc/requirements.txt": "fastapi\nhttpx\nsqlalchemy\nredis\naiohttp\n",
+             "svc/main.py": VALUES, "svc/injected.py": INJECTED, "svc/redis_routes.py": REDIS, "svc/app/__init__.py": "", "svc/app/models.py": MODELS,
+             "svc/app/main.py": ROUTES, "svc/psy.py": PSYCOPG, **CONFIGS}
+    out = scan_snapshot(snapshot(files), "scan-1")
+    validate_artifacts(out)
+    assert out["code_flow.json"]["edges"]
+    assert "S3CR3T" not in dump(out) and "S3CR3T" not in caplog.text
+
+
+def test_no_secret_of_a_failing_call_site_reaches_the_diagnostics(on, monkeypatch, caplog):
+    caplog.set_level("DEBUG")
+    from sade_code_worker.scan.python import calls
+    monkeypatch.setattr(calls, "_http", _raise)
+    files = {"svc/requirements.txt": "fastapi\nhttpx\n", "svc/main.py": VALUES, **CONFIGS}
+    out = scan_snapshot(snapshot(files), "scan-1")
+    failures = [issue["detail"] for issue in out["code_flow.json"]["scan"]["issues"]
+                if issue["code"] == "PYTHON_ANALYSIS_FAILED"]
+    assert failures and all(detail.endswith("could not be analyzed: ValueError") for detail in failures)
+    assert out["code_inventory.json"]["apis"]                     # the API stays; only its calls are partial
+    assert "S3CR3T" not in dump(out) and "S3CR3T" not in caplog.text
+
+
+def test_no_secret_of_a_failing_flow_analysis_reaches_the_diagnostics(on, monkeypatch, caplog):
+    caplog.set_level("DEBUG")
+    from sade_code_worker.scan import python as python_adapter
+    monkeypatch.setattr(python_adapter, "flows", _raise)
+    files = {"svc/requirements.txt": "fastapi\nhttpx\n", "svc/main.py": VALUES, **CONFIGS}
+    out = scan_snapshot(snapshot(files), "scan-1")
+    failures = [issue["detail"] for issue in out["code_flow.json"]["scan"]["issues"]
+                if issue["code"] == "PYTHON_ANALYSIS_FAILED"]
+    assert failures and "db:5432" in failures[0]
+    assert "S3CR3T" not in dump(out) and "S3CR3T" not in caplog.text

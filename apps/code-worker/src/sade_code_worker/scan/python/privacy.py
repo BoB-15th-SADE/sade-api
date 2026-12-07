@@ -193,7 +193,7 @@ def class_members(values, module, cls, kind: str, depth: int = 0) -> dict:
     return found
 
 
-# ---------- sink predicates (the call forms code_flow records; to be shared with python/__init__.py)
+# ---------- sink predicates (logs; HTTP and database calls are read from what python/calls.py recorded)
 
 def _callee(node):
     return node.child_by_field_name("function") if node.type == "call" else None
@@ -236,81 +236,6 @@ def log_call(values, module, node, scope) -> bool:
     origin = _origin(values, module, callee.child_by_field_name("object"), scope) or ""
     return origin.split(".", 1)[0] in LOG_ROOTS and (origin in LOGGER_FACTORIES or origin.startswith("loguru")
                                                      or origin in ("logging", "structlog"))
-
-
-def http_call(values, module, node, scope) -> tuple[str, str | None] | None:
-    """(library, method) of an outbound HTTP request, as python/__init__.py _visit records it (httpx / requests module
-    functions, methods of their clients)."""
-    from sade_code_worker.scan.python import HTTP_LIBRARIES, HTTP_METHODS, _receiver
-    callee = _callee(node)
-    if callee is None or callee.type != "attribute":
-        return None
-    verb = module.text(callee.child_by_field_name("attribute"))
-    if verb not in (*HTTP_METHODS, "request"):
-        return None
-    direct = values.external(module, callee)
-    library = direct.split(".", 1)[0] if direct and direct.split(".", 1)[0] in HTTP_LIBRARIES else None
-    if library is None:
-        client = _receiver(values, module, callee.child_by_field_name("object"), scope)
-        library = client.library if client is not None and client.kind == "http" else None
-    if library is None:
-        return None
-    positional, _ = arguments(node)
-    method = verb.upper() if verb != "request" else (string_value(module, positional[0]) or "").upper() or None \
-        if positional else None
-    return library, method
-
-
-def redis_call(values, module, node, scope):
-    """The Redis client of a command call (python/__init__.py _redis)."""
-    from sade_code_worker.scan.python import REDIS_READ, REDIS_WRITE, _receiver
-    callee = _callee(node)
-    if callee is None or callee.type != "attribute" or \
-            module.text(callee.child_by_field_name("attribute")) not in REDIS_READ | REDIS_WRITE:
-        return None
-    client = _receiver(values, module, callee.child_by_field_name("object"), scope)
-    return client if client is not None and client.kind == "redis" else None
-
-
-def sql_call(values, module, node, scope) -> tuple[str, str | None, object] | None:
-    """(SQL, technology, client) of a SQL statement call (python/__init__.py _sql: a literal statement, also in
-    text(...))."""
-    from sade_code_worker.scan.python import SQL_METHODS, _receiver
-    callee = _callee(node)
-    if callee is None or callee.type != "attribute" or \
-            module.text(callee.child_by_field_name("attribute")) not in SQL_METHODS:
-        return None
-    positional, _ = arguments(node)
-    if not positional:
-        return None
-    statement, technology = positional[0], None
-    if statement.type == "call" and module.text(_callee(statement)) in ("text", "sqlalchemy.text", "sa.text"):
-        technology = "sqlalchemy"
-        statement = (arguments(statement)[0] or [None])[0]
-    sql = string_value(module, statement)
-    if sql is None or not re.match(r"\s*(select|insert|update|delete|with|merge|upsert)\b", sql, re.IGNORECASE):
-        return None
-    return sql, technology, _receiver(values, module, callee.child_by_field_name("object"), scope)
-
-
-def orm_write(module, node, scope, annotations: dict) -> bool:
-    """session.add / add_all / merge / execute on a SQLAlchemy / SQLModel Session.
-    shortcut: the receiver is a Session by its parameter annotation or a local made by a *Session* / *session*
-    factory; a session held on self or returned by a helper is not recognised, upgrade with python/fields types."""
-    callee = _callee(node)
-    if callee is None or callee.type != "attribute" or \
-            module.text(callee.child_by_field_name("attribute")) not in ORM_WRITES:
-        return False
-    receiver = callee.child_by_field_name("object")
-    if receiver.type != "identifier":
-        return False
-    name = module.text(receiver)
-    if re.search(r"\bSession\b|AsyncSession", annotations.get(name, "")):
-        return True
-    made = scope.get(name)
-    while made is not None and made.type == "await" and made.named_children:
-        made = made.named_children[-1]
-    return made is not None and made.type == "call" and bool(re.search(r"[Ss]ession", module.text(_callee(made))))
 
 
 def one_way(values, module, node, scope) -> bool:
@@ -539,8 +464,6 @@ class Frame:
         self.env = dict(env)
         self.returns = NONE
         self.scope = local_scope(module, function)
-        self.annotations = {name: module.text(annotation) for name, annotation, _ in parameters(module, function)
-                            if annotation is not None}
         self.name = module.text(function.child_by_field_name("name")) or "(lambda)"
 
     def run(self) -> None:
@@ -829,16 +752,10 @@ class Frame:
         if log_call(values, module, node, self.scope):
             self.sink({"kind": "log", "call": name}, node, carried)
             return NONE
-        http = http_call(values, module, node, self.scope)
-        if http is not None:
-            self.sink({"kind": "http", "method": http[1], "library": http[0], "call": name}, node, carried,
-                      start=node.start_byte)
-            return NONE
-        client = redis_call(values, module, node, self.scope)
-        sql = sql_call(values, module, node, self.scope) if client is None else None
-        if client is not None or sql is not None or orm_write(module, node, self.scope, self.annotations):
-            verb = module.text(callee.child_by_field_name("attribute"))
-            detail = self.database(client, sql, verb, positional)
+        # HTTP and database calls: what python/calls.py recorded at this call site, so both read a call alike
+        recorded = getattr(self.trace.project, "_calls_index", None)
+        detail = recorded.sinks.get((module.path, node.start_byte)) if recorded is not None else None
+        if detail is not None:
             self.sink({**detail, "call": name}, node, carried, start=node.start_byte)
             return NONE
         root = callee
@@ -1000,49 +917,6 @@ class Frame:
         return NONE
 
     # sinks
-
-    def database(self, client, sql, verb: str, positional: list) -> dict:
-        """The sink fields of a database call, read as python/__init__.py reads the same call site."""
-        from sade_code_worker.scan.python import REDIS_READ, _address, _project_engine
-        from sade_code_worker.scan.spring_boot.sql_statements import (analyze_sql, operation_of_statements,
-                                                                      physical_tables)
-        values, env = self.values, self.trace.env
-        if client is not None:
-            used, _ = _address(values, client, env)
-            return {"kind": "database", "operation": "read" if verb in REDIS_READ else "write",
-                    "repository": client.type_name, "system": "redis",
-                    **({"database": used["name"] or used["host"]} if used else {})}
-        engine = sql[2] if sql is not None and sql[2] is not None and sql[2].kind == "db" else \
-            _project_engine(values, self.trace.project)
-        used = _address(values, engine, env)[0] if engine is not None else None
-        detail = {"kind": "database", "repository": "sqlalchemy.orm.Session" if sql is None else
-                  engine.type_name if engine is not None else "connection"}
-        if sql is not None:
-            statements = analyze_sql(sql[0], "postgres")
-            tables = physical_tables(statements)
-            detail.update({"operation": operation_of_statements(statements),
-                           **({"table": tables[0]["name"]} if tables else {})})
-        elif verb != "execute":
-            detail["operation"] = "write"
-            table = self._table(positional)
-            if table:
-                detail["table"] = table
-        if used:
-            detail.update({"system": used["system"], "database": used["name"] or used["host"]})
-        return {key: value for key, value in detail.items() if value is not None}
-
-    def _table(self, positional: list) -> str | None:
-        """__tablename__ of the ORM object added."""
-        cls = next((value.cls for value in positional if value.cls is not None), None)
-        if cls is None:
-            return None
-        for item in (cls[1].child_by_field_name("body") or cls[1]).named_children:
-            assignment = item.named_children[0] if item.type == "expression_statement" and item.named_children \
-                else None
-            if assignment is not None and assignment.type == "assignment" and \
-                    cls[0].text(assignment.child_by_field_name("left")) == "__tablename__":
-                return string_value(cls[0], assignment.child_by_field_name("right"))
-        return None
 
     def sink(self, detail: dict, node, sources: set, start: int | None = None) -> None:
         if not sources:

@@ -67,6 +67,17 @@ def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bo
 PYTHON_UNSUPPORTED = {"flask": "Flask", "django": "Django", "djangorestframework": "Django REST framework",
                       "tornado": "Tornado", "sanic": "Sanic", "falcon": "Falcon", "bottle": "Bottle", "quart": "Quart",
                       "pyramid": "Pyramid", "litestar": "Litestar"}
+# Python HTTP clients CodeScan does not read (clients_db.md H-PY-90): reported on the flow side, as the Rust ones. Keys
+# are PEP 503 names; PYTHON_HTTP_IMPORTS: the module a source file imports each as (http.client is the standard one).
+PYTHON_HTTP_UNSUPPORTED = {"urllib3": "urllib3", "pycurl": "pycurl", "httplib2": "httplib2", "treq": "treq",
+                           "grequests": "grequests", "requests-futures": "requests-futures", "niquests": "niquests",
+                           "curl-cffi": "curl_cffi", "httpcore": "httpcore", "aiohttp-retry": "aiohttp-retry",
+                           "requests-toolbelt": "requests-toolbelt", "uplink": "uplink", "zeep": "zeep", "gql": "gql"}
+PYTHON_HTTP_IMPORTS = {"urllib3": "urllib3", "pycurl": "pycurl", "httplib2": "httplib2", "treq": "treq",
+                       "grequests": "grequests", "requests_futures": "requests-futures", "niquests": "niquests",
+                       "curl_cffi": "curl_cffi", "httpcore": "httpcore", "aiohttp_retry": "aiohttp-retry",
+                       "requests_toolbelt": "requests-toolbelt", "uplink": "uplink", "zeep": "zeep", "gql": "gql",
+                       "http.client": "http.client", "tornado.httpclient": "tornado.httpclient"}
 RUST_UNSUPPORTED = {"awc": "awc", "ureq": "ureq", "surf": "surf", "isahc": "isahc", "attohttpc": "attohttpc",
                     "curl": "curl (libcurl)"}
 _SECTION = re.compile(r"^\s*\[+\s*([^\]]+?)\s*\]+")
@@ -74,13 +85,17 @@ _NOT_RUNTIME = re.compile(r"(?i)\b(dev|test|tests|docs|lint|build)\b|dev-|build-
 
 
 def unsupported_dependencies(files: dict[str, str], scan_root: str | None, language: str) -> list[dict]:
-    """[{name, manifest, line}] of the unsupported frameworks (python) or HTTP clients (rust) a manifest declares
-    as a runtime dependency. shortcut: line-based, so a setup.py list on one line or a dependency named in an
-    inline table is missed; read the TOML if that turns up."""
-    names, is_manifest, excluded = ((PYTHON_UNSUPPORTED, python_manifest, PYTHON_EXCLUDED) if language == "python"
-                                    else (RUST_UNSUPPORTED, lambda path: PurePosixPath(path).name == "Cargo.toml",
-                                          RUST_EXCLUDED))
-    pattern = re.compile(r"(?i)^\s*[\"']?(" + "|".join(map(re.escape, names)) + r")(?![\w.-])")
+    """[{name, manifest, line}] of the unsupported frameworks (python), HTTP clients (python-http) or HTTP clients
+    (rust) a manifest declares as a runtime dependency. shortcut: line-based, so a setup.py list on one line or a
+    dependency named in an inline table is missed; read the TOML if that turns up."""
+    names, is_manifest, excluded = (
+        (PYTHON_UNSUPPORTED, python_manifest, PYTHON_EXCLUDED) if language == "python" else
+        (PYTHON_HTTP_UNSUPPORTED, python_manifest, PYTHON_EXCLUDED) if language == "python-http" else
+        (RUST_UNSUPPORTED, lambda path: PurePosixPath(path).name == "Cargo.toml", RUST_EXCLUDED))
+    # PEP 503: case, "-", "_" and "." spell one name
+    pattern = re.compile(r"(?i)^\s*[\"']?(" + "|".join(re.escape(name).replace(r"\-", "[-_.]") for name in names)
+                         + r")(?![\w.-])")
+    language = "python" if language == "python-http" else language
     found = []
     for path, text in sorted(files.items()):
         if not is_manifest(path) or not _within(path, scan_root) or _excluded(path, excluded):
@@ -103,5 +118,6 @@ def unsupported_dependencies(files: dict[str, str], scan_root: str | None, langu
                 continue
             match = pattern.match(line)
             if match:
-                found.append({"name": names[match[1].lower()], "manifest": path, "line": number})
+                found.append({"name": names[re.sub(r"[-_.]+", "-", match[1]).lower()], "manifest": path,
+                              "line": number})
     return found

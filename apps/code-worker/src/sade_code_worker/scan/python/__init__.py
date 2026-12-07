@@ -23,42 +23,16 @@ import yaml
 from sade_code_worker.pyrs_sources import FASTAPI, PYTHON_EXCLUDED, python_manifest, unsupported_dependencies
 from sade_code_worker.scan.ir import paths
 from sade_code_worker.scan.python import access, fields
-from sade_code_worker.scan.ir.facts import (EnvRef, Ledger, Literal, Location, Mount, Route, Unknown, Call, Status,
-                                            UNRESOLVED)
-from sade_code_worker.scan.ir.sanitize import dsn_parts, safe_env, safe_text
-from sade_code_worker.scan.ir.values import resolve
+from sade_code_worker.scan.python.calls import flows
+from sade_code_worker.scan.ir.facts import Ledger, Literal, Location, Mount, Route, Unknown
+from sade_code_worker.scan.ir.sanitize import safe_env, safe_text
 from sade_code_worker.scan.model import Analysis
 from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.node.settings import _parse_env, resolve_services
-from sade_code_worker.scan.python.source import (PATH_CONVERTER, Module, Values, arguments, call_name, local_scope,
-                                                 module_names, parameters, parse, string_value, walk)
+from sade_code_worker.scan.python.source import (PATH_CONVERTER, Module, Values, arguments, call_name, module_names,
+                                                 parameters, parse, string_value, walk)
 
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "options", "head", "trace")
-HTTP_LIBRARIES = {"httpx": ("httpx.AsyncClient", "httpx.Client"), "requests": ("requests.Session",)}
-SQL_METHODS = {"fetch", "fetchrow", "fetchval", "execute", "executemany", "exec_driver_sql"}
-REDIS_FACTORIES = {"redis.Redis", "redis.StrictRedis", "redis.from_url", "redis.Redis.from_url",
-                   "redis.asyncio.Redis", "redis.asyncio.from_url", "redis.asyncio.Redis.from_url",
-                   "redis.asyncio.StrictRedis", "aioredis.from_url", "aioredis.Redis"}
-REDIS_READ = {"get", "mget", "exists", "ttl", "pttl", "hget", "hgetall", "hmget", "hkeys", "hvals", "hexists",
-              "lrange", "llen", "lindex", "smembers", "sismember", "scard", "zrange", "zrangebyscore", "zscore",
-              "zcard", "keys", "scan", "type", "strlen", "getrange", "xrange", "xread"}
-REDIS_WRITE = {"set", "setex", "psetex", "setnx", "mset", "delete", "unlink", "expire", "pexpire", "expireat",
-               "persist", "incr", "incrby", "decr", "decrby", "hset", "hmset", "hdel", "hincrby", "lpush", "rpush",
-               "lpop", "rpop", "lrem", "ltrim", "sadd", "srem", "zadd", "zrem", "zincrby", "publish", "xadd", "getset",
-               "getdel", "append", "rename", "flushdb", "flushall"}
-DB_FACTORIES = {"sqlalchemy.create_engine": "sqlalchemy", "sqlalchemy.ext.asyncio.create_async_engine": "sqlalchemy",
-                "sqlmodel.create_engine": "sqlmodel", "asyncpg.create_pool": "asyncpg", "asyncpg.connect": "asyncpg",
-                "psycopg.connect": "psycopg", "psycopg.AsyncConnection.connect": "psycopg",
-                "psycopg_pool.ConnectionPool": "psycopg", "psycopg_pool.AsyncConnectionPool": "psycopg",
-                "psycopg2.connect": "psycopg"}
-# the object a factory returns, written as execution.type_name
-DB_CLASSES = {"asyncpg.connect": "asyncpg.Connection", "asyncpg.create_pool": "asyncpg.Pool",
-              "sqlalchemy.create_engine": "sqlalchemy.engine.Engine", "sqlmodel.create_engine": "sqlalchemy.engine.Engine",
-              "sqlalchemy.ext.asyncio.create_async_engine": "sqlalchemy.ext.asyncio.AsyncEngine",
-              "psycopg.connect": "psycopg.Connection", "psycopg.AsyncConnection.connect": "psycopg.AsyncConnection",
-              "psycopg2.connect": "psycopg2.extensions.connection"}
-DB_SCHEMES = {"postgresql": "postgresql", "postgres": "postgresql", "mysql": "mysql", "mariadb": "mariadb",
-              "sqlite": "sqlite"}
 SERVER_PORT = re.compile(r"(?:uvicorn|fastapi\s+(?:run|dev)|hypercorn)\b[^\n]*?--port[ =]+(\d{2,5})|"
                          r"gunicorn\b[^\n]*?(?:-b|--bind)[ =]+['\"]?[^\s:'\"]*:(\d{2,5})")
 SERVER = re.compile(r"\b(?:uvicorn|fastapi\s+(?:run|dev)|gunicorn|hypercorn)\b")
@@ -240,7 +214,7 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
         inventory_issues.extend(issues)
         handlers_of = api, project, module, function
         try:
-            _flows(handlers_of, services, ledger, nodes, edges, flow_issues, Values(project.modules))
+            _flows(handlers_of, services, ledger, nodes, edges, flow_issues, Values(project.modules, files))
         except Exception as error:                     # noqa: BLE001
             flow_issues.append(_failed(f"calls of {route.location.file}:{route.location.line}", error))
         try:                                           # personal request values (python/privacy.py)
@@ -805,262 +779,9 @@ def _duplicates(apis: list[dict], issues: list[dict]) -> None:
             seen[identity] = position
 
 
-# ---------- calls and database accesses ----------
-
-@dataclass
-class _Client:
-    kind: str                  # http | redis | db
-    library: str               # httpx | requests | the DB technology
-    type_name: str             # the client class, as written in the import
-    base: list | None = None   # base_url fragments (HTTP)
-    address: object = None     # the expression the address is read from (Redis, DB)
-    module: Module | None = None
-    site: dict | None = None
-
-
-def _client(values: Values, module: Module, node) -> _Client | None:
-    """The client an expression creates: httpx.AsyncClient(base_url=...), redis.asyncio.from_url(...), an engine."""
-    if node is None:
-        return None
-    if node.type == "await" and node.named_children:
-        node = node.named_children[-1]
-    if node.type != "call":
-        return None
-    callee = values.external(module, node.child_by_field_name("function")) or ""
-    positional, keywords = arguments(node)
-    for library, classes in HTTP_LIBRARIES.items():
-        if callee in classes:
-            base = keywords.get("base_url")
-            return _Client("http", library, callee, values.fragments(module, base) if base is not None else None,
-                           module=module, site=module.site(node))
-    if callee in REDIS_FACTORIES:           # the client class: redis.asyncio.from_url -> redis.asyncio.Redis
-        type_name = callee.removesuffix(".from_url")
-        type_name = type_name if type_name.rsplit(".", 1)[-1] in ("Redis", "StrictRedis") else type_name + ".Redis"
-        return _Client("redis", "redis", type_name, address=node, module=module, site=module.site(node))
-    if callee in DB_FACTORIES:
-        return _Client("db", DB_FACTORIES[callee], DB_CLASSES.get(callee, callee), address=node, module=module,
-                       site=module.site(node))
-    return None
-
-
-def _receiver(values: Values, module: Module, node, scope: dict) -> _Client | None:
-    """The client a call's receiver names: a local, a module-level name, or an imported one."""
-    if node is None:
-        return None
-    if node.type == "identifier":
-        name = module.text(node)
-        if name in scope and scope[name] is not None:
-            return _client(values, module, scope[name])
-        found = values.resolve_name(module, name)
-        if found and found[0] == "assign":
-            return _client(values, found[1], found[2])
-    elif node.type == "attribute":
-        found = values.resolve(module, node)
-        if found and found[0] == "assign":
-            return _client(values, found[1], found[2])
-    return None
-
-
-CALL_DEPTH = 4   # project functions followed from a route handler
-
+# ---------- calls and database accesses (calls.py, database.py) ----------
 
 def _flows(handler, services, ledger, nodes, edges, issues, values: Values) -> None:
     api, project, module, function = handler
     settings = services[project.directory]
-    entry = {"method": api["method"], "path": api["path"]} if api["method"] and api["path"] else None
-    service_id = service_node_id(project.directory, settings.name)
-    env = safe_env(settings.env)
-    _visit(values, project, settings, module, function, [], set(), entry, service_id, ledger, nodes, edges, issues,
-           env, 0)
-
-
-def _visit(values, project, settings, module, function, via, seen, entry, service_id, ledger, nodes, edges, issues,
-           env, depth) -> None:
-    if (module.path, function.start_byte) in seen:
-        return
-    if depth > CALL_DEPTH:
-        # calls past the depth are not followed: say so, and the result is partial
-        issue = {"code": "CALL_LIMIT", "at": "/edges",
-                 "detail": f"Calls deeper than {CALL_DEPTH} functions are not followed: {module.path}:"
-                           f"{module.line(function)}"}
-        if issue not in issues:
-            issues.append(issue)
-        return
-    seen = seen | {(module.path, function.start_byte)}
-    scope = local_scope(module, function)
-    params = {name for name, _, _ in parameters(module, function)}
-    for node in walk(function.child_by_field_name("body") or function):
-        if node.type != "call":
-            continue
-        callee = node.child_by_field_name("function")
-        if callee is None:
-            continue
-        try:
-            if callee.type == "attribute":
-                verb = module.text(callee.child_by_field_name("attribute"))
-                receiver = callee.child_by_field_name("object")
-                direct = values.external(module, callee)
-                client = _receiver(values, module, receiver, scope)
-                if direct and direct.split(".", 1)[0] in HTTP_LIBRARIES and verb in (*HTTP_METHODS, "request"):
-                    _http(values, module, node, verb, direct.split(".", 1)[0], None, scope, params, via, entry,
-                          settings, ledger)
-                    continue
-                if client is not None and client.kind == "http" and verb in (*HTTP_METHODS, "request"):
-                    _http(values, module, node, verb, client.library, client.base, scope, params, via, entry,
-                          settings, ledger)
-                    continue
-                if client is not None and client.kind == "redis" and verb in REDIS_READ | REDIS_WRITE:
-                    _redis(values, module, node, verb, client, via, entry, service_id, nodes, edges, issues, env,
-                           settings)
-                    continue
-                if verb in SQL_METHODS:
-                    _sql(values, project, module, node, verb, client, via, entry, service_id, nodes, edges, issues,
-                         env, settings)
-                    continue
-                positional, _ = arguments(node)
-                task = values.resolve(module, positional[0]) if verb == "add_task" and positional and \
-                    positional[0].type in ("identifier", "attribute") else None
-                if task and task[0] == "function":
-                    # BackgroundTasks.add_task: the function runs after the API answered (G5); without the API no mark
-                    calls, first = set(ledger.calls), len(edges)
-                    _visit(values, project, settings, task[1], task[2], via + [module.site(node)], seen, entry,
-                           service_id, ledger, nodes, edges, issues, env, depth + 1)
-                    if entry:
-                        for edge in edges[first:]:
-                            edge["after_response"] = True
-                        for key in ledger.calls.keys() - calls:
-                            ledger.calls[key].after_response = True
-                    continue
-            target = values.resolve(module, callee) if callee.type in ("identifier", "attribute") else None
-            if target and target[0] == "function":
-                _visit(values, project, settings, target[1], target[2], via + [module.site(node)], seen, entry,
-                       service_id, ledger, nodes, edges, issues, env, depth + 1)
-        except Exception as error:                     # noqa: BLE001 - one call site, the others stay
-            issues.append({"code": "PYTHON_ANALYSIS_FAILED", "at": "/edges",
-                           "detail": f"Call at {module.path}:{module.line(node)} could not be analyzed: "
-                                     f"{type(error).__name__}"})
-
-
-def _http(values, module, node, verb, library, base, scope, params, via, entry, settings, ledger) -> None:
-    positional, keywords = arguments(node)
-    if verb == "request":
-        method = (string_value(module, positional[0]) if positional else None)
-        url_node = positional[1] if len(positional) > 1 else keywords.get("url")
-        method = method.upper() if method else None
-    else:
-        method = verb.upper()
-        url_node = positional[0] if positional else keywords.get("url")
-    url = values.fragments(module, url_node, scope, params) if url_node is not None else [Unknown("no URL")]
-    where = Location(module.path, module.line(node), node.start_byte)
-    label = f"{entry['method']} {entry['path']}" if entry else "-"
-    unknown = next((part for part in url if isinstance(part, Unknown)), None)
-    ledger.call(Call(f"{settings.name}:{module.path}:{node.start_byte}:{label}", settings.name, "fastapi", where,
-                     method, url, library, base=base,
-                     status=Status(UNRESOLVED, unknown.reason) if unknown else Status(),
-                     entry_api=entry, via=list(via)))
-
-
-def _address(values: Values, client: _Client, env: dict) -> tuple[dict | None, str | None]:
-    """(database node, reason) of a client's address: a URL / DSN argument, else host= / port= / db= keywords."""
-    module, node = client.module, client.address
-    positional, keywords = arguments(node)
-    url_node = positional[0] if positional else next((keywords[key] for key in ("url", "dsn") if key in keywords), None)
-    if url_node is not None and client.kind == "redis" and not client.type_name.endswith("from_url") and \
-            "from_url" not in call_name(module, node):
-        url_node = None                                   # redis.Redis("host") is a host, not a URL
-    if url_node is not None:
-        value = resolve(values.fragments(module, url_node), env)
-        if value.text is None:
-            return None, "; ".join(value.reasons) or "the address is not static"
-        parts = dsn_parts(value.text)
-        if parts is None or not parts["host"]:
-            return None, "the address is not a URL with a host"
-        system = "redis" if parts["scheme"] in ("redis", "rediss") else DB_SCHEMES.get(parts["scheme"])
-        if system is None:
-            return None, f"{parts['scheme']} is not a database the scan knows"
-        name = parts["database"]
-        return {"kind": "database", "system": system, "name": name, "host": parts["host"], "port": parts["port"],
-                "evidence": [client.site]}, None
-    if client.kind == "redis":
-        host = resolve(values.fragments(module, keywords["host"]), env).text if "host" in keywords else "localhost"
-        port_text = resolve(values.fragments(module, keywords["port"]), env).text if "port" in keywords else "6379"
-        if host is None:
-            return None, "the Redis host is not static"
-        return {"kind": "database", "system": "redis", "name": None, "host": host,
-                "port": int(port_text) if port_text and port_text.isdecimal() else None,
-                "evidence": [client.site]}, None
-    return None, "the connection has no address argument"
-
-
-def _project_engine(values: Values, project: Project) -> _Client | None:
-    """The project's one SQL engine or pool (shortcut: the first one found; several engines -> stage 3)."""
-    for module in sorted(set(project.modules.values()), key=lambda item: item.path):
-        for node in walk(module.root):
-            if node.type == "call":
-                client = _client(values, module, node)
-                if client is not None and client.kind == "db":
-                    return client
-    return None
-
-
-def _database_edge(nodes, edges, issues, base, detail, used, reason, settings, site) -> None:
-    if used is None:
-        edges.append({**base, "to": None, "kind": "database_access", "resolution": "unresolved", "database": detail})
-        issues.append({"code": "DATABASE_UNRESOLVED", "at": f"/edges/{len(edges) - 1}",
-                       "detail": f"Database address of {settings.name} is not statically known at "
-                                 f"{site['file']}:{site['line']}: {reason}"})
-        return
-    target = "database_" + _slug(f"{settings.directory}_{used['system']}_{used['host'] or ''}_{used['name'] or ''}")
-    nodes.setdefault(target, used)
-    edges.append({**base, "to": target, "kind": "database_access", "resolution": "resolved",
-                  "basis": "configured_address", "evidence": [site, used["evidence"][0]], "database": detail})
-
-
-def _base(service_id, site, via, entry) -> dict:
-    base = {"from": service_id, "evidence": [site], **({"via": via} if via else {})}
-    if entry:
-        base["entry_api"] = entry
-    return base
-
-
-def _redis(values, module, node, verb, client, via, entry, service_id, nodes, edges, issues, env, settings) -> None:
-    site = module.site(node)
-    detail = {"technology": "redis", "operation": "read" if verb in REDIS_READ else "write", "tables": [],
-              "execution": {"type_name": client.type_name, "method_name": verb}}
-    used, reason = _address(values, client, env)
-    _database_edge(nodes, edges, issues, _base(service_id, site, via, entry), detail, used, reason, settings, site)
-    _unattributed(edges, issues, entry, site)
-
-
-def _sql(values, project, module, node, verb, client, via, entry, service_id, nodes, edges, issues, env,
-         settings) -> None:
-    from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, operation_of_statements, physical_tables
-    positional, _ = arguments(node)
-    if not positional:
-        return
-    statement = positional[0]
-    technology = None
-    if statement.type == "call" and call_name(module, statement) in ("text", "sqlalchemy.text", "sa.text"):
-        technology = "sqlalchemy"
-        statement = (arguments(statement)[0] or [None])[0]
-    sql = string_value(module, statement)
-    if sql is None or not re.match(r"\s*(select|insert|update|delete|with|merge|upsert)\b", sql, re.IGNORECASE):
-        return                                         # not a SQL statement the scan can read (or not SQL at all)
-    engine = client if client is not None and client.kind == "db" else _project_engine(values, project)
-    technology = technology or (engine.library if engine is not None else None)
-    statements = analyze_sql(sql, "postgres")
-    detail = {"technology": technology, "operation": operation_of_statements(statements),
-              "tables": physical_tables(statements),
-              "execution": {"type_name": engine.type_name if engine is not None else "connection",
-                            "method_name": verb},
-              "query": {"language": "sql", "statement": sql[:4000]}}
-    site = module.site(node)
-    used, reason = _address(values, engine, env) if engine is not None else (None, "no engine or pool was found")
-    _database_edge(nodes, edges, issues, _base(service_id, site, via, entry), detail, used, reason, settings, site)
-    _unattributed(edges, issues, entry, site)
-
-
-def _unattributed(edges, issues, entry, site) -> None:
-    if entry is None:
-        issues.append({"code": "ENTRY_API_UNRESOLVED", "at": f"/edges/{len(edges) - 1}",
-                       "detail": f"No API path confirmed for call at {site['file']}:{site['line']}"})
+    flows(handler, settings, service_node_id(project.directory, settings.name), ledger, nodes, edges, issues, values)
