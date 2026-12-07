@@ -121,6 +121,19 @@ def test_an_api_left_out_makes_the_code_evidence_partial(monkeypatch):
     assert payload["status"] == "partial" and "source_partial" in payload["reasons"]
 
 
+def test_without_python_or_rust_output_the_classifier_check_is_not_run(monkeypatch):
+    # stage 7 cost: a switch on must not make an existing-language scan pay for the classifier check
+    import pytest
+    from sade_code_worker.github_source_reader import SourceSnapshot
+    from sade_code_worker.scan import artifact_builder, scan_snapshot
+    from .test_code_evidence import FILES
+    monkeypatch.setenv("SADE_LANG_PYTHON", "1")
+    monkeypatch.setenv("SADE_LANG_RUST", "1")
+    monkeypatch.setattr(artifact_builder, "_classifier_error", lambda result: pytest.fail("checked without new output"))
+    snapshot = SourceSnapshot("acme/demo", "https://github.com/acme/demo", "a" * 40, None, dict(FILES))
+    assert scan_snapshot(snapshot, "scan-1")["code_inventory.json"]["apis"]
+
+
 GUARD_APP = {
     "svc/requirements.txt": "fastapi\npydantic\n",
     "svc/main.py": '''from fastapi import FastAPI

@@ -174,6 +174,7 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
                     taken_names: set[str] | frozenset = frozenset(), compose_issues: bool = True,
                     sensitive_rules: dict | None = None) -> Analysis:
     from sade_code_worker.scan.python.privacy import PythonPrivacy
+    files = dict(sorted(files.items()))                # the same repository gives the same output, whatever reader
     privacy = PythonPrivacy(sensitive_rules)
     projects = fastapi_projects(files, scan_root)
     inventory_issues: list[dict] = [
@@ -364,7 +365,7 @@ def _objects(project: Project, values: Values) -> dict[str, _Obj]:
     """FastAPI() / Starlette() / APIRouter() objects assigned to a name anywhere in a module (an app factory's local
     too)."""
     found = {}
-    for module in set(project.modules.values()):
+    for module in sorted(set(project.modules.values()), key=lambda item: item.path):   # not memory order
         for node in walk(module.root):
             if node.type != "assignment":
                 continue
@@ -469,7 +470,7 @@ def _callers(project: Project, values: Values, module: Module, function) -> list
     index = getattr(project, "_call_index", None)
     if index is None:
         index = project._call_index = {}
-        for owner in set(project.modules.values()):
+        for owner in sorted(set(project.modules.values()), key=lambda item: item.path):
             for node in walk(owner.root):
                 callee = node.child_by_field_name("function") if node.type == "call" else None
                 if callee is not None and callee.type in ("identifier", "attribute"):
@@ -739,7 +740,10 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
     receiver = function.child_by_field_name("object")
     positional, keywords = arguments(node)
     if verb == "include_router":
-        children = _objects_of(project, values, objects, module, positional[0] if positional else keywords.get("router"))
+        child_node = positional[0] if positional else keywords.get("router")
+        children = _objects_of(project, values, objects, module, child_node)
+        if not children:
+            _runtime_router(project, values, objects, module, node, receiver, child_node, verb, issues)
         for parent in _objects_of(project, values, objects, module, receiver):
             for child in children:
                 _include(project, values, module, node, parent, child, keywords, service, includes, issues)
@@ -762,6 +766,8 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
                     project.route_dependencies[route.id] = (module, keywords["dependencies"])
     elif verb == "mount":
         child_node = positional[1] if len(positional) > 1 else keywords.get("app")
+        if not _objects_of(project, values, objects, module, child_node):
+            _runtime_router(project, values, objects, module, node, receiver, child_node, verb, issues)
         for parent in _objects_of(project, values, objects, module, receiver):
             for child in _objects_of(project, values, objects, module, child_node):
                 _sub(module, node, parent, child, positional[0] if positional else keywords.get("path"), service,
@@ -784,6 +790,46 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
             issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
                            "detail": f"{module.path}:{module.line(node)}: WebSocket endpoint; WebSocket "
                                      "endpoints are not listed as HTTP APIs"})
+
+
+DYNAMIC_IMPORT = re.compile(r"\b(?:import_module|__import__)\s*\(")
+DISCOVERY = re.compile(r"\b(?:iter_modules|walk_packages|listdir|scandir|walk|glob|iglob|rglob|iterdir|entry_points)"
+                       r"\s*\(")
+
+
+def _runtime_router(project, values, objects, module, node, receiver, child_node, verb, issues) -> None:
+    """Spec 7: a router found at run time (a file or package walk, a module imported by a name string) is not read;
+    say so, so the scan is partial rather than silently short of those routes. Its routes are not looked for."""
+    if child_node is None or not _objects_of(project, values, objects, module, receiver):
+        return
+    if child_node.type == "call":        # StaticFiles(directory=d) in a folder loop: a library app, not a router found
+        callee = values.external(module, child_node.child_by_field_name("function"))
+        # importlib / pkgutil (import_module, resolve_name, ...) is the run-time lookup itself, not a library app
+        if callee is not None and callee.split(".", 1)[0] not in ("importlib", "pkgutil"):
+            return
+    names = {module.text(item) for item in walk(child_node) if item.type == "identifier"}
+    dynamic = bool(DYNAMIC_IMPORT.search(module.text(child_node)))
+    scope = child_node.parent
+    while not dynamic and scope is not None:
+        if scope.type == "for_statement" and names & {module.text(item) for item in
+                                                      walk(scope.child_by_field_name("left")) if item.type == "identifier"} and \
+                DISCOVERY.search(module.text(scope.child_by_field_name("right"))):
+            dynamic = True
+        for item in scope.named_children if scope.type in ("block", "module") else ():
+            target = item.named_children[0] if item.type == "expression_statement" and item.named_children else None
+            right = target.child_by_field_name("right") if target is not None and target.type == "assignment" \
+                else None
+            if right is not None and module.text(target.child_by_field_name("left")) in names and \
+                    DYNAMIC_IMPORT.search(module.text(right)):
+                dynamic = True
+        if scope.type == "function_definition":
+            break
+        scope = scope.parent
+    if dynamic:
+        issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
+                       "detail": f"{module.path}:{module.line(node)}: unsupported router registration: {verb} takes "
+                                 "a router found at run time (module imported by a name string, or a file or package "
+                                 "walk); the routes of that router are not listed"})
 
 
 def _include(project, values, module, node, parent, child, keywords, service, includes, issues) -> None:

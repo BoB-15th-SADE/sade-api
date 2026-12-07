@@ -504,7 +504,7 @@ class Trace:
         return frame.returns, frame.env
 
     def finding(self, sources: set, sink: dict, via: list, start: int | None) -> None:
-        for source in sorted(sources, key=lambda s: (s.field, s.where, s.line, s.fragment)):
+        for source in sorted(sources, key=lambda s: (s.field, s.where, str(s.file), s.line, s.fragment)):
             key = (source.field, source.where, source.file, source.line, sink["kind"], sink["file"], sink["line"],
                    start)
             if key in self.keys:

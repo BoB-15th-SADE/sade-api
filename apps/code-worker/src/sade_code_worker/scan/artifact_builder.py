@@ -584,7 +584,10 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
     if guarded:
         _drop_invalid(analysis)
     result = _assemble(snapshot, scan_id, analysis, build_evidence, requested_profiles)
-    if guarded and _classifier_error(result) is not None:
+    # the guard only ever touches Python / Rust parts: with none, skip the classifier check (its cost) altogether
+    new_output = any(map(_new_api, analysis.apis)) or any(map(_new_edge, analysis.edges)) or any(
+        str((source or {}).get("file", "")).endswith(NEW_SOURCES) for source in analysis.definition_sources.values())
+    if guarded and new_output and _classifier_error(result) is not None:
         _guard_new_languages(snapshot, scan_id, analysis, build_evidence, requested_profiles, result)
         result = _assemble(snapshot, scan_id, analysis, build_evidence, requested_profiles)
     validate_artifacts(result)

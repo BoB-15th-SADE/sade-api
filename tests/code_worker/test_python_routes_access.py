@@ -1463,3 +1463,165 @@ def test_a_router_two_apps_include_with_a_middleware_that_leaves_the_row_the_sam
     report, _ = analyze(dict(inventory=artifacts["code_inventory.json"], flow=artifacts["code_flow.json"],
                              openapi=openapi), {}, "2026-12-07T00:00:00Z")
     assert report["status"] in ("complete", "partial")
+
+
+def test_the_output_does_not_depend_on_the_order_files_are_read_in():
+    # one router on three apps: which app's row comes first must not follow the reader's file order or memory order
+    import json
+    import random
+
+    files = dict(DUPLICATE_ROUTER)
+    files["svc/pkg/admin.py"] = RAW_MIDDLEWARE_APP.replace("local_app", "admin_app")
+    files["svc/pkg/zz_worker.py"] = '''from fastapi import FastAPI
+from pkg.routes import router
+
+worker = FastAPI()
+worker.include_router(router, prefix="/w")
+'''
+    outputs = set()
+    for seed in range(6):
+        items = list(files.items())
+        random.Random(seed).shuffle(items)
+        analysis = analyze_fastapi(dict(items), analyze_compose(dict(items)))
+        outputs.add(json.dumps([analysis.apis, analysis.inventory_issues, analysis.edges], sort_keys=True))
+    assert len(outputs) == 1
+
+
+ROUTER_MODULE = """from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/{name}")
+def get(name: str):
+    return {}
+"""
+RUNTIME_ROUTERS = {
+    "package walk": """import importlib
+import pkgutil
+from fastapi import FastAPI
+from app import routers
+
+app = FastAPI()
+for found in pkgutil.iter_modules(routers.__path__):
+    module = importlib.import_module(f"app.routers.{found.name}")
+    app.include_router(module.router, prefix="/" + found.name)
+""",
+    "name strings": """import importlib
+from fastapi import FastAPI
+
+app = FastAPI()
+for name in ["users", "items"]:
+    module = importlib.import_module("app.routers." + name)
+    app.include_router(getattr(module, "router"), prefix=f"/{name}")
+""",
+    "file walk": """import os
+from fastapi import FastAPI
+
+app = FastAPI()
+for file in os.listdir(os.path.dirname(__file__) + "/routers"):
+    if file.endswith(".py") and not file.startswith("_"):
+        app.include_router(__import__(f"app.routers.{file[:-3]}", fromlist=["router"]).router)
+""",
+}
+
+
+def test_a_router_found_at_run_time_is_named_as_unsupported_and_not_looked_for():
+    # spec 7: run-time router discovery is out of scope; the scan says so (partial) instead of being silently short
+    for shape, main in RUNTIME_ROUTERS.items():
+        files = {"requirements.txt": "fastapi\n", "app/__init__.py": "", "app/main.py": main,
+                 "app/routers/__init__.py": "", "app/routers/users.py": ROUTER_MODULE,
+                 "app/routers/items.py": ROUTER_MODULE}
+        analysis = analyze_fastapi(files, analyze_compose(files))
+        unsupported = [d for d in _codes(analysis.inventory_issues, "API_MAPPING_UNRESOLVED")
+                       if "unsupported router registration" in d]
+        assert len(unsupported) == 1 and unsupported[0].startswith("app/main.py:"), shape
+        assert analysis.apis == [], shape
+
+
+def test_a_statically_imported_router_is_not_called_a_run_time_one():
+    files = {"requirements.txt": "fastapi\n", "app/__init__.py": "", "app/routers/__init__.py": "",
+             "app/routers/users.py": ROUTER_MODULE,
+             "app/main.py": """from fastapi import FastAPI
+from app.routers import users
+
+app = FastAPI()
+for router in [users.router]:
+    app.include_router(router, prefix="/users")
+"""}
+    analysis = analyze_fastapi(files, analyze_compose(files))
+    assert [(api["method"], api["path"]) for api in analysis.apis] == [("GET", "/users/{name}")]
+    assert not [d for d in _codes(analysis.inventory_issues, "API_MAPPING_UNRESOLVED")
+                if "unsupported router registration" in d]
+
+
+def test_a_library_app_mounted_in_a_folder_loop_is_not_a_run_time_router():
+    files = {"requirements.txt": "fastapi\n", "app/__init__.py": "", "app/main.py": """import os
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+app = FastAPI()
+for d in os.listdir("assets"):
+    app.mount(f"/{d}", StaticFiles(directory=d))
+"""}
+    analysis = analyze_fastapi(files, analyze_compose(files))
+    assert not [d for d in _codes(analysis.inventory_issues, "API_MAPPING_UNRESOLVED")
+                if "unsupported router registration" in d]
+
+
+def test_a_tuple_loop_target_over_a_walk_is_a_run_time_router():
+    files = {"requirements.txt": "fastapi\n", "app/__init__.py": "", "app/main.py": """import importlib
+import os
+import pkgutil
+from fastapi import FastAPI
+
+app = FastAPI()
+for (index, name) in enumerate(os.listdir("routers")):
+    app.include_router(importlib.import_module(name).router)
+for index, name in enumerate(sorted(os.listdir("more"))):
+    app.include_router(getattr(name, "router"))
+for m in pkgutil.iter_modules(["routers"]):
+    app.include_router(pkgutil.resolve_name(m.name + ":router"))
+"""}
+    analysis = analyze_fastapi(files, analyze_compose(files))
+    found = [d for d in _codes(analysis.inventory_issues, "API_MAPPING_UNRESOLVED")
+             if "unsupported router registration" in d]
+    assert [d.split(":")[1] for d in found] == ["8", "10", "12"]
+
+
+def test_the_output_does_not_depend_on_the_hash_seed():
+    # two dependency files give a finding on the same line: their order must follow the file, not the hash seed
+    import json
+    import os
+    import subprocess
+    import sys
+
+    files = {"requirements.txt": "fastapi\n", "svc/__init__.py": "",
+             "svc/da.py": "from fastapi import Header\n\ndef da(email: str = Header()):\n    return email\n",
+             "svc/db.py": "from fastapi import Header\n\ndef db(email: str = Header()):\n    return email\n",
+             "svc/main.py": """import logging
+from fastapi import Depends, FastAPI
+from svc.da import da
+from svc.db import db
+
+log = logging.getLogger(__name__)
+app = FastAPI()
+
+
+@app.get("/x")
+def x(a: str = Depends(da), b: str = Depends(db)):
+    log.info(a + b)
+"""}
+    code = ("import json, sys\n"
+            "from sade_code_worker.scan.compose_config import analyze_compose\n"
+            "from sade_code_worker.scan.python import analyze_fastapi\n"
+            "files = json.loads(sys.argv[1])\n"
+            "a = analyze_fastapi(files, analyze_compose(files))\n"
+            "print(json.dumps([a.apis, a.inventory_issues, a.edges], sort_keys=True, default=str))\n")
+    outputs = set()
+    for seed in ("0", "1", "2", "7", "13"):
+        env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": os.pathsep.join(sys.path)}
+        done = subprocess.run([sys.executable, "-c", code, json.dumps(files)], env=env, capture_output=True,
+                              text=True, check=True)
+        outputs.add(done.stdout)
+    assert len(outputs) == 1

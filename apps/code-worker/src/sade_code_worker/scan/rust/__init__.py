@@ -55,6 +55,7 @@ def _sources(crate: Crate, crates: list[Crate], files: dict[str, str]) -> list[s
 
 def analyze_rust(files: dict[str, str], compose, *, scan_root: str | None = None,
                  taken_names: set[str] | frozenset = frozenset(), compose_issues: bool = True) -> Analysis:
+    files = dict(sorted(files.items()))                # the same repository gives the same output, whatever reader
     notes: list[str] = []
     crates = reqwest_crates(files, scan_root, notes)
     inventory_issues: list[dict] = []
