@@ -95,8 +95,9 @@ def reqwest_crates(files: dict[str, str], scan_root: str | None) -> list[Crate]:
     [package])."""
     crates = []
     for path, text in sorted(files.items()):
-        if posixpath.basename(path) != "Cargo.toml" or not REQWEST.search(text):
-            continue
+        named = bool(REQWEST.search(text))
+        if posixpath.basename(path) != "Cargo.toml" or not (named or "workspace" in text):
+            continue                                   # `http = { workspace = true }` may be a renamed reqwest
         if scan_root and not path.startswith(scan_root.rstrip("/") + "/"):
             continue
         if any(part in RUST_EXCLUDED for part in path.split("/")[:-1]):
@@ -105,6 +106,8 @@ def reqwest_crates(files: dict[str, str], scan_root: str | None) -> list[Crate]:
         try:
             data = tomllib.loads(text)
         except tomllib.TOMLDecodeError as error:
+            if not named:
+                continue                               # names no reqwest, and Cargo cannot build it either
             # the line filter names reqwest: read the crate, say what is not known
             crates.append(Crate(directory, path, notes=[
                 f"{path} is not valid TOML ({safe_text(str(error).splitlines()[0][:120])}); reqwest is taken as a "
