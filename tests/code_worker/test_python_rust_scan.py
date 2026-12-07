@@ -454,14 +454,16 @@ def _orders(files, handler_param=None, decorator=None, router=None):
     return files
 
 
-def test_routes_without_access_dependencies_declare_none(on):
+def test_routes_read_whole_without_any_credential_are_anonymous(on):
+    # A8: every dependency, decorator and middleware read, nothing about a credential
     rows, issues, out = _auth(copy.deepcopy(FLOWS))
     assert issues == {}
     assert {key: (code["access"], code.get("auth_evidence")) for key, code in rows.items()} == {
-        key: ([], None) for key in rows}
+        key: ([], {"mode": "anonymous", "conditions": [], "declarations": [], "checks": []}) for key in rows}
     mapped, _ = _mapped(out)
     assert {api["sade.api_key"]: api["sade.access"]["auth"]["code"] for api in mapped["sade.apis"]} == {
-        "api-a:POST:/orders": "unknown", "api-a:GET:/orders/{}": "unknown", "api-b:POST:/notifications": "unknown"}
+        "api-a:POST:/orders": "not_declared", "api-a:GET:/orders/{}": "not_declared",
+        "api-b:POST:/notifications": "not_declared"}
 
 
 def test_a_security_scheme_reached_through_dependencies_requires_a_credential(on):
@@ -485,7 +487,8 @@ def test_a_security_scheme_reached_through_dependencies_requires_a_credential(on
             get["access_declarations"]["items"][0]["scope"]) == ("required", ["credential_presence_only"], "route_method")
     mapped, _ = _mapped(out)
     assert {api["sade.api_key"]: api["sade.access"]["auth"]["code"] for api in mapped["sade.apis"]} == {
-        "api-a:POST:/orders": "declared", "api-a:GET:/orders/{}": "declared", "api-b:POST:/notifications": "unknown"}
+        "api-a:POST:/orders": "declared", "api-a:GET:/orders/{}": "declared",
+        "api-b:POST:/notifications": "not_declared"}
 
 
 def test_a_scheme_without_auto_error_is_required_only_when_the_code_rejects(on):
@@ -502,10 +505,18 @@ def test_a_scheme_without_auto_error_is_required_only_when_the_code_rejects(on):
 
 def test_access_stays_unresolved_behind_middleware_or_an_unread_dependency(on):
     files = copy.deepcopy(FLOWS)
-    files["api-a/app/main.py"] += '\n\n@app.middleware("http")\nasync def gate(request, call_next):\n    return await call_next(request)\n'
+    files["api-a/app/main.py"] += ('\n\n@app.middleware("http")\nasync def gate(request, call_next):\n'
+                                   '    request.state.user = request.headers.get("authorization")\n'
+                                   '    return await call_next(request)\n')
     rows, issues, _ = _auth(files)
     assert rows[("api-a", "POST", "/orders")]["access"] is None and rows[("api-b", "POST", "/notifications")]["access"] == []
-    assert "middleware api-a/app/main.py:9 is not read" in issues["/apis/0/code/access"]
+    assert "middleware gate at api-a/app/main.py:9 reads a credential and no rejection was read" in \
+        issues["/apis/0/code/access"]
+    files["api-a/app/main.py"] = files["api-a/app/main.py"].replace(
+        "app.include_router", "from starlette.middleware.cors import CORSMiddleware\nfrom x import Gate\n"
+        "app.add_middleware(CORSMiddleware)\napp.add_middleware(Gate)\napp.include_router")
+    rows, issues, _ = _auth(files)
+    assert "middleware Gate at api-a/app/main.py:9 is not read" in issues["/apis/0/code/access"]
     files = _orders(copy.deepcopy(FLOWS), handler_param="user=Depends(fastapi_users.current_user())")
     files["api-a/app/routers/orders.py"] = "import fastapi_users\n" + files["api-a/app/routers/orders.py"]
     rows, issues, _ = _auth(files)

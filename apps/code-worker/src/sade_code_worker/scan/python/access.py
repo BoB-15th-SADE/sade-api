@@ -1,15 +1,27 @@
-"""FastAPI access dependencies: which security scheme a route's dependencies reach (decision, stage 3 auth).
+"""FastAPI access: whether a route needs a credential (S7 spec fastapi.md chapter 4, decision table A1-A11).
 
-A route's dependencies are its handler parameters' Depends() / Security() (also inside an Annotated alias), the
-decorator's dependencies=, and the dependencies= of its routers, include_router calls and the app. Each one is followed
-through project functions' own parameters to a fastapi.security scheme object:
-  - a scheme with auto_error=True (the default) rejects a request without the credential: "required", and only the
-    credential's presence is enforced unless a token verification call is seen on the way ("token_verification");
-  - auto_error=False lets the request in without it: "required" only when a 401 / 403 is raised on the way, else unknown.
-A route reaching no scheme lists no access declaration ([]) only when every dependency was read and the app adds no
-middleware; otherwise its access stays unresolved (null) with the reason.
+Read for each route:
+  - its dependencies: the handler parameters' Depends() / Security() (also inside an Annotated alias), the decorator's
+    dependencies=, and the dependencies= of its routers, include_router calls and the app (a mounted sub-application
+    keeps its own). Each is followed through project functions to a fastapi.security scheme object and to the checks
+    on the way: a token verification call, a 401 / 403 (or other 4xx) raise, a header / cookie the dependency reads,
+    and a branch that lets a missing credential through (`if creds is None: return None`);
+  - its other decorators (a project decorator's body; starlette's @requires);
+  - the handler's own 401 / 403 raises;
+  - the middleware: @app.middleware("http") functions and add_middleware project classes (dispatch / __call__),
+    with their literal path conditions (`request.url.path.startswith("/public")`).
+Judgement:
+  required    a scheme with auto_error=True (only presence is enforced unless a verification is seen), a dependency
+              that reads a credential and rejects (A3, A5), a middleware rejecting on the route's path (A6 / A7), a
+              rejecting decorator, or a credential check in the handler
+  optional    auto_error=False, the credential checked when present and let through when absent (A4');
+              or a handler rejecting only on some other branch
+  unknown     auto_error=False with nothing checked (A4), anything not read (A9: outside dependencies and decorators,
+              unknown middleware, a credential read with no rejection, AuthenticationMiddleware alone: A11)
+  anonymous   everything read and nothing about a credential (A8)
 """
 
+import re
 from dataclasses import dataclass, field
 
 from sade_code_worker.scan.python.source import arguments, parameters, walk
@@ -17,23 +29,50 @@ from sade_code_worker.scan.python.source import arguments, parameters, walk
 SCHEMES = {"OAuth2PasswordBearer", "OAuth2AuthorizationCodeBearer", "OAuth2", "OpenIdConnect", "HTTPBearer",
            "HTTPBasic", "HTTPDigest", "APIKeyHeader", "APIKeyQuery", "APIKeyCookie"}
 DEPENDS = {"fastapi.Depends", "fastapi.Security", "fastapi.params.Depends", "fastapi.params.Security"}
-# shortcut: a token is "verified" when a PyJWT / python-jose decode is called; other libraries read as presence only
-VERIFY = {"jwt.decode", "jose.jwt.decode", "jwt.api_jwt.decode"}
-REJECT = {"401", "403", "HTTP_401_UNAUTHORIZED", "HTTP_403_FORBIDDEN"}
+# shortcut: a token is "verified" when a PyJWT / python-jose decode or a digest comparison is called, or a dependency
+# compares a header / cookie it reads and rejects; other libraries read as presence only
+VERIFY = {"jwt.decode", "jose.jwt.decode", "jwt.api_jwt.decode", "secrets.compare_digest", "hmac.compare_digest"}
+REJECT = re.compile(r"\b40[13]\b|HTTP_40[13]_")
+REJECT_ANY = re.compile(r"HTTPException\s*\(\s*(?:status_code\s*=\s*)?(?:\d|status\.HTTP_4)|\b4\d\d\b")
+READS = re.compile(r"\b(?:Header|Cookie|Query)\s*\(|\.(?:headers|cookies)\b")
+CREDENTIAL = re.compile(r"\.(?:headers|cookies|user)\b|authori[sz]ation|token|credential|api_?key|session",
+                        re.IGNORECASE)
+NONE_TEST = re.compile(r"^\(?\s*(?:not\s+(\w+)|(\w+)\s+is\s+None)\s*\)?$")
+QUIET = {"CORSMiddleware", "GZipMiddleware", "TrustedHostMiddleware", "HTTPSRedirectMiddleware", "SessionMiddleware"}
+AUTHENTICATION = "AuthenticationMiddleware"
 DEPTH = 4
 
 
 @dataclass
 class Found:
     schemes: list = field(default_factory=list)       # (class name, variable, auto_error, source, declared_at, scope)
-    unread: list = field(default_factory=list)        # dependencies not followed (outside the project, too deep)
-    verified: list = field(default_factory=list)      # sites of a token verification call
-    rejects: list = field(default_factory=list)       # sites of a 401 / 403 raise, with that kind
-    declared: list = field(default_factory=list)      # (name, site) of each dependency that reaches a scheme
+    unread: list = field(default_factory=list)        # what was not read (outside the project, too deep)
+    verified: list = field(default_factory=list)      # sites of a token verification
+    rejects: list = field(default_factory=list)       # sites of a rejection in a dependency, with its kind
+    reads: list = field(default_factory=list)         # sites where a dependency reads a header / cookie / query value
+    skipped: list = field(default_factory=list)       # sites of a branch letting a missing credential through
+    declared: list = field(default_factory=list)      # (name, site, scope, declared_at, reaches a scheme?)
+    required: list = field(default_factory=list)      # (name, site, kind, scope) decided outside dependencies
+    partial: list = field(default_factory=list)       # sites of a handler rejection on a branch not about a credential
+
+
+@dataclass
+class Middleware:
+    site: dict
+    name: str
+    exempt: list = field(default_factory=list)        # path predicates passed through without a check
+    when: list = field(default_factory=list)          # path predicates rejected without a credential
+    everywhere: dict | None = None                    # site of a rejection on every other path
+    unknown: str | None = None                        # why the middleware's effect is not known
+    authentication: bool = False                      # starlette AuthenticationMiddleware (fills request.user only)
 
 
 def _site(module, node) -> dict:
     return {"file": module.path, "line": module.line(node)}
+
+
+def _kind(text: str) -> str:
+    return "403" if re.search(r"\b403\b|HTTP_403", text) else "401" if REJECT.search(text) else "other"
 
 
 def dependency_calls(values, module, node):
@@ -65,17 +104,18 @@ def handler_dependencies(values, module, function):
 
 
 def follow(values, module, call, scope, found: Found, depth=0, declared_at=None) -> None:
-    """Follow one Depends(x) call to the schemes it reaches."""
+    """Follow one Depends(x) call to the schemes and checks it reaches."""
     positional, keywords = arguments(call)
     target = positional[0] if positional else keywords.get("dependency")
     declared_at = declared_at or _site(module, call)
     if target is None:
         found.unread.append(f"{module.path}:{module.line(call)}: Depends() without a dependency")
         return
-    before = len(found.schemes)
+    before = len(found.schemes), len(found.rejects)
     _reach(values, module, target, scope, found, depth, declared_at)
-    if len(found.schemes) > before:
-        found.declared.append((module.text(target)[:100], declared_at))
+    if (len(found.schemes), len(found.rejects)) != before:
+        found.declared.append((module.text(target)[:100], _site(module, target), scope, declared_at,
+                               len(found.schemes) > before[0]))
 
 
 def _scheme(values, module, node):
@@ -116,11 +156,46 @@ def _reach(values, module, target, scope, found: Found, depth, declared_at) -> N
             return
     for _, call, _ in handler_dependencies(values, owner, function):
         _reach_call(values, owner, call, "callee_method", found, depth + 1, declared_at)
+    names = set()
+    for name, annotation, default in parameters(owner, function):
+        names.add(name)
+        if READS.search(owner.text(default)) or READS.search(owner.text(annotation)):
+            found.reads.append(_site(owner, default if default is not None else annotation))
+    _checks(values, owner, function, names, found, depth)
+
+
+def _checks(values, module, function, names, found: Found, depth, helper=False) -> None:
+    """Verification calls, rejections, header reads and None-branches in a dependency (or a helper it calls)."""
     for item in walk(function.child_by_field_name("body") or function):
-        if item.type == "call" and values.external(owner, item.child_by_field_name("function")) in VERIFY:
-            found.verified.append(_site(owner, item))
-        elif item.type == "raise_statement" and any(word in owner.text(item) for word in REJECT):
-            found.rejects.append({**_site(owner, item), "kind": "403" if "403" in owner.text(item) else "401"})
+        if item.type == "call":
+            callee = item.child_by_field_name("function")
+            if values.external(module, callee) in VERIFY:
+                found.verified.append(_site(module, item))
+            elif not helper and depth < DEPTH and callee is not None and callee.type in ("identifier", "attribute"):
+                target = values.resolve(module, callee)
+                if target and target[0] == "function" and target[2] is not function:
+                    _checks(values, target[1], target[2], set(), found, depth + 1, helper=True)
+        elif item.type == "raise_statement" and REJECT_ANY.search(module.text(item)):
+            found.rejects.append({**_site(module, item), "kind": _kind(module.text(item))})
+        elif not helper and item.type == "attribute" and re.fullmatch(r"\w+\.(headers|cookies)", module.text(item)):
+            found.reads.append(_site(module, item))
+        elif not helper and item.type in ("if_statement", "conditional_expression"):
+            _none_branch(module, item, names, found)
+
+
+def _none_branch(module, node, names, found: Found) -> None:
+    """`if creds is None: return None` / `... if creds else None`: the request goes on without the credential."""
+    if node.type == "conditional_expression":
+        parts = node.named_children
+        if len(parts) == 3 and module.text(parts[1]) in names and module.text(parts[2]) == "None":
+            found.skipped.append(_site(module, node))
+        return
+    match = NONE_TEST.match(module.text(node.child_by_field_name("condition")))
+    name = match and (match.group(1) or match.group(2))
+    block = node.child_by_field_name("consequence")
+    if name in names and block is not None and any(item.type == "return_statement" for item in walk(block)) \
+            and not any(item.type == "raise_statement" for item in walk(block)):
+        found.skipped.append(_site(module, node))
 
 
 def _reach_call(values, module, call, scope, found, depth, declared_at) -> None:
@@ -130,32 +205,179 @@ def _reach_call(values, module, call, scope, found, depth, declared_at) -> None:
         _reach(values, module, target, scope, found, depth, declared_at)
 
 
-def judgement(found: Found, middleware: list[str], where: str, index: int):
+def decorator(values, module, node, found: Found) -> None:
+    """Another decorator of the handler: starlette @requires, or a project decorator that rejects (A9 otherwise)."""
+    expression = node.named_children[0] if node.named_children else None
+    callee = expression.child_by_field_name("function") if expression is not None and expression.type == "call" \
+        else expression
+    if callee is None or callee.type not in ("identifier", "attribute"):
+        found.unread.append(f"{module.path}:{module.line(node)}: decorator {module.text(node)[:80]} is not read")
+        return
+    name = values.external(module, callee)
+    if name in ("starlette.authentication.requires", "fastapi.security.requires"):
+        found.required.append(("requires", _site(module, node), "credential_check", "handler_method"))
+        return
+    target = values.resolve(module, callee)
+    if not (target and target[0] == "function"):
+        found.unread.append(f"{module.path}:{module.line(node)}: decorator {module.text(callee)[:80]} is not read")
+        return
+    owner, function = target[1], target[2]
+    text = owner.text(function)
+    rejects = [item for item in walk(function) if item.type in ("raise_statement", "return_statement")
+               and REJECT.search(owner.text(item))]
+    if rejects:
+        found.required.append((owner.text(callee)[:80] if owner is module else module.text(callee)[:80],
+                               _site(owner, rejects[0]), _kind(owner.text(rejects[0])), "handler_method"))
+    elif CREDENTIAL.search(text):
+        found.unread.append(f"{owner.path}:{owner.line(function)}: decorator {module.text(callee)[:80]} reads a "
+                            "credential and its rejection was not read")
+
+
+def handler_checks(values, module, function, found: Found) -> None:
+    """401 / 403 raised by the handler itself (F-AUTH-13): on a credential check required, else on some branch."""
+    for item in walk(function.child_by_field_name("body") or function):
+        if item.type != "raise_statement" or not REJECT.search(module.text(item)):
+            continue
+        branch = item.parent
+        while branch is not None and branch is not function and branch.type not in ("if_statement", "elif_clause"):
+            branch = branch.parent
+        condition = branch.child_by_field_name("condition") if branch is not None and branch is not function else None
+        if condition is None or NONE_TEST.match(module.text(condition)) or CREDENTIAL.search(module.text(condition)):
+            found.required.append(("handler", _site(module, item), _kind(module.text(item)), "handler_method"))
+        else:
+            found.partial.append(_site(module, item))
+
+
+def middleware(values, kind, module, node, site) -> Middleware:
+    """What one middleware does to requests: per literal path, pass through or reject without a credential."""
+    if kind == "class":
+        name = values.external(module, node) if node is not None else None
+        if name is not None:
+            short = name.rsplit(".", 1)[-1]
+            if short in QUIET:
+                return Middleware(site, short)
+            return Middleware(site, short, authentication=True) if short == AUTHENTICATION else \
+                Middleware(site, short, unknown=f"middleware {short} at {site['file']}:{site['line']} is not read")
+        target = values.resolve(module, node) if node is not None and node.type in ("identifier", "attribute") else None
+        if not (target and target[0] == "class"):
+            return Middleware(site, module.text(node)[:80] if node is not None else "?",
+                              unknown=f"middleware at {site['file']}:{site['line']} is not read")
+        module, node = target[1], next((item for item in walk(target[2]) if item.type == "function_definition" and
+                                        target[1].text(item.child_by_field_name("name")) in ("dispatch", "__call__")),
+                                       None)
+        if node is None:
+            return Middleware(site, "?", unknown=f"middleware at {site['file']}:{site['line']} has no dispatch")
+    found = Middleware(site, module.text(node.child_by_field_name("name"))[:80])
+    for statement in (node.child_by_field_name("body") or node).named_children:
+        text = module.text(statement)
+        if statement.type == "if_statement":
+            condition = module.text(statement.child_by_field_name("condition"))
+            predicate = path_predicate(condition)
+            block = module.text(statement.child_by_field_name("consequence"))
+            if predicate is not None and "call_next" in block and not REJECT.search(block):
+                found.exempt.append(predicate)
+                continue
+            if predicate is not None and REJECT.search(text):
+                found.when.append(predicate)
+                continue
+            if "url.path" in condition or "scope[" in condition:
+                found.unknown = found.unknown or f"middleware {found.name} at {site['file']}:{site['line']} " \
+                    "decides by a path condition that is not a literal"
+                continue
+        if REJECT.search(text) and found.everywhere is None:
+            found.everywhere = {**_site(module, statement), "kind": _kind(text)}
+    if found.everywhere is None and not found.when and CREDENTIAL.search(module.text(node)):
+        found.unknown = found.unknown or f"middleware {found.name} at {site['file']}:{site['line']} reads a " \
+            "credential and no rejection was read"
+    return found
+
+
+def path_predicate(condition: str):
+    """A test of request.url.path against literals: startswith("x") / ("x", "y"), == "x", in ("x", ...); else None."""
+    condition = condition.strip()
+    negated = condition.startswith("not ")
+    condition = condition[4:].strip() if negated else condition
+    match = re.fullmatch(r"request\.url\.path\.startswith\(\s*(.+?)\s*\)", condition)
+    if match:
+        literals = re.findall(r"""["']([^"']*)["']""", match.group(1))
+        test = (lambda path: any(path.startswith(item) for item in literals)) if literals else None
+    else:
+        match = re.fullmatch(r"""request\.url\.path\s*(==|!=|in|not in)\s*(.+)""", condition)
+        literals = re.findall(r"""["']([^"']*)["']""", match.group(2)) if match else []
+        if not literals:
+            return None
+        inside = match.group(1) in ("==", "in")
+        test = (lambda path: (path in literals) == inside)
+    if test is None:
+        return None
+    return (lambda path: not test(path)) if negated else test
+
+
+def judgement(found: Found, middleware_: list, path: str | None, where: str, index: int):
     """(access, access_declarations items, auth_evidence or None, issues) of one route."""
     issues = []
-    if not found.schemes:
-        reasons = found.unread + [f"middleware {item} is not read" for item in middleware]
-        if reasons:
-            issues.append({"code": "ACCESS_DECLARATION_UNRESOLVED", "at": f"/apis/{index}/code/access",
-                           "detail": f"Access of {where} is not known: " + "; ".join(reasons[:3])})
-            return None, [], None, issues
-        return [], [], None, issues
-    access = [{"name": name, "arguments": [], "source": site} for name, site in found.declared]
+    unknown = list(found.unread)
+    required = list(found.required)
+    for item in middleware_:
+        if item.unknown:
+            unknown.append(item.unknown)
+        if item.authentication and not found.required:
+            unknown.append(f"{item.name} at {item.site['file']}:{item.site['line']} fills request.user and rejects "
+                           "nothing itself")
+        if path is None and (item.exempt or item.when):
+            unknown.append(f"middleware {item.name} decides by path and the route's path is not known")
+            continue
+        if path is not None and any(test(path) for test in item.exempt):
+            continue
+        hit = item.everywhere or next(({**item.site, "kind": "401"} for test in item.when
+                                       if path is not None and test(path)), None)
+        if hit:
+            required.append((item.name, {"file": hit["file"], "line": hit["line"]}, hit["kind"], "route_class"))
+    auto = any(auto_error for _, auto_error, *_ in found.schemes)
+    checked = bool(found.rejects) and bool(found.schemes or found.reads)
+    verified = bool(found.verified) or bool(found.reads) and bool(found.rejects)
+    if auto or (checked and not found.skipped) or required:
+        mode = "required"
+        conditions = ["token_verification"] if verified else \
+            ["credential_presence_only"] if auto or checked and found.schemes else []
+    elif found.schemes and (found.verified or found.rejects) and found.skipped:
+        mode, conditions = "optional", ["credential_branch_skipped"] + (["token_verification"] if verified else [])
+    elif found.partial and not unknown:
+        mode, conditions = "optional", []
+    elif found.schemes or found.reads or found.rejects or unknown:
+        mode, conditions = "unknown", []
+        if found.schemes and not unknown:
+            unknown.append("the security scheme lets a request without a credential in (auto_error=False) and no "
+                           "rejection was read")
+        elif (found.reads or found.rejects) and not unknown:
+            unknown.append("a dependency reads a credential or rejects, but not both")
+    else:
+        mode, conditions = "anonymous", []
+    access = [{"name": name, "arguments": [], "source": site} for name, site, *_ in found.declared] + \
+        [{"name": name, "arguments": [], "source": site} for name, site, _, _ in required]
     declarations = [{"name": cls, "arguments": [] if auto_error else ["auto_error=False"], "source": source,
                      "scope": scope, "declared_at": declared_at}
-                    for cls, auto_error, _, source, declared_at, scope in found.schemes]
-    enforced = any(auto_error for _, auto_error, *_ in found.schemes) or bool(found.rejects)
+                    for cls, auto_error, _, source, declared_at, scope in found.schemes] + \
+        [{"name": name, "arguments": [], "source": site, "scope": scope, "declared_at": declared_at}
+         for name, site, scope, declared_at, scheme in found.declared if not scheme] + \
+        [{"name": name, "arguments": [], "source": site, "scope": scope, "declared_at": site}
+         for name, site, _, scope in required]
     checks = sorted({(site["file"], site["line"], "credential_read") for *_, site, _ in found.schemes}
+                    | {(site["file"], site["line"], "credential_read") for site in found.reads}
                     | {(site["file"], site["line"], "credential_check") for site in found.verified}
-                    | {(site["file"], site["line"], site["kind"]) for site in found.rejects})
-    evidence = {"mode": "required" if enforced else "unknown",
-                "conditions": (["token_verification"] if found.verified else ["credential_presence_only"])
-                if enforced else [],
-                "declarations": [{"name": cls, "values": [variable] if variable else [], "source": source}
-                                 for cls, _, variable, source, _, _ in found.schemes],
-                "checks": [{"kind": kind, "file": file, "line": line} for file, line, kind in checks]}
-    if not enforced:
+                    | {(site["file"], site["line"], site["kind"]) for site in found.rejects if site["kind"] != "other"}
+                    | {(site["file"], site["line"], "credential_check") for site in found.rejects
+                       if site["kind"] == "other"}
+                    | {(site["file"], site["line"], kind if kind in ("401", "403") else "credential_check")
+                       for _, site, kind, _ in required})
+    if unknown and mode in ("unknown", "optional"):
         issues.append({"code": "ACCESS_DECLARATION_UNRESOLVED", "at": f"/apis/{index}/code/access",
-                       "detail": f"{where}: the security scheme lets a request without a credential in "
-                                 "(auto_error=False) and no rejection was read"})
+                       "detail": f"Access of {where} is not known: " + "; ".join(unknown[:3])})
+    if mode == "unknown" and not access:
+        return None, [], None, issues
+    evidence = {"mode": mode, "conditions": conditions,
+                "declarations": [{"name": cls, "values": [variable] if variable else [], "source": source}
+                                 for cls, _, variable, source, _, _ in found.schemes]
+                + [{"name": name, "values": [], "source": site} for name, site, _, _ in required],
+                "checks": [{"kind": kind, "file": file, "line": line} for file, line, kind in checks]}
     return access, declarations, evidence, issues

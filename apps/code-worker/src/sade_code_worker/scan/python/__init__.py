@@ -74,7 +74,12 @@ class Project:
     objects: dict = field(default_factory=dict)                 # key -> _Obj (FastAPI() / APIRouter())
     route_dependencies: dict = field(default_factory=dict)      # route id -> (module, decorator dependencies=)
     include_dependencies: dict = field(default_factory=dict)    # router key -> [(module, include_router dependencies=)]
-    middleware: list = field(default_factory=list)              # middleware that may decide access, "file:line"
+    middleware: list = field(default_factory=list)              # ("function" | "class", module, node, site)
+    route_calls: dict = field(default_factory=dict)             # route id -> (module, decorator / registering call)
+    route_decorators: dict = field(default_factory=dict)        # route id -> [(module, other decorator of the handler)]
+    starlette: set = field(default_factory=set)                 # route ids of Starlette Route / add_route registrations
+    version_dependent: dict = field(default_factory=dict)       # route id / router key -> "file:line" (F-API-07 / 08)
+    broken: set = field(default_factory=set)                    # router keys whose prefix FastAPI refuses
 
 
 def fastapi_projects(files: dict[str, str], scan_root: str | None) -> list[Project]:
@@ -207,7 +212,7 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
         settings = services[project.directory]
         _record_service(ledger, settings, project, files)
         try:
-            handlers += _routes(project, settings.name, ledger, inventory_issues)
+            handlers += _routes(project, settings.name, ledger, inventory_issues, files)
         except Exception as error:                     # noqa: BLE001 - one project's reader bug, the others stay
             inventory_issues.append(_failed("routes of " + project.directory, error))
     by_route = {route_id: item for route_id, *item in handlers}
@@ -223,8 +228,9 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
         except Exception as error:                     # noqa: BLE001
             inventory_issues.append(_failed(f"{route.location.file}:{route.location.line}", error))
             continue
+        _registration_notes(project, route, computed, api, index, issues)
         apis.append(api)
-        metas.append({"parameters_required": required})
+        metas.append({"parameters_required": required if route.id not in project.starlette else []})
         eligible.append(api["path"] is not None)
         inventory_issues.extend(issues)
         handlers_of = api, project, module, function
@@ -304,8 +310,18 @@ def _record_service(ledger: Ledger, settings, project: Project, files: dict[str,
         ledger.config(name, key, value)
 
 
+APP_CLASSES = {"fastapi.FastAPI": "app", "fastapi.applications.FastAPI": "app", "fastapi.APIRouter": "router",
+               "fastapi.routing.APIRouter": "router", "starlette.applications.Starlette": "app"}
+STARLETTE_ROUTE = {"starlette.routing.Route", "fastapi.routing.APIRoute"}
+STARLETTE_MOUNT = {"starlette.routing.Mount"}
+PINNED = re.compile(r"""(?im)^[\s"']*fastapi(?:\[[^\]]*\])?\s*==\s*(\d+\.\d+\.\d+)\b""")
+POETRY_PINNED = re.compile(r"""(?im)^\s*fastapi\s*=\s*["']=?=?(\d+\.\d+\.\d+)["']""")
+LATE_INCLUDE = (0, 137, 0)     # from 0.137.0 include_router keeps the router: later routes and includes are served
+
+
 def _objects(project: Project, values: Values) -> dict[str, _Obj]:
-    """FastAPI() and APIRouter() objects assigned to a name anywhere in a module (an app factory's local too)."""
+    """FastAPI() / Starlette() / APIRouter() objects assigned to a name anywhere in a module (an app factory's local
+    too)."""
     found = {}
     for module in set(project.modules.values()):
         for node in walk(module.root):
@@ -314,9 +330,7 @@ def _objects(project: Project, values: Values) -> dict[str, _Obj]:
             left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
             if left is None or left.type != "identifier" or right is None or right.type != "call":
                 continue
-            callee = values.external(module, right.child_by_field_name("function")) or ""
-            kind = {"fastapi.FastAPI": "app", "fastapi.applications.FastAPI": "app", "fastapi.APIRouter": "router",
-                    "fastapi.routing.APIRouter": "router"}.get(callee)
+            kind = APP_CLASSES.get(values.external(module, right.child_by_field_name("function")) or "")
             if kind is None:
                 continue
             key = f"{module.name}:{module.text(left)}"
@@ -345,13 +359,92 @@ def _object_of(project: Project, values: Values, objects: dict, module: Module, 
     return None
 
 
-def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict]) -> list[tuple]:
+def _objects_of(project: Project, values: Values, objects: dict, module: Module, node, depth: int = 0) -> list[_Obj]:
+    """The objects an expression names: a name, a loop variable over a literal list of them, or a parameter of a
+    registration function (`def register(app): app.include_router(...)`) bound at each of its call sites."""
+    obj = _object_of(project, values, objects, module, node)
+    if obj is not None or node is None or node.type != "identifier" or depth > 3:
+        return [obj] if obj is not None else []
+    name, out = module.text(node), []
+    current = node.parent
+    while current is not None and current.type != "function_definition":
+        if current.type == "for_statement" and module.text(current.child_by_field_name("left")) == name:
+            items = current.child_by_field_name("right")
+            for item in items.named_children if items is not None and items.type in ("list", "tuple") else ():
+                out += _objects_of(project, values, objects, module, item, depth + 1)
+            return out
+        current = current.parent
+    if current is None:
+        return []
+    names = [item[0] for item in parameters(module, current)]
+    if name not in names:
+        return []
+    position = names.index(name)
+    for caller, call in _callers(project, values, module, current):
+        positional, keywords = arguments(call)
+        argument = positional[position] if position < len(positional) else keywords.get(name)
+        out += _objects_of(project, values, objects, caller, argument, depth + 1)
+    return out
+
+
+def _callers(project: Project, values: Values, module: Module, function) -> list[tuple]:
+    """(module, call) of the project's calls to one function (indexed once per project)."""
+    index = getattr(project, "_call_index", None)
+    if index is None:
+        index = project._call_index = {}
+        for owner in set(project.modules.values()):
+            for node in walk(owner.root):
+                callee = node.child_by_field_name("function") if node.type == "call" else None
+                if callee is not None and callee.type in ("identifier", "attribute"):
+                    target = values.resolve(owner, callee)
+                    if target and target[0] == "function":
+                        index.setdefault((target[1].path, target[2].start_byte), []).append((owner, node))
+    return index.get((module.path, function.start_byte), [])
+
+
+def fastapi_version(project: Project, files: dict[str, str]) -> tuple[int, ...] | None:
+    """The FastAPI version the project pins exactly (a lock file, or ==): None when only a range is known."""
+    base = "" if project.directory == "." else project.directory + "/"
+    for name in ("uv.lock", "poetry.lock", "pdm.lock"):
+        match = re.search(r'name = "fastapi"\s*\nversion = "([\d.]+)"', files.get(base + name, ""))
+        if match:
+            return tuple(int(part) for part in match.group(1).split(".")[:3])
+    for path, text in sorted(files.items()):
+        if path.startswith(base) and "/" not in path[len(base):] and python_manifest(path):
+            match = PINNED.search(text) or POETRY_PINNED.search(text)
+            if match:
+                return tuple(int(part) for part in match.group(1).split(".")[:3])
+    return None
+
+
+def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
+            files: dict[str, str] | None = None) -> list[tuple]:
     """Mount and Route facts of one project; returns (route id, project, module, handler function)."""
     values = Values(project.modules)
     objects = project.objects = _objects(project, values)
     ledger.frameworks.add("fastapi")
+    pending: list[tuple] = []         # (Route, module, function, owner key) in source order
+    includes: list[tuple] = []        # (module, start byte, parent key, Mount)
+    mounted: set[str] = set()
     for obj in objects.values():
-        if obj.kind == "app":
+        bad = _bad_prefix(obj.prefix)
+        if bad:
+            issues.append(_prefix_error(obj.module, obj.node, bad))
+            project.broken.add(obj.key)
+        _, keywords = arguments(obj.node)
+        if obj.kind == "app" and keywords.get("routes") is not None and keywords["routes"].type == "list":
+            for item in keywords["routes"].named_children:
+                _starlette(project, values, objects, obj.module, item, obj.key, service, ledger, pending, mounted,
+                           issues, 0)
+    for module in sorted(set(project.modules.values()), key=lambda item: item.path):
+        for node in walk(module.root):
+            if node.type == "call" and (node.child_by_field_name("function") or node).type == "attribute":
+                _registration(project, values, objects, module, node, service, ledger, pending, includes, mounted,
+                              issues)
+            if node.type == "decorated_definition":
+                _decorated(project, values, objects, module, node, pending)
+    for obj in objects.values():
+        if obj.kind == "app" and obj.key not in mounted:
             ledger.mount(Mount("root:" + obj.key, service, None, obj.key, [], Location(obj.module.path,
                                                                                     obj.module.line(obj.node)),
                                kind="root", syntax="fastapi"))
@@ -359,82 +452,248 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict]) 
                 ledger.mount(Mount("root-path:code:" + obj.key, service, None, obj.key, obj.root_path,
                                    Location(obj.module.path, obj.module.line(obj.node)), kind="root-path",
                                    syntax="fastapi", source="code"))
+    version = fastapi_version(project, files or {})
+    late = version is not None and version < LATE_INCLUDE
+    for module, start, parent, mount in includes:
+        # F-API-08: the parent was already included before this include ran (same module, earlier statement)
+        earlier = [item for item in includes if item[3].child == parent]
+        if earlier and all(item[0] is module and item[1] < start for item in earlier):
+            if late:
+                issues.append({"code": "CONTROLLER_NOT_IN_APPLICATION", "at": "/apis",
+                               "detail": f"{module.path}:{mount.location.line}: FastAPI {_dotted(version)} copies a "
+                                         "router's routes when it is included; this include runs after its parent "
+                                         "router was included, so its routes are not served (FastAPI < 0.137.0)"})
+                continue
+            if version is None:
+                project.version_dependent[mount.child] = f"{module.path}:{mount.location.line}"
+        ledger.mount(mount)
+    broken = project.broken
     handlers = []
-    for module in sorted(set(project.modules.values()), key=lambda item: item.path):
-        for node in walk(module.root):
-            if node.type == "call" and (node.child_by_field_name("function") or node).type == "attribute":
-                function = node.child_by_field_name("function")
-                verb = module.text(function.child_by_field_name("attribute"))
-                if verb == "include_router":
-                    _include(project, values, objects, module, node, service, ledger)
-                elif verb == "add_middleware":
-                    positional, _ = arguments(node)
-                    name = values.external(module, positional[0]) if positional else None
-                    if (name or "").rsplit(".", 1)[-1] not in PLAIN_MIDDLEWARE:
-                        project.middleware.append(f"{module.path}:{module.line(node)}")
-                elif verb in ("websocket", "websocket_route", "add_api_websocket_route", "add_websocket_route"):
-                    owner = _object_of(project, values, objects, module, function.child_by_field_name("object"))
-                    if owner is not None:
-                        issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
-                                       "detail": f"{module.path}:{module.line(node)}: WebSocket endpoint; WebSocket "
-                                                 "endpoints are not listed as HTTP APIs"})
-            if node.type != "decorated_definition":
+    for route, module, function, owner in pending:
+        if owner in broken:
+            continue
+        mine = [item for item in includes if item[3].child == owner]
+        if mine and all(item[0] is module and item[1] < route.location.start_byte for item in mine):
+            # F-API-07: the route is added after every include of its router
+            if late:
+                issues.append({"code": "CONTROLLER_NOT_IN_APPLICATION", "at": "/apis",
+                               "detail": f"{route.location.file}:{route.location.line}: the route is added after its "
+                                         f"router was included; FastAPI {_dotted(version)} does not serve it "
+                                         "(FastAPI < 0.137.0)"})
                 continue
-            definition = node.child_by_field_name("definition")
-            if definition is None or definition.type != "function_definition":
-                continue
-            for decorator in node.named_children:
-                if decorator.type != "decorator" or not decorator.named_children:
-                    continue
-                call = decorator.named_children[0]
-                function = call.child_by_field_name("function") if call.type == "call" else None
-                if function is None or function.type != "attribute":
-                    continue
-                verb = module.text(function.child_by_field_name("attribute"))
-                if verb == "middleware":                       # @app.middleware("http"): reads every request
-                    project.middleware.append(f"{module.path}:{module.line(decorator)}")
-                if verb not in HTTP_METHODS and verb != "api_route":
-                    continue
-                owner = _object_of(project, values, objects, module, function.child_by_field_name("object"))
-                if owner is None:
-                    continue
-                positional, keywords = arguments(call)
-                raw = positional[0] if positional else keywords.get("path")
-                text = string_value(module, raw)
-                methods = [verb.upper()]
-                if verb == "api_route":
-                    listed = keywords.get("methods")
-                    methods = sorted({(string_value(module, item) or "").upper() for item in listed.named_children}
-                                     - {""}) if listed is not None and listed.type in ("list", "set", "tuple") \
-                        else ["GET"]
-                path = [*owner.prefix, Literal(PATH_CONVERTER.sub(r"{\1}", text))] if text is not None else \
-                    [Unknown(f"route path {module.text(raw)[:80]} is not static")]
-                for method in methods:
-                    route = Route(f"{module.path}:{module.line(call)}:{method}:{text}@{owner.key}", "fastapi",
-                                  owner.key, method, path, Location(module.path, module.line(decorator),
-                                                                    decorator.start_byte), syntax="fastapi")
-                    ledger.route(route)
-                    handlers.append((route.id, project, module, definition))
-                    if keywords.get("dependencies") is not None:
-                        project.route_dependencies[route.id] = (module, keywords["dependencies"])
+            if version is None:
+                project.version_dependent[route.id] = f"{route.location.file}:{route.location.line}"
+        if _empty_path(route, objects.get(owner), mine):
+            issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
+                           "detail": f"{route.location.file}:{route.location.line}: the route path and every prefix "
+                                     "above it are empty; FastAPI refuses to start with it (FastAPIError)"})
+            continue
+        ledger.route(route)
+        handlers.append((route.id, project, module, function))
     return handlers
 
 
-def _include(project, values, objects, module, node, service, ledger) -> None:
-    function = node.child_by_field_name("function")
-    parent = _object_of(project, values, objects, module, function.child_by_field_name("object"))
-    positional, keywords = arguments(node)
-    child = _object_of(project, values, objects, module, positional[0] if positional else keywords.get("router"))
-    if parent is None or child is None:
+def _dotted(version) -> str:
+    return ".".join(map(str, version))
+
+
+def _bad_prefix(prefix: list) -> str | None:
+    """A literal prefix FastAPI's assert refuses: not starting with "/" or ending with "/"."""
+    text = prefix[0].text if len(prefix) == 1 and isinstance(prefix[0], Literal) else None
+    return text if text and (not text.startswith("/") or text.endswith("/")) else None
+
+
+def _prefix_error(module: Module, node, prefix: str) -> dict:
+    return {"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
+            "detail": f"{module.path}:{module.line(node)}: prefix {safe_text(prefix)[:80]} must start with '/' and not "
+                      "end with '/'; FastAPI refuses it (AssertionError), its routes are not listed"}
+
+
+def _empty_path(route: Route, owner: _Obj | None, includes: list) -> bool:
+    """F-API-09a: an empty route path whose router prefix and include prefixes are all empty."""
+    path = route.path
+    if not (len(path) == 2 and all(isinstance(part, Literal) and part.text == "" for part in path)):
+        return False
+    if owner is None or owner.kind == "app":
+        return owner is not None
+    return all(len(item[3].path) == 1 and isinstance(item[3].path[0], Literal) and item[3].path[0].text == ""
+               for item in includes)
+
+
+def _record(project, module, call, owner: _Obj, methods, raw, function, location, pending) -> None:
+    text = string_value(module, raw)
+    path = [*owner.prefix, Literal(PATH_CONVERTER.sub(r"{\1}", text))] if text is not None else \
+        [Unknown(f"route path {module.text(raw)[:80]} is not static")]
+    for method in methods:
+        route = Route(f"{module.path}:{module.line(call)}:{method}:{text}@{owner.key}", "fastapi", owner.key, method,
+                      path, location, syntax="fastapi")
+        project.route_calls[route.id] = (module, call)
+        pending.append((route, function[0], function[1], owner.key))
+
+
+def _methods(module: Module, listed, default: list[str]) -> list[str]:
+    if listed is None:
+        return default
+    if listed.type in ("list", "set", "tuple"):
+        return sorted({(string_value(module, item) or "").upper() for item in listed.named_children} - {""})
+    return [None]
+
+
+def _decorated(project, values, objects, module, node, pending) -> None:
+    """@app.get(...) / @router.api_route(...) / @app.route(...) on a function, and @app.middleware("http")."""
+    definition = node.child_by_field_name("definition")
+    if definition is None or definition.type != "function_definition":
         return
+    for decorator in node.named_children:
+        if decorator.type != "decorator" or not decorator.named_children:
+            continue
+        call = decorator.named_children[0]
+        function = call.child_by_field_name("function") if call.type == "call" else None
+        if function is None or function.type != "attribute":
+            continue
+        verb = module.text(function.child_by_field_name("attribute"))
+        if verb == "middleware":                       # @app.middleware("http"): reads every request
+            project.middleware.append(("function", module, definition, module.site(decorator)))
+        if verb not in HTTP_METHODS and verb not in ("api_route", "route"):
+            continue
+        owner = _object_of(project, values, objects, module, function.child_by_field_name("object"))
+        if owner is None:
+            continue
+        positional, keywords = arguments(call)
+        raw = positional[0] if positional else keywords.get("path")
+        methods = [verb.upper()] if verb in HTTP_METHODS else _methods(module, keywords.get("methods"), ["GET"])
+        before = len(pending)
+        _record(project, module, call, owner, methods, raw, (module, definition),
+                Location(module.path, module.line(decorator), decorator.start_byte), pending)
+        for route, *_ in pending[before:]:
+            if verb == "route":
+                project.starlette.add(route.id)
+            elif keywords.get("dependencies") is not None:
+                project.route_dependencies[route.id] = (module, keywords["dependencies"])
+            project.route_decorators[route.id] = [(module, item) for item in node.named_children
+                                                  if item.type == "decorator" and item is not decorator]
+
+
+def _endpoint(values: Values, module: Module, node) -> tuple | None:
+    found = values.resolve(module, node) if node is not None and node.type in ("identifier", "attribute") else None
+    return (found[1], found[2]) if found and found[0] == "function" else None
+
+
+def _registration(project, values, objects, module, node, service, ledger, pending, includes, mounted,
+                  issues) -> None:
+    """include_router, add_api_route, add_route, mount, routes.append(Route / Mount), add_middleware, websocket."""
+    function = node.child_by_field_name("function")
+    verb = module.text(function.child_by_field_name("attribute"))
+    receiver = function.child_by_field_name("object")
+    positional, keywords = arguments(node)
+    if verb == "include_router":
+        children = _objects_of(project, values, objects, module, positional[0] if positional else keywords.get("router"))
+        for parent in _objects_of(project, values, objects, module, receiver):
+            for child in children:
+                _include(project, values, module, node, parent, child, keywords, service, includes, issues)
+    elif verb in ("add_api_route", "add_route"):
+        endpoint = _endpoint(values, module, positional[1] if len(positional) > 1 else keywords.get("endpoint"))
+        for owner in _objects_of(project, values, objects, module, receiver):
+            if endpoint is None:
+                issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
+                               "detail": f"{module.path}:{module.line(node)}: the endpoint of {verb} is not a function "
+                                         "the scan read (lambda, functools.partial or outside the project)"})
+                continue
+            before = len(pending)
+            _record(project, module, node, owner, _methods(module, keywords.get("methods"), ["GET"]),
+                    positional[0] if positional else keywords.get("path"), endpoint,
+                    Location(module.path, module.line(node), node.start_byte), pending)
+            for route, *_ in pending[before:]:
+                if verb == "add_route":
+                    project.starlette.add(route.id)
+                elif keywords.get("dependencies") is not None:
+                    project.route_dependencies[route.id] = (module, keywords["dependencies"])
+    elif verb == "mount":
+        child_node = positional[1] if len(positional) > 1 else keywords.get("app")
+        for parent in _objects_of(project, values, objects, module, receiver):
+            for child in _objects_of(project, values, objects, module, child_node):
+                _sub(module, node, parent, child, positional[0] if positional else keywords.get("path"), service,
+                     ledger, mounted, values)
+    elif verb == "append" and receiver is not None and module.text(receiver).endswith("routes"):
+        # app.router.routes.append(Route(...)) / app.routes.append(...): the list FastAPI matches
+        owner_node = receiver.child_by_field_name("object")
+        if owner_node is not None and owner_node.type == "attribute" and \
+                module.text(owner_node.child_by_field_name("attribute")) == "router":
+            owner_node = owner_node.child_by_field_name("object")
+        for owner in _objects_of(project, values, objects, module, owner_node):
+            for item in positional:
+                _starlette(project, values, objects, module, item, owner.key, service, ledger, pending, mounted,
+                           issues, 0)
+    elif verb == "add_middleware":
+        name = values.external(module, positional[0]) if positional else None
+        if (name or "").rsplit(".", 1)[-1] not in PLAIN_MIDDLEWARE:
+            project.middleware.append(("class", module, positional[0] if positional else None, module.site(node)))
+    elif verb in ("websocket", "websocket_route", "add_api_websocket_route", "add_websocket_route"):
+        if _object_of(project, values, objects, module, receiver) is not None:
+            issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
+                           "detail": f"{module.path}:{module.line(node)}: WebSocket endpoint; WebSocket "
+                                     "endpoints are not listed as HTTP APIs"})
+
+
+def _include(project, values, module, node, parent, child, keywords, service, includes, issues) -> None:
     if keywords.get("dependencies") is not None:
         # shortcut: applies to every chain through the child router, as one include_router per router is the norm
         project.include_dependencies.setdefault(child.key, []).append((module, keywords["dependencies"]))
     prefix = keywords.get("prefix")
     text = string_value(module, prefix) if prefix is not None else ""
     path = [Literal(text)] if text is not None else values.fragments(module, prefix)
-    ledger.mount(Mount(f"{parent.key}>{child.key}@{module.path}:{node.start_byte}", service, parent.key, child.key,
-                       path, Location(module.path, module.line(node), node.start_byte), syntax="fastapi"))
+    if _bad_prefix(path):
+        issues.append(_prefix_error(module, node, _bad_prefix(path)))
+        return
+    includes.append((module, node.start_byte, parent.key, Mount(
+        f"{parent.key}>{child.key}@{module.path}:{node.start_byte}", service, parent.key, child.key, path,
+        Location(module.path, module.line(node), node.start_byte), syntax="fastapi")))
+
+
+def _sub(module, node, parent, child, raw, service, ledger, mounted, values) -> None:
+    """app.mount("/sub", subapp): the sub-application's routes under the mount path (F-API-13)."""
+    text = string_value(module, raw)
+    path = [Literal(text)] if text is not None else values.fragments(module, raw)
+    mounted.add(child.key)
+    ledger.mount(Mount(f"{parent.key}>{child.key}@mount:{module.path}:{node.start_byte}", service, parent.key,
+                       child.key, path, Location(module.path, module.line(node), node.start_byte), syntax="fastapi"))
+
+
+def _starlette(project, values, objects, module, node, owner, service, ledger, pending, mounted, issues,
+               depth) -> None:
+    """A Starlette Route(...) / Mount(...) in a routes list (F-API-14): no FastAPI dependency or field reading."""
+    if node is None or node.type != "call" or depth > 4:
+        return
+    callee = values.external(module, node.child_by_field_name("function")) or ""
+    positional, keywords = arguments(node)
+    raw = positional[0] if positional else keywords.get("path")
+    if callee in STARLETTE_ROUTE:
+        endpoint = _endpoint(values, module, positional[1] if len(positional) > 1 else keywords.get("endpoint"))
+        if endpoint is None:
+            issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
+                           "detail": f"{module.path}:{module.line(node)}: the endpoint of a Route is not a function "
+                                     "the scan read"})
+            return
+        holder = _Obj(owner, "router", module, node, [Literal("")])
+        before = len(pending)
+        _record(project, module, node, holder, _methods(module, keywords.get("methods"), ["GET"]), raw, endpoint,
+                Location(module.path, module.line(node), node.start_byte), pending)
+        project.starlette.update(route.id for route, *_ in pending[before:])
+    elif callee in STARLETTE_MOUNT:
+        text = string_value(module, raw)
+        path = [Literal(text)] if text is not None else values.fragments(module, raw)
+        inner = keywords.get("routes")
+        if inner is not None and inner.type == "list":
+            key = f"{module.name}:Mount@{node.start_byte}"
+            ledger.mount(Mount(f"{owner}>{key}", service, owner, key, path,
+                               Location(module.path, module.line(node), node.start_byte), syntax="fastapi"))
+            for item in inner.named_children:
+                _starlette(project, values, objects, module, item, key, service, ledger, pending, mounted, issues,
+                           depth + 1)
+        app = keywords.get("app") or (positional[1] if len(positional) > 1 else None)
+        for child in _objects_of(project, values, objects, module, app):
+            parent = objects.get(owner) or _Obj(owner, "router", module, node)
+            _sub(module, node, parent, child, raw, service, ledger, mounted, values)
 
 
 SIMPLE = {"str": "string", "int": "integer", "float": "number", "bool": "boolean", "UUID": "string",
@@ -487,15 +746,35 @@ def _row(project, service, route, computed, module, function, index) -> tuple[di
 PLAIN_MIDDLEWARE = {"CORSMiddleware", "GZipMiddleware", "TrustedHostMiddleware", "HTTPSRedirectMiddleware"}
 
 
+def _registration_notes(project, route, computed, api, index, issues) -> None:
+    """What the registration itself says about a row: a Starlette route (no FastAPI field reading), a route whose
+    serving depends on the FastAPI version (F-API-07 / 08, version not pinned)."""
+    if route.id in project.starlette:
+        api["fields"]["request"] = {"parameters": None, "body": {"state": "unresolved"}}
+        issues.append({"code": "REQUEST_BODY_UNRESOLVED", "at": f"/apis/{index}/fields/request",
+                       "detail": f"{route.location.file}:{route.location.line} is a Starlette route: its endpoint reads "
+                                 "the Request itself, so its parameters and body are not declared"})
+    where = project.version_dependent.get(route.id) or next(
+        (project.version_dependent[key] for key in computed.routers if key in project.version_dependent), None)
+    if where:
+        issues.append({"code": "API_CONDITIONAL", "at": f"/apis/{index}",
+                       "detail": f"Served only by FastAPI 0.137.0 and later: the route or its router is added after "
+                                 f"the include at {where}, and the project does not pin its FastAPI version"})
+
+
 def _access(project, route, computed, module, function, index):
-    """The security schemes the route's dependencies reach (python/access.py)."""
+    """The route's access: the security schemes its dependencies reach, its other decorators, the middleware and the
+    handler's own checks (python/access.py)."""
     values = Values(project.modules)
     found = access.Found()
     sites = [(owner, call, "handler_method") for owner, call, _ in access.handler_dependencies(values, module, function)]
     if route.id in project.route_dependencies:
         owner, node = project.route_dependencies[route.id]
         sites += [(owner, call, "route_method") for call in access.dependency_calls(values, owner, node)]
-    for key in computed.routers:
+    routers = list(computed.routers)
+    apps = [position for position, key in enumerate(routers) if getattr(project.objects.get(key), "kind", "") == "app"]
+    # a mounted sub-application does not inherit the parent's dependencies (F-API-13); Starlette routes take none
+    for key in [] if route.id in project.starlette else routers[apps[-1] if apps else 0:]:
         obj = project.objects.get(key)
         lists = ([(obj.module, obj.dependencies)] if obj is not None and obj.dependencies is not None else []) \
             + project.include_dependencies.get(key, [])
@@ -503,7 +782,11 @@ def _access(project, route, computed, module, function, index):
                   for call in access.dependency_calls(values, owner, node)]
     for owner, call, scope in sites:
         access.follow(values, owner, call, scope, found)
-    return access.judgement(found, project.middleware, f"{module.path}:{module.line(function)}", index)
+    for owner, decorator in project.route_decorators.get(route.id, []):
+        access.decorator(values, owner, decorator, found)
+    access.handler_checks(values, module, function, found)
+    middleware = [access.middleware(values, *item) for item in project.middleware]
+    return access.judgement(found, middleware, computed.raw, f"{module.path}:{module.line(function)}", index)
 
 
 def _duplicates(apis: list[dict], issues: list[dict]) -> None:
