@@ -41,6 +41,17 @@ def served(status_counts: Mapping[str, int]) -> bool:
     return any(str(status).startswith("2") and count for status, count in status_counts.items())
 
 
+# The API documentation pages a framework serves on its own (FastAPI, springdoc, springfox): no team writes them as
+# an API, so a log-only call to one is not Shadow. Whole paths only, so `/projects/{id}/docs` stays a normal API.
+API_DOC_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json", "/swagger.json",
+                           "/swagger-ui.html", "/v2/api-docs", "/v3/api-docs", "/v3/api-docs.yaml"})
+API_DOC_PREFIXES = ("/swagger-ui/", "/v3/api-docs/", "/swagger-resources")
+
+
+def api_doc_page(path: str) -> bool:
+    return path in API_DOC_PATHS or path.startswith(API_DOC_PREFIXES)
+
+
 @dataclass
 class CodeRef:
     index: int
@@ -757,7 +768,7 @@ class InventoryBuilder:
         if sources["spec"]:
             return "documented"
         if (has_code or has_spec) and sources["log"] and not sources["code"] and entry.key not in self._undetermined:
-            return "shadow" if served(entry.usage.status_counts) else "unknown"
+            return "shadow" if served(entry.usage.status_counts) and not api_doc_page(entry.path_key) else "unknown"
         if has_spec and sources["code"]:
             return "not_in_spec"
         return "unknown"
