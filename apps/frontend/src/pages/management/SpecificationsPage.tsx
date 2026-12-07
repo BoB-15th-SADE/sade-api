@@ -115,7 +115,7 @@ function SpecificationBody({ item, onClose, onRenamed }: { item: Specification; 
         <dt className="text-muted-foreground">{t('Version')}</dt><dd>{item.info.version} <span className="text-xs text-muted-foreground">OpenAPI {item.openapi}</span></dd>
         <dt className="text-muted-foreground">{t('Source')}</dt><dd><Origin item={item} /></dd>
         <dt className="text-muted-foreground">{t('Status')}</dt><dd><Status item={item} /></dd>
-        {item.original_sha256 && <><dt className="text-muted-foreground">SHA-256</dt><dd className="font-mono text-xs break-all">{item.original_sha256}</dd></>}
+        {item.original_sha256 && <><dt className="text-muted-foreground">SHA-256</dt><dd className="font-mono text-xs [overflow-wrap:anywhere]">{item.original_sha256}</dd></>}
       </dl>
       <div className="flex flex-wrap gap-x-4 gap-y-2"><Download href={`/api/v1/specs/${item.spec_id}`} name={`${item.service}-${item.original_sha256 ? 'original' : 'openapi'}.json`} />{converted && <Download href={`/api/v1/specs/${item.spec_id}/converted`} name={`${item.service}-sade.json`} />}</div>
       {renamed && <Note>{t('Service name saved. API results are being updated.')}</Note>}

@@ -3,11 +3,13 @@
 from dataclasses import dataclass, field, replace
 from collections import Counter
 import json
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
+from sade_common import sensitive
 from sade_common.fields import Flattened, field_key, flatten_fields, openapi_operations
 from sade_common.paths import make_path_key
 
+from .classified import code_fields_classified
 from .addresses import AddressBuilder
 from .exposure import ExposureJudge
 from .fieldmerge import merge_fields, source_fields
@@ -18,7 +20,6 @@ from .names import ServiceNames
 from .paths import (LogPathRewriter, case_insensitive_groups, declared_match, join_path, last_param_takes_rest, log_shaped_path, match_rank,
                     server_path, split_candidates)
 
-NOT_FOUND_STATUSES = {"404", "405"}
 # Alias suggestions (chapter 2, 11-27): a log-only service and a code or spec service that share this many APIs.
 ALIAS_MIN_SHARED = 3
 ALIAS_ENOUGH_SHARED = 10
@@ -31,6 +32,24 @@ def _distinctive(path_key: str) -> bool:
     """A path that says which service it is: a fixed segment, and not only a health or metrics name."""
     fixed = [s for s in path_key.split("/") if s and s != "{}"]
     return bool(fixed) and not (len(fixed) == 1 and fixed[0].lower() in ALIAS_COMMON_PATHS)
+
+
+def served(status_counts: Mapping[str, int]) -> bool:
+    """Whether a log shows the service has the path: a 2xx answer. 404 and 405, 401 and 403 from an auth filter,
+    400, a redirect to a login page and 5xx can come back for a path no route has, so without a 2xx a log-only API
+    is not Shadow: whether the service has it is unknown."""
+    return any(str(status).startswith("2") and count for status, count in status_counts.items())
+
+
+# The API documentation pages a framework serves on its own (FastAPI, springdoc, springfox): no team writes them as
+# an API, so a log-only call to one is not Shadow. Whole paths only, so `/projects/{id}/docs` stays a normal API.
+API_DOC_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json", "/swagger.json",
+                           "/swagger-ui.html", "/v2/api-docs", "/v3/api-docs", "/v3/api-docs.yaml"})
+API_DOC_PREFIXES = ("/swagger-ui/", "/v3/api-docs/", "/swagger-resources")
+
+
+def api_doc_page(path: str) -> bool:
+    return path in API_DOC_PATHS or path.startswith(API_DOC_PREFIXES)
 
 
 @dataclass
@@ -195,8 +214,18 @@ class InventoryBuilder:
         exposure: ExposureJudge,
         addresses: "AddressBuilder",
         external_targets: set[str] | frozenset[str] = frozenset(),
+        scoped_names: Mapping[str, Sequence[str]] | None = None,
     ):
         self.inputs = inputs
+        # A service name several scanned repositories declare (mapping/scopes.py): their code got scoped names, and a
+        # log of that name is matched per API to the one repository whose code has the API (_find).
+        self._scoped = {names.group(name): [names.group(item) for item in scoped]
+                        for name, scoped in (scoped_names or {}).items()}
+        self._log_resolved: set[str] = set()   # scoped groups at least one log API was matched to
+        # Declared APIs of several such repositories that one log API matched: called, but which one is unknown.
+        self._ambiguous_logs: dict[int, list[Entry]] = {}
+        self._undetermined: set[str] = set()
+        self.rules = sensitive.effective(inputs.data_types)  # the rules log detection applies (log_detection)
         self.external_targets = external_targets  # groups of outside targets seen only in callers' logs (#154)
         self.exposure = exposure
         self.addresses = addresses
@@ -213,6 +242,8 @@ class InventoryBuilder:
             (row["service"], row["method"], row["path"], row["version"], row["environment"]): row
             for row in (inputs.log_inventory or {}).get("sade.route_observations", [])
         }
+        # Log analysis kept only the newest route observations: a build missing from them may still be in the logs.
+        self.route_observations_truncated = bool((inputs.log_inventory or {}).get("sade.route_observations_truncated"))
         self.capture_identities = Counter(
             (item["service"], capture["deployment_version"], capture["environment"])
             for code in inputs.codes() for item in (code.code_inventory or {}).get("build_evidence", [])
@@ -355,9 +386,10 @@ class InventoryBuilder:
 
     # ---- logs ---------------------------------------------------------------------------------
 
-    def _candidates(self, group: str, method: str, observed_key: str, fixed_first: bool) -> list[Entry]:
+    def _candidates(self, group: str, method: str, observed_key: str, fixed_first: bool, counted: bool = False) -> list[Entry]:
         """Declared APIs a log key belongs to. `fixed_first`: only those that match without a `{}` taking a plain
-        segment (several are split by exact path). Otherwise the one closest API among those that need it."""
+        segment (several are split by exact path). Otherwise the one closest API among those that need it.
+        `counted`: the log key has `{}` positions counted from many values (declared_match)."""
         fold = self._ignore_case(group)
         matched, next_matches = [], []
         for entry in self.entries.values():
@@ -365,7 +397,7 @@ class InventoryBuilder:
                 route = next((ref.api["code"]["next_route"] for ref in entry.codes if "next_route" in ref.api["code"]), None)
                 catch_all = route.get("catch_all") if route else None
                 taken = declared_match(observed_key, entry.path_key, fold, self._tail and route is None,
-                                       next_catch_all=catch_all, next_file_route=route is not None)
+                                       next_catch_all=catch_all, next_file_route=route is not None, counted=counted)
                 if route is not None and taken is not None:
                     # Next resolves the pathname before dispatching the HTTP method.
                     segments = [0 if part != "{}" else 1 for part in entry.path_key.strip("/").split("/")]
@@ -399,9 +431,25 @@ class InventoryBuilder:
         """(observed key, declared APIs, rewrite) for a log API: fixed matches of the path as seen and of its
         gateway rewrites first, then matches where a declared `{}` takes a plain value (`/products/iphone-15`)."""
         variants = self._log_variants(log)
+        # A position log analysis made {id} by counting values (it lists examples then) can hold declared words.
+        counted = bool(log.row.get("sade.id_examples"))
+        if scoped := self._scoped.get(log.group):
+            # Per API: the repository whose code declares this method and path. When several do (copies of one
+            # repository), which one was called cannot be told, so the log stays apart. Checked before the logged
+            # name's own APIs, which are then only an uploaded spec that kept the name.
+            for fixed_first in (True, False):
+                for observed_key, rewrite in variants:
+                    found = {group: candidates for group in scoped
+                             if (candidates := self._candidates(group, log.method, observed_key, fixed_first, counted))}
+                    if len(found) == 1:
+                        self._log_resolved.update(found)
+                        return observed_key, next(iter(found.values())), rewrite
+                    if found:
+                        self._ambiguous_logs[id(log)] = [entry for entries in found.values() for entry in entries]
+                        return log.path_key, [], None
         for fixed_first in (True, False):
             for observed_key, rewrite in variants:
-                candidates = self._candidates(log.group, log.method, observed_key, fixed_first)
+                candidates = self._candidates(log.group, log.method, observed_key, fixed_first, counted)
                 if candidates:
                     return observed_key, candidates, rewrite
         return log.path_key, [], None
@@ -444,7 +492,13 @@ class InventoryBuilder:
             if rewrite is not None and rewrite(log.template) != log.template:
                 extras = replace(extras, external_path=log.template)
 
-            if len(candidates) == 1:
+            if ambiguous := self._ambiguous_logs.get(id(log)):
+                # Declared, so not Shadow; called, so not "not called"; by which repository, unknown. The calls stay
+                # on a log-only API of the logged name, which _status keeps out of Shadow.
+                self._undetermined.update(entry.key for entry in ambiguous)
+                self._attach_log_only(log, row.get("sade.calls") or 0, row.get("sade.status_counts") or {}, row.get("sade.first_seen"), row.get("sade.last_seen"), extras)
+                self._undetermined.add(self._entry(log.group, log.method, log.path_key).key)
+            elif len(candidates) == 1:
                 self._attach(candidates[0], row.get("sade.calls") or 0, row.get("sade.status_counts") or {}, row.get("sade.first_seen"), row.get("sade.last_seen"), extras)
             elif candidates:
                 self._split(log, observed_key, candidates, rewrite, extras)
@@ -456,14 +510,15 @@ class InventoryBuilder:
     def _split(self, log: LogApi, observed_key: str, candidates: list[Entry], rewrite: Callable[[str], str], extras: RowExtras) -> None:
         """Several declared APIs match (`/reports/2024` and `/reports/{year}`).
 
-        Fixed candidates are counted by exact path, given in the log's own shape (before the gateway
-        rewrite); every other call of the log API goes to the `{}` candidate, or stays log-only.
+        Fixed candidates are counted by path, given in the log's own shape (before the gateway rewrite) with
+        `{}` where they take any value; every other call of the log API goes to the `{}` candidate, or stays
+        log-only.
         """
         if self.count_calls is None:
             raise MappingRetryableError(f"count_calls_by_path is needed for {log.row.get('sade.api_key')}")
         extras = replace(extras, priority_ambiguous=True)
         by_key = {entry.path_key: entry for entry in candidates}
-        fixed, general, _ = split_candidates(observed_key, list(by_key))
+        fixed, general = split_candidates(observed_key, list(by_key))
         exact: dict[str, Entry] = {}
         for key in fixed:
             log_path = log_shaped_path(log.path_key, rewrite, key, self._ignore_case(log.group))
@@ -477,6 +532,8 @@ class InventoryBuilder:
                 path_key=log.path_key,
                 exact_paths=sorted(exact),
                 window=(self.inputs.log_inventory or {}).get("sade.window") or {},
+                # Only when set, so a counter without the argument (role 4's contract) keeps working.
+                **({"ignore_case": True} if self._ignore_case(log.group) else {}),
             )
         except Exception as error:
             raise MappingRetryableError(f"count_calls_by_path failed for {log.row.get('sade.api_key')}: {error}") from error
@@ -544,7 +601,7 @@ class InventoryBuilder:
         if candidates:
             if len(candidates) == 1:
                 return candidates[0], rewrite
-            _, general, _ = split_candidates(observed_key, [entry.path_key for entry in candidates])
+            _, general = split_candidates(observed_key, [entry.path_key for entry in candidates])
             return next((e for e in candidates if e.path_key == general), candidates[0]), rewrite
         for target, rewrite, _ in self.rewriter.forwards(log.group, log.method, log.template):
             observed = make_path_key(rewrite(log.template), "observed")
@@ -706,14 +763,12 @@ class InventoryBuilder:
 
     def _status(self, entry: Entry, sources: dict[str, bool]) -> str:
         has_spec = self.names.has(entry.group, "spec")
-        has_code = self.names.has(entry.group, "code")
+        # A log-only API of a name several repositories declare is in none of them: still undeclared code.
+        has_code = self.names.has(entry.group, "code") or entry.group in self._scoped
         if sources["spec"]:
             return "documented"
-        if (has_code or has_spec) and sources["log"] and not sources["code"]:
-            statuses = set(entry.usage.status_counts)
-            if statuses and statuses <= NOT_FOUND_STATUSES:
-                return "unknown"
-            return "shadow"
+        if (has_code or has_spec) and sources["log"] and not sources["code"] and entry.key not in self._undetermined:
+            return "shadow" if served(entry.usage.status_counts) and not api_doc_page(entry.path_key) else "unknown"
         if has_spec and sources["code"]:
             return "not_in_spec"
         return "unknown"
@@ -739,7 +794,12 @@ class InventoryBuilder:
         if evidence:
             if evidence["mode"] == "required":
                 code = "declared"
-            elif evidence["mode"] in {"optional", "anonymous"}:
+            # "optional" alone means the credential is read and no rejection was recognized, not that one is absent:
+            # only a skipped credential branch shows the request goes on without it (priority.code_anonymous). With
+            # several scans of one API, every one must show it (the merged conditions are a union).
+            elif evidence["mode"] == "anonymous" or evidence["mode"] == "optional" and all(
+                    "credential_branch_skipped" in (((ref.api.get("code") or {}).get("auth_evidence") or {})
+                                                    .get("conditions") or ()) for ref in entry.codes):
                 code = "not_declared"
         elif entry.code:
             values = [(ref.api.get("code") or {}).get("access") for ref in entry.codes]
@@ -769,6 +829,8 @@ class InventoryBuilder:
             if row and self.capture_identities[(service, version, environment)] == 1:
                 observation = {key: row[key] for key in ("log_entries", "first_seen", "last_seen")}
                 capture = {**capture, "observation": observation}
+            elif not row and self.route_observations_truncated:
+                capture = {**capture, "observation_unavailable": True}
             enriched.append(capture)
         return {**library, "captures": enriched}
 
@@ -861,7 +923,11 @@ class InventoryBuilder:
             qualities = [dict(context.code_analysis or {"status": "unknown"}) for context in contexts]
             priority = ("failed", "running", "pending", "partial", "unknown", "not_analyzed", "completed")
             code = next(q for state in priority for q in qualities if q.get("status") == state).copy()
-            code.pop("classified_apis", None)   # read per API by priority; not repeated on every API
+            # Per API, as priority reads it: a gap elsewhere in the scan does not make this API partial.
+            if code.get("status") == "partial" and all(code_fields_classified(ref) for ref in entry.codes):
+                code["status"] = "completed"
+            code.pop("classified_apis", None)   # read per API above; not repeated on every API
+            code.pop("apis_fully_read", None)
             if len(entry.codes) > 1:
                 code["declaration_variants"] = True
                 if code.get("status") == "completed":
@@ -870,6 +936,17 @@ class InventoryBuilder:
         if entry.spec and entry.spec.upload.analysis is not None:
             quality["spec"] = entry.spec.upload.analysis
         return quality
+
+    def _log_body_labels(self, entry: Entry) -> dict[tuple, set[str]]:
+        """field_path -> types the logs found by that body key's name, as log detection matched it (rules.names by
+        name_key). A type the API's logs did not report is left out, so no field claims more than its logs found.
+        A key the masking replaced (`{key}`) has no name to match."""
+        found = {}
+        for _, _, path in entry.log_body_fields:
+            name = next((segment for segment in reversed(path) if segment != "[]"), "{key}")
+            if name != "{key}" and (labels := set(self.rules.field_types(name)) & (entry.log_labels or set())):
+                found[path] = labels
+        return found
 
     def _api(self, entry: Entry, partial: set[int]) -> Json:
         sources = {"code": entry.code is not None, "spec": entry.spec is not None, "log": entry.has_log}
@@ -889,7 +966,8 @@ class InventoryBuilder:
         if entry.spec:
             spec_fields = source_fields(flatten_fields(entry.spec.upload.document, path=entry.spec.path, method=entry.method), self._spec_sensitive(entry))
         compare = not any(ref.index in self._partial_indexes(ref.inputs) for ref in entry.codes)
-        fields, mismatch = merge_fields(code_fields, spec_fields, compare, entry.log_query_names, entry.log_body_fields)
+        fields, mismatch = merge_fields(code_fields, spec_fields, compare, entry.log_query_names, entry.log_body_fields,
+                                        self._log_body_labels(entry))
 
         labels = {label for f in fields for label in f["sensitive"]["labels"]} | (entry.log_labels or set())
         if entry.code or entry.spec:
@@ -911,7 +989,9 @@ class InventoryBuilder:
 
         if entry.usage.calls > 0:
             reason = "ok"
-        elif not self.names.has(entry.group, "log"):
+        elif entry.key in self._undetermined:
+            reason = "undetermined"
+        elif not self.names.has(entry.group, "log") and entry.group not in self._log_resolved:
             reason = "no_logs_for_service"
         else:
             reason = "not_called"
@@ -951,6 +1031,7 @@ class InventoryBuilder:
                 "last_seen": entry.usage.last_seen,
                 "status_counts": dict(sorted(entry.usage.status_counts.items())),
                 "reason": reason,
+                **({"undetermined": "same_name_repositories"} if reason == "undetermined" else {}),
                 **({"auth_observed": dict(sorted(entry.auth_observed.items()))} if entry.auth_observed else {}),
             },
             "sade.log_via": [{"service": service, "calls": calls, "matched_by": matched_by}

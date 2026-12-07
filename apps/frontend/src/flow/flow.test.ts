@@ -21,6 +21,7 @@ import { LEGACY_PRIORITY } from '../mocks/priority';
 import { CALL_STEPS, callStep, countShown, edgeLook, EXTERNAL_COLOR, LINE_GREY, lineFlow, LINE_FLOWS } from './appearance';
 import { databaseSystem, layoutInput } from './drawing';
 import { foldIsolated, isolatedHighlight } from './isolated';
+import { addUnknownCallers, UNKNOWN_CALLERS_ID } from './callers';
 import { sameServer } from './grouping';
 import { layoutGraph, toElk, trunksFor } from './layout';
 import { drawnLines, lineEdge, lineLit } from './lines';
@@ -214,9 +215,9 @@ describe('services with no line', () => {
     expect(isolatedHighlight({ nodes: new Set(['s3']), edges: new Set(), missing: [] }, folded)!.nodes.has(group.id)).toBe(true);
   });
 
-  it('leaves a single one as itself', () => {
+  it('folds a single one too, so it stays out of the callers column', () => {
     const one = { ...graph, nodes: graph.nodes.filter(x => x.id !== 's3' && x.id !== 's4') };
-    expect(foldIsolated(buildView(one)).nodes.some(v => v.isolatedGroup)).toBe(false);
+    expect(foldIsolated(buildView(one)).nodes.find(v => v.isolatedGroup)!.isolatedGroup!.members.map(m => m.id)).toEqual(['s2']);
   });
 });
 
@@ -411,8 +412,33 @@ describe('panel facts', () => {
         priority: LEGACY_PRIORITY,
         usage: { calls: 0, last_seen: null, reason: 'not_called' },
         history: { first_found_at: null, last_found_at: null, first_called_at: null, last_called_at: null, last_call: 'not_called' },
+        state: { value: null, missing: [], days: null, basis: true },
       }) as ApiListItem;
     const items = [api('/a', [], 'not_declared'), api('/b', ['EMAIL'], 'declared'), api('/c', ['PHONE'], 'not_declared'), api('/d', ['NAME'], 'unknown')];
     expect(apiPriority([...items, items[1]!]).map(a => a.path_template)).toEqual(['/c', '/d', '/b', '/a']);
+  });
+});
+
+describe('flows without a known caller', () => {
+  it('start from one Unknown callers box with dashed lines, one column before them', () => {
+    const graph = {
+      nodes: [n('c', { type: 'clients' }), n('gw'), n('s1'), n('s2'), n('d1'), n('lonely')],
+      edges: [e('c', 'gw', 'http'), e('gw', 's1', 'http'), e('s2', 'd1', 'database')],
+      unresolved: [],
+    };
+    const view = addUnknownCallers(buildView(graph));
+    const box = view.nodes.find(v => v.id === UNKNOWN_CALLERS_ID)!;
+    // s2 calls on but nothing reaches it. gw is reached from Clients, and a service with no line stays unconnected.
+    expect(box.unknownCallers!.entries.map(v => v.id)).toEqual(['s2']);
+    expect(view.edges.filter(x => x.unknownCaller).map(x => [x.source, x.target])).toEqual([[UNKNOWN_CALLERS_ID, 's2']]);
+    const column = (id: string) => view.nodes.find(v => v.id === id)!.column;
+    expect([column(UNKNOWN_CALLERS_ID), column('s2'), column('d1')]).toEqual([0, 1, 2]);
+    expect(foldIsolated(view).nodes.find(v => v.isolatedGroup)!.isolatedGroup!.members.map(m => m.id)).toEqual(['lonely']);
+    expect(drawnLines(view).find(l => l.source === UNKNOWN_CALLERS_ID)!.unknownCaller).toBe(true);
+  });
+
+  it('adds nothing when every calling service has a caller', () => {
+    const view = buildView({ nodes: [n('c', { type: 'clients' }), n('s1')], edges: [e('c', 's1', 'http')], unresolved: [] });
+    expect(addUnknownCallers(view)).toBe(view);
   });
 });

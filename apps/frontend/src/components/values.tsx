@@ -92,7 +92,7 @@ export const STATUS_VIEW: Record<ApiStatus, { label: string; tone: Tone; hint: s
   documented: { label: 'Documented', tone: 'ok', hint: 'In the uploaded spec.' },
   not_in_spec: { label: 'Undocumented', tone: 'amber', hint: 'The service has a spec, but this API is only in code or logs.' },
   shadow: { label: 'Shadow', tone: 'danger', hint: 'Seen only in logs, although the service has code or a spec.' },
-  unknown: { label: 'Unknown', tone: 'neutral', hint: 'No code or spec for this service to compare with.' },
+  unknown: { label: 'Unknown', tone: 'neutral', hint: 'Not compared: the service has no code or spec, or the API appears only in logs and no request got a 2xx response, so whether the service has it is unknown.' },
 };
 
 export function StatusBadge({ status }: { status: ApiStatus }) {
@@ -217,6 +217,7 @@ export function Sensitive({ labels, state }: { labels: string[]; state: Sensitiv
 export const USAGE_EMPTY: Record<Exclude<ApiUsage['reason'], 'ok'>, { label: string; hint: string }> = {
   not_called: { label: 'Not Called', hint: 'This service has logs, but no call to this API.' },
   no_logs_for_service: { label: 'No Service Logs', hint: 'No logs for this service, so calls cannot be counted.' },
+  undetermined: { label: 'Cannot Tell', hint: 'Several repositories declare this API under the service name the logs carry, so which one was called is unknown.' },
 };
 
 export function UsageState({ reason }: { reason: Exclude<ApiUsage['reason'], 'ok'> }) {
@@ -224,7 +225,7 @@ export function UsageState({ reason }: { reason: Exclude<ApiUsage['reason'], 'ok
   const v = USAGE_EMPTY[reason];
   return (
     <Hint hint={t(v.hint)}>
-      <span className={cn(stateText, reason === 'no_logs_for_service' && pendingText)}>{t(v.label)}</span>
+      <span className={cn(stateText, (reason === 'no_logs_for_service' || reason === 'undetermined') && pendingText)}>{t(v.label)}</span>
     </Hint>
   );
 }

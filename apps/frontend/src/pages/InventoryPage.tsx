@@ -1,7 +1,7 @@
-// Inventory: every API, one row each, for the calls a reviewer makes per row: can it be reached from
-// outside (Access Scope) and is it in the spec (Spec Status; Shadow is the worst find). Sensitive data and
-// declared auth are in the API panel and the filters, not columns. The priority count row on top filters the
-// list by grade. Source says where each API was found (code, spec, logs); Base URL shows only when known.
+// Inventory: every API, one row each, for the calls a reviewer makes per row: what sensitive data it carries
+// (one icon per category), can it be reached from outside (Access Scope), and is it Shadow or Zombie (State,
+// 12-06 meeting). The count row on top filters the list by state. Source says where each API was found (code,
+// spec, logs); Base URL shows only when known. Every filter is always on the bar.
 // Picking a row opens the API in a panel over the list; Full Screen opens API details.
 // Column titles sort. The filter bar above the table holds every filter; a picked filter shows its values.
 // The list is paged with page numbers under the table.
@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } fro
 import { Link, useSearchParams } from 'react-router';
 import { useRun } from '../api/run';
 import { useApiFacets, useApiPage, useServices, useStatus } from '../api/hooks';
-import { ACCESS_SCOPES, API_STATUSES, AUTH_SUMMARIES, EXTERNALS, EXPOSURES, SOURCES, SOURCE_FILTERS, gradesInRun, PRIORITY_STATUSES, ROW_KINDS, HIDDEN_KINDS, type RowKind, type ApiListItem, type ApiSort, type SortKey, type UsageReason } from '../api/types';
+import { ACCESS_SCOPES, API_STATES, AUTH_SUMMARIES, EXTERNALS, EXPOSURES, SOURCES, SOURCE_FILTERS, gradesInRun, PRIORITY_STATUSES, ROW_KINDS, HIDDEN_KINDS, type RowKind, type ApiListItem, type ApiSort, type SortKey } from '../api/types';
 import { PriorityBadge, PRIORITY_STATUS_LABEL } from '../components/priority';
 import { Icon } from '../components/Icon';
 import { PanelResizer, usePanelWidth, type WidthLimits } from '../components/panel-resize';
@@ -42,14 +42,14 @@ import {
   METHOD_CLASS,
   pathPieces,
   SOURCE_CLASS,
-  STATUS,
   type Look,
 } from './inventory/display';
 import { ListLook, LookText, More } from './inventory/look';
 import { ANALYSIS_STATES } from '../api/analysis';
 import { ANALYSIS_LOOK, CENTERED_TABLE, LEFT_CELL } from './inventory/display';
 import { ApiPanel } from './inventory/panel';
-import { AddFilter, FilterMenu, type FilterOption, type FilterSection } from './inventory/filters';
+import { FilterMenu, type FilterOption, type FilterSection } from './inventory/filters';
+import { SensitiveIcons, StateCell, useLabelCategories } from './inventory/state';
 import { UnknownServiceNote } from './logs/stored';
 import { SameServiceCard } from './inventory/merge';
 import { DEFAULT_SORT, FILTER_KEYS, nextSort, readInventoryParams, sortOf, type InventoryFilters } from './inventory/params';
@@ -105,7 +105,7 @@ function ColumnHead({ label, sortKey, sort, onSort, align, hint, className }: {
 // A plain click opens the API over the list; Ctrl, Shift or the middle button follows the link.
 const plainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
-function Row({ a, runId, picked, onPick, showBaseUrl }: { a: ApiListItem; runId: string; picked: boolean; onPick: (ref: string) => void; showBaseUrl: boolean }) {
+function Row({ a, runId, picked, onPick, showBaseUrl, categories }: { a: ApiListItem; runId: string; picked: boolean; onPick: (ref: string) => void; showBaseUrl: boolean; categories: ReturnType<typeof useLabelCategories> }) {
   const t = useInventoryT();
   const base = baseUrlLook(a.base_urls);
   return (
@@ -153,11 +153,14 @@ function Row({ a, runId, picked, onPick, showBaseUrl }: { a: ApiListItem; runId:
       </TableCell>
       <TableCell className="truncate text-[14px]" title={a.service}>{a.service}</TableCell>
       <TableCell><PriorityBadge priority={a.priority} /></TableCell>
+      <TableCell onClick={e => e.stopPropagation()}>
+        <SensitiveIcons a={a} categories={categories} />
+      </TableCell>
       <TableCell>
         <ListLook look={accessScopeLook(a.access_scope)} />
       </TableCell>
-      <TableCell>
-        <ListLook look={STATUS[a.status]} />
+      <TableCell onClick={e => e.stopPropagation()}>
+        <StateCell a={a} />
       </TableCell>
       <TableCell className="text-right tabular-nums">
         <LookText look={callsLook(a.usage)} />
@@ -187,13 +190,6 @@ function Row({ a, runId, picked, onPick, showBaseUrl }: { a: ApiListItem; runId:
   );
 }
 
-// Calls, not 호출, in Korean too (the column's word). Two answers, by the API: the logs have calls of it, or they
-// do not. "No calls" also takes the APIs whose service sent no logs at all (no_logs_for_service).
-const CALL_ANSWERS = [
-  { value: 'yes', label: 'Has calls', reasons: ['ok'] },
-  { value: 'no', label: 'Has no calls', reasons: ['not_called', 'no_logs_for_service'] },
-] as const satisfies readonly { value: string; label: string; reasons: readonly UsageReason[] }[];
-
 // Row kinds of the Kind filter. Without it the list holds APIs only (api); probes and external targets are kept
 // for Flow and API details and show here only when picked (mapping_rules.md 4장).
 const KIND_LABEL: Record<RowKind, string> = { api: 'APIs', gateway_probe: 'Probes at the gateway', external_target: 'External targets' };
@@ -211,6 +207,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
   const services = useServices(runId);
   const status = useStatus(runId);
   const facets = useApiFacets(runId);
+  const categories = useLabelCategories();
   // Page numbers: a new filter, search or sort starts again from page 1.
   const queryKey = JSON.stringify([runId, query]);
   const [paging, setPaging] = useState({ key: queryKey, page: 1 });
@@ -237,8 +234,9 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
       prev => {
         const next = new URLSearchParams(prev);
         const { filters: old } = readInventoryParams(prev);
-        next.delete('tab');
-        if (old.status.length) next.set('status', old.status.join(','));
+        // Old keys (?tab=, ?status=, ?usage=) are folded into State on the first change, so clearing it clears them.
+        for (const key of ['tab', 'status', 'usage']) next.delete(key);
+        if (old.state.length) next.set('state', old.state.join(','));
         if (old.sensitive !== undefined) next.set('sensitive', String(old.sensitive));
         for (const [k, v] of Object.entries(changes)) (v ? next.set(k, v) : next.delete(k));
         return next;
@@ -271,8 +269,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
   });
   const counted = (list: { value: string; count: number }[] | undefined, label = (v: string) => v, mono = false): FilterOption[] =>
     (list ?? []).map(f => ({ value: f.value, label: label(f.value), count: f.count, mono }));
-  const usageCount = new Map((facets.data?.usage ?? []).map(f => [f.value, f.count]));
-  const statusCount = status.data?.counts.by_status;
+  const stateCount = status.data?.counts.by_state;
   const one = (key: string, selected: string | undefined, options: FilterOption[], label?: string): FilterSection => ({
     label,
     options,
@@ -289,45 +286,29 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
     { key: 'method', label: t('Method'), clear: ['method'], sections: [section('method', counted(facets.data?.methods, v => v, true))] },
     { key: 'source', label: t('Source'), clear: ['source'], sections: [section('source', SOURCE_FILTERS.map(s => ({ value: s, label: t(s === 'unknown' ? 'Unattributed' : SOURCE_LABEL[s]) })))] },
     {
-      key: 'usage',
-      label: t('Calls'),
-      clear: ['usage'],
-      sections: [
-        {
-          options: CALL_ANSWERS.map(a => ({ value: a.value, label: t(a.label), count: a.reasons.reduce((n, r) => n + (usageCount.get(r) ?? 0), 0) })),
-          selected: CALL_ANSWERS.filter(a => a.reasons.some(r => filters.usage.includes(r))).map(a => a.value),
-          onToggle: v => {
-            const answer = CALL_ANSWERS.find(a => a.value === v)!;
-            const on = answer.reasons.some(r => filters.usage.includes(r));
-            const rest = filters.usage.filter(r => !(answer.reasons as readonly string[]).includes(r));
-            update({ usage: (on ? rest : [...rest, ...answer.reasons]).join(',') || null });
-          },
-        },
-      ],
-    },
-    {
       key: 'label',
       label: t('Sensitive Type'),
       clear: ['label', 'sensitive'],
-      sections: [
-        one('sensitive', filters.sensitive === undefined ? undefined : String(filters.sensitive), [
-          { value: 'true', label: t('Any type'), count: counts?.sensitive_apis },
-          { value: 'false', label: t('None found (analysis done)') },
-        ]),
-        section('label', counted(facets.data?.labels), t('Types')),
-      ],
+      // One list: Any type (the Overview card's link), each type the run has, then None (analysis done, nothing
+      // found). Any type and None each clear the rest; a type clears both, since they cannot hold with it.
+      sections: [{
+        options: [{ value: ANY_LABEL, label: t('Any type'), count: counts?.sensitive_apis }, ...counted(facets.data?.labels), { value: NO_LABEL, label: t('None') }],
+        selected: [...filters.label, ...(filters.sensitive === false ? [NO_LABEL] : filters.sensitive === true ? [ANY_LABEL] : [])],
+        onToggle: v => v === NO_LABEL || v === ANY_LABEL
+          ? update({ sensitive: filters.sensitive === (v === ANY_LABEL) ? null : String(v === ANY_LABEL), label: null })
+          : update({ label: (filters.label.includes(v) ? filters.label.filter(l => l !== v) : [...filters.label, v]).join(',') || null, sensitive: null }),
+      }],
     },
     { key: 'access_scope', label: t('Access Scope'), clear: ['access_scope'], sections: [section('access_scope', ACCESS_SCOPES.map(v => withDash(accessScopeLook(v), v, t, '(could not tell)')))] },
     { key: 'external', label: t('Legacy Access Scope'), hidden: true, clear: ['external'], sections: [section('external', EXTERNALS.map(v => withDash(ACCESS_SCOPE[v], v, t, '(could not tell)')))] },
-    { key: 'exposure', label: t('Observed Access Scope'), clear: ['exposure'], sections: [section('exposure', EXPOSURES.map(value => ({
+    { key: 'exposure', label: t('Observed Access Scope'), hidden: true, clear: ['exposure'], sections: [section('exposure', EXPOSURES.map(value => ({
       value, label: scopeT({ public: 'Public', partner: 'Partner', internal: 'Internal', unknown: 'Unknown' }[value]),
     })))] },
     {
-      key: 'status',
-      label: t('Spec Status'),
-      clear: ['status'],
-      // No Spec finds APIs of services with no spec (#92, 11-11): Spec 누락 needs a spec to compare with.
-      sections: [section('status', API_STATUSES.map(v => ({ value: v, label: t(v === 'unknown' ? 'No Spec' : STATUS[v].text), count: statusCount?.[v] })))],
+      key: 'state',
+      label: t('State'),
+      clear: ['state'],
+      sections: [section('state', API_STATES.map(v => ({ value: v, label: v === 'none' ? `${DASH} ${t('Neither')}` : t(v === 'shadow' ? 'Shadow' : 'Zombie'), count: stateCount?.[v] })))],
     },
     { key: 'auth', label: t('Declared Auth'), clear: ['auth'], hidden: true, sections: [section('auth', AUTH_SUMMARIES.map(v => withDash(AUTH[v], v, t, '(not declared either way)')))] },
     {
@@ -341,6 +322,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
       key: 'kind',
       label: t('Row Kind'),
       clear: ['kind'],
+      hidden: true,
       sections: [section('kind', ROW_KINDS.map(value => ({ value, label: t(KIND_LABEL[value]),
         count: value === 'api' ? counts?.apis : counts?.hidden?.[value] })))],
     },
@@ -352,23 +334,15 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
       sections: [one('gateway_bypass', filters.gateway_bypass ? 'true' : undefined, [{ value: 'true', label: t('APIs classified as bypass only'), count: counts?.bypass_apis }])],
     },
   ];
-  // The main filters are always on the bar, in this order, so they can be picked without a first step. The rest
-  // come from "More filters" in this visit, in the order added; one with values (from a link or a count tile)
-  // is on the bar too, after the main ones.
-  const [added, setAddedState] = useState<string[]>([]);
-  const setAdded = (f: (prev: string[]) => string[]) => setAddedState(f);
+  // The main filters are always on the bar, in this order (12-06 meeting: no "More filters"). The others only
+  // come from links (Flows, Overview) and stay on the bar while they have values.
   const hasValues = (f: (typeof all)[number]) => f.sections.some(s => s.selected.length > 0);
   const isPinned = (f: (typeof all)[number]) => (PINNED_FILTERS as readonly string[]).includes(f.key);
   const bar = [
     ...PINNED_FILTERS.map(k => all.find(f => f.key === k)!).filter(Boolean),
-    ...all.filter(f => !isPinned(f) && hasValues(f) && !added.includes(f.key)),
-    ...added.map(k => all.find(f => f.key === k)!).filter(f => f && !isPinned(f)),
+    ...all.filter(f => !isPinned(f) && hasValues(f)),
   ];
-  // A main filter only clears its values; another also leaves the bar.
-  const removeFilter = (f: (typeof all)[number]) => {
-    if (!isPinned(f)) setAdded(a => a.filter(k => k !== f.key));
-    update(Object.fromEntries(f.clear.map(k => [k, null])));
-  };
+  const removeFilter = (f: (typeof all)[number]) => update(Object.fromEntries(f.clear.map(k => [k, null])));
   const filtered = all.some(hasValues) || !!query.scan_id || !!query.added_since_run_id || !!query.q;
   // Rows left out of the list and its counts, shown on the bar while no kind is picked. A click lists them.
   const hidden = HIDDEN_KINDS.filter(k => (counts?.hidden?.[k] ?? 0) > 0);
@@ -377,34 +351,31 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
 
   const onSort = (s: ApiSort) => update({ sort: s === DEFAULT_SORT ? null : s });
 
-  // The count row is the management priority of the whole run. Each tile is a shortcut for the priority
-  // filter: All (no priority filter, first), one grade, or Unassessed. Counts stay those of the whole run.
-  const grades = filters.priority_grade, statuses = filters.priority_status;
+  // The count row: All, Shadow and Zombie APIs of the whole run. Each tile is a shortcut for the State filter.
+  const states = filters.state;
   const tiles: { key: string; label: string; count: number | undefined; on: boolean; pick: Record<string, string | null> }[] = [
-    { key: 'all', label: 'All APIs', count: counts?.apis, on: !grades.length && !statuses.length, pick: { priority_grade: null, priority_status: null } },
-    ...availableGrades.map(grade => ({ key: grade, label: grade, count: counts?.by_priority?.[grade],
-      on: grades.length === 1 && grades[0] === grade && !statuses.length, pick: { priority_grade: grade, priority_status: null } })),
-    { key: 'unassessed', label: 'Unassessed', count: counts?.by_priority?.unassessed,
-      on: !grades.length && statuses.length === 1 && statuses[0] === 'unassessed', pick: { priority_grade: null, priority_status: 'unassessed' } },
+    { key: 'all', label: 'All APIs', count: counts?.apis, on: !states.length, pick: { state: null } },
+    ...(['shadow', 'zombie'] as const).map(state => ({ key: state, label: state === 'shadow' ? 'Shadow APIs' : 'Zombie APIs',
+      count: counts?.by_state?.[state], on: states.length === 1 && states[0] === state, pick: { state } })),
   ];
-  const pickTile = (tile: (typeof tiles)[number]) => update(tile.on && tile.key !== 'all' ? { priority_grade: null, priority_status: null } : tile.pick);
+  const pickTile = (tile: (typeof tiles)[number]) => update(tile.on && tile.key !== 'all' ? { state: null } : tile.pick);
   // Once any API of this run shows a Base URL the column stays, so paging and filtering never move columns.
   const [baseUrlSeen, setBaseUrlSeen] = useState(false);
   const pageHasBaseUrl = rows.some(a => a.base_urls.length > 0);
   useEffect(() => { if (pageHasBaseUrl) setBaseUrlSeen(true); }, [pageHasBaseUrl]);
   const showBaseUrl = baseUrlSeen || pageHasBaseUrl;
-  const columns = showBaseUrl ? 9 : 8;
+  const columns = showBaseUrl ? 10 : 9;
 
   return (
     <>
-      {!query.scan_id && <ul className="m-0 flex min-w-0 max-w-full list-none overflow-x-auto border-b border-line p-0" aria-label={t('Run Priority Counts')}>
+      {!query.scan_id && <ul className="m-0 flex min-w-0 max-w-full list-none overflow-x-auto border-b border-line p-0" aria-label={t('Run State Counts')}>
         {tiles.map(r => <li key={r.key} className="min-w-max flex-1 border-r border-line last:border-r-0" data-tile={r.key}>
           <button type="button" aria-pressed={r.on} onClick={() => pickTile(r)}
             className={cn('relative flex w-full flex-col gap-0.5 px-2.5 py-2.5 text-left whitespace-nowrap md:px-4 xl:px-5 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
               r.on && 'bg-sel after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-brand hover:bg-sel')}>
             <span className={cn('text-[13.5px]', r.on ? 'font-medium text-foreground' : 'text-muted-foreground')}>{t(r.label)}</span>
-            <span className={cn('text-[18px] leading-tight font-semibold tabular-nums', !r.count && 'text-faint', r.key === 'P1' && r.count ? 'text-danger' : '')}
-              data-count-of={r.key} data-priority-count={r.key === 'all' ? undefined : r.key}>
+            <span className={cn('text-[18px] leading-tight font-semibold tabular-nums', !r.count && 'text-faint', r.key === 'shadow' && r.count ? 'text-danger' : r.key === 'zombie' && r.count ? 'text-amber' : '')}
+              data-count-of={r.key}>
               {r.count === undefined ? DASH : r.count.toLocaleString('en-US')}
             </span>
           </button>
@@ -430,7 +401,6 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
         {bar.map(f => (
           <FilterMenu key={f.key} label={f.label} sections={f.sections} pinned={isPinned(f)} onRemove={() => removeFilter(f)} />
         ))}
-        <AddFilter options={all.filter(f => !f.hidden && !bar.includes(f)).map(f => ({ key: f.key, label: f.label }))} onAdd={key => setAdded(a => [...a, key])} />
         {query.scan_id && (
           <span className="inline-flex items-center gap-1 rounded-sm border bg-card py-0.5 pr-1 pl-2.5 text-[13.5px]">
             {t('Code scan')}: {query.scan_id}
@@ -458,7 +428,6 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
             className="ml-auto text-[13.5px] text-primary-text hover:underline"
             onClick={() => {
               setSearch('');
-              setAdded(() => []);
               update(Object.fromEntries([...FILTER_KEYS, 'scan_id'].map(k => [k, null])));
             }}
           >
@@ -478,14 +447,15 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
           {/* The fixed columns take 732px (882px with Base URL); narrower, the table scrolls sideways instead of
               crushing the path column. The rows scroll under a fixed header so the page fits the screen. */}
           <div className="min-h-[200px] flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-[1] [&_thead]:bg-card">
-          <Table className={cn("table-fixed [&_th]:leading-tight [&_th]:whitespace-normal", showBaseUrl ? 'min-w-[1110px]' : 'min-w-[960px]', CENTERED_TABLE)}>
+          <Table className={cn("table-fixed [&_th]:leading-tight [&_th]:whitespace-normal", showBaseUrl ? 'min-w-[1214px]' : 'min-w-[1064px]', CENTERED_TABLE)}>
             <colgroup>
               <col className="w-[84px]" />
               <col />
               <col className="w-[116px]" />
               <col className="w-[96px]" />
-              <col className="w-[96px]" />
               <col className="w-[104px]" />
+              <col className="w-[96px]" />
+              <col className="w-[96px]" />
               <col className="w-[84px]" />
               <col className="w-[152px]" />
               {showBaseUrl && <col className={cn('w-[150px]', WIDE_ONLY)} />}
@@ -496,14 +466,23 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
                 <ColumnHead label="Path" sortKey="path" sort={sort} onSort={onSort} align="left" />
                 <ColumnHead label="Service" sortKey="service" sort={sort} onSort={onSort} />
                 <ColumnHead label="Management Priority" sortKey="priority" sort={sort} onSort={onSort} />
+                <TableHead>
+                  <span className="inline-flex items-center gap-0.5">
+                    {t('Sensitive Data')}
+                    <InfoHint hint={t('One icon per category: personal data, financial data, credentials. Hover an icon for the types.')}>
+                      <span className="ml-0.5 grid size-4 place-items-center text-faint">
+                        <Icon name="info" className="size-3.5" />
+                      </span>
+                    </InfoHint>
+                  </span>
+                </TableHead>
                 <ColumnHead label="Access Scope" sortKey="access_scope" sort={sort} onSort={onSort} />
                 <ColumnHead
-                  label={t('Spec Status')}
+                  label={t('State')}
                   sortKey="status"
                   sort={sort}
                   onSort={onSort}
-                 
-                  hint={[t('Documented: an API in the uploaded spec'), t('Undocumented: an API in the code but not in the spec'), t('Shadow: an API in neither the spec nor the code, seen only in traffic'), t('No Spec: an API of a service with no spec to compare with')].join('\n')}
+                  hint={[t('Shadow: called, but not in the spec or the code'), t('Zombie: in the spec or the code, but no call in the logs'), t('Hover a state for what is missing and what to do')].join('\n')}
                 />
                 <ColumnHead label="Calls" sortKey="calls" sort={sort} onSort={onSort} align="right" />
                 <TableHead>
@@ -521,7 +500,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
             </TableHeader>
             <TableBody>
               {rows.length ? rows.map(a => (
-                <Row key={a.api_ref} a={a} runId={runId} picked={a.api_ref === picked} onPick={onPick} showBaseUrl={showBaseUrl} />
+                <Row key={a.api_ref} a={a} runId={runId} picked={a.api_ref === picked} onPick={onPick} showBaseUrl={showBaseUrl} categories={categories} />
               )) : <TableRow className="hover:bg-transparent"><TableCell colSpan={columns} className="h-[440px] align-middle">
                 {filtered ? <Empty title="No APIs Match" text="Try other filters." /> : <Empty title="No APIs in This Run" />}
               </TableCell></TableRow>}
@@ -562,7 +541,10 @@ function usePageWidth() {
 }
 
 // Shown on the filter bar from the start: what a security reviewer filters by most.
-const PINNED_FILTERS = ['label', 'access_scope', 'method', 'usage', 'service'] as const;
+const PINNED_FILTERS = ['priority_grade', 'method', 'label', 'state', 'access_scope', 'service', 'source'] as const;
+// The None option of the Sensitive Type filter (sensitive=false), not a label.
+const NO_LABEL = '__none';
+const ANY_LABEL = '__any';
 
 export function InventoryPage() {
   const t = useT();

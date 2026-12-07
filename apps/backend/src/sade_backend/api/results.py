@@ -67,7 +67,8 @@ _EXTERNAL_PATTERN = r"^(public|none|unknown)(,(public|none|unknown))*$"
 _EXPOSURE_PATTERN = r"^(public|partner|internal|unknown)(,(public|partner|internal|unknown))*$"
 _AUTH_PATTERN = r"^(required|none|mismatch|unknown)(,(required|none|mismatch|unknown))*$"
 # `*` = any method (mapping_rules.md 3장: a code route without a method keeps `*`)
-_USAGE_PATTERN = r"^(ok|not_called|no_logs_for_service)(,(ok|not_called|no_logs_for_service))*$"
+_USAGE_PATTERN = r"^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$"
+_STATE_PATTERN = r"^(shadow|zombie|none)(,(shadow|zombie|none))*$"
 _METHOD_PATTERN = r"^([A-Za-z]+|\*)(,([A-Za-z]+|\*))*$"
 _PRIORITY_GRADE_PATTERN = r"^P[1-5](,P[1-5])*$"
 _PRIORITY_STATUS_PATTERN = r"^(evaluated|provisional|unassessed)(,(evaluated|provisional|unassessed))*$"
@@ -284,6 +285,8 @@ def _api_filters(
         bool | None, Query(description="Reachable by a code or settings gateway route. APIs with null match neither")
     ] = None,
     gateway_bypass: Annotated[bool | None, Query(description="Only `true`: APIs that skip the gateway")] = None,
+    state: Annotated[str | None, Query(pattern=_STATE_PATTERN, description=(
+        "state.value, comma separated: shadow, zombie, none (neither)"))] = None,
     auth: Annotated[
         str | None, Query(pattern=_AUTH_PATTERN, description="access.auth_summary values, comma separated")
     ] = None,
@@ -324,6 +327,7 @@ def _api_filters(
         access_scope=_split(access_scope),
         reachable=reachable,
         gateway_bypass=gateway_bypass,
+        state=_split(state),
         auth=_split(auth),
         usage=_split(usage),
         label=_split(label),
@@ -392,7 +396,7 @@ def _list(
         if last is not None
         else None
     )
-    items = [ApiListItem.model_validate({**results.with_history(row["payload"], row["history"]),
+    items = [ApiListItem.model_validate({**results.with_history(row["payload"], row["history"], row["service_sources"]),
                                          "api_ref": api_refs.encode(row["api_key"])}) for row in rows]
     return ApiPage(items=items, next_cursor=next_cursor, total=total)
 

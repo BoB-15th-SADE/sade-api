@@ -1081,6 +1081,9 @@
           "sources": {
             "$ref": "#/components/schemas/Sources"
           },
+          "state": {
+            "$ref": "#/components/schemas/ApiState"
+          },
           "status": {
             "enum": [
               "documented",
@@ -1134,6 +1137,7 @@
           "usage",
           "gateway_probe",
           "history",
+          "state",
           "path_key",
           "exposure_from",
           "external_paths",
@@ -1339,6 +1343,30 @@
               }
             ],
             "title": "Last Found At"
+          },
+          "service_first_called_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service First Called At"
+          },
+          "service_last_called_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Last Called At"
           }
         },
         "required": [
@@ -1594,6 +1622,9 @@
           "sources": {
             "$ref": "#/components/schemas/Sources"
           },
+          "state": {
+            "$ref": "#/components/schemas/ApiState"
+          },
           "status": {
             "enum": [
               "documented",
@@ -1646,7 +1677,8 @@
           "gateway_bypass",
           "usage",
           "gateway_probe",
-          "history"
+          "history",
+          "state"
         ],
         "title": "ApiListItem",
         "type": "object"
@@ -1980,6 +2012,61 @@
           "body"
         ],
         "title": "ApiResponseShape",
+        "type": "object"
+      },
+      "ApiState": {
+        "description": "Shadow or Zombie from the spec, code and logs of the API and its service (models.api_state). value null: neither.",
+        "properties": {
+          "basis": {
+            "title": "Basis",
+            "type": "boolean"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "missing": {
+            "items": {
+              "enum": [
+                "spec",
+                "code",
+                "log"
+              ],
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shadow",
+                  "zombie"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "missing",
+          "days",
+          "basis"
+        ],
+        "title": "ApiState",
         "type": "object"
       },
       "AppliedEngine": {
@@ -3936,6 +4023,9 @@
           "by_priority_status": {
             "$ref": "#/components/schemas/PriorityStatusCounts"
           },
+          "by_state": {
+            "$ref": "#/components/schemas/StateCounts"
+          },
           "by_status": {
             "$ref": "#/components/schemas/StatusCounts"
           },
@@ -3966,6 +4056,7 @@
           "exposed_apis",
           "bypass_apis",
           "by_status",
+          "by_state",
           "by_analysis",
           "by_priority",
           "by_priority_status",
@@ -6921,6 +7012,17 @@
                 "type": "null"
               }
             ]
+          },
+          "observation_unavailable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Unavailable"
           },
           "profile": {
             "anyOf": [
@@ -13793,6 +13895,30 @@
         "title": "SpecificationsView",
         "type": "object"
       },
+      "StateCounts": {
+        "description": "APIs by state.value (models.api_state); none: neither Shadow nor Zombie.",
+        "properties": {
+          "none": {
+            "title": "None",
+            "type": "integer"
+          },
+          "shadow": {
+            "title": "Shadow",
+            "type": "integer"
+          },
+          "zombie": {
+            "title": "Zombie",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "shadow",
+          "zombie",
+          "none"
+        ],
+        "title": "StateCounts",
+        "type": "object"
+      },
       "StatusCounts": {
         "properties": {
           "documented": {
@@ -14785,7 +14911,8 @@
             "enum": [
               "ok",
               "no_logs_for_service",
-              "not_called"
+              "not_called",
+              "undetermined"
             ],
             "title": "Reason",
             "type": "string"
@@ -14796,6 +14923,18 @@
             },
             "title": "Status Counts",
             "type": "object"
+          },
+          "undetermined": {
+            "anyOf": [
+              {
+                "const": "same_name_repositories",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undetermined"
           }
         },
         "required": [
@@ -14830,10 +14969,23 @@
             "enum": [
               "ok",
               "no_logs_for_service",
-              "not_called"
+              "not_called",
+              "undetermined"
             ],
             "title": "Reason",
             "type": "string"
+          },
+          "undetermined": {
+            "anyOf": [
+              {
+                "const": "same_name_repositories",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undetermined"
           }
         },
         "required": [
@@ -16502,6 +16654,25 @@
             }
           },
           {
+            "description": "state.value, comma separated: shadow, zombie, none (neither)",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(shadow|zombie|none)(,(shadow|zombie|none))*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "state.value, comma separated: shadow, zombie, none (neither)",
+              "title": "State"
+            }
+          },
+          {
             "description": "access.auth_summary values, comma separated",
             "in": "query",
             "name": "auth",
@@ -16528,7 +16699,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service)(,(ok|not_called|no_logs_for_service))*$",
+                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
                   "type": "string"
                 },
                 {
@@ -17069,6 +17240,25 @@
             }
           },
           {
+            "description": "state.value, comma separated: shadow, zombie, none (neither)",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(shadow|zombie|none)(,(shadow|zombie|none))*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "state.value, comma separated: shadow, zombie, none (neither)",
+              "title": "State"
+            }
+          },
+          {
             "description": "access.auth_summary values, comma separated",
             "in": "query",
             "name": "auth",
@@ -17095,7 +17285,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service)(,(ok|not_called|no_logs_for_service))*$",
+                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
                   "type": "string"
                 },
                 {

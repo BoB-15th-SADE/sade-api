@@ -1,4 +1,4 @@
-// Sidebar names stay English in both languages, so the page and tab titles taken from them do too.
+// The sidebar uses its own Korean words. Shared page and tab titles retain their original translations.
 import { describe, expect, it } from 'vitest';
 import { localize } from '../../i18n/i18n';
 import { isGroup, NAV, type NavGroup, type NavLink } from '../../layout/nav';
@@ -6,7 +6,7 @@ import { isGroup, NAV, type NavGroup, type NavLink } from '../../layout/nav';
 const names = (items: (NavLink | NavGroup)[]): string[] => items.flatMap(x => (isGroup(x) ? [x.label, ...names(x.subs)] : [x.label]));
 const MENU = NAV.flatMap(n => (n.kind === 'link' ? [n.label] : n.kind === 'group' ? [n.label, ...names(n.subs)] : []));
 
-describe('menu names', () => {
+describe('shared page and tab titles', () => {
   it.each([...MENU, 'Settings'])('%s stays English in Korean', label => {
     expect(localize('ko', label)).toBe(label);
   });

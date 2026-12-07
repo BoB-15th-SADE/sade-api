@@ -42,9 +42,14 @@ function describe(error: unknown): { title: string; detail: string | null; statu
 
 // Request failures render inside the screen that asked; the rest of the app keeps working.
 // `flush` drops the inset margin when the error sits directly on the page instead of inside a card.
-export function ErrorState({ error, what, onRetry, flush = false, message }: { error: unknown; what: string; onRetry?: () => void; flush?: boolean; message?: string }) {
+// `title`: what failed when it was an action (an upload, a connection), not loading `what`.
+export function ErrorState({ error, what, onRetry, flush = false, message, title }: { error: unknown; what: string; onRetry?: () => void; flush?: boolean; message?: string; title?: string }) {
   const t = useT();
   const d = describe(error);
+  // The server refused the request and said why (4xx with a detail): the reason is what the person can act on, so it
+  // is the message, without the HTTP status name ("Unprocessable Entity (HTTP 422)").
+  // A detail that only repeats the status name ("Not Found") is no reason; the status then stays.
+  const reason = d.status != null && d.status >= 400 && d.status < 500 && d.detail && d.detail !== d.title ? d.detail : null;
   return (
     <div
       role="alert"
@@ -52,9 +57,9 @@ export function ErrorState({ error, what, onRetry, flush = false, message }: { e
     >
       <Icon name="alert" className="mt-0.5 size-4" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <strong className="font-semibold">{t('Could not load {what}', { what: t(what) })}</strong>
-        <p>{message ?? <>{t(d.title)}{d.status ? <span className="font-mono"> (HTTP {d.status})</span> : null}</>}</p>
-        {!message && d.detail && d.detail !== d.title && (
+        <strong className="font-semibold">{title ? t(title) : t('Could not load {what}', { what: t(what) })}</strong>
+        <p>{message ?? (reason ? t(reason) : <>{t(d.title)}{d.status ? <span className="font-mono"> (HTTP {d.status})</span> : null}</>)}</p>
+        {!message && !reason && d.detail && d.detail !== d.title && (
           <p className="font-mono text-[13.5px] [overflow-wrap:anywhere] text-error-detail">{t(d.detail)}</p>
         )}
       </div>

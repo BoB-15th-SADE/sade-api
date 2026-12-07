@@ -76,11 +76,11 @@ export function ScanOptionsEditor({ sourceId, repo, branch, saved, onApply, onCl
         {hasRouting && <Button className="justify-self-start" size="sm" variant="outline" disabled={!!pending || !validGateways(gateways)} onClick={() => void check('routing')}>
           {t(pending === 'routing' ? 'Checking files…' : 'Check configuration files')}</Button>}
         {routing && <div className="grid gap-2 text-sm" aria-live="polite">
-          <p className="break-all text-muted-foreground">{t('Checked commit')} <code>{routing.commit}</code></p>
+          <p className="[overflow-wrap:anywhere] text-muted-foreground">{t('Checked commit')} <code>{routing.commit}</code></p>
           {routing.gateways.map((g, i) => <div key={i} className="rounded bg-sunk p-3"><strong>{g.name}</strong>
-            <div>{t('Matched files')} ({g.files.length})</div><ul className="max-h-40 overflow-y-auto break-all font-mono text-xs">{g.files.map(file => <li key={file}>{file}</li>)}</ul>
+            <div>{t('Matched files')} ({g.files.length})</div><ul className="max-h-40 overflow-y-auto [overflow-wrap:anywhere] font-mono text-xs">{g.files.map(file => <li key={file}>{file}</li>)}</ul>
             {g.unmatched.length > 0 && <><div className="mt-2 text-amber">{t('Unmatched patterns')}</div>
-              <ul className="break-all font-mono text-xs">{g.unmatched.map(pattern => <li key={pattern}>{pattern}</li>)}</ul></>}</div>)}
+              <ul className="[overflow-wrap:anywhere] font-mono text-xs">{g.unmatched.map(pattern => <li key={pattern}>{pattern}</li>)}</ul></>}</div>)}
           {routing.tree_truncated && <Note>{t('Only part of the repository tree was available.')}</Note>}
           {routing.problems.length > 0 && !routing.gateways.length && <Note error>{routing.problems.join('\n')}</Note>}
         </div>}
@@ -89,7 +89,7 @@ export function ScanOptionsEditor({ sourceId, repo, branch, saved, onApply, onCl
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{t('Spring profiles')}</h3>
           <Button variant="outline" size="sm" disabled={!!pending} onClick={() => void check('profiles')}>{t(pending === 'profiles' ? 'Finding profiles…' : 'Find Spring profiles')}</Button></div>
         <p className="text-sm text-muted-foreground">{t('Candidates come from the application repository. Enter profiles from a separate configuration repository manually.')}</p>
-        {candidates && <div className="grid gap-1 text-sm" aria-live="polite"><p className="break-all text-muted-foreground">{t('Checked commit')} <code>{candidates.commit}</code></p>
+        {candidates && <div className="grid gap-1 text-sm" aria-live="polite"><p className="[overflow-wrap:anywhere] text-muted-foreground">{t('Checked commit')} <code>{candidates.commit}</code></p>
           {!candidates.services.length && <p>{t('No Spring service candidates found.')}</p>}
           {(candidates.partial || candidates.tree_truncated) && <Note>{t('Profile candidates cover only part of the repository.')}</Note>}</div>}
         <SpringProfiles preview={candidates} profiles={profiles} onChange={setProfiles} />

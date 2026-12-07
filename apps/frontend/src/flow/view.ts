@@ -22,6 +22,8 @@ export interface ViewNode {
   externalGroup?: { members: FlowNode[]; internalEdges: FlowEdge[] };
   // Services with no line at all, folded into one box on the whole map. Members are the original view nodes.
   isolatedGroup?: { members: ViewNode[] };
+  // The box every flow without a known caller starts from (callers.ts). Entries are the original view nodes.
+  unknownCallers?: { entries: ViewNode[] };
   unresolvedDatabase?: { source: string; count: number; evidence: UnresolvedDatabaseEvidence[] };
 }
 
@@ -39,6 +41,8 @@ export interface ViewEdge {
   externalGroup?: boolean;
   callsUnknown?: boolean;
   unresolvedDatabase?: true;
+  // From the Unknown callers box: no caller was found.
+  unknownCaller?: true;
 }
 
 export interface FlowView {

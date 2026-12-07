@@ -117,7 +117,7 @@ function CheckRow({ check, runId, chats }: { check: FrameworkCheck; runId: strin
               aria-label={t('Include {api} in the remediation request', { api: f.method + ' ' + f.path })} />
             : check.copy_template && failing.length > 0 && <span className="size-4 shrink-0" aria-hidden />}
           <div className="min-w-0 flex-1 basis-64">
-            <p className="m-0 flex items-start gap-2"><Method method={f.method} /><code className="min-w-0 break-all text-sm">{f.path}</code></p>
+            <p className="m-0 flex items-start gap-2"><Method method={f.method} /><code className="min-w-0 [overflow-wrap:anywhere] text-sm">{f.path}</code></p>
             <p className="mt-1 mb-0 text-xs text-muted-foreground">{f.service}</p>
             <p className="mt-2 mb-0 break-words text-sm">{f.status === 'unknown' && <span className="mr-2 text-xs text-amber">{t('Insufficient evidence')}</span>}{f.evidence}</p>
           </div>

@@ -28,7 +28,7 @@ FIELDS = [
     {"name": "parent.id", "description": "Span ID of the step that called this one", "group": "flow", "needs": "calls can be found only from direction and destination"},
     {"name": "event.category", "description": "Log category (e.g. web, database)", "group": "class", "needs": ""},
     {"name": "service.type", "description": "Role of the service (e.g. gateway)", "group": "class", "needs": "gateway logs are recognized only by having a destination"},
-    {"name": "http.response.status_code", "description": "HTTP response code (e.g. 200, 404)", "group": "detail", "needs": "status counts are empty"},
+    {"name": "http.response.status_code", "description": "HTTP response code (e.g. 200, 404)", "group": "required", "needs": "paths that only got 404 (scanners) are listed as Shadow APIs"},
     {"name": "http.route", "description": "Route template set by the server (e.g. /items/{id})", "group": "detail", "needs": "build route observations are unavailable"},
     {"name": "service.version", "description": "Deployment version emitted by the service", "group": "detail", "needs": "logs cannot be matched to a build capture"},
     {"name": "deployment.environment.name", "description": "Deployment environment emitted by the service", "group": "detail", "needs": "logs cannot be matched to a build capture"},
@@ -225,26 +225,44 @@ def parse_time(value) -> float | None:
     return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).timestamp()
 
 
+def _cutoff(days: int, now: float | None) -> float:
+    return (now if now is not None else datetime.now(timezone.utc).timestamp()) - days * 86400
+
+
+def _is_older(rule: dict | None, row: dict, cutoff: float) -> bool:
+    if not rule:
+        return False
+    if rule["kind"] == "column":
+        value = row.get(rule["column"])
+    elif rule["kind"] == "join":
+        value = f"{row.get(rule['column']) or ''} {row.get(rule['column2']) or ''}"
+    elif rule["kind"] == "fixed":
+        value = rule["value"]
+    else:
+        return False
+    t = parse_time(value)
+    return t is not None and t < cutoff
+
+
+def _mapped_columns(mapping: dict | None) -> set[str] | None:
+    """Columns a mapping reads; None when a fixed value fills every row (no row is empty)."""
+    columns = set()
+    for rule in (mapping or {}).values():
+        if rule.get("kind") == "fixed" and str(rule.get("value", "")).strip():
+            return None
+        columns.update(c for c in (rule.get("column"), rule.get("column2")) if c)
+    return columns
+
+
+def _is_empty(columns: set[str] | None, row: dict) -> bool:
+    return columns is not None and not any(str(row.get(c) or "").strip() for c in columns)
+
+
 def count_older(rule: dict | None, rows: list[dict], days: int, now: float | None = None) -> int:
     """Rows whose @timestamp (by its mapping rule) is older than the log retention. Vector does not store them
     (transforms/normalize.yaml), so they are counted before sending to tell the person why they are missing."""
-    if not rule:
-        return 0
-    cutoff = (now if now is not None else datetime.now(timezone.utc).timestamp()) - days * 86400
-    old = 0
-    for row in rows:
-        if rule["kind"] == "column":
-            value = row.get(rule["column"])
-        elif rule["kind"] == "join":
-            value = f"{row.get(rule['column']) or ''} {row.get(rule['column2']) or ''}"
-        elif rule["kind"] == "fixed":
-            value = rule["value"]
-        else:
-            continue
-        t = parse_time(value)
-        if t is not None and t < cutoff:
-            old += 1
-    return old
+    cutoff = _cutoff(days, now)
+    return sum(1 for row in rows if _is_older(rule, row, cutoff))
 
 
 def count_empty(mapping: dict | None, rows: list[dict]) -> int:
@@ -252,12 +270,18 @@ def count_empty(mapping: dict | None, rows: list[dict]) -> int:
     they are neither stored nor equal to a stored log. A fixed value fills every row."""
     if not mapping:
         return 0
-    columns = set()
-    for rule in mapping.values():
-        if rule.get("kind") == "fixed" and str(rule.get("value", "")).strip():
-            return 0
-        columns.update(c for c in (rule.get("column"), rule.get("column2")) if c)
-    return sum(1 for row in rows if not any(str(row.get(c) or "").strip() for c in columns))
+    columns = _mapped_columns(mapping)
+    return sum(1 for row in rows if _is_empty(columns, row))
+
+
+def count_distinct_kept(mapping: dict | None, rows: list[dict], days: int, now: float | None = None) -> int:
+    """Different rows vector keeps (neither older than the retention nor empty). Equal rows are one log line
+    (content_hash), so this is how many lines ClickHouse must have after the send: fewer means rows were lost."""
+    cutoff = _cutoff(days, now)
+    rule = (mapping or {}).get("@timestamp")
+    columns = _mapped_columns(mapping) if mapping else None
+    return len({tuple(sorted((str(k), str(v)) for k, v in row.items())) for row in rows
+                if not _is_older(rule, row, cutoff) and not _is_empty(columns, row)})
 
 
 def profile_id(columns) -> str:
@@ -295,7 +319,7 @@ def _rule_lines(mapping: dict) -> list[str]:
             prefix = True
     if prefix:
         lines += [
-            'p = to_string(."url.path") ?? ""',
+            f'p = to_string({_field("url.path")}) ?? ""',
             "if match(p, r'^[A-Za-z][A-Za-z0-9+.-]*://') {",
             "  u, err = parse_url(p)",
             '  if err == null { p = to_string(u.path) }',
@@ -329,6 +353,13 @@ def _profiles(mapping_or_profiles: dict) -> dict:
     return mapping_or_profiles
 
 
+def _field(name: str) -> str:
+    """A mapped field read so VRL cannot know its type. A field the mapping never fills is null and one it fills with a
+    fixed value is a string, so `to_string(."<field>") ?? ""` would be a compile error (E651, unnecessary error
+    coalescing) and vector would refuse the whole CSV transform."""
+    return f"(get(., [{vrl_string(name)}]) ?? null)"
+
+
 def _csv_access_lines() -> list[str]:
     """A CSV observation requires upload provenance and row-level evidence, never just an external IP."""
     return [
@@ -354,12 +385,12 @@ def _csv_access_lines() -> list[str]:
         '    ac_pick = if ac_public != null { ac_public } else { ac_first }',
         '    ac_ip = string(ac_pick) ?? ""',
         '  }',
-        '  ac_status = to_int(."http.response.status_code") ?? null',
-        '  ac_service = to_string(."service.name") ?? ""',
-        '  ac_path = to_string(."url.path") ?? ""',
+        f'  ac_status = to_int({_field("http.response.status_code")}) ?? null',
+        f'  ac_service = to_string({_field("service.name")}) ?? ""',
+        f'  ac_path = to_string({_field("url.path")}) ?? ""',
         '  if ac_env != "" && ac_ip != "" && ac_status != null && ac_path != "" {',
         '    if ac_role == "app" && ac_service != "" {',
-        '      ac_route = to_string(get(., ["http.route"]) ?? null) ?? ""',
+        f'      ac_route = to_string({_field("http.route")}) ?? ""',
         '      if ac_route == "" { ac_route = ac_path }',
         '      ac_matched = match(ac_route, r\'^/[A-Za-z0-9._~/:{}-]{0,511}$$\')',
         '      ."sade.access_event" = {"environment": ac_env, "service": ac_service, "role": "app",',
@@ -368,7 +399,7 @@ def _csv_access_lines() -> list[str]:
         '      ac_target = to_string(access_context.target_service) ?? ""',
         '      ac_up_col = to_string(access_context.upstream_status_column) ?? ""',
         '      ac_up = to_int(get(row, [ac_up_col]) ?? null) ?? null',
-        '      ac_dest = to_string(."destination.address") ?? ""',
+        f'      ac_dest = to_string({_field("destination.address")}) ?? ""',
         '      if ac_target != "" && (ac_dest == ac_target || starts_with(ac_dest, ac_target + ":")) {',
         '        ."sade.access_event" = {"environment": ac_env, "service": ac_target, "role": "gateway",',
         '          "target": true, "target_conflict": false, "no_upstream": false,',

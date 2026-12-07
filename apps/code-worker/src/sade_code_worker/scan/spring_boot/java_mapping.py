@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
 from http import HTTPStatus
 from dataclasses import dataclass, field
@@ -155,7 +156,9 @@ class JavaSymbols:
             for match in re.finditer(pattern, value):
                 pieces.append(value[offset:match.start()])
                 name = match.group(1) or match.group(2)
-                if name is not None:
+                if name is not None and name.strip() == "'$'":
+                    pieces.append("$")           # ${'$'}: a dollar sign in a raw string
+                elif name is not None:
                     resolved = self._kotlin_constant(name, owner, active)
                     if resolved is None:
                         return None
@@ -203,6 +206,20 @@ class JavaSymbols:
                 if key not in active:
                     return self.kotlin_value(node, declaring_class.source, declaring_class, active | {key})
                 return None
+        # a Java `static final String` used from Kotlin (`@GetMapping(Routes.ITEMS)` with Routes in Java)
+        for scope, candidate in candidates:
+            if scope is not None:
+                continue      # file-private names are Kotlin only
+            java_key = (owner.module, candidate)
+            if java_key not in self.expressions:
+                cross_module = [key for key in self.expressions if key[1] == candidate]
+                if len(cross_module) != 1:
+                    continue
+                java_key = cross_module[0]
+            if java_key in active:
+                return None
+            initializer, declaring_class = self.expressions[java_key]
+            return self.value(initializer, declaring_class.source, declaring_class, active | {java_key})
         return None
 
 
@@ -349,11 +366,46 @@ _MEDIA_TYPES = {
 _MAPPING_ANNOTATIONS = {*_REQUEST_MAPPING, *_HTTP}
 
 
+def _kotlin_media_types(raw: str, clazz: "JavaClass", key: str) -> list[str] | None:
+    """consumes/produces of a Kotlin mapping annotation (None: not given); [] when one value is not known."""
+    from sade_code_worker.scan.spring_boot.kotlin_native import annotation_arguments
+
+    def value(node: Node, source: bytes) -> str | None:
+        written = _text(node, source)
+        if node.type == "string_literal" and all(part.type == "string_content" for part in node.named_children):
+            return "\0" + written[1:-1]                 # a literal, marked apart from a constant's name
+        return written if node.type in {"identifier", "navigation_expression"} else None
+
+    named, _ = annotation_arguments(raw, value)
+    if key not in named:
+        return None
+    values = []
+    for part in named[key]:
+        if part is None:
+            return []
+        if part.startswith("\0"):
+            values.append(part[1:])
+            continue
+        constant = part.rsplit(".", 1)[-1]
+        imported = part.startswith("org.springframework.http.MediaType.") or (
+            part.startswith("MediaType.") and clazz.imports.get("MediaType") == "org.springframework.http.MediaType") or (
+            part == constant and clazz.imports.get(constant) == "org.springframework.http.MediaType." + constant)
+        if not imported or constant not in _MEDIA_TYPES:
+            return []
+        values.append(_MEDIA_TYPES[constant])
+    return values
+
+
 def _media_types(method: "JavaMethod", clazz: "JavaClass", key: str) -> list[str]:
     for annotations in (method.annotations, clazz.annotations):
         for name, raw, _ in annotations:
             if name not in _MAPPING_ANNOTATIONS:
                 continue
+            if clazz.language == "kotlin":
+                kotlin = _kotlin_media_types(raw, clazz, key)
+                if kotlin is None:
+                    continue
+                return kotlin
             match = re.search(r"\b" + key + r"\s*=\s*(\{[^}]*\}|[^,)]+)", raw)
             if not match:
                 continue
@@ -418,6 +470,10 @@ class JavaMethod:
     params: list[tuple[str, str, list[tuple[str, str, int]]]]
     extension_receiver: str | None = None
     captured_types: dict[str, str] = field(default_factory=dict)
+    # Kotlin: where `this` is not the extension receiver or the class, outer first. Each is (start byte, end byte,
+    # holder): the value with(x) { .. }, x.run { .. } or x.apply { .. } hands its lambda (holder x), or an object
+    # expression or local class with a `this` of its own (holder None). Set by kotlin_native, read by kotlin_privacy.
+    this_scopes: tuple[tuple[int, int, Node | None], ...] = ()
 
 
 @dataclass
@@ -489,7 +545,7 @@ def _parse_classes(snapshot: SourceSnapshot, on_progress: Callable[[float], None
                                        "detail": f"Duplicate Kotlin type in {clazz.module}: {key[1]}"})
                     else:
                         classes[key] = clazz
-            except (IndexError, ValueError, TypeError) as exc:
+            except Exception as exc:          # any failure costs this file only: the other files are still read
                 issues.append({"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}: {exc}"})
     for index, (path, content, module_override, generated, language) in enumerate(java_files, 1):
         source = content.encode("utf-8")
@@ -612,7 +668,10 @@ def _composed_annotations(files: dict[str, str], on_progress: Callable[[float], 
     if kotlin_files:
         from sade_code_worker.scan.spring_boot.kotlin_native import parse_file
         for path, content in kotlin_files:
-            classes, _ = parse_file(path, content)
+            try:
+                classes, _ = parse_file(path, content)
+            except Exception:                # the class pass reports this file as KOTLIN_PARSE
+                continue
             for clazz in classes:
                 if clazz.kind == "annotation_type_declaration":
                     result[clazz.name] = (clazz.annotations, path)
@@ -847,15 +906,36 @@ _PRIMITIVES = {"String": "string", "char": "string", "Character": "string", "UUI
                "BigDecimal": "number", "boolean": "boolean", "Boolean": "boolean"}
 
 
-def _definition_base(clazz: JavaClass, classes: dict[tuple[str, str], JavaClass]) -> str:
+def _package_qualified(clazz: JavaClass) -> str:
+    return ".".join(filter(None, (clazz.package, clazz.qualified_name)))
+
+
+@dataclass(frozen=True)
+class DefinitionNames:
+    """How many classes of one class table share each simple name and each package-qualified name.
+
+    Counted once per table: naming a definition then looks two numbers up instead of walking every class, which made
+    naming all definitions cost the square of the class count."""
+    simple: Counter
+    qualified: Counter
+
+    @classmethod
+    def of(cls, classes: dict[tuple[str, str], JavaClass]) -> "DefinitionNames":
+        return cls(Counter(item.name for item in classes.values()),
+                   Counter(_package_qualified(item) for item in classes.values()))
+
+
+def _definition_base(clazz: JavaClass, classes: dict[tuple[str, str], JavaClass],
+                     names: DefinitionNames | None = None) -> str:
+    """names: DefinitionNames.of(classes), when the caller names many classes of the same table."""
+    if names is None:
+        names = DefinitionNames.of(classes)
     # Keep a unique simple name when it is a valid OpenAPI component name.
-    if (sum(item.name == clazz.name for item in classes.values()) == 1
-            and re.fullmatch(r"[A-Za-z0-9_]+", clazz.name)):
+    if names.simple[clazz.name] == 1 and re.fullmatch(r"[A-Za-z0-9_]+", clazz.name):
         return clazz.name
-    qualified = ".".join(filter(None, (clazz.package, clazz.qualified_name)))
+    qualified = _package_qualified(clazz)
     value = qualified
-    if sum(".".join(filter(None, (item.package, item.qualified_name))) == qualified
-           for item in classes.values()) > 1:
+    if names.qualified[qualified] > 1:
         value = clazz.module + "." + qualified
     if not re.fullmatch(r"[A-Za-z0-9_./-]+", value):
         # A reversible encoding preserves distinct Java names. The hyphen keeps the key out
@@ -1179,12 +1259,25 @@ def _parameters(method: JavaMethod, clazz: JavaClass, classes: dict, definitions
                                        "body_required": body_required}
 
 
-def _openapi_constraints(classes: dict[tuple[str, str], JavaClass], definitions: dict[str, dict]) -> dict[str, dict]:
+def _definition_candidates(classes: dict[tuple[str, str], JavaClass],
+                           definitions: dict[str, dict]) -> dict[str, list[JavaClass]]:
+    """{definition name: the classes it may name}, in class table order: a class whose definition base is the name,
+    or the name with generic arguments appended (Base_Arg)."""
+    names = DefinitionNames.of(classes)
+    bases = [(clazz, _definition_base(clazz, classes, names)) for clazz in classes.values()]
+    return {definition_name: [clazz for clazz, base in bases
+                              if definition_name == base or definition_name.startswith(base + "_")]
+            for definition_name in definitions}
+
+
+def _openapi_constraints(classes: dict[tuple[str, str], JavaClass], definitions: dict[str, dict],
+                         candidates_by_name: dict[str, list[JavaClass]] | None = None) -> dict[str, dict]:
+    """candidates_by_name: _definition_candidates(classes, definitions), when the caller already has it."""
+    if candidates_by_name is None:
+        candidates_by_name = _definition_candidates(classes, definitions)
     result = {}
     for definition_name, definition in definitions.items():
-        candidates = [clazz for clazz in classes.values()
-                      if definition_name == _definition_base(clazz, classes)
-                      or definition_name.startswith(_definition_base(clazz, classes) + "_")]
+        candidates = candidates_by_name[definition_name]
         if len(candidates) != 1:
             continue
         clazz = candidates[0]
@@ -1315,6 +1408,8 @@ def _enclosing_catches(node: Node, owner: JavaClass) -> set[str]:
 
 
 def _thrown_exceptions(method: JavaMethod, owner: JavaClass) -> list[tuple[str | None, Node, set[str]]]:
+    if owner.language == "kotlin":
+        return _kotlin_thrown_exceptions(method, owner)
     body = method.node.child_by_field_name("body")
     result = []
     for node in _walk(body) if body else []:
@@ -1323,6 +1418,75 @@ def _thrown_exceptions(method: JavaMethod, owner: JavaClass) -> list[tuple[str |
         type_name = _exception_type_at_throw(node, owner)
         result.append((type_name, node, _enclosing_catches(node, owner)))
     return result
+
+
+def _kotlin_exception_type(node: Node, owner: JavaClass, body: Node) -> str | None:
+    """The class a Kotlin `throw` raises: `throw NotFound(..)`, or a local `val e = NotFound(..)` / `val e: T`."""
+    from sade_code_worker.scan.spring_boot.kotlin_native import child, type_name, walk
+    expression = next(iter(node.named_children), None)
+    if expression is not None and expression.type == "identifier":
+        name = _text(expression, owner.source)
+        expression = None
+        for declaration in walk(body):
+            if declaration.type != "property_declaration" or declaration.start_byte >= node.start_byte:
+                continue
+            variable = child(declaration, "variable_declaration")
+            if _text(child(variable, "identifier"), owner.source) != name:
+                continue
+            declared = child(variable, "user_type", "nullable_type")
+            if declared is not None:
+                return type_name(declared, owner.source)[0]
+            expression = next((part for part in declaration.named_children
+                               if part.type not in {"modifiers", "variable_declaration"}), None)
+    if expression is None or expression.type != "call_expression" or not expression.named_children:
+        return None
+    written = _text(expression.named_children[0], owner.source)     # NotFound(..), errors.NotFound(..)
+    return written if re.fullmatch(r"(?:\w+\.)*[A-Z]\w*", written) else None
+
+
+def _kotlin_enclosing_catches(node: Node, owner: JavaClass, stop: Node | None = None) -> set[str]:
+    """The types the Kotlin try blocks around node catch, up to stop (the function or lambda)."""
+    from sade_code_worker.scan.spring_boot.kotlin_native import child, type_name
+    result = set()
+    parent = node.parent
+    while parent is not None and parent != stop and parent.type != "function_declaration":
+        if parent.type == "try_expression":
+            block = child(parent, "block")
+            if block is not None and block.start_byte <= node.start_byte < block.end_byte:
+                result.update(type_name(child(clause, "user_type", "nullable_type"), owner.source)[0]
+                              for clause in _children(parent, "catch_block"))
+        parent = parent.parent
+    return {item for item in result if item}
+
+
+def _kotlin_thrown_exceptions(method: JavaMethod, owner: JavaClass) -> list[tuple[str | None, Node, set[str]]]:
+    from sade_code_worker.scan.spring_boot.kotlin_native import child, walk
+    body = method.node if method.node.type == "lambda_literal" else child(method.node, "function_body")
+    return [(_kotlin_exception_type(node, owner, body), node, _kotlin_enclosing_catches(node, owner, method.node))
+            for node in (walk(body) if body is not None else ()) if node.type == "throw_expression"]
+
+
+def _kotlin_status_values(node: Node | None, clazz: JavaClass) -> list[str | None]:
+    """The HTTP status a Kotlin expression names: 404, HttpStatus.NOT_FOUND, NOT_FOUND imported from HttpStatus,
+    HttpStatus.valueOf(404), HttpStatusCode.valueOf(404)."""
+    from sade_code_worker.scan.spring_boot.kotlin_native import calls
+    if node is None:
+        return [None]
+    if node.type == "parenthesized_expression" and node.named_children:
+        return _kotlin_status_values(node.named_children[0], clazz)
+    raw = _text(node, clazz.source)
+    if node.type == "number_literal" and raw.replace("_", "").isdecimal():
+        number = int(raw.replace("_", ""))
+        return [str(number)] if 100 <= number <= 599 else [None]
+    if node.type == "navigation_expression" and raw.startswith(("HttpStatus.", "org.springframework.http.HttpStatus.")):
+        return [_HTTP_STATUS_NAMES.get(raw.rsplit(".", 1)[-1])]
+    if node.type == "identifier" and clazz.imports.get(raw) == "org.springframework.http.HttpStatus." + raw:
+        return [_HTTP_STATUS_NAMES.get(raw)]
+    call = next(calls(node, clazz.source), None) if node.type == "call_expression" else None
+    if call is not None and call.node == node and call.name == "valueOf" and len(call.arguments) == 1 and \
+            _text(call.receiver, clazz.source) in {"HttpStatusCode", "HttpStatus"}:
+        return _kotlin_status_values(call.arguments[0], clazz)
+    return [None]
 
 
 def _kotlin_response(method: JavaMethod, clazz: JavaClass, classes: dict, definitions: dict) -> list[dict]:

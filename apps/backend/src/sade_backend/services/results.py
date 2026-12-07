@@ -67,6 +67,7 @@ class ApiFilters:
     access_scope: tuple[str, ...] = ()
     reachable: bool | None = None  # rows with reachable null match neither true nor false
     gateway_bypass: bool | None = None  # only true is a filter (api.md 3장)
+    state: tuple[str, ...] = ()  # shadow, zombie, none: STATE_SQL (models.api_state)
     auth: tuple[str, ...] = ()  # access.auth_summary (v1.6)
     usage: tuple[str, ...] = ()  # sade.usage.reason: ok, not_called, no_logs_for_service
     label: tuple[str, ...] = ()  # any of these sensitive labels
@@ -78,7 +79,7 @@ class ApiFilters:
     def as_dict(self) -> dict[str, Any]:
         # Omit empty added filters so cursors from before those filters existed can continue.
         return {k: list(v) if isinstance(v, tuple) else v for k, v in asdict(self).items()
-                if k not in ("access_scope", "priority_grade", "priority_status", "kind") or v}
+                if k not in ("access_scope", "priority_grade", "priority_status", "kind", "state") or v}
 
 
 # What an inventory row is (mapping_rules.md 4장). `api` rows are the inventory. The other two are kept in
@@ -119,6 +120,15 @@ class SortKey:
     fixed: bool = False  # kept as is by `-`: missing values stay last in both directions
 
 
+# models.api_state `value` in SQL, for the list filter, the sort and the counts.
+STATE_SQL = (
+    "CASE WHEN payload -> 'sade.usage' ->> 'reason' = 'not_called' THEN 'zombie'"
+    " WHEN status = 'shadow' OR (status = 'not_in_spec' AND payload -> 'sade.usage' ->> 'reason' = 'ok') THEN 'shadow'"
+    " ELSE 'none' END"
+)
+STATES = ("shadow", "zombie", "none")
+
+
 def _rank(column: str, order: tuple[str, ...]) -> SortKey:
     whens = " ".join(f"WHEN '{value}' THEN {i}" for i, value in enumerate(order))
     return SortKey(f"CASE {column} {whens} ELSE {len(order)} END", int)
@@ -146,7 +156,7 @@ _SORTS: dict[str, tuple[SortKey, ...]] = {
         SortKey("sensitive_count", int, desc=True),
     ),
     "auth": (_rank("auth_summary", ("none", "mismatch", "unknown", "required")),),
-    "status": (_rank("status", ("shadow", "not_in_spec", "unknown", "documented")),),
+    "status": (_rank(f"({STATE_SQL})", STATES),),
     "calls": (SortKey("calls", int),),
     "last_seen": (_missing_last("last_seen IS NULL"), SortKey("COALESCE(last_seen, 'epoch'::timestamptz)", datetime)),
 }
@@ -233,16 +243,28 @@ def _after(keys: tuple[SortKey, ...], last: list[Any]) -> tuple[str, list[Any]]:
 
 
 # ops.api_history of an inventory row (#87), null when no row was written for it.
+# service_first_called_at and service_last_called_at: the first and last call of any API of the service (state.days).
 HISTORY_SQL = (
     "(SELECT jsonb_build_object('first_found_at', h.first_found_at, 'last_found_at', h.last_found_at,"
-    " 'first_called_at', h.first_called_at, 'last_called_at', h.last_called_at)"
-    " FROM ops.api_history h WHERE h.api_key = result.inventory.api_key)"
+    " 'first_called_at', h.first_called_at, 'last_called_at', h.last_called_at,"
+    " 'service_first_called_at', s.first_called_at, 'service_last_called_at', s.last_called_at)"
+    " FROM ops.api_history h, LATERAL (SELECT min(x.first_called_at) AS first_called_at,"
+    " max(x.last_called_at) AS last_called_at FROM ops.api_history x WHERE x.service = h.service) s"
+    " WHERE h.api_key = result.inventory.api_key)"
+)
+# Whether any listed API of the same service in the run is in the spec, in the code (models.api_state `missing`).
+SERVICE_SOURCES_SQL = (
+    "(SELECT jsonb_build_object('spec', COALESCE(bool_or((x.payload -> 'sade.sources' ->> 'spec')::boolean), false),"
+    " 'code', COALESCE(bool_or((x.payload -> 'sade.sources' ->> 'code')::boolean), false))"
+    " FROM result.inventory x WHERE x.run_id = result.inventory.run_id AND x.service = result.inventory.service)"
 )
 
 
-def with_history(payload: dict[str, Any], history: dict[str, Any] | None) -> dict[str, Any]:
-    """The payload with its ops.api_history row; models.api_history fills `last_call` and rows without history."""
-    return {**with_priority(payload), "history": history}
+def with_history(payload: dict[str, Any], history: dict[str, Any] | None,
+                 service_sources: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The payload with its ops.api_history row; models.api_history fills `last_call` and rows without history.
+    `service_sources`: SERVICE_SOURCES_SQL of the row, for models.api_state."""
+    return {**with_priority(payload), "history": history, "sade.service_sources": service_sources}
 
 
 def with_priority(payload: dict[str, Any]) -> dict[str, Any]:
@@ -281,7 +303,8 @@ def list_apis(
     select = ", ".join(f"{k.expr} AS k{i}" for i, k in enumerate(keys))
     order = ", ".join(f"{k.expr}{' DESC' if k.desc else ''}" for k in keys)
     sql = (
-        f"SELECT {select}, api_key, payload, {HISTORY_SQL} AS history FROM result.inventory"
+        f"SELECT {select}, api_key, payload, {HISTORY_SQL} AS history,"
+        f" {SERVICE_SOURCES_SQL} AS service_sources FROM result.inventory"
         f" WHERE {' AND '.join(where)} ORDER BY {order}"
         " LIMIT %s OFFSET %s"
     )
@@ -361,6 +384,10 @@ def _api_where(run_id: str, filters: ApiFilters) -> tuple[list[str], list[Any]]:
         params.append(filters.reachable)
     if filters.gateway_bypass:
         where.append("gateway_bypass")
+    if filters.state:
+        assert set(filters.state) <= set(STATES)
+        where.append(f"({STATE_SQL}) = ANY(%s)")
+        params.append(list(filters.state))
     if not filters.kind or filters.kind == ("api",):
         where.append(LISTED_SQL)
     else:
@@ -382,10 +409,11 @@ def _api_where(run_id: str, filters: ApiFilters) -> tuple[list[str], list[Any]]:
 def get_api(conn: psycopg.Connection, run_id: str, api_key: str) -> dict[str, Any] | None:
     """The API's payload with `history` (ops.api_history)."""
     row = conn.execute(
-        f"SELECT payload, {HISTORY_SQL} AS history FROM result.inventory WHERE run_id = %s AND api_key = %s",
+        f"SELECT payload, {HISTORY_SQL} AS history, {SERVICE_SOURCES_SQL} AS service_sources"
+        " FROM result.inventory WHERE run_id = %s AND api_key = %s",
         (run_id, api_key),
     ).fetchone()
-    return with_history(row["payload"], row["history"]) if row else None
+    return with_history(row["payload"], row["history"], row["service_sources"]) if row else None
 
 
 # GET /apis/facets
@@ -483,9 +511,11 @@ def counts(conn: psycopg.Connection, run_id: str | None) -> dict[str, Any]:
     by_analysis = dict.fromkeys(("pending", "running", "completed", "partial", "failed", "unknown", "not_analyzed"), 0)
     by_priority = dict.fromkeys((*PRIORITY_GRADES, "unassessed"), 0)
     by_priority_status = dict.fromkeys(PRIORITY_STATUSES, 0)
+    by_state = dict.fromkeys(STATES, 0)
     if run_id is None:
         return {
             "apis": 0, "services": 0, "sensitive_apis": 0, "exposed_apis": 0, "bypass_apis": 0, "by_status": by_status,
+            "by_state": by_state,
             "by_analysis": by_analysis, "by_priority": by_priority, "by_priority_status": by_priority_status,
             "hidden": dict.fromkeys(HIDDEN_KINDS, 0),
         }
@@ -506,6 +536,9 @@ def counts(conn: psycopg.Connection, run_id: str | None) -> dict[str, Any]:
                             f" WHERE run_id=%s AND {LISTED_SQL} GROUP BY priority_grade,priority_status", (run_id,)):
         by_priority[row["priority_grade"] or "unassessed"] += row["n"]
         by_priority_status[row["priority_status"]] += row["n"]
+    by_state.update({r["state"]: r["n"] for r in conn.execute(
+        f"SELECT {STATE_SQL} AS state, count(*) AS n FROM result.inventory WHERE run_id=%s AND {LISTED_SQL} GROUP BY 1",
+        (run_id,))})
     hidden = dict.fromkeys(HIDDEN_KINDS, 0)
     hidden.update({r["kind"]: r["n"] for r in conn.execute(
         f"SELECT {ROW_KIND_SQL} AS kind, count(*) AS n FROM result.inventory WHERE run_id=%s AND NOT ({LISTED_SQL})"
@@ -517,6 +550,7 @@ def counts(conn: psycopg.Connection, run_id: str | None) -> dict[str, Any]:
         "exposed_apis": sum(row["exposed"] for row in rows),
         "bypass_apis": sum(row["bypass"] for row in rows),
         "by_status": by_status,
+        "by_state": by_state,
         "by_analysis": by_analysis,
         "by_priority": by_priority,
         "by_priority_status": by_priority_status,

@@ -14,6 +14,8 @@
 <img src="https://img.shields.io/badge/Express-404D59?style=flat-square&logo=express&logoColor=white">
 <img src="https://img.shields.io/badge/NestJS-E0234E?style=flat-square&logo=nestjs&logoColor=white">
 <img src="https://img.shields.io/badge/Fastify-202020?style=flat-square&logo=fastify&logoColor=white">
+<img src="https://img.shields.io/badge/Next.js-000000?style=flat-square&logo=nextdotjs&logoColor=white">
+<img src="https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white">
 <img src="https://img.shields.io/badge/PHP-777BB4?style=flat-square&logo=php&logoColor=white">
 <img src="https://img.shields.io/badge/OpenAPI_3-6BA539?style=flat-square&logo=openapiinitiative&logoColor=white">
 </p>
@@ -21,6 +23,8 @@
 <p align="center">
   <a href="#시작하기">시작하기</a> &nbsp;|&nbsp;
   <a href="#주요-기능">주요 기능</a> &nbsp;|&nbsp;
+  <a href="#지원-범위">지원 범위</a> &nbsp;|&nbsp;
+  <a href="#폴더-구조">폴더 구조</a> &nbsp;|&nbsp;
   <a href="#데이터-처리">데이터 처리</a> &nbsp;|&nbsp;
   <a href="CONTRIBUTING.md">기여하기</a> &nbsp;|&nbsp;
   <a href="SECURITY.md">보안 제보</a>
@@ -42,7 +46,7 @@ SADE는 소스 코드, API 명세, 로그를 비교해 운영 중인 API를 하�
 |---|---|
 | 우리 회사에 API가 몇 개 있는지 알고 계신가요? | 코드, 명세, 로그에서 찾은 API를 한 목록으로 정리 |
 | API 명세가 항상 최신으로 관리되고 있나요? | 명세에 없는 API(Shadow), 호출이 없는 API 표시 |
-| 외부에서 호출되는 API가 어떤 것인지 알고 계신가요? | 로그의 출발지 IP와 코드·설정의 게이트웨이 라우트로 외부 노출 판정. 명세 서버 주소만 있으면 공개 여부는 알 수 없음 |
+| 외부에서 호출되는 API가 어떤 것인지 알고 계신가요? | 로그의 출발지 IP와 코드 및 설정의 게이트웨이 라우트로 외부 노출 판정. 명세 서버 주소만 있으면 공개 여부는 알 수 없음 |
 | 개인정보를 주고받는 API가 어떤 것인지 알고 계신가요? | 요청, 응답 필드의 개인정보 유형(이메일, 전화번호 등) 표시 |
 | 이 API가 어떤 서비스와 DB 테이블에 닿는지 알고 계신가요? | API에서 서비스, DB 테이블, 외부까지 Flow로 표시 |
 | 같은 테이블을 다루는 API가 몇 개인지 알고 계신가요? | 테이블 하나에 닿는 API를 모두 표시 |
@@ -72,13 +76,73 @@ cd sade-api
 
 https://localhost:8443 에 접속한 뒤 Connect 메뉴에서 자료를 연결합니다. 셋 중 하나만 있어도 시작할 수 있습니다.
 
-| 자료 | 지원 범위 |
+| 자료 | 연결 방법 |
 |---|---|
-| 소스 코드 | GitHub 저장소, zip 파일 또는 폴더 업로드 (Spring Boot, Node.js Express, NestJS, Fastify, PHP Laravel, Symfony, Slim, 프레임워크 없는 PHP) |
-| API 명세 | OpenAPI 3.0, 3.1 |
-| 로그 | CSV, syslog, Kafka |
+| 소스 코드 | GitHub 저장소, zip 파일 또는 폴더 업로드 |
+| API 명세 | OpenAPI 3.0, 3.1 JSON 업로드 또는 내부 주소에서 가져오기 |
+| 로그 | CSV 업로드, syslog(TLS), Kafka, 로그 파일 업로드 |
+
+지원하는 프레임워크와 형식은 [지원 범위](#지원-범위)를 참고하세요.
 
 인터넷이 안 되는 서버에는 `./sade.sh bundle <버전>`으로 설치 파일을 만든 뒤, 서버에서 `./sade.sh load`로 설치합니다.
+
+## 지원 범위
+
+### 소스 코드 프레임워크
+
+● 지원 &nbsp; ◐ 일부 지원 &nbsp; — 미지원
+
+| 프레임워크 | API 식별 | 요청 파라미터 | 응답 필드 | 인증 필요 여부 | 개인정보 필드 | 개인정보 흐름 | DB 접근 |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| Spring Boot (Java) | ● | ● | ● | ● | ● | ● | ● |
+| Spring Boot (Kotlin) | ● | ● | ● | ● | ● | ◐ | ● |
+| Express | ● | ● | ● | ◐ | ● | ● | ● |
+| NestJS | ● | ● | ● | ◐ | ● | ● | ● |
+| Fastify | ● | ● | ● | ● | ● | ● | ● |
+| Next.js | ◐ | ◐ | ◐ | ● | ◐ | ◐ | ● |
+| Laravel | ● | ● | ◐ | ◐ | ● | ● | ● |
+| Symfony | ● | ● | ◐ | ◐ | ● | ● | ● |
+| Slim 4 | ● | ● | ◐ | ◐ | ● | ● | ◐ |
+| PHP (프레임워크 없음) | ◐ | ◐ | ◐ | ◐ | ◐ | ◐ | ◐ |
+
+- **인증 필요 여부**
+  - ●: 코드의 인증 검사를 읽어 "인증 필요", "인증 없음", "모름"을 판정합니다.
+  - ◐: 인증 미들웨어, 데코레이터, 어노테이션 같은 선언만 표시하고 직접 판정하지는 않습니다.
+  - 근거가 부족하면 "인증 없음"이 아니라 "모름"으로 둡니다.
+
+### 명세와 로그
+
+| 자료 | 형식 |
+|---|---|
+| API 명세 | OpenAPI 3.0, 3.1 JSON (Swagger 2.0과 외부 `$ref`는 미지원, 하나로 묶은 파일을 올려 주세요) |
+| 로그 | CSV, syslog(TLS 6514), Kafka, JSON 액세스 로그(Caddy, Traefik 등), nginx 및 Apache 액세스 로그 |
+| 게이트웨이 설정 | Spring Cloud Gateway, Zuul, nginx `location`, Kong 선언 파일, Kubernetes Ingress, Gateway API `HTTPRoute` |
+
+## 폴더 구조
+
+```text
+sade-api/
+├── apps/
+│   ├── frontend/          # 대시보드 (React, Vite)
+│   ├── backend/           # API 서버 (FastAPI): 자료 연결, 업로드, 결과 조회, AI 채팅
+│   ├── code-worker/       # 코드 스캐너 (Spring Boot, Node.js, PHP, 게이트웨이 설정)와 개인정보 필드 분석
+│   └── analysis-worker/   # 코드, 명세, 로그를 합쳐 API 목록, Flow, 우선순위 생성
+├── libs/sade-common/      # 공용 Python 코드 (DB 테이블, 개인정보 규칙, 스키마 처리)
+├── packages/              # Spring Boot용 요청 ID 라이브러리
+├── db/                    # PostgreSQL, ClickHouse 마이그레이션
+├── deploy/
+│   ├── nginx/             # TLS와 리버스 프록시 설정
+│   ├── vector/            # 로그 수집 파이프라인 (Vector)
+│   ├── integrations/      # CI에서 빌드 근거를 모으는 도구 (Spring, Node.js)
+│   └── scripts/           # 인증서와 hosts 설정 도구
+├── docs/contracts/        # 코드, 로그, 결과 데이터의 JSON 스키마
+├── fixtures/              # 예제 로그와 개인정보 판정 사례
+├── tests/                 # 스캐너 테스트
+├── compose.yaml           # 전체 스택 (Docker Compose)
+├── compose.images.yaml    # 빌드된 이미지를 받아 실행할 때
+├── compose.bundle.yaml    # 인터넷 없는 서버에 설치할 때
+└── sade.sh / sade.cmd     # 설치와 실행 스크립트 (Windows는 sade.cmd)
+```
 
 ## 데이터 처리
 

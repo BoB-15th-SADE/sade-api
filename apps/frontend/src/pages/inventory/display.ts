@@ -11,7 +11,7 @@ import { DASH } from '@/lib/dash';
 import { analysisState, type AnalysisState } from '../../api/analysis';
 
 // note: a side remark next to other values, coloured text with no box (sensitive analysis partial or failed).
-export type Tone = 'public' | 'danger' | 'caution' | 'note' | 'quiet';
+export type Tone = 'public' | 'partner' | 'danger' | 'caution' | 'note' | 'quiet';
 export interface Look {
   text: string;
   tone: Tone;
@@ -31,7 +31,7 @@ export const ACCESS_SCOPE: Record<External, Look> = {
 
 const RESULT_SCOPE: Record<AccessScope, Look> = {
   public: { text: 'Public', tone: 'public', hint: 'Public access is supported by the recorded evidence.' },
-  partner: { text: 'Partner', tone: 'quiet', hint: 'Partner access is supported by the recorded evidence.' },
+  partner: { text: 'Partner', tone: 'partner', hint: 'Partner access is supported by the recorded evidence.' },
   internal: { text: 'Internal', tone: 'quiet', normal: true, hint: 'Internal scope is supported by the recorded evidence.' },
   unknown: ACCESS_SCOPE.unknown,
 };
@@ -49,7 +49,7 @@ export const STATUS: Record<ApiStatus, Look> = {
   documented: { text: 'Documented', tone: 'quiet', normal: true, hint: 'In the uploaded spec.' },
   not_in_spec: { text: 'Undocumented', tone: 'caution', hint: 'The service has a spec, but this API is only in code or logs.' },
   shadow: { text: 'Shadow', tone: 'danger', hint: 'Found only in collected logs, although this service has code or a spec. This comparison does not confirm a vulnerability.' },
-  unknown: { text: DASH, tone: 'quiet', hint: 'No code or spec for this service to compare with.' },
+  unknown: { text: DASH, tone: 'quiet', hint: 'Not compared: the service has no code or spec, or the API appears only in logs and no request got a 2xx response, so whether the service has it is unknown.' },
 };
 
 // Sensitive: two labels and +N. No labels: blank when analyzed, the dash when not analyzed or not
@@ -110,6 +110,7 @@ export function callsLook(usage: ApiListItem['usage']): Look {
   const hint =
     usage.reason === 'no_logs_for_service' ? 'No logs for this service, so calls cannot be counted.'
     : usage.reason === 'not_called' ? 'This service has logs, but no call to this API.'
+    : usage.reason === 'undetermined' ? 'Several repositories declare this API under the service name the logs carry, so which one was called is unknown.'
     : undefined;
   return { text: usage.calls.toLocaleString('en-US'), tone: 'quiet', hint };
 }
@@ -133,6 +134,7 @@ export const pathPieces = (path: string): string[] => path.split(/(?<=\/)/);
 const badge = 'inline-block rounded-sm px-1.5 py-px text-[12px] font-semibold whitespace-nowrap';
 export const toneClass: Record<Tone, string> = {
   public: `${badge} bg-[#FFF0DC] text-[#A85400] dark:bg-[#3a2814] dark:text-[#f2b072]`,
+  partner: `${badge} bg-[#efe7fa] text-[#66368b] dark:bg-[#392943] dark:text-[#dfb7f2]`,
   danger: `${badge} bg-danger-bg text-danger`,
   caution: `${badge} bg-[#FDECB5] text-amber dark:bg-amber-bg`,
   note: 'text-[12px] text-[#B7791F] dark:text-[#e3b25a]',

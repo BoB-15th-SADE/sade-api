@@ -16,6 +16,7 @@ export interface DrawnLine {
   externalGroup?: boolean;
   callsUnknown?: boolean;
   unresolvedDatabase?: boolean;
+  unknownCaller?: boolean;
   // Every edge on it is a code candidate nothing observed: one of several possible targets.
   candidate?: boolean;
 }
@@ -50,6 +51,7 @@ export function drawnLines(view: FlowView): DrawnLine[] {
       externalGroup: edges.some(e => e.externalGroup),
       callsUnknown: edges.some(e => e.callsUnknown),
       unresolvedDatabase: edges.some(e => e.unresolvedDatabase),
+      unknownCaller: edges.some(e => e.unknownCaller),
       candidate: edges.every(e => e.code === 'candidate' && !e.observed),
     });
   }

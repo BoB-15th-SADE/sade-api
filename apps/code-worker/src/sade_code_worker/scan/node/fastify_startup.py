@@ -6,7 +6,7 @@ import json
 import posixpath
 import re
 
-from sade_code_worker.scan.node.engine.node_eval import Ctx, ExtV, FuncV
+from sade_code_worker.scan.node.engine.node_eval import CallV, Ctx, ExtV, FuncV
 from sade_code_worker.scan.node.engine.node_index import (
     FUNCTION_TYPES, line_of, param_patterns, string_value, strip_json_comments, text,
 )
@@ -227,6 +227,14 @@ class Startup:
         if fn.type == "member_expression":
             obj = fn.child_by_field_name("object")
             receiver = self.expression(frame, obj)
+            if receiver is None and text(fn.child_by_field_name("property"), file.src) == "then" and args:
+                pending = self.reader._value(obj, frame.ctx)
+                if (isinstance(pending, CallV) and isinstance(pending.callee, ExtV)
+                        and pending.callee.module == "global" and pending.callee.path in
+                        {("Promise",), ("Promise", "resolve"), ("Promise", "all")}):
+                    callback = self.reader._value(args[0], frame.ctx)
+                    if isinstance(callback, FuncV) and callback.node is not None:
+                        self.function(frame, callback, node, [])
             if receiver is not None:
                 frame.receivers[node.id] = receiver
                 frame.aliases.setdefault(receiver, set())

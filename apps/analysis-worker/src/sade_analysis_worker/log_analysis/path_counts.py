@@ -6,6 +6,8 @@ arguments, for role 4 to take over. The mapper calls it only when fixed and para
     count_calls_by_path(service=..., method=..., path_key=..., exact_paths=[...], window={"from", "to"})
     -> {"exact": {path: Stats}, "other": Stats},  Stats = {"calls", "status_counts", "first_seen", "last_seen"}
 
+An exact path may keep `{}` where its declared route takes any value (`/sites/{}/stats`, _counted_as).
+
 Rows and counts are log_inventory's (log_analysis/run.py `inventory_sql`): the same request found in a service's own
 log, a gateway's and a caller's is counted once, and a gateway prefix learned for the service is removed, so these
 numbers add up to the Inventory's. ClickHouse narrows the paths with a pattern built from `path_key`; the exact
@@ -66,6 +68,20 @@ def _add(stats: dict[str, Any], row: Mapping[str, Any]) -> None:
     stats["last_seen"] = max(stats["last_seen"] or last, last)
 
 
+def _counted_as(path: str, exact: Mapping[str, Any], ignore_case: bool = False) -> str | None:
+    """The given path a raw path counts for: equal to it, or equal at every segment that is not `{}` (any value,
+    `/sites/{}/stats`). With several, the one whose first fixed segment comes earliest: a fixed segment wins over a
+    parameter, as routers choose. `ignore_case`: the service's paths ignore case (the mapper's setting)."""
+    if path in exact:
+        return path
+    fold = str.lower if ignore_case else str
+    segments = fold(path).split("/")
+    found = [(tuple(part == PARAM for part in parts), key) for key in exact
+             for parts in [fold(key).split("/")]
+             if len(parts) == len(segments) and all(a == PARAM or a == b for a, b in zip(parts, segments))]
+    return min(found)[1] if found else None
+
+
 def count_calls_by_path(
     *,
     service: str,
@@ -74,6 +90,7 @@ def count_calls_by_path(
     exact_paths: Sequence[str],
     window: Mapping[str, Any],
     query: Query = run_query,
+    ignore_case: bool = False,
 ) -> dict[str, Any]:
     if not window.get("from") or not window.get("to"):
         raise ValueError("window needs from and to")
@@ -98,7 +115,8 @@ def count_calls_by_path(
         if make_path_key(api_template(service, method, path, rules), "observed") != path_key:
             continue
         bare = path.rstrip("/") or "/"  # the key has no trailing slash, so `/reports/2024/` counts as `/reports/2024`
-        _add(exact[bare] if bare in exact else other, row)
+        key = _counted_as(bare, exact, ignore_case)
+        _add(exact[key] if key is not None else other, row)
     for stats in (*exact.values(), other):
         stats["status_counts"] = dict(sorted(stats["status_counts"].items()))
     return {"exact": exact, "other": other}

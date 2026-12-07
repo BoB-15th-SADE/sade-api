@@ -20,7 +20,7 @@ import posixpath
 import re
 
 from sade_code_worker.scan.node.engine.node_eval import (
-    ArrV, CallV, Const, Ctx, ExtV, FuncV, ModuleV, ObjV, Unknown, activate,
+    ArrV, CallV, Const, Ctx, ExtV, FuncV, ModuleV, ObjV, ROOT_MARK, Unknown, activate,
 )
 from sade_code_worker.scan.node.engine.node_index import (
     FUNCTION_TYPES, line_of, param_patterns, pattern_names, string_value, text,
@@ -94,6 +94,7 @@ class FastifyReader:
         self.ops: list[dict] = []
         self.issues: list[dict] = []
         self.seen: set = set()
+        self.mounted_roots = set()
         # fastify.decorate(name, value): the values every plugin's instance, `this` in a route handler and
         # request.server / reply.server carry (encapsulation is not modelled: one set for the scan)
         self.decorations: dict = {}
@@ -188,7 +189,8 @@ class FastifyReader:
                                     "detail": f"{package.manifest_file}:{anchor}: Fastify CLI entry plugin is not available"})
 
     def run(self, packages) -> None:
-        for frame in Startup(self).run(packages):
+        startup = Startup(self)
+        for frame in startup.run(packages):
             for instance, names in frame.aliases.items():
                 if instance in frame.parameters:
                     continue  # the caller's existing instance-argument traversal owns this function
@@ -200,12 +202,37 @@ class FastifyReader:
                 self.visit(frame.scope, frame.ctx.file, names, "", frame.ctx, len(frame.chain))
         self.startup_frame = None
         for function in self.cli_roots(packages):
+            key = (function.file.rel, function.node.start_byte)
+            if key in self.mounted_roots:
+                continue
+            self.mounted_roots.add(key)
             self.startup_instance = Instance(function.file.rel, line_of(function.node), mode="cli")
             self.invocations = ((function.file.rel, function.node.start_byte),)
             self.signature_hooks = ()
-            self.visit_function(function, "", 0, {0}, [self.instance])
+            self.visit_function(function, "", 0, {0}, [self.instance, ObjV(None, None, None)])
         self.startup_instance = None
         self.invocations = ()
+        traced = {self.a.ix.package_of(instance.file) for instance in startup.instances}
+        traced.update(self.a.ix.package_of(file) for file, _ in self.mounted_roots)
+        for rel, frame in startup.modules.items():
+            # A factory exists in the entry/import graph but no instance reached the route traversal.
+            # A working empty app and commented-out declarations need no warning.
+            owner = self.a.ix.package_of(rel)
+            if owner in traced or b"fastify" not in frame.ctx.file.src:
+                continue
+            for call in _walk(frame.scope):
+                if call.type != "call_expression":
+                    continue
+                fn = call.child_by_field_name("function")
+                if fn is None or fn.type not in {"identifier", "member_expression"}:
+                    continue
+                self.ev.begin_unit()
+                target = self._value(fn, frame.ctx)
+                if (isinstance(target, ExtV) and target.module == "fastify"
+                        and target.path in {(), ("default",), ("fastify",), ("Fastify",)}):
+                    self.unresolved(call, frame.ctx.file, "Fastify server creation could not be traced from startup")
+                    traced.add(owner)
+                    break
 
     def bind(self, function: FuncV, values: list, depth: int) -> Ctx:
         """A context for one execution of `function` with the call site's argument values (as the evaluator's own
@@ -408,6 +435,21 @@ class FastifyReader:
                     self.with_invocation(node, f, lambda *given: self.visit_function(*given, held=held), target, prefix,
                                          depth + 1, set(), [self._value(arg, ctx) for arg in args])
 
+            elif fn.type == "identifier" and args and depth < 16:
+                target = self._value(fn, ctx)
+                if (isinstance(target, FuncV) and target.file is f and target.node is not None
+                        and scope.start_byte <= target.node.start_byte < target.node.end_byte <= scope.end_byte
+                        and any(arg.type == "call_expression" and (callee := arg.child_by_field_name("function")) is not None
+                                and callee.type == "import" for arg in args)):
+                    body = target.node.child_by_field_name("body")
+                    captured = {name for name in names if self.a.ix.lookup(f, body, name.split(".")[0])
+                                is self.a.ix.lookup(f, fn, name.split(".")[0])}
+                    if captured:
+                        # A dynamic import passes a module namespace with both default and named exports.
+                        values = [self.ev.ev(arg, ctx) for arg in args]
+                        self.with_invocation(node, f, self.visit, body, f, captured, prefix,
+                                             self.bind(target, values, depth), depth + 1)
+
     def _held_instances(self, args, f, names) -> dict:
         """{argument index: {property}} for object literal arguments that carry the instance: { server } / { app: x }."""
         held = {}
@@ -596,37 +638,88 @@ class FastifyReader:
                                 "detail": f"{f.rel}:{line_of(node)}: Fastify plugin is not statically known; "
                                           "its routes are not listed"})
             return
-        own = self._py(self.ev.obj_get(options, "prefix")) if isinstance(options, ObjV) and "prefix" in options.props else None
-        if isinstance(options, ObjV) and "prefix" in options.props and not isinstance(own, str):
-            self.issues.append({"code": "PATH_PREFIX_UNRESOLVED", "at": "/apis",
-                                "detail": f"{f.rel}:{line_of(node)}: register() prefix is not static; routes are listed without it"})
-            own = None
+        own = None if wrapped else self.registration_prefix(options)
+        if isinstance(own, Unknown):
+            self.unresolved(node, f, "Fastify registration prefix cannot be determined")
+            return
+        mounted = _path(prefix, own) if own else prefix
+        if not mounted and len(args) == 1:
+            self.mounted_roots.add((function.file.rel, function.node.start_byte))
         parent_hooks = self.signature_hooks
         try:
-            self.visit_function(function, prefix if wrapped or not own else _path(prefix, own), depth + 1, {0},
-                                [self.instance])
+            self.visit_function(function, mounted, depth + 1, {0},
+                                [self.instance, options if options is not None else ObjV(None, None, None)])
         finally:
             self.signature_hooks = parent_hooks
+
+    def registration_prefix(self, value, depth=0):
+        """Read the final prefix, respecting later overrides in merged registration options."""
+        if depth > 16:
+            return Unknown("recursive registration options")
+        if value is None or isinstance(value, Const) and value.value is None:
+            return None
+        value = self.ev.deref(value)
+        if isinstance(value, CallV) and isinstance(value.callee, ExtV) and (
+                value.callee.module, value.callee.path) == ("global", ("Object", "assign")):
+            for argument in reversed(value.args):
+                prefix = self.registration_prefix(self._value(argument, value.ctx), depth + 1)
+                if prefix is not None:
+                    return prefix
+            return None
+        if isinstance(value, ObjV):
+            if value.node is not None and value.node.type == "object":
+                for prop in reversed(value.node.named_children):
+                    if prop.type == "spread_element" and prop.named_children:
+                        prefix = self.registration_prefix(self._value(prop.named_children[0], value.ctx), depth + 1)
+                        if prefix is not None:
+                            return prefix
+                    key = prop.child_by_field_name("key")
+                    if key is not None and key.type == "computed_property_name":
+                        return Unknown("computed option")
+                    if ((key is not None and text(key, value.file.src).strip("'\"") == "prefix") or
+                            prop.type == "shorthand_property_identifier" and text(prop, value.file.src) == "prefix"):
+                        break
+                else:
+                    return None
+            if "prefix" not in value.props:
+                return None if value.complete else Unknown("prefix")
+            prefix = self.ev.deref(self.ev.obj_get(value, "prefix"))
+            if isinstance(prefix, Const) and (prefix.value is None or isinstance(prefix.value, str)):
+                return prefix.value or ""
+        return Unknown("prefix")
 
     def autoload(self, node, f, options, prefix, ctx, depth) -> None:
         directory = None
         if isinstance(options, ObjV) and "dir" in options.props:
             raw = options.props["dir"]
-            literal = [string_value(child, f.src) for child in (raw.named_children if hasattr(raw, "named_children") else [])
-                       if child.type == "string"] if hasattr(raw, "type") and raw.type == "call_expression" else []
-            arguments = raw.child_by_field_name("arguments") if hasattr(raw, "type") and raw.type == "call_expression" else None
-            if arguments is not None:
-                literal = [string_value(child, f.src) for child in arguments.named_children if child.type == "string"]
-            if literal:
-                directory = posixpath.normpath(posixpath.join(posixpath.dirname(f.rel), *literal))
+            resolved = self._py(self.ev.obj_get(options, "dir"))
+            if isinstance(resolved, str) and resolved.startswith(ROOT_MARK + "/"):
+                directory = resolved[len(ROOT_MARK) + 1:]
+            elif getattr(raw, "type", None) == "call_expression":
+                args = self.ev.args_of(raw)
+                join = self._value(raw.child_by_field_name("function"), options.ctx)
+                if (args and isinstance(join, ExtV) and join.module in {"path", "node:path"}
+                        and join.path in {("resolve",), ("join",)}):
+                    base_node = args[0]
+                    binding = self.a.ix.lookup(f, base_node, text(base_node, f.src)) if base_node.type == "identifier" else None
+                    if binding is not None and binding.kind == "var":
+                        base_node = binding.node.child_by_field_name("value")
+                    if getattr(base_node, "type", None) == "call_expression" and not self.ev.args_of(base_node):
+                        base_fn = self._value(base_node.child_by_field_name("function"), options.ctx)
+                        if isinstance(base_fn, ExtV) and (base_fn.module, base_fn.path) in {
+                                ("path", ("resolve",)), ("node:path", ("resolve",)), ("global", ("process", "cwd"))}:
+                            parts = [self._py(self._value(arg, options.ctx)) for arg in args[1:]]
+                            if all(isinstance(part, str) and not posixpath.isabs(part) for part in parts):
+                                directory = posixpath.normpath(posixpath.join(self.a.ix.package_of(f.rel) or ".", *parts))
         if directory is None:
             self.issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
                                 "detail": f"{f.rel}:{line_of(node)}: @fastify/autoload folder is not static; its routes are not listed"})
             return
-        extra = ""
-        nested = self.ev.deref(self.ev.obj_get(options, "options")) if "options" in options.props else None
-        if isinstance(nested, ObjV) and "prefix" in nested.props:
-            extra = self._py(self.ev.obj_get(nested, "prefix")) or ""
+        nested = self.ev.obj_get(options, "options") if "options" in options.props else None
+        extra = self.registration_prefix(nested)
+        if isinstance(extra, Unknown):
+            self.unresolved(node, f, "Fastify autoload prefix cannot be determined")
+            return
         base = _path(prefix, extra) if extra else prefix
         candidates = sorted(rel for rel in self.a.ix.files if rel.startswith(directory + "/") and SOURCE.search(rel)
                             and not re.search(r"(?:^|/)_|\.d\.ts$", rel[len(directory) + 1:]))
@@ -646,6 +739,8 @@ class FastifyReader:
         for key in ("matchFilter", "ignoreFilter"):
             if isinstance(options, ObjV) and key in options.props:
                 filters[key] = self.ev.deref(self.ev.obj_get(options, key))
+
+        candidates = self.autoload_entries(candidates, directory, options, node, f)
 
         def wanted(rel):
             for key, function in filters.items():
@@ -682,6 +777,44 @@ class FastifyReader:
                 plugin_prefix = _path(plugin_prefix, own)
             self.with_invocation(target.root, target, self.visit_function, function, plugin_prefix,
                                  depth + 1, {0}, [self.instance])
+
+    def autoload_entries(self, candidates, directory, options, node, f):
+        """An index plugin owns its directory's routes; sibling modules may be imported by it."""
+        patterns = {"indexPattern": re.compile(r"^index\.(?:[cm]?js|ts)$", re.I), "ignorePattern": None}
+        for key in patterns:
+            if key not in options.props:
+                continue
+            raw = options.props[key]
+            pattern = raw.child_by_field_name("pattern") if getattr(raw, "type", None) == "regex" else None
+            flags = raw.child_by_field_name("flags") if pattern is not None else None
+            source = text(pattern, options.file.src) if pattern is not None else ""
+            # Only filename literals and short literal alternatives. Never evaluate arbitrary JS regexes.
+            atom = r"(?:[A-Za-z0-9_-]|\\\.)"
+            group = rf"\({atom}+(?:\|{atom}+)+\)"
+            expression = rf"\^?(?:\.\*)?(?:{atom}|{group})+\$?"
+            if (not source or len(source) > 160 or source.count("(") > 3
+                    or not re.fullmatch(expression, source)
+                    or flags is not None and text(flags, options.file.src) != "i"):
+                self.unresolved(node, f, f"Fastify autoload {key} is not a supported filename pattern")
+                patterns[key] = None
+                continue
+            source = re.sub(r"^\^?\.\*", "", source)  # search already skips a leading wildcard
+            patterns[key] = re.compile(source, re.I if flags is not None else 0)
+        index, ignore = patterns["indexPattern"], patterns["ignorePattern"]
+        by_dir = {}
+        if index is not None:
+            for path in candidates:
+                if index.search(posixpath.basename(path)):
+                    by_dir.setdefault(posixpath.dirname(path), path)
+        chosen = []
+        for path in candidates:
+            parts = posixpath.relpath(path, directory).split("/")
+            if ignore is not None and any(ignore.search(part) for part in parts[:-1]):
+                continue
+            entry = by_dir.get(posixpath.dirname(path))
+            if entry == path or entry is None and not (ignore and ignore.search(parts[-1])):
+                chosen.append(path)
+        return chosen
 
     # ---------- routes ----------
     def shorthand(self, node, f, verb, args, prefix, ctx) -> None:

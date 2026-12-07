@@ -269,3 +269,42 @@ def test_saved_custom_rules_match_compound_names_too():
     assert rules.source_types("memberNoVerified") == frozenset()
     # a type turned off is off for compound names as well
     assert sensitive.effective({"enabled_types": ["phone"]}).source_types("newEmail") == frozenset()
+
+
+def test_mail_before_a_carrier_is_email_not_address():
+    rules = sensitive.effective(None)
+    for name in ("mailAddress", "mailAddr", "mail_address", "MAIL_ADDR", "userMailAddress", "mailAddressList",
+                 "receiverMailAddr"):
+        assert rules.source_types(name) == {"email"}, name
+    # address and addr still mean an address after any other word
+    for name in ("billingAddress", "deliveryAddr", "homeAddress", "shippingAddr", "customerAddress", "residentAddress",
+                 "address2"):
+        assert rules.source_types(name) == {"address"}, name
+    # mail alone is no email: a mail's text, server or subject
+    for name in ("mailText", "mailServer", "mailSubject", "mailbox", "userMail", "sendMail", "mailType"):
+        assert rules.source_types(name) == frozenset(), name
+    # taint sources only: log detection and the VRL keep the type's own field names
+    assert rules.field_types("mailAddress") == frozenset()
+    assert "mailaddress" not in rules.names
+
+
+def test_generic_rule_names_count_only_exactly_whoever_saved_them():
+    payload = {"custom_types": [{"id": "custom_member", "label": "MEMBER", "category": "personal"}],
+               "custom_rules": [{"type_id": "custom_member", "mode": "field", "names": ["id", "no", "key", "code"],
+                                 "enabled": True},
+                                {"type_id": "email", "mode": "field", "names": ["id", "value"], "enabled": True}]}
+    rules = sensitive.effective(payload)
+    # the exact field name is what was saved
+    assert rules.source_types("id") == {"custom_member", "email"}
+    assert rules.source_types("no") == {"custom_member"}
+    assert rules.source_types("value") == {"email"}
+    # never the end of a longer name, for a saved type or a built-in one
+    for name in ("userId", "orderId", "user_id", "ORDER_ID", "orderNo", "primaryKey", "statusCode", "maxValue"):
+        assert rules.source_types(name) == frozenset(), name
+    # more specific saved names still match as compound names
+    specific = sensitive.effective({"custom_types": [{"id": "custom_member", "label": "M", "category": "personal"}],
+                                    "custom_rules": [{"type_id": "custom_member", "mode": "field",
+                                                      "names": ["member_id", "memberNo"], "enabled": True}]})
+    assert specific.source_types("newMemberId") == {"custom_member"}
+    assert specific.source_types("ownerMemberNo") == {"custom_member"}
+    assert specific.source_types("userId") == frozenset()

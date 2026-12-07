@@ -1447,7 +1447,11 @@ class _Review:
                           for param, value in zip(callee.params, values)}
             native = KotlinPrivacy(self.flows, self.module)
             native.review, native.active = self, self.stack
-            return native.method(_Frame(target, callee, parameters, received), depth + 1)
+            try:
+                return native.method(_Frame(target, callee, parameters, received), depth + 1)
+            except Exception:                # a Kotlin callee the review fails on: this API is partial, not the scan
+                self.unresolved.add("kotlin_analysis_error")
+                return ()
         body = callee.node.child_by_field_name("body")
         if body is None or body.has_error:
             self.unresolved.add("callee_parse_error")
@@ -1788,7 +1792,11 @@ class _Review:
                           for param, value in zip(callee.params, values)}
             native = KotlinPrivacy(self.flows, self.module)
             native.review, native.active = self, self.stack
-            return native.method(_Frame(target, callee, parameters, received), depth + 1)
+            try:
+                return native.method(_Frame(target, callee, parameters, received), depth + 1)
+            except Exception:                # a Kotlin callee the review fails on: this API is partial, not the scan
+                self.unresolved.add("kotlin_analysis_error")
+                return ()
         body = callee.node.child_by_field_name("body")
         if body is None or body.has_error:
             self.unresolved.add("callee_parse_error")
@@ -2507,7 +2515,10 @@ class PrivacyFlows:
                 module: str) -> dict:
         if owner.language == "kotlin":
             from sade_code_worker.scan.spring_boot.kotlin_privacy import KotlinPrivacy
-            return KotlinPrivacy(self, module).analyze(owner, method, route, controller)
+            try:
+                return KotlinPrivacy(self, module).analyze(owner, method, route, controller)
+            except Exception:                # an API the review fails on is partial; the other APIs are reviewed
+                return {"status": "partial", "findings": [], "unresolved": ["kotlin_analysis_error"]}
         review = _Review(self, module)
         seeded, bags = review.seeds(owner, method, route)
         variables = {name: seeded.get(name, ()) for name, _, _ in method.params}

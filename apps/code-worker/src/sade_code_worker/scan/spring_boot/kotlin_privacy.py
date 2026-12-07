@@ -6,8 +6,8 @@ from dataclasses import replace
 from sade_code_worker.scan.spring_boot.java_mapping import JavaMethod, _resolve_class
 from sade_code_worker.scan.spring_boot import jdk_models
 from sade_code_worker.scan.spring_boot.kotlin_native import (
-    KOTLIN_LOG_TYPES, _error_count, bind_arguments, calls, child, declared_property, method_candidates,
-    receiver_type, text, type_name,
+    KOTLIN_LOG_TYPES, _error_count, bind_arguments, calls, child, declared_property, implicit_receiver,
+    method_candidates, receiver_type, shadowed_by_import, text, top_level_call, type_name,
 )
 from sade_code_worker.scan.spring_boot.privacy_flows import (
     _BAG_READS, _BAG_SAFE, _BAG_SAFE_CONSUMERS, _BAG_VIEWS, _LOG_METHODS, _LOG_TYPES, _MAP_TYPES, _Frame, _Member,
@@ -49,6 +49,12 @@ _TEMPLATE_NAME = re.compile(r"\$([A-Za-z_]\w*)")
 _NOT_INITIALIZER = {"variable_declaration", "multi_variable_declaration", "modifiers", "getter", "setter", "user_type",
                     "nullable_type", "type_parameters", "type_constraints"}
 _LITERALS = {"string_literal", "number_literal", "float_literal", "character_literal"}
+# top-level functions of the standard library: a call of one written without a receiver is not a call on `this`
+_TOP_LEVEL_CALLS = {"require", "check", "requireNotNull", "checkNotNull", "error", "TODO", "println", "print",
+                    "repeat", "maxOf", "minOf", "emptyList", "emptyMap", "emptySet", "lazy", "synchronized",
+                    "assert", "runCatching", "buildList", "buildMap", "buildSet", "buildString", "suspend",
+                    "coroutineScope", "supervisorScope", "runBlocking", "launch", "async", "withContext", "flow",
+                    "delay"}
 
 
 class _Scope:
@@ -122,13 +128,22 @@ class KotlinPrivacy:
             self.returns.pop()
         return self.review.merge(value, *scope.values)
 
-    def named(self, name, frame):
+    def named(self, name, frame, site=None):
         """A bare name: a local, or a member of the receiver."""
         if name in frame.bags:
             self.review.unresolved.add("request_map_unresolved")   # the request handed on: its keys are not read
         if name in frame.variables:
             return frame.variables[name]
+        if frame.receiver and site is not None and self.this_member(frame, name, site):
+            return self.read_member(frame.receiver, name)   # `email` in a method of the class: this.email
         return _member(frame.receiver, name)
+
+    def this_member(self, frame, name, site):
+        """Whether a bare name at site is a property of the innermost `this` (the frame's receiver): of the class, of
+        the type an extension is declared on, or of the value with(x) { .. } hands its lambda."""
+        declared, innermost, _ = implicit_receiver(frame.owner, frame.method, site, self.flows.classes, name)
+        holder = _resolve_class(self.flows.classes, frame.owner, declared) if innermost and declared else None
+        return bool(holder and name in holder.fields)
 
     @staticmethod
     def bag(node, frame):
@@ -552,19 +567,22 @@ class KotlinPrivacy:
 
     def initialize(self, target, values, names, depth):
         """Name(args) of a Kotlin class of the scan: its property initializers and init blocks run with the
-        constructor's arguments, so what they log or store is a flow."""
+        constructor's arguments, so what they log or store is a flow. Returns what the object holds under its members:
+        each `val`/`var` constructor parameter its argument, each initialized property its value (Box(r.email).email)."""
         if target.language != "kotlin" or target.kind == "kotlin_file" or target.node is None or depth >= 10:
-            return
+            return ()
+        parameters = self.constructor_parameters(target)
+        made = JavaMethod("<init>", target.name, target.node, [], [(item, kind, []) for item, kind in parameters])
+        bound = bind_arguments(made, tuple(names) if names else (None,) * len(values), list(values)) or {}
+        held = self.review.merge(*(tuple(replace(trace, path=(_Member(item), *trace.path)) for trace in bound[item])
+                                   for item, _ in parameters if item in target.constructor_fields and item in bound))
         body = child(target.node, "class_body")
         members = [member for member in (body.named_children if body else ())
                    if member.type == "anonymous_initializer" or member.type == "property_declaration" and
                    (initial := self.initializer(member)) is not None and initial.type not in _LITERALS]
         key = (target.file, target.node.start_byte)
         if not members or key in self.active:
-            return
-        parameters = self.constructor_parameters(target)
-        made = JavaMethod("<init>", target.name, target.node, [], [(item, kind, []) for item, kind in parameters])
-        bound = bind_arguments(made, tuple(names) if names else (None,) * len(values), list(values)) or {}
+            return held
         inner = _Frame(target, made, {item: bound.get(item, ()) for item, _ in parameters}, (), constructing=True)
         self.active.add(key)
         scope = _Scope(True, frozenset())
@@ -581,6 +599,7 @@ class KotlinPrivacy:
         finally:
             self.returns.pop()
             self.active.discard(key)
+        return self.review.merge(held, inner.receiver)
 
     def object_literal(self, node, frame, depth):
         """object { val e = v; init { .. }; fun f() { .. } }: the object holds its properties; its init blocks run now,
@@ -664,7 +683,7 @@ class KotlinPrivacy:
         owner, method = frame.owner, frame.method
         kind = node.type
         if kind == "identifier":
-            return self.named(text(node, owner.source), frame)
+            return self.named(text(node, owner.source), frame, node)
         if kind in {"this_expression", "super_expression"}:
             return frame.receiver
         if kind in {"string_literal", "multiline_string_literal"}:
@@ -680,7 +699,7 @@ class KotlinPrivacy:
                 else:
                     plain.append("\0")                  # an escape: \$a is text
             for name in _TEMPLATE_NAME.findall("".join(plain)):
-                result = self.review.merge(result, self.named(name, frame))
+                result = self.review.merge(result, self.named(name, frame, node))
             return result
         if kind == "navigation_expression":
             parts = node.named_children
@@ -955,7 +974,15 @@ class KotlinPrivacy:
                 return self.run_lambda(target, frame, depth, values, target_labels, repeat=False)[0]
             return self.function(target, frame, depth, values,
                                  [*argument_names, None] if argument_names and literal is not None else argument_names)
-        received = self.expression(receiver, frame, depth)
+        if receiver is None and callee.type == "identifier" and name not in _TOP_LEVEL_CALLS:
+            # trim() in fun String.f(), toEntity() in with(req) { .. }: a call on the implicit `this`, which the frame
+            # holds when it is the innermost one
+            _, innermost, guessed = implicit_receiver(owner, method, node, self.flows.classes, name)
+            received = frame.receiver if innermost else ()
+            if guessed:                                 # past a type the scan cannot list: not proven
+                self.review.unresolved.add("call_target_unresolved")
+        else:
+            received = self.expression(receiver, frame, depth)
         # the request handed whole to a method of the scan: that method reads it by key in turn
         handed = {index for index, arg in enumerate(args) if self.bag(arg, frame)}
         values = [() if index in handed else self.expression(arg, frame, depth) for index, arg in enumerate(args)]
@@ -965,8 +992,8 @@ class KotlinPrivacy:
         if handed:
             self.review.unresolved.add("request_map_unresolved")
         if receiver is None and name[:1].isupper() and (made := _resolve_class(self.flows.classes, owner, name)):
-            self.initialize(made, values, argument_names, depth)
-            return flowing
+            # the arguments as before, and under the members that hold them, so box.email reads r.email
+            return self.review.merge(flowing, self.initialize(made, values, argument_names, depth))
         if receiver is None and name in _LIST_FACTORIES:
             return flowing
         if receiver is None and name in {"Pair", "Triple"}:
@@ -985,7 +1012,7 @@ class KotlinPrivacy:
             for trace in flowing:
                 self.review.record(trace, {**sink, "call": name}, frame, node)
             return ()
-        declared = receiver_type(owner, method, receiver, self.flows.classes)
+        declared = receiver_type(owner, method, receiver, self.flows.classes, site=node, name=name)
         if self.logger(owner, method, receiver) and (name in _LOG_METHODS or name.startswith("print")):
             if literal is not None:                     # logger.info { "user $email" }: the message
                 flowing = self.review.merge(flowing, self.run_lambda(literal, frame, depth, [], labels,
@@ -1072,9 +1099,21 @@ class KotlinPrivacy:
                               for extension in method_candidates(candidate, name, len(values), argument_names))]
             if len(extensions) == 1:
                 targets = extensions
+        # auditEmail(r.email): a top-level function no implicit receiver has a member for; it has no `this`
+        top_level = None
+        if receiver is None and callee.type == "identifier":
+            if shadowed_by_import(self.flows.classes, owner, method, node, name):
+                targets = []                            # the imported one, not the file's own function
+            if not any(method_candidates(item, name, len(values), argument_names) for item in targets):
+                top_level = top_level_call(self.flows.classes, owner, method, node, name, len(values),
+                                           argument_names, self.flows.reachable(self.module))
+        if top_level:
+            if top_level[2] and (flowing or received):  # the implicit receiver may have that member: not proven
+                self.review.unresolved.add("call_target_unresolved")
+            targets, received = [top_level[0]], ()
         returned = []
         for target in targets:
-            matches = method_candidates(target, name, len(values), argument_names)
+            matches = [top_level[1]] if top_level else method_candidates(target, name, len(values), argument_names)
             if not matches:
                 extensions = [(candidate, extension) for candidate in self.flows.classes.values()
                               if candidate.kind == "kotlin_file" and candidate.module in

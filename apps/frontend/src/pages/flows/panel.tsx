@@ -198,7 +198,7 @@ function PeerTable({ title, rows, nodes, labelOf, onPick, onConnection }: { titl
           <button type="button" className="text-left font-medium [overflow-wrap:anywhere] hover:underline" onClick={() => onPick(r.id)}>{labelOf(r.id)}</button>
           {nodes.some(n => n.id === r.id && n.type === 'database') && <span className="ml-1.5 inline-block whitespace-nowrap rounded-sm bg-muted px-1 text-[12px] text-muted-foreground">{t('Data store')}</span>}
         </div>
-        <span className="text-right text-[13px] whitespace-nowrap tabular-nums text-muted-foreground" title={t(r.calls === null ? 'Not seen in logs, so calls are not counted.' : 'Service log aggregate')}>{r.calls === null ? t('Calls unknown') : t('{n} calls', { n: r.calls.toLocaleString('en-US') })}</span>
+        <span className="text-right text-[13px] whitespace-nowrap tabular-nums text-muted-foreground" title={t(r.calls === null ? 'Not seen in logs, so calls are not counted.' : 'Service log aggregate')}>{r.calls === null ? t('Calls unknown') : t(r.calls === 1 ? '1 call' : '{n} calls', { n: r.calls.toLocaleString('en-US') })}</span>
         <button type="button" className="text-right text-[13px] whitespace-nowrap text-primary-text hover:underline" onClick={() => onConnection(r.id)} aria-label={t('View {direction} connection with {name}', { direction: t(title), name: labelOf(r.id) })}>{t('View Details')}</button>
       </div>
     </div>
@@ -366,7 +366,7 @@ function TableReachView({ runId, nodeId, tableKey, fallbackKeys }: { runId: stri
     {entries.length > 0
       ? <PanelList title="External APIs that reach it" items={entries} keyOf={e => e.api_ref + '|' + e.via.api_ref} searchText={e => `${e.method} ${e.path} ${e.via.path}`}>
         {e => <span className="flex flex-col gap-1 border-b border-line py-2"><ReachLink api={e} runId={runId} />
-          <span className="text-[12.5px] text-muted-foreground">{t('Through {api}, {n} calls away', { api: `${e.via.method} ${e.via.path}`, n: e.calls })}</span></span>}
+          <span className="text-[12.5px] text-muted-foreground">{t(e.calls === 1 ? 'Through {api}, 1 call away' : 'Through {api}, {n} calls away', { api: `${e.via.method} ${e.via.path}`, n: e.calls })}</span></span>}
       </PanelList>
       : <p className="mx-5 my-2 text-[13px] text-muted-foreground">{t(apis.some(a => a.external) ? 'Only the external APIs above reach this table.' : 'No external API reaches this table in the stored call relations.')}</p>}
   </>;
@@ -455,7 +455,7 @@ export function EdgePanel({ parts, title, flow, external = false, labelOf, onClo
                     <span className="text-muted-foreground">→</span>
                     <ApiKey runId={runId} apiKey={a.to_api} fallback={`${labelOf(p.target)} (${t('API unidentified')})`} />
                   </span>
-                  {a.package_sites?.map(site => <code key={`${site.file}:${site.line}`} className="break-all text-xs text-muted-foreground">{site.file}:{site.line}</code>)}
+                  {a.package_sites?.map(site => <code key={`${site.file}:${site.line}`} className="[overflow-wrap:anywhere] text-xs text-muted-foreground">{site.file}:{site.line}</code>)}
                   <dl className="m-0 grid gap-2 text-[13px]">
                     {(['request', 'response'] as const).map(side => (
                       <div key={side}>
@@ -483,7 +483,7 @@ export function EdgePanel({ parts, title, flow, external = false, labelOf, onClo
           )}
           <p className="m-0 flex flex-wrap items-center gap-2 text-[13px] tabular-nums text-muted-foreground">
             <Evidence code={p.code} observed={p.observed} />
-            {p.observed ? t('{n} calls', { n: p.count.toLocaleString('en-US') }) : t('Calls unknown')}
+            {p.observed ? t(p.count === 1 ? '1 call' : '{n} calls', { n: p.count.toLocaleString('en-US') }) : t('Calls unknown')}
           </p>
         </section>
       )}</PanelList>}

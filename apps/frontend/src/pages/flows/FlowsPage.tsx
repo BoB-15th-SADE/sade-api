@@ -19,6 +19,8 @@ import { buildView, type FlowView, type ViewNode } from '../../flow/view';
 import { externalHighlight, foldExternals, isExternalGroupId } from '../../flow/external';
 import { foldIsolated, isolatedHighlight, isolatedServices } from '../../flow/isolated';
 import { IsolatedPanel } from './isolated-panel';
+import { addUnknownCallers } from '../../flow/callers';
+import { UnknownCallersPanel } from './callers-panel';
 import { Icon } from '../../components/Icon';
 import { PanelResizer, usePanelWidth, type WidthLimits } from '../../components/panel-resize';
 
@@ -242,10 +244,12 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
   const expanded = params.externalsExpanded || focusedExternal;
   // On the whole map only: explore and API views show what they are about.
   const foldLonely = !explore && !apiMode && !params.isolatedExpanded;
+  const wholeMap = !explore && !apiMode;
   const view = useMemo(() => {
     const folded = expanded ? originalView : foldExternals(originalView);
-    return foldLonely ? foldIsolated(folded) : folded;
-  }, [originalView, expanded, foldLonely]);
+    const started = wholeMap ? addUnknownCallers(folded) : folded;
+    return foldLonely ? foldIsolated(started) : started;
+  }, [originalView, expanded, foldLonely, wholeMap]);
   const lonelyCount = useMemo(() => !explore && !apiMode ? isolatedServices(originalView).length : 0, [originalView, explore, apiMode]);
   const lines = useMemo(() => drawnLines(view), [view]);
   const originalLines = useMemo(() => drawnLines(originalView), [originalView]);
@@ -359,6 +363,8 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
 
   const unresolvedDb = panelNode?.unresolvedDatabase ?? (selectedLine?.unresolvedDatabase
     ? view.nodes.find(node => node.id === selectedLine.target)?.unresolvedDatabase : undefined);
+  const callers = panelNode?.unknownCallers ?? (selectedLine?.unknownCaller
+    ? view.nodes.find(node => node.id === selectedLine.source)?.unknownCallers : undefined);
   let panel: ReactNode = null;
   if (unresolvedDb) {
     const source = nodeById.get(unresolvedDb.source);
@@ -368,6 +374,9 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
       runId={runId} count={unresolvedDb.count} evidence={unresolvedDb.evidence}
       partial={graph.edges.some(edge => edge.source === unresolvedDb.source && edge.kind === 'database' && (edge.code === 'resolved' || edge.observed))}
       onClose={() => setSelection(null)} />;
+  } else if (callers) {
+    panel = <UnknownCallersPanel entries={callers.entries} labelOf={labelOf}
+      onExplore={id => { setSelection(null); update({ api: null, focus: id, trace: null }); }} onClose={() => setSelection(null)} />;
   } else if (panelNode?.isolatedGroup) {
     panel = <IsolatedPanel members={panelNode.isolatedGroup.members} labelOf={labelOf}
       onExplore={id => { setSelection(null); update({ api: null, focus: id, trace: null }); }}
@@ -504,7 +513,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
       {!(apiMode && params.impact) && <Toolbar params={params} update={update} explore={explore} apiMode={apiMode} dataTypes={dataFlows.data?.types} external={graph.nodes.some(n => n.type === 'external') ? { expanded, forced: focusedExternal, toggle: () => {
         setSelection(null);
         update({ externals: expanded ? null : 'expanded' });
-      } } : undefined} isolated={lonelyCount >= 2 ? { expanded: params.isolatedExpanded, toggle: () => {
+      } } : undefined} isolated={lonelyCount >= 1 ? { expanded: params.isolatedExpanded, toggle: () => {
         setSelection(null);
         update({ isolated: params.isolatedExpanded ? null : 'expanded' });
       } } : undefined} />}

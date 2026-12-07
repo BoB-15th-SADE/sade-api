@@ -142,7 +142,7 @@ it('selects and explores typed origins using actual ids and recovers after a lay
   await screen.findByText('Request traces are unavailable in this response.');
   expect(requests().find(u => u.pathname.endsWith('/flow/explore'))!.searchParams.get('focus')).toBe(source.id);
   fireEvent.click(screen.getByRole('button', { name: 'Log' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 404');
+  expect(await screen.findByRole('alert')).toHaveTextContent('is not in the graph for these layers');
   fireEvent.click(screen.getByRole('button', { name: 'Log' }));
   expect(await screen.findByText('Request traces are unavailable in this response.')).toBeInTheDocument();
 });

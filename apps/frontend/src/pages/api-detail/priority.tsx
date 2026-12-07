@@ -47,7 +47,7 @@ const sourcesOf = (p: ApiPriority) => p.quality.sources as Record<string, string
 // (and for logs, how many calls), so a "no" never reads as "we did not look".
 function how(e: Evidence, value: boolean | null, n: number, t: Tr) {
   if (e.kind === 'inference') return t('Comparison');
-  if (value === false) return e.source === 'log' ? t('Checked {n} calls in logs', { n })
+  if (value === false) return e.source === 'log' ? t(n === 1 ? 'Checked 1 call in logs' : 'Checked {n} calls in logs', { n })
     : t(e.source === 'code' ? 'Checked code' : 'Checked spec');
   if (e.source === 'log') return t('Found in logs');
   return t(e.source === 'code' ? 'Declared in code' : 'Declared in spec');
@@ -102,20 +102,20 @@ function describe(priority: ApiPriority, key: string, t: Tr): { types: string[];
       const res = logged.some(e => e.point?.direction === 'response');
       const dir = req && res ? t('request and response') : req ? t('request') : t('response');
       const loc = logged.some(e => e.location === 'body') ? t('body') : t('URL');
-      parts.push(t('seen in {where} ({n} calls)', { where: `${dir} ${loc}`, n }));
+      parts.push(t(n === 1 ? 'seen in {where} (1 call)' : 'seen in {where} ({n} calls)', { where: `${dir} ${loc}`, n }));
     }
     if (typed.some(e => e.source !== 'log')) parts.push(t('declared as fields in code'));
-    if (!parts.length && n) parts.push(t('seen in logs ({n} calls)', { n }));
+    if (!parts.length && n) parts.push(t(n === 1 ? 'seen in logs (1 call)' : 'seen in logs ({n} calls)', { n }));
     return { types, text: parts.join(', '), how: hows };
   }
   if (key === 'E' || key === 'public_access') {
     const logged = ev.some(e => e.source === 'log');
-    return { types: [], text: logged ? t('called from external IPs ({n} calls)', { n }) : t('declared external route'), how: hows };
+    return { types: [], text: logged ? t(n === 1 ? 'called from external IPs (1 call)' : 'called from external IPs ({n} calls)', { n }) : t('declared external route'), how: hows };
   }
   if (key === 'D') {
     const src = sourcesOf(priority);
     const onlyLog = !has(src.code) && !has(src.spec) && has(src.log);
-    return { types: [], text: onlyLog ? t('not in code or spec, only called in logs ({n} calls)', { n }) : t('code, spec and logs differ'), how: hows };
+    return { types: [], text: onlyLog ? t(n === 1 ? 'not in code or spec, only called in logs (1 call)' : 'not in code or spec, only called in logs ({n} calls)', { n }) : t('code, spec and logs differ'), how: hows };
   }
   return { types: [], text: t(YES[key] ?? 'Has it'), how: hows };
 }
@@ -129,7 +129,7 @@ function DataUsed({ priority }: { priority: ApiPriority }) {
   const src = sourcesOf(priority);
   const n = calls(priority);
   const items: { text: string; on: boolean }[] = [
-    { text: n > 0 ? t('Logs {n} calls', { n }) : t('Logs none'), on: n > 0 },
+    { text: n > 0 ? t(n === 1 ? 'Logs 1 call' : 'Logs {n} calls', { n }) : t('Logs none'), on: n > 0 },
     { text: has(src.code) ? t('Code available') : t('Code none'), on: has(src.code) },
     { text: has(src.spec) ? t('Spec available') : t('Spec none'), on: has(src.spec) },
   ];

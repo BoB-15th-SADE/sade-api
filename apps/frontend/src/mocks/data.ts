@@ -442,6 +442,14 @@ function build(row: Row): ApiDetail {
       last_called_at: row.calls ? (row.lastSeen ?? null) : null,
       last_call: row.calls && row.lastSeen ? 'called' : row.reason === 'no_logs_for_service' ? 'unknown' : 'not_called',
     },
+    // models.api_state for the mock rows: every mock service has a spec, code and logs.
+    state: {
+      value: row.reason === 'not_called' ? 'zombie' : row.status === 'shadow' || (row.status === 'not_in_spec' && row.reason === 'ok') ? 'shadow' : null,
+      missing: [...(row.sources.includes('s') ? [] : ['spec' as const]), ...(row.sources.includes('c') ? [] : ['code' as const]),
+        ...(row.reason === 'no_logs_for_service' ? ['log' as const] : [])],
+      days: null,
+      basis: true,
+    },
   };
 }
 
@@ -502,6 +510,7 @@ export function toListItem(d: ApiDetail): ApiListItem {
     gateway_bypass: d.gateway_bypass,
     usage: { calls: d.usage.calls, last_seen: d.usage.last_seen, reason: d.usage.reason },
     history: d.history,
+    state: d.state,
   };
 }
 

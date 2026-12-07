@@ -405,6 +405,12 @@ def _check_builtin(doc: dict) -> None:
                 if v.get(side):
                     _negate(v[side])
             _builtin_pattern(v["pattern"])
+    for type_id, extra in ((doc.get("compound") or {}).get("names") or {}).items():
+        if type_id not in ids:
+            raise ValueError("builtin.json: compound names for unknown type " + type_id)
+        for field_name in extra:
+            if keys.get(name_key(field_name), type_id) != type_id:
+                raise ValueError(f"builtin.json: compound name {field_name} is a field name of {keys[name_key(field_name)]}")
 
 
 def _hash(doc: Any) -> str:
@@ -567,9 +573,12 @@ def _effective(payload_text: str) -> Ruleset:
             rules.append(ValueRule(t["id"], v["id"], v["match"], v["pattern"], v.get("not_before"),
                                    v.get("not_after"), v.get("validator"), v.get("contains")))
     compound = doc.get("compound") or {}
+    # exact_only holds for every rule name, built-in or saved: a saved `id` must not make userId and orderId personal
     exact_only = {name_key(n) for n in compound.get("exact_only", [])}
-    sequences = {(name_words(field_name), t["id"]) for t in types if t["enabled"] for field_name in t["fields"]
-                 if name_words(field_name) and not (t["origin"] == "builtin" and name_key(field_name) in exact_only)}
+    extra = compound.get("names") or {}
+    sequences = {(name_words(field_name), t["id"]) for t in types if t["enabled"]
+                 for field_name in [*t["fields"], *extra.get(t["id"], [])]
+                 if name_words(field_name) and name_key(field_name) not in exact_only}
     return Ruleset(version, tuple(copy.deepcopy(types)), {k: frozenset(v) for k, v in names.items()},
                    tuple(rules), frozenset(t["id"] for t in types if t["enabled"]), tuple(skipped),
                    tuple(sorted(sequences)), frozenset(compound.get("carriers", [])), frozenset(compound.get("stop", [])))

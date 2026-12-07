@@ -669,8 +669,12 @@ class LibraryEndpoints:
                 return dep      # on by default (logout) or from Boot's default chain
 
             def off(name: str) -> bool:
+                # Java: formLogin(AbstractHttpConfigurer::disable), formLogin(f -> f.disable()), formLogin().disable().
+                # Kotlin trailing lambdas: formLogin { it.disable() }, formLogin { f -> f.disable() }, and the Kotlin
+                # DSL's formLogin { disable() } (also inside http { .. }), for HttpSecurity and ServerHttpSecurity.
                 return re.search(r"\b" + name + r"\s*\(\s*(?:[\w.]+::disable|\w+\s*->\s*\w+\s*\.\s*disable\s*\(\s*\))|\b" + name +
-                                 r"\s*\(\s*\)\s*\.\s*disable\s*\(", code) is not None
+                                 r"\s*\(\s*\)\s*\.\s*disable\s*\(|\b" + name +
+                                 r"\s*\{\s*(?:(\w+)\s*->\s*\1\s*\.\s*|it\s*\.\s*)?disable\s*\(\s*\)\s*;?\s*\}", code) is not None
 
             def on(name: str) -> bool:
                 return re.search(r"\b" + name + r"\s*[({]", code) is not None and not off(name)

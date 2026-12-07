@@ -7,6 +7,7 @@ Java source is generated; Kotlin body visitors can inspect every expression.
 import re
 import json
 from pathlib import PurePosixPath
+from urllib.parse import urlparse
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
@@ -34,8 +35,135 @@ def _error_count(root: Node) -> int:
     return sum(node.is_error or node.is_missing for node in walk(root))
 
 
-def _repair(source: bytes) -> bytes:
-    """Work around tree-sitter-kotlin's annotated-declaration and one-line member ambiguities."""
+_STRING_NODES = {"string_literal", "multiline_string_literal", "character_literal",
+                 "line_comment", "multiline_comment", "block_comment"}
+_MULTI_DOLLAR = re.compile(rb'(?<![\w$"])(\${2,})("""|")')
+_CONTEXT_CLAUSE = re.compile(rb"(?<![\w.$])context\s*\(")
+_CONTEXT_PREFIX = re.compile(rb"\s*(?:@[\w.:]+(?:\([^()\n]*\))?\s*)*")
+_DECLARATION_START = re.compile(
+    rb"\s*(?:@|(?:fun|val|var|class|interface|object|private|public|internal|protected|override|suspend|inline|"
+    rb"operator|infix|open|abstract|final|data|tailrec|external|enum|sealed|value)\b)")
+
+
+def _declarations(root: Node) -> int:
+    """Declarations read outside any ERROR node: a rewrite that leaves fewer errors must not lose one of them."""
+    count, stack = 0, [root]
+    while stack:
+        node = stack.pop()
+        if node.is_error:
+            continue
+        count += node.type in {"class_declaration", "object_declaration", "function_declaration",
+                               "property_declaration", "companion_object"}
+        stack.extend(node.children)
+    return count
+
+
+def _protected(data: bytes, root: Node) -> bytearray:
+    protected = bytearray(len(data))
+    for node in walk(root):
+        if node.type in _STRING_NODES:
+            protected[node.start_byte:node.end_byte] = b"\x01" * (node.end_byte - node.start_byte)
+    return protected
+
+
+def _closing(data: bytes, start: int, opening: bytes, closing: bytes) -> int | None:
+    """The index of the bracket closing the one at start; strings inside are skipped."""
+    depth, index = 0, start
+    while index < len(data):
+        char = data[index:index + 1]
+        if char == b'"':
+            index += 1
+            while index < len(data) and data[index:index + 1] not in (b'"', b"\n"):
+                index += 2 if data[index:index + 1] == b"\\" else 1
+        elif char == opening:
+            depth += 1
+        elif char == closing:
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def _multi_dollar_strings(data: bytes, protected: bytearray) -> bytes:
+    """Kotlin 2.x $$"..." / $$\"\"\"...\"\"\" strings as the plain strings they mean, which the grammar reads.
+
+    In a string with N leading dollars, N dollars before a name or { interpolate and fewer are text. The same string
+    is written without the prefix: an interpolation keeps one dollar, a text dollar before a name or { is escaped
+    (\\$ in a one-line string, ${'$'} in a raw one), so the value read from it is the value Kotlin builds."""
+    out, position = bytearray(), 0
+    for match in _MULTI_DOLLAR.finditer(data):
+        if match.start() < position or protected[match.start()]:
+            continue
+        dollars, quote = len(match.group(1)), match.group(2)
+        raw = quote == b'"""'
+        index, body, closed = match.end(), bytearray(), False
+        while index < len(data):
+            char = data[index:index + 1]
+            if raw and data.startswith(b'"""', index):
+                end = index
+                while data[end:end + 1] == b'"':
+                    end += 1
+                body += data[index:end - 3]
+                index, closed = end, True
+                break
+            if not raw and char in (b'"', b"\n"):
+                index, closed = index + 1, char == b'"'
+                break
+            if not raw and char == b"\\":
+                body += data[index:index + 2]
+                index += 2
+                continue
+            if char != b"$":
+                body += char
+                index += 1
+                continue
+            end = index
+            while data[end:end + 1] == b"$":
+                end += 1
+            run, follows = end - index, data[end:end + 1]
+            starts = bool(re.fullmatch(rb"[A-Za-z_{]", follows))
+            if starts and run >= dollars:
+                body += b"$" * (run - dollars + 1)
+                if follows == b"{":
+                    closing = _closing(data, end, b"{", b"}")
+                    if closing is None:
+                        break
+                    body += data[end:closing + 1]
+                    end = closing + 1
+            elif starts:
+                body += b"$" * (run - 1) + (b"${'$'}" if raw else b"\\$")
+            else:
+                body += b"$" * run
+            index = end
+        if not closed:
+            continue
+        out += data[position:match.start()] + b" " * dollars + quote + bytes(body) + quote
+        position = index
+    return bytes(out + data[position:])
+
+
+def _context_clauses(data: bytes, protected: bytearray) -> tuple[bytes, list[tuple[int, str]]]:
+    """Kotlin context parameters `context(ctx: Foo) fun f()`, which the grammar does not read, blanked in place so the
+    declaration they belong to is read; each blanked clause is returned with its line to be reported."""
+    fixed, notes = bytearray(data), []
+    for match in _CONTEXT_CLAUSE.finditer(data):
+        if protected[match.start()]:
+            continue
+        line_start = data.rfind(b"\n", 0, match.start()) + 1
+        closing = _closing(data, match.end() - 1, b"(", b")")
+        if closing is None or not _CONTEXT_PREFIX.fullmatch(data[line_start:match.start()]) or \
+                not _DECLARATION_START.match(data, closing + 1):
+            continue
+        clause = data[match.start():closing + 1]
+        fixed[match.start():closing + 1] = re.sub(rb"[^\n]", b" ", clause)
+        notes.append((data.count(b"\n", 0, match.start()) + 1, " ".join(clause.decode("utf-8", "replace").split())))
+    return bytes(fixed), notes
+
+
+def _repair(source: bytes, notes: list[tuple[int, str]] | None = None) -> bytes:
+    """Work around tree-sitter-kotlin's annotated-declaration and one-line member ambiguities.
+    Kotlin syntax the grammar does not read and that is blanked rather than rewritten is added to notes."""
     data = source
     root = _PARSER.parse(data).root_node
     if _error_count(root):
@@ -68,6 +196,19 @@ def _repair(source: bytes) -> bytes:
                 fixed = fixed[:match.start()] + replacement + fixed[match.end():]
             if _error_count(_PARSER.parse(fixed).root_node) < _error_count(root):
                 data = fixed
+    # Kotlin 2.x syntax the grammar predates: multi-dollar strings are rewritten to the strings they mean, context
+    # parameters are blanked. Each is kept only when it leaves fewer parse errors and loses no declaration read.
+    for rewrite in (lambda text, mask: (_multi_dollar_strings(text, mask), []), _context_clauses):
+        root = _PARSER.parse(data).root_node
+        before = _error_count(root)
+        if not before:
+            break
+        fixed, found = rewrite(data, _protected(data, root))
+        fixed_root = _PARSER.parse(fixed).root_node
+        if fixed != data and _error_count(fixed_root) < before and _declarations(fixed_root) >= _declarations(root):
+            data = fixed
+            if notes is not None:
+                notes.extend(found)
     # The grammar gives an empty annotation array a missing identifier and can swallow
     # the following class.  arrayOf() is only a parsing stand-in for the same empty value.
     empty_arrays = []
@@ -235,16 +376,106 @@ def return_expressions(body: Node) -> Iterator[Node]:
             pending.extend(reversed(node.named_children))
 
 
+# scope functions whose lambda has the value they are given as `this`: with(x) { .. }, x.run { .. }, x.apply { .. }
+SCOPE_RECEIVER_CALLS = {"with", "run", "apply"}
+
+
+def _scope_receiver(literal: Node, source: bytes) -> Node | None:
+    """The value a scope function hands this lambda as `this`; None for any other lambda (its `this` is the outer one)."""
+    holder = literal.parent
+    call = holder.parent if holder is not None and holder.type == "annotated_lambda" else None
+    callee = next(iter(call.named_children), None) if call is not None and call.type == "call_expression" else None
+    if callee is None:
+        return None
+    if callee.type == "call_expression":                        # with(x) { .. }
+        inner = next(iter(callee.named_children), None)
+        arguments = child(callee, "value_arguments")
+        values = [item for item in arguments.named_children
+                  if item.type == "value_argument" and item.named_children] if arguments else []
+        if inner is not None and inner.type == "identifier" and text(inner, source) == "with" and len(values) == 1:
+            return values[0].named_children[-1]
+        return None
+    if callee.type == "navigation_expression" and len(callee.named_children) >= 2 and \
+            text(callee.named_children[-1], source) in SCOPE_RECEIVER_CALLS - {"with"}:
+        return callee.named_children[0]                         # x.run { .. }, x.apply { .. }
+    return None
+
+
+def _has_member(classes: dict, owner: JavaClass, type_name: str, name: str) -> bool | None:
+    """Whether a type of the scan has this member (or an extension of that name); None: not a type of the scan."""
+    from sade_code_worker.scan.spring_boot.java_mapping import _resolve_class
+    target = _resolve_class(classes, owner, type_name)
+    if target is None:
+        return None
+    if name in target.methods or name in target.fields:
+        return True
+    short = type_name.rsplit(".", 1)[-1]
+    return any(item.kind == "kotlin_file" and any(
+        (candidate.extension_receiver or "").rsplit(".", 1)[-1] == short for candidate in item.methods.get(name, ()))
+        for item in classes.values())
+
+
+def this_scopes(body: Node | None, source: bytes) -> tuple[tuple[int, int, Node | None], ...]:
+    """JavaMethod.this_scopes of a Kotlin function or lambda body: the scope-function lambdas in it with the value
+    they hand as `this`, and the object expressions and local classes that have a `this` of their own. Outer first."""
+    found = []
+    for node in walk(body) if body is not None else ():
+        if node.type == "lambda_literal" and (holder := _scope_receiver(node, source)) is not None:
+            found.append((node.start_byte, node.end_byte, holder))
+        elif node.type in {"class_body", "object_literal"}:
+            found.append((node.start_byte, node.end_byte, None))
+    return tuple(found)
+
+
+def implicit_receiver(owner: JavaClass, method: JavaMethod, site: Node | None, classes: dict | None = None,
+                      name: str | None = None) -> tuple[str | None, bool, bool]:
+    """What `this` (and a call written without a receiver) stands for at site, whether it is the innermost one, and
+    whether that is a guess, read from method.this_scopes.
+
+    Inside with(x) { .. }, x.run { .. } or x.apply { .. } it is x, then the extension's receiver, then the class. A
+    call named `name` goes to the innermost one that has that member. A type the scan does not hold (WebSession) may
+    have it or not: when a receiver further out has the member, that one is taken as a guess (the caller marks it
+    partial); otherwise the unknown type is taken as is. Inside an object expression the class is not followed
+    further (as before)."""
+    innermost = True
+    unknown = None                                              # the innermost type whose members the scan cannot list
+    at = site.start_byte if site is not None else -1
+    for start, end, holder in reversed(method.this_scopes):     # outer first: reversed, the innermost comes first
+        if not start <= at < end:
+            continue
+        if holder is None:
+            break
+        declared = receiver_type(owner, method, holder, classes)
+        if name is None or classes is None:
+            return declared, innermost, False
+        has = _has_member(classes, owner, declared, name) if declared is not None else None
+        if has:
+            return declared, innermost, unknown is not None
+        if has is None and unknown is None:
+            unknown = (declared, innermost)
+        innermost = False
+    outer = method.extension_receiver or owner.name
+    if unknown is None:
+        return outer, innermost, False
+    if _has_member(classes, owner, outer, name):
+        return outer, innermost, True
+    return unknown[0], unknown[1], False
+
+
 def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
-                  classes: dict | None = None, _seen: frozenset[tuple[str, int, int, int]] = frozenset()) -> str | None:
+                  classes: dict | None = None, _seen: frozenset[tuple[str, int, int, int]] = frozenset(),
+                  site: Node | None = None, name: str | None = None) -> str | None:
+    """The declared type of a receiver. With no receiver, site (the call) and name tell what the implicit `this` is."""
     if receiver is None:
-        return method.extension_receiver or owner.name
+        return implicit_receiver(owner, method, site, classes, name)[0]
     key = (owner.file, method.node.start_byte, receiver.start_byte, receiver.end_byte)
     if key in _seen:
         return None
     _seen = _seen | {key}
     written = text(receiver, owner.source)
-    if written in {"this", "super"}:
+    if written == "this":
+        return implicit_receiver(owner, method, receiver, classes)[0]
+    if written == "super":
         return owner.name
     if receiver.type == "call_expression":
         call = next(calls(receiver, owner.source), None)
@@ -259,6 +490,9 @@ def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
         target_name = receiver_type(owner, method, call.receiver, classes, _seen)
         target = _resolve_class(classes, owner, target_name) if target_name else None
         matches = method_candidates(target, call.name, len(call.arguments), call.argument_names) if target else []
+        if target is None and target_name and (extension := extension_call(
+                classes, owner, target_name, call.name, len(call.arguments), call.argument_names)):
+            target, matches = extension[0], [extension[1]]  # r.email.normalized() with fun String.normalized()
         if len(matches) != 1:
             return None
         callee = matches[0]
@@ -474,14 +708,267 @@ def method_candidates(owner: JavaClass, name: str, arity: int,
                     for _, _, annotations in method.params[arity:])]
 
 
-def fluent_http(call: KotlinCall, owner: JavaClass, method: JavaMethod,
-                classes: dict) -> tuple[str, str, str, str | None] | None:
-    """(verb, client, URI, base URL) for a Kotlin WebClient/RestClient .uri call."""
-    if call.name != "uri" or len(call.arguments) != 1 or call.arguments[0].type != "string_literal":
+def _inherited_member(classes: dict, owner: JavaClass, type_name: str, name: str,
+                      seen: frozenset[str] = frozenset()) -> bool | None:
+    """Whether a type has a member (or an extension) of that name, its supertypes included; None when the type or
+    one of its supertypes is not in the scan, so it may have one."""
+    from sade_code_worker.scan.spring_boot.java_mapping import _resolve_class
+    target = _resolve_class(classes, owner, type_name)
+    if target is None:
         return None
+    key = f"{target.file}:{target.qualified_name}"
+    if key in seen:
+        return False
+    if _has_member(classes, owner, type_name, name):
+        return True
+    unknown = False
+    for parent in (target.superclass, *target.interfaces):
+        if parent:
+            found = _inherited_member(classes, target, parent, name, seen | {key})
+            if found:
+                return True
+            unknown = unknown or found is None
+    return None if unknown else False
+
+
+def _simple_type(name: str | None) -> str:
+    return (name or "").split("<", 1)[0].rstrip("?").rsplit(".", 1)[-1]
+
+
+def top_level_functions(classes: dict, owner: JavaClass, name: str, arity: int,
+                        argument_names: tuple[str | None, ...] | None = None,
+                        modules: set[str] | None = None, receiver: str | None = None
+                        ) -> list[tuple[JavaClass, JavaMethod]]:
+    """The top-level functions of the scan a call `name(..)` can mean, in Kotlin's order: an explicit import of the
+    name, then the caller's own package, then its star imports. A private one is seen only from its own file. With no
+    receiver, functions that are not extensions (a call written without one); with a receiver type, the extensions of
+    that type (`fun String.normalized()` for `email.normalized()`)."""
+    imported = owner.imports.get(name)
+    real_name = imported.rsplit(".", 1)[-1] if imported else name            # import a.b.f as g
+    wanted = _simple_type(receiver) if receiver else None
+
+    def declared_in(package: str) -> list[tuple[JavaClass, JavaMethod]]:
+        return [(holder, function) for holder in classes.values()
+                if holder.kind == "kotlin_file" and holder.package == package
+                and (modules is None or holder.module in modules)
+                for function in method_candidates(holder, real_name, arity, argument_names)
+                if (_simple_type(function.extension_receiver) == wanted if wanted
+                    else function.extension_receiver is None)
+                and (holder.file == owner.file or "private" not in _modifiers(function.node, holder.source))]
+
+    if imported:
+        return declared_in(imported.rpartition(".")[0])
+    return declared_in(owner.package) or [pair for package in dict.fromkeys(owner.wildcard_imports)
+                                          for pair in declared_in(package)]
+
+
+def extension_call(classes: dict, owner: JavaClass, receiver: str, name: str, arity: int,
+                   argument_names: tuple[str | None, ...] | None = None, modules: set[str] | None = None
+                   ) -> tuple[JavaClass, JavaMethod] | None:
+    """The one extension function of the scan a call on a value of a type outside the scan goes to
+    (`r.email.normalized()` with `fun String.normalized()`), seen as Kotlin sees it: imported, same package or star
+    imported. The scan does not list that type's members; a member of the same name would come first."""
+    found = top_level_functions(classes, owner, name, arity, argument_names, modules, receiver)
+    return found[0] if len(found) == 1 else None
+
+
+def shadowed_by_import(classes: dict, owner: JavaClass, method: JavaMethod, site: Node | None, name: str) -> bool:
+    """A call without a receiver in a top-level function, to a name its file imports from elsewhere: Kotlin looks at
+    explicit imports before the file's own package, so the file's own function of that name is not the one meant
+    (`import ...ServerResponse.seeOther` in a file that declares a `seeOther` of its own)."""
+    imported = owner.imports.get(name)
+    if owner.kind != "kotlin_file" or not imported or imported.rpartition(".")[0] == owner.package:
+        return False
+    return implicit_receiver(owner, method, site, classes, name)[0] == owner.name
+
+
+def top_level_call(classes: dict, owner: JavaClass, method: JavaMethod, site: Node | None, name: str, arity: int,
+                   argument_names: tuple[str | None, ...] | None = None, modules: set[str] | None = None
+                   ) -> tuple[JavaClass, JavaMethod, bool] | None:
+    """The one top-level function a call written without a receiver goes to when no implicit receiver has a member of
+    that name: (its file class, the function, whether that is a guess). A guess: the implicit receiver, or one of its
+    supertypes, is not in the scan and may have that member (the caller marks the result partial)."""
+    declared = implicit_receiver(owner, method, site, classes, name)[0]
+    if owner.kind == "kotlin_file" and declared == owner.name:
+        member = False                                  # a file class is no receiver: its functions are top-level
+    else:
+        member = _inherited_member(classes, owner, declared, name) if declared else None
+    if member:
+        return None
+    found = top_level_functions(classes, owner, name, arity, argument_names, modules)
+    if len(found) != 1:
+        return None
+    return (*found[0], member is None)
+
+
+_HTTP_VERBS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+_HTTP_CLIENTS = {"WebClient", "RestClient"}
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b"}
+
+
+@dataclass(frozen=True)
+class FluentHttp:
+    """A Kotlin WebClient/RestClient call: its verb, client and URI (None: not known from the source, the call is kept
+    with an unknown path), the base URL its client was built with, and where the source shows them."""
+    verb: str
+    library: str
+    address: str | None
+    base_url: str | None
+    evidence: tuple[dict, ...] = ()
+    base_property_key: str | None = None        # .baseUrl(url) with @Value("${key}") on the @Bean parameter url
+
+
+def uri_template(node: Node | None, source: bytes) -> str | None:
+    """A Kotlin string literal as a URI template: "/users/$id" and "/users/${r.id}" give /users/{id}. None when a
+    template part stands for the scheme or the host (the address is not known)."""
+    if node is None or node.type != "string_literal":
+        return None
+    parts, plain = [], []
+
+    def flush():                                                # "$id": the grammar splits it into "$" and "id"
+        parts.append(re.sub(r"\$([A-Za-z_]\w*)", r"{\1}", "".join(plain)))
+        plain.clear()
+
+    for part in node.named_children:
+        if part.type == "string_content":
+            plain.append(text(part, source))
+            continue
+        flush()
+        if part.type == "interpolation":
+            value = next(iter(part.named_children), None)
+            name = value.named_children[-1] if value is not None and value.type == "navigation_expression" and \
+                value.named_children else value
+            if name is None or name.type != "identifier":
+                return None                                     # "${f(x)}": not one named value
+            parts.append("{" + text(name, source) + "}")
+        else:
+            escape = text(part, source)                         # \$, \", \\, \n
+            parts.append(_ESCAPES.get(escape[1:], escape[1:]) if len(escape) == 2 else escape)
+    flush()
+    address = "".join(parts)
     try:
-        address = json.loads(text(call.arguments[0], owner.source))
-    except (ValueError, json.JSONDecodeError):
+        parsed = urlparse(address)
+    except ValueError:
+        return None
+    if address.startswith("{") or (parsed.scheme and (parsed.scheme not in {"http", "https"} or "{" in parsed.netloc)):
+        return None
+    return address
+
+
+def _uri_argument(call: KotlinCall, owner: JavaClass, method: JavaMethod) -> tuple[str | None, tuple[dict, ...]]:
+    """The URI a .uri(..) call is given: a literal (a template with its arguments after it), or a local val holding
+    one. .uri { builder -> .. }, .uri(variable) and the like give None: the path is not known."""
+    first = call.arguments[0] if call.arguments else None
+    if first is not None and first.type == "identifier":
+        body = child(method.node, "function_body")
+        declarations = [node for node in walk(body) if node.type == "property_declaration"
+                        and node.start_byte < call.node.start_byte
+                        and text(child(child(node, "variable_declaration"), "identifier"), owner.source) ==
+                        text(first, owner.source)] if body else []
+        if len(declarations) == 1 and not any(item.type == "var" for item in declarations[0].children):
+            value = declarations[0].named_children[-1]
+            address = uri_template(value, owner.source)
+            return address, (owner.source_ref(declarations[0].start_point.row + 1),) if address else ()
+        return None, ()
+    return uri_template(first, owner.source), ()
+
+
+def _built_base(node: Node | None, source: bytes) -> tuple[str, int] | None:
+    """The one base URL an expression builds a client with: .baseUrl("https://..") or WebClient.create("https://..")."""
+    found = []
+    for item in calls(node, source) if node is not None else ():
+        if item.name == "baseUrl" or item.name == "create" and text(item.receiver, source) in _HTTP_CLIENTS:
+            base = uri_template(item.arguments[0], source) if len(item.arguments) == 1 else None
+            if base and urlparse(base).scheme in {"http", "https"} and "{" not in base:
+                found.append((base, item.site_line))
+    return found[0] if len(found) == 1 else None
+
+
+def _value_key(annotations: list[tuple[str, str, int]]) -> str | None:
+    """The property key of @Value("${key}") or @Value("${key:default}") (Kotlin escapes the $ in the string)."""
+    for name, raw, _ in annotations:
+        values = re.findall(r'"((?:\\.|[^"\\])*)"', raw) if name == "Value" else []
+        match = re.fullmatch(r"\$\{([A-Za-z0-9_.-]+)(?::[^}]*)?\}", values[0].replace("\\$", "$")) \
+            if len(values) == 1 else None
+        if match:
+            return match.group(1)
+    return None
+
+
+def _built_base_property(declaration: JavaMethod, source: bytes) -> tuple[str, int] | None:
+    """(property key, line) of a @Bean function that builds its client with .baseUrl(url), url being a parameter
+    with @Value("${key}"), as the Java scan reads it."""
+    found = [item for item in calls(child(declaration.node, "function_body"), source) if item.name == "baseUrl"] \
+        if child(declaration.node, "function_body") is not None else []
+    if len(found) != 1 or len(found[0].arguments) != 1 or found[0].arguments[0].type != "identifier":
+        return None
+    written = text(found[0].arguments[0], source)
+    key = next((_value_key(annotations) for name, _, annotations in declaration.params if name == written), None)
+    return (key, found[0].site_line) if key else None
+
+
+def _client_property(owner: JavaClass, client: Node | None) -> Node | None:
+    """The property declaration of the class that a client receiver (`client`, `this.client`) names."""
+    written = text(client, owner.source).removeprefix("this.") if client is not None else ""
+    if not re.fullmatch(r"[A-Za-z_]\w*", written) or written not in owner.fields:
+        return None
+    body = child(owner.node, "class_body") if owner.node is not None else None
+    return next((member for member in (body.named_children if body else ())
+                 if member.type == "property_declaration" and
+                 text(child(child(member, "variable_declaration"), "identifier"), owner.source) == written), None)
+
+
+def _built_client(declaration: Node | None, source: bytes) -> str | None:
+    """WebClient / RestClient for a property initialized as WebClient.builder()..build() or RestClient.create(..)."""
+    value = declaration.named_children[-1] if declaration is not None and declaration.named_children else None
+    while value is not None and value.type == "call_expression":
+        step = next(calls(value, source), None)
+        if step is None or step.receiver is None:
+            return None
+        if text(step.receiver, source) in _HTTP_CLIENTS:
+            return text(step.receiver, source)
+        value = step.receiver
+        while value is not None and value.type == "navigation_expression" and value.named_children:
+            value = value.named_children[0]
+    return None
+
+
+def _client_base(owner: JavaClass, client: Node | None, library: str,
+                 classes: dict) -> tuple[str | None, int, JavaClass, str | None] | None:
+    """(base URL, line, class, property key) of the client a property holds: its own initializer, else the @Bean
+    function of the module that Spring injects (the one of the property's name or @Qualifier, else the only one of
+    that type). The bean may give the base URL as a @Value("${key}") parameter: then the key, not the URL."""
+    written = text(client, owner.source).removeprefix("this.") if client is not None else ""
+    if not re.fullmatch(r"[A-Za-z_]\w*", written) or written not in owner.fields:
+        return None
+    if (member := _client_property(owner, client)) is not None:
+        built = _built_base(member, owner.source)
+        return (*built, owner, None) if built else None
+    if owner.fields[written].rsplit(".", 1)[-1] != library:
+        return None
+    qualifier = next((values[0] for name, raw, _ in owner.field_annotations.get(written, [])
+                      if name == "Qualifier" and (values := re.findall(r'"((?:\\.|[^"\\])*)"', raw))), None)
+    beans = [(declaration, clazz) for clazz in classes.values() if clazz.module == owner.module
+             and clazz.language == "kotlin"
+             for declarations in clazz.methods.values() for declaration in declarations
+             if declaration.returns.rsplit(".", 1)[-1] == library
+             and any(name == "Bean" for name, _, _ in declaration.annotations)]
+    named = [bean for bean in beans if bean[0].name == (qualifier or written)]
+    chosen = named if named else beans if qualifier is None and len(beans) == 1 else []
+    if len(chosen) != 1:
+        return None
+    declaration, clazz = chosen[0]
+    built = _built_base(child(declaration.node, "function_body"), clazz.source)
+    if built:
+        return (*built, clazz, None)
+    keyed = _built_base_property(declaration, clazz.source)
+    return (None, keyed[1], clazz, keyed[0]) if keyed else None
+
+
+def fluent_http(call: KotlinCall, owner: JavaClass, method: JavaMethod, classes: dict) -> FluentHttp | None:
+    """A Kotlin WebClient/RestClient .uri call. A URI the source does not give (.uri(variable), .uri { .. }) keeps
+    the call with an unknown path, as the Java scan does."""
+    if call.name != "uri":
         return None
     cursor = call.receiver
     for _ in range(8):
@@ -491,21 +978,26 @@ def fluent_http(call: KotlinCall, owner: JavaClass, method: JavaMethod,
         if step is None:
             return None
         verb = step.name.upper()
-        if verb in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}:
-            declared = receiver_type(owner, method, step.receiver, classes)
-            library = declared if declared in {"WebClient", "RestClient"} else None
-            base = None
-            if step.receiver and step.receiver.type == "call_expression":
+        if verb in _HTTP_VERBS and step.name == step.name.lower():
+            declared = (receiver_type(owner, method, step.receiver, classes) or "").rsplit(".", 1)[-1]
+            library = declared if declared in _HTTP_CLIENTS else \
+                _built_client(_client_property(owner, step.receiver), owner.source)
+            built = None
+            if step.receiver is not None and step.receiver.type == "call_expression":
                 creator = next(calls(step.receiver, owner.source), None)
-                if creator and creator.name == "create" and text(creator.receiver, owner.source) in {
-                    "WebClient", "RestClient"}:
+                if creator and creator.name == "create" and text(creator.receiver, owner.source) in _HTTP_CLIENTS:
                     library = text(creator.receiver, owner.source)
-                    if len(creator.arguments) == 1 and creator.arguments[0].type == "string_literal":
-                        try:
-                            base = json.loads(text(creator.arguments[0], owner.source))
-                        except (ValueError, json.JSONDecodeError):
-                            pass
-            return (verb, library, address, base) if library else None
+                    built = _built_base(step.receiver, owner.source)
+            if not library:
+                return None
+            address, evidence = _uri_argument(call, owner, method)
+            key = None
+            if built is None and address is not None and not urlparse(address).scheme:
+                found = _client_base(owner, step.receiver, library, classes)
+                if found:
+                    built, key = found[:2], found[3]
+                    evidence += (found[2].source_ref(found[1]),)
+            return FluentHttp(verb, library, address, built[0] if built else None, evidence, key)
         cursor = step.receiver
     return None
 
@@ -604,15 +1096,45 @@ def _parameter(node: Node, source: bytes,
     return name, typ, anns
 
 
+def file_class_name(path: str, root: Node | None = None, source: bytes = b"") -> str:
+    """The JVM class that holds a Kotlin file's top-level declarations: @file:JvmName("X") gives X; otherwise the
+    file name with its first ASCII letter capitalized (the rest kept), anything but letters and digits as "_", and
+    "Kt" after it, as the compiler names it (EmailClient.kt -> EmailClientKt, email-client.kt -> Email_clientKt)."""
+    for annotation in root.named_children if root is not None else ():
+        if annotation.type != "file_annotation":
+            continue
+        for invocation in annotation.named_children:
+            if invocation.type != "constructor_invocation" or \
+                    type_name(child(invocation, "user_type"), source)[0].rsplit(".", 1)[-1] != "JvmName":
+                continue
+            arguments = child(invocation, "value_arguments")
+            values = [item.named_children[-1] for item in arguments.named_children
+                      if item.type == "value_argument" and item.named_children] if arguments else []
+            if len(values) == 1 and values[0].type == "string_literal" and \
+                    re.fullmatch(r'"[A-Za-z_$][\w$]*"', written := text(values[0], source)):
+                return written[1:-1]
+    stem = PurePosixPath(path).name.rsplit(".", 1)[0]
+    prefix = re.sub(r"\W", "_", stem) or "_"
+    if "a" <= prefix[0] <= "z":
+        prefix = prefix[0].upper() + prefix[1:]
+    return prefix + "Kt"
+
+
 def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
     original = content.encode("utf-8")
-    parse_source = _repair(original)
+    unread: list[tuple[int, str]] = []
+    parse_source = _repair(original, unread)
     root = _PARSER.parse(parse_source).root_node
     source = (original if len(original) == len(parse_source) and
               [i for i, byte in enumerate(original) if byte == 10] ==
               [i for i, byte in enumerate(parse_source) if byte == 10] else parse_source)
     issues = ([{"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}"}]
               if _error_count(root) else [])
+    if unread:                        # one issue per file: the lines of the context clauses that were blanked
+        issues.append({"code": "KOTLIN_SYNTAX_UNREAD", "at": "/apis",
+                       "detail": f"Kotlin context parameters in {path} are not read (lines "
+                                 f"{', '.join(str(line) for line, _ in unread)}): {unread[0][1]}"
+                                 + (f" and {len(unread) - 1} more" if len(unread) > 1 else "")})
     package = text(child(child(root, "package_header"), "qualified_identifier"), source)
     imports = {}
     wildcards = []
@@ -653,7 +1175,8 @@ def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
                             and params_node and item.start_byte >= params_node.end_byte), None)
         returns = type_name(return_node, source)[0] if return_node else "void"
         extension_receiver = type_name(receiver_node, source)[0] if receiver_node else None
-        return JavaMethod(fname, returns, member, annotations(member, source), params, extension_receiver)
+        return JavaMethod(fname, returns, member, annotations(member, source), params, extension_receiver,
+                          this_scopes=this_scopes(child(member, "function_body"), source))
 
     def declaration(node: Node, parents: list[str], extra_annotations: list[tuple[str, str, int]] | None = None) -> None:
         name = text(node.child_by_field_name("name") or child(node, "identifier"), source)
@@ -734,11 +1257,14 @@ def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
                         if previous and previous.type == "annotated_expression"
                         and not source[previous.end_byte:item.start_byte].strip() else [])
             declaration(item, [], detached)
+    # The file class (FileKt) holds top-level functions and properties. It is made for a file with a top-level
+    # function, a const, or a router { } / coRouter { } property, whose routes are read on that class.
     top_level = [item for item in root.named_children
                  if item.type == "function_declaration" or
-                 item.type == "property_declaration" and re.search(r"\bconst\s+val\b", text(item, source))]
+                 item.type == "property_declaration" and re.search(r"\bconst\s+val\b|\b(?:router|coRouter)\s*\{",
+                                                                   text(item, source))]
     if top_level:
-        holder_name = re.sub(r"\W", "_", PurePosixPath(path).stem).capitalize() + "Kt"
+        holder_name = file_class_name(path, root, source)
         holder = JavaClass(_module(path), holder_name, path, 1, source, [])
         holder.node = root
         holder.language = "kotlin"
