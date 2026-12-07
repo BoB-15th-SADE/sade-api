@@ -34,7 +34,7 @@ describe('flow node perspectives', () => {
     expect(screen.getByRole('button', { name: 'Explore nearby connections' })).toBeInTheDocument();
     const incoming = screen.getByRole('list', { name: 'Incoming' });
     const section = incoming.closest('section')!;
-    expect(within(section).getByRole('heading')).toHaveTextContent(`Incoming · ${within(incoming).getAllByRole('listitem').length}`);
+    expect(within(section).getByRole('heading')).toHaveTextContent(`Incoming (${within(incoming).getAllByRole('listitem').length})`);
     expect(section).not.toHaveTextContent(/\d+ of \d+/);
     const outgoing = screen.getByRole('list', { name: 'Outgoing' });
     const row = within(outgoing).getByRole('button', { name: 'store' }).closest('li')!;
@@ -54,7 +54,7 @@ describe('flow node perspectives', () => {
     setup(ORDER, { ...FLOW_GRAPH, nodes: FLOW_GRAPH.nodes.map(n => n.id === ORDER ? { ...n, hosts } : n) });
     tab('Hosts');
     const section = screen.getByRole('list', { name: 'Hosts' }).closest('section')!;
-    expect(within(section).getByRole('heading')).toHaveTextContent('Hosts · 45');
+    expect(within(section).getByRole('heading')).toHaveTextContent('Hosts (45)');
     expect(section).toHaveTextContent('20 of 45');
   });
 

@@ -111,7 +111,7 @@ export function RuleEditor({ snapshot: initialSnapshot, target, onClose }: { sna
             {patternError ? <span className="text-xs text-danger">{patternError}</span>
               : <span className="text-xs text-muted-foreground">{t(builtin ? 'Built-in matching boundaries and validation are retained.' : 'The pattern must match the whole value.')}</span>}
             {builtin && selected?.validator && <span className="text-xs text-muted-foreground">{t(selected.validator === 'card_luhn' ? 'Luhn checksum validation' : 'Birth date validation')}
-              {' · '}{t(selected.validator === 'card_luhn' ? 'Keep the named capture group c.' : 'Keep the named capture groups y, m, d and g.')}</span>}
+              {' '}{t(selected.validator === 'card_luhn' ? 'Keep the named capture group c.' : 'Keep the named capture groups y, m, d and g.')}</span>}
           </Field>
         )}
         <SampleTest key={`${mode}:${type}`} rule={testRule} />

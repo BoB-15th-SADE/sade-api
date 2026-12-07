@@ -214,7 +214,7 @@ export function RouteMaps({ routes, repoOfScan, initialScanId }: { routes: Route
             <RouteMapDetail key={current.id} map={current} selection={
               <Select value={current.id} onValueChange={setPicked}>
                 <SelectTrigger size="sm" className="max-w-72 bg-card text-xs" aria-label={t('Scan selection for {repo}', { repo: group.repo }) + context}>
-                  <SelectValue>{current.id === latest.id ? t('Latest scan') : <>{t('Previous scan')} · <Time value={current.created_at} why="Not available" /></>}</SelectValue>
+                  <SelectValue>{current.id === latest.id ? t('Latest scan') : <>{t('Previous scan')} (<Time value={current.created_at} why="Not available" />)</>}</SelectValue>
                 </SelectTrigger>
                 <SelectContent position="popper" align="end">{group.scans.map(scan => <SelectItem key={scan.id} value={scan.id}>
                   <span className="flex flex-col items-start gap-1 py-0.5">

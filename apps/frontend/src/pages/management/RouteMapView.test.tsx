@@ -6,6 +6,7 @@ import { choose, Providers, recordRequests, testQueryClient } from '../../test/r
 import { server } from '../../test/setup';
 import type { Inventories } from '../../api/management';
 import { RouteMaps } from './RouteMapView';
+import { formatDate } from '../../components/values';
 
 type RouteMap = Inventories['routes'][number];
 const map = (id: string, repo: string, day: number, count = 1, group = repo) => ({
@@ -69,7 +70,7 @@ describe('repository route histories', () => {
     expect(selector).toHaveTextContent('Latest scan');
     expect(within(table).queryByRole('table', { name: /Previous scans/ })).toBeNull();
     expect(within(table).queryByRole('columnheader', { name: 'Previous scans' })).toBeNull();
-    expect(within(table).getAllByText('2026-12-07 09:00')).toHaveLength(1);
+    expect(within(table).getAllByText(formatDate('2026-12-07T00:00:00Z'))).toHaveLength(1);
     await choose('Scan selection for acme/partner main', /^Previous scan.*old/);
     expect(await screen.findByText('/old')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'code_flow.json' })).toHaveAttribute('href', expect.stringContaining('/old/'));

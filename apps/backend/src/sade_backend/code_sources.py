@@ -704,7 +704,7 @@ def _route_map_views(flows: list[tuple]) -> list[dict]:
             labels.append("sade-routing.yml (" + hashlib.sha256(scope["routing"].encode()).hexdigest()[:7] + ")")
         routes.append(dict(id=str(identifier), scan_id=scan_id, created_at=created_at,
                            count=sum(e["kind"] == "route" for e in flow["edges"]), job_id=str(job_id) if job_id else None,
-                           repo=flow["repo"], group_key=key, scope_label=" · ".join(s for s in labels if s) or None))
+                           repo=flow["repo"], group_key=key, scope_label=", ".join(s for s in labels if s) or None))
     gateway_groups = {r["group_key"] for r in routes if r["count"] > 0}
     return [r for r in routes if r["group_key"] in gateway_groups]
 

@@ -246,7 +246,8 @@ def test_data_types_read_save_and_conflict(client, rules_restored):
     types = {t["id"]: t for t in saved.json()["types"]}
     assert types["ci"]["enabled"] is False
     assert types["account_number"]["rules"][-1] == {"id": "rule_2", "mode": "value", "names": [], "pattern": "ACC-[0-9]{8}",
-                                                    "enabled": False, "builtin": False}
+                                                    "enabled": False, "builtin": False, "modified": False,
+                                                    "default_names": [], "default_pattern": None, "validator": None}
     stale = client.put("/api/v1/rules/sensitive", json=body)
     assert stale.status_code == 409 and stale.json()["errors"][0]["loc"] == ["body", "base_version"]
     bad = client.put("/api/v1/rules/sensitive", json={**body, "base_version": 2,
