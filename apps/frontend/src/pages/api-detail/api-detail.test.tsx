@@ -264,17 +264,18 @@ describe('API details', () => {
     expect(within(res).getAllByRole('row').length).toBe(1 + orders.fields.filter(f => f.direction === 'response').length);
   });
 
-  it('lists each sensitive field under the Fields tab with its place and labels, without match columns (11-11)', async () => {
+  it('marks each sensitive field in its own row with its place and labels, without match columns (12-07)', async () => {
     const signup = api('/api/members/signup');
     renderApp(`/apis/${signup.api_ref}?tab=fields`);
-    const table = await screen.findByRole('table', { name: 'Sensitive Fields' });
-    const rows = within(table).getAllByRole('row').slice(1);
-    expect(rows.map(r => r.getAttribute('data-sensitive-field'))).toEqual(['email', 'phone', 'name']);
+    const table = await screen.findByRole('table', { name: 'Response 200' });
+    const rows = [...table.querySelectorAll('tbody tr[data-sensitive-field]')];
+    expect(rows.map(r => r.getAttribute('data-sensitive-field'))).toEqual(['email', 'name', 'phone']);
     for (const r of rows) {
-      expect(r).toHaveTextContent(/^Response 200 Body/);
+      expect(r.getAttribute('data-part')).toBe('body');
       expect(r.querySelector('[data-match]')).toBeNull();
     }
     expect(rows[0]).toHaveTextContent('EMAIL');
+    expect(screen.queryByRole('table', { name: 'Sensitive Fields' })).toBeNull();
     expect(within(table).queryByText('Name Match')).toBeNull();
     expect(within(table).queryByText('Value Match')).toBeNull();
   });
