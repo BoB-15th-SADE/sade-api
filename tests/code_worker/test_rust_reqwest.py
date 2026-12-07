@@ -4,7 +4,7 @@ test's name or comment). Every S3CR3T value is a planted secret that must not re
 import pytest
 
 from .pyrs_fixtures import dump, snapshot
-from sade_code_worker.pyrs_sources import unsupported_dependencies
+from sade_code_worker.pyrs_sources import plan, unsupported_dependencies
 from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.compose_config import analyze_compose
 from sade_code_worker.scan.contract_validation import validate_artifacts
@@ -343,23 +343,30 @@ async fn f(c: Client, axum::extract::Path(id): axum::extract::Path<u32>) {
 
 
 def test_concat_env_and_option_env():
-    # R-RQ-32 / 34 / 35: compile-time values are EnvRef with a note
+    # R-RQ-32 / 34 / 35: env! / option_env! are fixed when the crate is built; the deployment's environment (Compose
+    # setting a variable of the same name) is not that value, so they stay Unknown and never resolve
     code = {"main.rs": HEAD + '''const URL: &str = concat!("https://", "api.example.com", "/v1");
 const BASE: &str = env!("API_BASE");
 const OPT: &str = match option_env!("OPT_BASE") { Some(v) => v, None => "http://localhost:8080" };
 async fn f(c: Client) {
     c.get(URL).send().await;
     c.get(concat!(env!("API_BASE"), "/v1")).send().await;
+    c.get(format!("{BASE}/v2")).send().await;
     c.get(OPT).send().await;
     c.get(option_env!("OPT2").unwrap_or("http://localhost:9090")).send().await;
 }
 '''}
-    analysis = _analyze(code)
+    compose = "services:\n  svc:\n    build: ./svc\n    environment:\n      API_BASE: http://api:8000\n" \
+              "      OPT_BASE: http://api:8000\n  api:\n    image: api\n"
+    analysis = _analyze(code, extra={"compose.yaml": compose})
+    build = "env!(API_BASE) is fixed at build time; the build value is not known"
     assert [call.url for call in _facts(analysis)] == [
-        [Literal("https://api.example.com/v1")], [EnvRef("API_BASE"), Literal("/v1")],
-        [EnvRef("OPT_BASE", "http://localhost:8080")], [EnvRef("OPT2", "http://localhost:9090")]]
-    assert any("API_BASE is read when the crate is compiled (env!)" in issue
-               for issue in _issues(analysis, "HTTP_CLIENT_UNRESOLVED"))
+        [Literal("https://api.example.com/v1")], [Unknown(build), Literal("/v1")], [Unknown(build), Literal("/v2")],
+        [Unknown("option_env!(OPT_BASE) is fixed at build time (fallback 'http://localhost:8080' when it was unset); "
+                 "the build value is not known")],
+        [Unknown("option_env!(OPT2) is fixed at build time (fallback 'http://localhost:9090' when it was unset); "
+                 "the build value is not known")]]
+    assert _calls(analysis)[1:] == [("GET", None)] * 4
 
 
 def test_std_env_var_forms():
@@ -423,7 +430,25 @@ def test_url_parse_and_join_follow_rfc_3986():
     joined = _facts(analysis)[4]
     assert (joined.join, joined.base) == ("rfc3986", [EnvRef("SVC_URL")])
     assert joined.url == [Unknown("Url::join with unresolved base: trailing slash unknown"), Literal("items")]
-    assert calls[5:] == [("GET", "http://svc:1/v2/items?page=REDACTED&api_key=REDACTED"), ("GET", "http://svc:1/base/x")]
+    assert calls[5:] == [("GET", "http://svc:1/v2/items?page=REDACTED&api_key=REDACTED"),
+                         ("GET", "http://svc:1/base//x")]           # Url keeps the empty segment before a push
+
+
+def test_path_segment_push_follows_url_rules():
+    # R-RQ-36: pop_if_empty drops the trailing empty segment, push percent-encodes '/', a change in a branch is Unknown
+    code = {"main.rs": "use reqwest::{Client, Url};\n" + '''async fn f(c: Client, flag: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut h = Url::parse("http://svc:1/base/")?;
+    h.path_segments_mut().unwrap().pop_if_empty().push("a/b");
+    c.get(h).send().await?;
+    let mut k = Url::parse("http://svc:1/base")?;
+    if flag { k.path_segments_mut().unwrap().push("y"); }
+    c.get(k).send().await?;
+    Ok(())
+}
+'''}
+    analysis = _analyze(code)
+    assert _calls(analysis) == [("GET", "http://svc:1/base/a%2Fb"), ("GET", None)]
+    assert _facts(analysis)[1].url == [Unknown("k is changed in a branch at line 7")]
 
 
 def test_url_join_with_a_base_the_deployment_sets_is_joined_by_the_shared_ir():
@@ -506,12 +531,144 @@ def test_request_values_and_unresolvable_values():
     assert "S3CR3T" not in repr(analysis.ir_ledger.calls) + repr(analysis.flow_issues)
 
 
-def test_an_untyped_client_is_kept_with_its_reason():
+def test_a_client_not_proven_reqwest_is_an_issue_not_a_request():
+    # R-RQ-10: a receiver of unknown type is not recorded as reqwest; a closure parameter's declared type is proof
     code = {"main.rs": HEAD + 'async fn f() { let c = make_somewhere(); }\n'
-                              'async fn g(x: X) { x.inner.get("http://x/a").send().await; }\n'}
+                              'async fn g(x: X) { x.inner.get("http://x/a").send().await; }\n'
+                              'fn h() {\n'
+                              '    let typed = |cl: &reqwest::blocking::Client| cl.get("http://x/c").send();\n'
+                              '    let untyped = |cl| cl.get("http://x/d").send();\n'
+                              '}\n'}
     analysis = _analyze(code)
-    assert _calls(analysis) == [("GET", "http://x/a")]
-    assert any("has no type this scan reads" in issue for issue in _issues(analysis, "HTTP_CLIENT_UNRESOLVED"))
+    assert _calls(analysis) == [("GET", "http://x/c")]
+    issues = _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
+    assert any(issue.startswith("a .send() at svc/src/main.rs:4 is not read as a reqwest request") for issue in issues)
+    assert any("svc/src/main.rs:7" in issue and "cl is bound by a closure" in issue for issue in issues)
+
+
+def test_block_scope_and_shadowing():
+    # R-RQ-17: a let is seen only inside its block and after it; a for / closure binding hides an outer let
+    code = {"main.rs": HEAD + '''async fn f(c: Client, urls: Vec<String>) {
+    let u = "http://x/outer";
+    {
+        let u = "http://x/inner";
+        c.get(u).send().await;
+    }
+    c.get(u).send().await;
+    for u in urls { c.get(u).send().await; }
+    let u = "http://x/later";
+    c.get(u).send().await;
+}
+'''}
+    analysis = _analyze(code)
+    assert _calls(analysis) == [("GET", "http://x/inner"), ("GET", "http://x/outer"), ("GET", None),
+                                ("GET", "http://x/later")]
+    assert _facts(analysis)[2].url == [Unknown("u is bound by a closure or pattern; its value is not read")]
+
+
+def test_a_builder_differing_by_branch_is_not_guessed():
+    # R-RQ-17: a reassignment in a branch, if / match builders: what differs is unresolved with its reason
+    code = {"main.rs": HEAD + '''async fn f(c: Client, flag: bool, t: String) {
+    let mut rb = c.get("http://x/a");
+    if flag { rb = c.post("http://x/a"); }
+    rb.send().await;
+    let rb2 = if flag { c.get("http://x/a") } else { c.delete("http://x/b") };
+    rb2.send().await;
+    let rb3 = match flag { true => c.get("http://x/s"), false => c.get("http://x/s").bearer_auth(t) };
+    rb3.send().await;
+    let mut rb4 = c.get("http://x/m");
+    rb4 = rb4.header("a", "b");
+    rb4.send().await;
+}
+'''}
+    analysis = _analyze(code)
+    assert _calls(analysis) == [(None, "http://x/a"), (None, None), ("GET", "http://x/s"), ("GET", "http://x/m")]
+    assert _facts(analysis)[1].url == [Unknown("the if at line 7: the URL differs by branch")]
+    assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == [
+        "reqwest request at svc/src/main.rs:6: rb (reassigned): the method differs by branch (GET, POST)",
+        "reqwest request at svc/src/main.rs:8: the if at line 7: the method differs by branch (DELETE, GET)"]
+
+
+def test_consts_follow_use_paths_not_a_crate_wide_name():
+    # R-RQ-30: `use` and glob use decide which module's const it is; one outside the crate or not in scope is Unknown
+    code = {"main.rs": HEAD + '''mod config;
+mod other;
+mod third;
+use crate::config::BASE;
+use crate::other::*;
+use external_crate::REMOTE;
+async fn f(c: Client) {
+    c.get(BASE).send().await;
+    c.get(GLOBBED).send().await;
+    c.get(REMOTE).send().await;
+    c.get(HIDDEN).send().await;
+}
+''', "config.rs": 'pub const BASE: &str = "http://config/x";\n',
+            "other.rs": 'pub const GLOBBED: &str = "http://other/g";\npub const BASE: &str = "http://wrong";\n',
+            "third.rs": 'pub const HIDDEN: &str = "http://third/h";\n'}
+    analysis = _analyze(code)
+    assert _calls(analysis) == [("GET", "http://config/x"), ("GET", "http://other/g"), ("GET", None), ("GET", None)]
+    assert [call.url for call in _facts(analysis)[2:]] == [[Unknown("value of REMOTE is not known")],
+                                                          [Unknown("value of HIDDEN is not known")]]
+
+
+def test_a_parameter_is_read_per_call_site():
+    # R-RQ-17: one request per call site; a parameter of a function called from nowhere is Unknown, not a template
+    code = {"main.rs": HEAD + '''async fn send_to(c: &Client, path: &str) { c.get(format!("http://x{path}")).send().await; }
+async fn lonely(c: &Client, path: &str) { c.get(path).send().await; }
+async fn f(c: Client) { send_to(&c, "/a").await; send_to(&c, "/b").await; }
+'''}
+    analysis = _analyze(code)
+    assert _calls(analysis) == [("GET", "http://x/a"), ("GET", "http://x/b"), ("GET", None)]
+    facts = _facts(analysis)
+    assert len({call.id for call in facts}) == 3 and facts[0].location == facts[1].location
+    assert facts[2].url == [Unknown("path is a parameter of fn lonely, called from no place in this crate")]
+
+
+def test_trim_of_a_deployment_value_is_unknown():
+    # R-RQ-37: trimming a literal is done; trimming a value known only at deployment is not guessed
+    code = {"main.rs": HEAD + '''async fn f(c: Client) {
+    let b = std::env::var("B").unwrap();
+    c.get(format!("{}/x", b.trim_end_matches('/'))).send().await;
+    c.get(format!("{}/y", "http://lit/".trim_end_matches('/'))).send().await;
+}
+'''}
+    analysis = _analyze(code)
+    assert _calls(analysis) == [("GET", None), ("GET", "http://lit/y")]
+    assert _facts(analysis)[0].url == [Unknown(".trim_end_matches() of a value known only at deployment"),
+                                       Literal("/x")]
+
+
+def test_a_method_defined_in_several_impls_is_an_issue():
+    # R-RQ-18: which `http` / `url` is called is not known: no request on a guessed client, an Unknown URL
+    code = {"main.rs": HEAD + '''struct A; struct B;
+impl A { fn http(&self) -> Client { Client::new() } fn url(&self) -> String { "http://a".into() } }
+impl B { fn http(&self) -> Client { Client::new() } fn url(&self) -> String { "http://b".into() } }
+async fn f(a: A, c: Client) {
+    a.http().get("http://x/h").send().await;
+    c.get(a.url()).send().await;
+}
+'''}
+    analysis = _analyze(code)
+    assert _calls(analysis) == [("GET", None)]
+    assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == [
+        "a .send() at svc/src/main.rs:7 is not read as a reqwest request: http is defined 2 times in the crate; "
+        "which one is called at svc/src/main.rs:7 is not known"]
+
+
+def test_a_member_naming_reqwest_through_a_renamed_workspace_entry(on):
+    # R-RQ-03 / 04: `http = { workspace = true }` where the root renames reqwest to http
+    files = {"Cargo.toml": '[workspace]\nmembers = ["m", "n"]\n[workspace.dependencies]\n'
+                           'http = { package = "reqwest", version = "0.12" }\nserde = "1"\n',
+             "m/Cargo.toml": '[package]\nname = "m"\n[dependencies]\nhttp = { workspace = true }\n',
+             "m/src/main.rs": 'use http::Client;\nasync fn f(c: Client) { c.get("http://x/m").send().await; }\n',
+             "n/Cargo.toml": '[package]\nname = "n"\n[dependencies]\nserde = { workspace = true }\n',
+             "n/src/main.rs": "fn main() {}\n"}
+    read = []
+    plan(sorted(files), None, lambda path: read.append(path) or files[path])
+    assert "m/src/main.rs" in read and "n/src/main.rs" not in read
+    assert [(crate.name, "http" in crate.aliases) for crate in reqwest_crates(files, None)] == [("m", True)]
+    assert _calls(analyze_rust(files, analyze_compose(files))) == [("GET", "http://x/m")]
 
 
 # ---------- D.4 unsupported clients ----------
@@ -528,6 +685,22 @@ def test_unsupported_clients_and_hyper_only_as_a_client():
     assert sorted((item["manifest"], item["name"]) for item in unsupported_dependencies(files, None, "rust")) == [
         ("a/Cargo.toml", "reqwest-middleware"), ("a/Cargo.toml", "ureq"), ("b/Cargo.toml", "hyper (client)"),
         ("b/Cargo.toml", "minreq")]
+
+
+def test_unsupported_clients_are_read_from_the_parsed_manifest():
+    # R-RQ-50: inline tables, [dependencies.x] / target tables, renamed packages and workspace renames; dev ones not
+    files = {
+        "Cargo.toml": '[workspace]\nmembers = ["c", "d"]\n[workspace.dependencies]\nweb = { package = "awc", '
+                      'version = "3" }\n',
+        "c/Cargo.toml": 'dependencies = { minreq = "2" }\n[package]\nname = "c"\n[dev-dependencies]\nisahc = "1"\n',
+        "d/Cargo.toml": '[package]\nname = "d"\n\n[dependencies]\nclient = { package = "ureq", version = "2" }\n'
+                        'web = { workspace = true }\nsurf.version = "2"\n\n[target.\'cfg(unix)\'.dependencies.attohttpc]\n'
+                        'version = "0.28"\n',
+    }
+    assert sorted((item["manifest"], item["line"], item["name"])
+                  for item in unsupported_dependencies(files, None, "rust")) == [
+        ("c/Cargo.toml", 1, "minreq"), ("d/Cargo.toml", 5, "ureq"), ("d/Cargo.toml", 6, "awc"),
+        ("d/Cargo.toml", 7, "surf"), ("d/Cargo.toml", 9, "attohttpc")]
 
 
 # ---------- end to end ----------
@@ -570,6 +743,23 @@ def test_end_to_end_three_level_resolution(on, monkeypatch):
                      ("agent", "GET", "/items/3", "api", "resolved", "/items/{item_id}", 7),
                      ("agent", "POST", "/nowhere", "api", "candidate", None, 8)]
     assert "S3CR3T" not in dump(out)
+
+
+def test_env_macro_never_links_through_the_deployment_environment(on):
+    # Compose sets API_URL for agent, but env!("API_URL") was fixed when agent was built: no link to api
+    flow = {**FLOW, "agent/src/main.rs": '''use reqwest::Client;
+#[tokio::main]
+async fn main() -> Result<(), reqwest::Error> {
+    Client::new().get(concat!(env!("API_URL"), "/items/3")).send().await?;
+    Ok(())
+}
+'''}
+    out = scan_snapshot(snapshot(flow), "scan-1")
+    validate_artifacts(out)
+    flow_out = out["code_flow.json"]
+    edges = [edge for edge in flow_out["edges"] if edge["kind"] == "http_call"]
+    assert len(edges) == 1 and edges[0]["to"] not in flow_out["nodes"]
+    assert "env!(API_URL) is fixed at build time" in dump(out)
 
 
 def test_switch_off_reads_no_rust(monkeypatch):

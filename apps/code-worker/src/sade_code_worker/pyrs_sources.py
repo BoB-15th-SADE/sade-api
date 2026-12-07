@@ -10,6 +10,7 @@ Settings (.env, *.yaml, Compose, Dockerfile) are already read by the Spring sele
 
 import posixpath
 import re
+import tomllib
 from collections.abc import Callable
 from pathlib import PurePosixPath
 
@@ -21,9 +22,8 @@ PYTHON_EXCLUDED = {"venv", ".venv", "env", ".env", "site-packages", "__pycache__
 RUST_EXCLUDED = {"target", "tests", "benches", "examples", ".git", "node_modules", "fuzz"}
 FASTAPI = re.compile(r"(?im)^[^#\n]*\bfastapi\b")
 REQWEST = re.compile(r"(?m)^\s*reqwest\b|\[(?:[\w.-]*\.)?dependencies\.reqwest\]|\bpackage\s*=\s*[\"']reqwest[\"']")
-# the crates whose code the Rust phase reads: reqwest ones, and hyper ones (is hyper used as a client? R-RQ-50)
-# shortcut: a member naming reqwest only through a renamed workspace entry (`http = { workspace = true }`) is not
-# matched; read the root's [workspace.dependencies] if that turns up
+# the crates whose code the Rust phase reads: reqwest ones, and hyper ones (is hyper used as a client? R-RQ-50); this
+# line filter only for a Cargo.toml that is not TOML, the others by _rust_wanted
 RUST_READ = re.compile(REQWEST.pattern + r"|^\s*hyper(?:-util)?\b|\[(?:[\w.-]*\.)?dependencies\.hyper(?:-util)?\]",
                        re.MULTILINE)
 
@@ -45,23 +45,69 @@ def _under(path: str, folders: list[str]) -> bool:
     return any(folder == "." or path.startswith(folder + "/") for folder in folders)
 
 
+def _toml(text: str | None) -> dict | None:
+    try:
+        return tomllib.loads(text) if isinstance(text, str) else None
+    except tomllib.TOMLDecodeError:
+        return None
+
+
+def _workspace_dependencies(manifests: dict[str, str], path: str) -> dict:
+    """[workspace.dependencies] of the nearest manifest at or above `path`'s folder that declares a [workspace]."""
+    folder = posixpath.dirname(path) or "."
+    while True:
+        data = _toml(manifests.get("Cargo.toml" if folder == "." else f"{folder}/Cargo.toml")) or {}
+        if isinstance(data.get("workspace"), dict):
+            dependencies = data["workspace"].get("dependencies")
+            return dependencies if isinstance(dependencies, dict) else {}
+        if folder == ".":
+            return {}
+        folder = posixpath.dirname(folder) or "."
+
+
+def _rust_dependencies(data: dict, workspace: dict):
+    """(key, package) of the run-time dependencies of a parsed Cargo.toml: [dependencies] and
+    [target.'cfg(..)'.dependencies], a `package = ".."` rename and a `workspace = true` entry's rename followed."""
+    targets = data.get("target") if isinstance(data.get("target"), dict) else {}
+    for table in [data.get("dependencies")] + [spec.get("dependencies") for spec in targets.values()
+                                               if isinstance(spec, dict)]:
+        for key, spec in (table.items() if isinstance(table, dict) else ()):
+            inherited = workspace.get(key) if isinstance(spec, dict) and spec.get("workspace") is True else None
+            package = (spec.get("package") if isinstance(spec, dict) else None) or \
+                (inherited.get("package") if isinstance(inherited, dict) else None) or key
+            yield key, package if isinstance(package, str) else key
+
+
+def _rust_wanted(manifests: dict[str, str], path: str) -> bool:
+    """A crate ([package]) depending on reqwest or hyper at run time, by name, renamed or through a renamed workspace
+    entry (`http = { workspace = true }`)."""
+    data = _toml(manifests[path])
+    if data is None:
+        return bool(RUST_READ.search(manifests[path]))
+    return isinstance(data.get("package"), dict) and any(
+        package in ("reqwest", "hyper", "hyper-util")
+        for _, package in _rust_dependencies(data, _workspace_dependencies(manifests, path)))
+
+
 def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bool | None]) -> list[dict]:
     """Read the files of `paths` through `read` (same protocol as node_sources.plan); returns read issues."""
     for enabled, is_manifest, wanted, suffix, excluded, extra in (
-            (python_enabled(), python_manifest, FASTAPI, ".py", PYTHON_EXCLUDED, ()),
-            (rust_enabled(), lambda path: PurePosixPath(path).name == "Cargo.toml", RUST_READ, ".rs", RUST_EXCLUDED,
+            (python_enabled(), python_manifest, lambda manifests, path: FASTAPI.search(manifests[path]), ".py",
+             PYTHON_EXCLUDED, ()),
+            (rust_enabled(), lambda path: PurePosixPath(path).name == "Cargo.toml", _rust_wanted, ".rs", RUST_EXCLUDED,
              ("Cargo.lock",))):
         if not enabled:
             continue
-        folders = []
+        manifests = {}
         for path in sorted(paths):
             if (is_manifest(path) or PurePosixPath(path).name in extra) and _within(path, scan_root) \
                     and not _excluded(path, excluded):
                 text = read(path)
                 if text is None:
                     return []
-                if is_manifest(path) and isinstance(text, str) and wanted.search(text):
-                    folders.append(posixpath.dirname(path) or ".")
+                if is_manifest(path) and isinstance(text, str):
+                    manifests[path] = text
+        folders = [posixpath.dirname(path) or "." for path in manifests if wanted(manifests, path)]
         for path in sorted(paths):
             if (path.endswith(suffix) and _within(path, scan_root) and not _excluded(path, excluded)
                     and _under(path, folders) and read(path) is None):
@@ -98,8 +144,9 @@ _NOT_RUNTIME = re.compile(r"(?i)\b(dev|test|tests|docs|lint|build)\b|dev-|build-
 
 def unsupported_dependencies(files: dict[str, str], scan_root: str | None, language: str) -> list[dict]:
     """[{name, manifest, line}] of the unsupported frameworks (python), HTTP clients (python-http) or HTTP clients
-    (rust) a manifest declares as a runtime dependency. shortcut: line-based, so a setup.py list on one line or a
-    dependency named in an inline table is missed; read the TOML if that turns up."""
+    (rust) a manifest declares as a runtime dependency. A Cargo.toml is read as TOML (line by line only when it is
+    not valid TOML). shortcut: Python manifests are read line by line, so a setup.py list on one line or a dependency
+    named in an inline table is missed; read the TOML if that turns up."""
     names, is_manifest, excluded = (
         (PYTHON_UNSUPPORTED, python_manifest, PYTHON_EXCLUDED) if language == "python" else
         (PYTHON_HTTP_UNSUPPORTED, python_manifest, PYTHON_EXCLUDED) if language == "python-http" else
@@ -114,6 +161,10 @@ def unsupported_dependencies(files: dict[str, str], scan_root: str | None, langu
             continue
         if _NOT_RUNTIME.search(PurePosixPath(path).name.removesuffix(".txt").removeprefix("requirements")):
             continue                                       # requirements-dev.txt, requirements-test.txt
+        data = _toml(text) if language == "rust" else None
+        if data is not None:
+            found += [item for item in _rust_unsupported(files, path, text, data) if item not in found]
+            continue
         toml = path.endswith((".toml", "Pipfile"))
         section = ""
         for number, line in enumerate(text.splitlines(), 1):
@@ -138,6 +189,31 @@ def unsupported_dependencies(files: dict[str, str], scan_root: str | None, langu
                 found.append({"name": names[re.sub(r"[-_.]+", "-", match[1]).lower()], "manifest": path,
                               "line": number})
     return [item for item in found if _client_api_used(files, item)] if language == "rust" else found
+
+
+def _rust_unsupported(files: dict[str, str], path: str, text: str, data: dict) -> list[dict]:
+    found = []
+    for key, package in _rust_dependencies(data, _workspace_dependencies(files, path)):
+        item = {"name": RUST_UNSUPPORTED.get(package.lower()), "manifest": path, "line": _key_line(text, key)}
+        if item["name"] and item not in found:
+            found.append(item)
+    return found
+
+
+def _key_line(text: str, key: str) -> int:
+    """Line of a run-time dependency's key: `key = ..`, `key.version = ..` or a [dependencies.key] header."""
+    section, name = "", r"[\"']?" + re.escape(key) + r"[\"']?"
+    for number, line in enumerate(text.splitlines(), 1):
+        header = _SECTION.match(line)
+        if header:
+            section = header[1]
+            match = re.fullmatch(r"(.*)\." + name, section)
+            if match and match[1].endswith("dependencies") and not _NOT_RUNTIME.search(match[1]):
+                return number
+        elif section.endswith("dependencies") and not _NOT_RUNTIME.search(section) \
+                and re.match(r"\s*" + name + r"\s*[=.]", line):
+            return number
+    return 1
 
 
 def _client_api_used(files: dict[str, str], item: dict) -> bool:
