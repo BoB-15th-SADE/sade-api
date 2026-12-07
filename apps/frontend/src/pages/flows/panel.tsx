@@ -294,7 +294,12 @@ export function NodePanel({ view, nodes, edges, runId, apiTotal, labelOf, onPick
           <TableReachView runId={runId} nodeId={node.id} tableKey={tableKey} fallbackKeys={selectedTable?.byApi ?? tableApis} />
           <Hint hint={t('Table/API links are mapping evidence, not query traces.')}><span className="mx-5 my-2 block text-[12px] text-muted-foreground">{t('Mapping evidence')}</span></Hint>
         </TabsContent>}
-        {hosts.length > 0 && <TabsContent value="hosts"><PanelList title="Hosts" items={hosts} keyOf={host => host} searchText={host => host}>{host => <span className="font-mono [overflow-wrap:anywhere]">{host}</span>}</PanelList></TabsContent>}
+        {hosts.length > 0 && <TabsContent value="hosts"><PanelList title="Hosts" items={hosts} keyOf={host => host} searchText={host => host}>
+          {host => <div className="flex min-w-0 items-center gap-3 rounded-md border border-line bg-muted/40 px-3 py-2.5">
+            <Icon name="server" className="size-4 text-muted-foreground" />
+            <span className="min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]">{host}</span>
+          </div>}
+        </PanelList></TabsContent>}
         {node.type === 'external' && <TabsContent value="related"><PanelList title="Related APIs" items={apiPairs} keyOf={p => p.id} searchText={p => `${p.api.from_api ?? ''} ${p.api.to_api ?? ''}`}>
           {p => <span className="flex flex-col gap-1 border-b border-line py-2"><ApiKey runId={runId} apiKey={p.api.from_api} fallback={`${labelOf(p.source)} (${t('API unidentified')})`} /><span className="text-muted-foreground">→</span><ApiKey runId={runId} apiKey={p.api.to_api} fallback={`${labelOf(p.target)} (${t('API unidentified')})`} />{p.api.estimated && <Estimated />}</span>}
         </PanelList></TabsContent>}
