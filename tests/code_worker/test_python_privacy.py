@@ -513,10 +513,11 @@ def alias(body: Contact):
     assert sent["/open"] == {"email"}                   # extra="allow": the value is taken whole
     assert sent["/none"] == {"email"}
     assert sent["/unread"] == {"phone"}
-    assert _taint(out, "POST", "/unread")["unresolved"] == ["response_filter_unresolved"]
+    # privacy.md P-4 E-13: what the reader does not follow is analysis_limit, no reason of its own
+    assert _taint(out, "POST", "/unread")["unresolved"] == ["analysis_limit"]
     assert sent["/upload"] == {"email"}
-    assert "upload_not_followed" in _taint(out, "POST", "/upload")["unresolved"]
-    assert "alias_keys_not_mapped" in _taint(out, "POST", "/alias")["unresolved"]
+    assert "analysis_limit" in _taint(out, "POST", "/upload")["unresolved"]
+    assert "analysis_limit" in _taint(out, "POST", "/alias")["unresolved"]
 
 
 def test_a_cookie_the_middleware_reads_is_handled_as_a_header_is(on):
@@ -695,3 +696,52 @@ def add_item():
     assert params == {("GET", "/items"): [("header", "x-user-email")], ("POST", "/items"): [("header", "x-user-email")]}
     for method in ("GET", "POST"):
         assert [item["source"]["field"] for item in _taint(out, method, "/items")["findings"]] == ["x-user-email"]
+
+
+
+def test_a_request_object_handed_to_a_template_and_a_value_through_nested_models(on):
+    # privacy.md P-4 E-13 (fix_patterns P3-3 a): the whole Request in a template context is request_map_unresolved;
+    # P-2 / P-3 (P3-3 b): a value given through a project function into nested model constructors reaches the response
+    out = _scan({"compose.yaml": "services:\n  svc:\n    build: ./svc\n",
+                 "svc/requirements.txt": "fastapi\njinja2\n",
+                 "svc/main.py": '''from fastapi import FastAPI, Request
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
+import store
+
+app = FastAPI()
+tpl = Jinja2Templates(directory="t")
+
+@app.get("/")
+def page(request: Request):
+    return tpl.TemplateResponse("i.html", {"request": request})
+
+class ItemIn(BaseModel):
+    email: str
+
+class Part(BaseModel):
+    email: str
+
+class Whole(BaseModel):
+    item: Part
+
+@app.put("/items")
+async def edit(body: ItemIn) -> Whole:
+    it = await store.update(**body.dict())
+    return Whole(item=Part(email=it.email))
+
+@app.put("/items2")
+async def edit2(body: ItemIn) -> Whole:
+    return Whole(item=Part(email=body.email))
+''',
+                 "svc/store.py": '''class Row:
+    def __init__(self, email):
+        self.email = email
+
+async def update(email: str):
+    return Row(email)
+'''})
+    page = _taint(out, "GET", "/")
+    assert page["status"] == "partial" and page["unresolved"] == ["request_map_unresolved"] and not page["findings"]
+    for path, line in (("/items", 25), ("/items2", 29)):
+        assert _flows(_taint(out, "PUT", path)) == [("email", "response", line, False, False)]

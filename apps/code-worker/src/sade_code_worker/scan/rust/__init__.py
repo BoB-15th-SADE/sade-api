@@ -95,6 +95,9 @@ def analyze_rust(files: dict[str, str], compose, *, scan_root: str | None = None
                                               f"{_failure(error)}"})
         try:
             code = CrateCode(sources, crate.aliases, crate.directory, crate.name)
+            own = {src.path for src in sources}
+            code.elsewhere = [files[path].encode("utf-8", "replace") for path in sorted(files)
+                              if path.endswith(".rs") and path not in own]
         except Exception as error:                     # noqa: BLE001 - the crate's declarations, its calls missing
             flow_issues.append({"code": "RUST_ANALYSIS_FAILED", "at": "/edges",
                                 "detail": f"Rust analysis of {crate.manifest} failed and its requests are missing: "

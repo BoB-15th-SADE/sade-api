@@ -23,7 +23,9 @@ Anything not followed makes the API `partial` with the reason in `unresolved`: a
 outside the project or to a method whose target is not known (call_target_unresolved), a request map whose keys are
 not known reaching a sink (request_map_unresolved), a middleware of the app not read (middleware_not_traced; the
 project's own middleware runs before each API with the request, P-1 E-4), a handler the
-reader failed on (handler_body_unresolved) and the limits (analysis_limit, finding_limit).
+reader failed on (handler_body_unresolved) and the limits (analysis_limit, finding_limit). privacy.md P-4 E-13 names
+no other reason: what the reader does not follow (an upload, keys dumped by alias, a response filter that is not a
+literal) is analysis_limit.
 Nothing of a value is written: flows name fields, types, files and lines.
 """
 
@@ -409,7 +411,7 @@ class Trace:
         if base in ("dict", "Dict", "Mapping", "Any") and where in (None, "body", "form"):
             return Value(request="map:" + (where or "body"))
         if where == "file":
-            self.unresolved.add("upload_not_followed")   # an upload's filename / content is not followed: said
+            self.unresolved.add("analysis_limit")   # an upload's filename / content is not followed: said
             return NONE
         where = where or "query"
         # the name the request carries, as python/fields.py reads it: validation_alias > alias (F-REQ-08), a header's
@@ -953,7 +955,7 @@ class Frame:
             if any(re.fullmatch(r"by_alias\s*=\s*True", module.text(item))
                    for item in node.child_by_field_name("arguments").named_children):
                 # the dump's keys are the aliases; the value keeps the Python names, so a read by key may be missed
-                self.trace.unresolved.add("alias_keys_not_mapped")
+                self.trace.unresolved.add("analysis_limit")    # P-4: the key mapping is a limit
             return receiver
         if verb in FRAGMENT_METHODS:
             return self.part(receiver.merge(union([*positional, *keywords.values(), *stars])))
@@ -1082,7 +1084,7 @@ def _response(values, module, function, options, trace: Trace) -> tuple:
     given = [keywords.get(name) for name in ("response_model_include", "response_model_exclude")]
     include, exclude = (fields._filter(owner, item) if item is not None else None for item in given)
     if any(item is not None and found is None for item, found in zip(given, (include, exclude))):
-        trace.unresolved.add("response_filter_unresolved")     # not a literal: the model's fields are kept, said
+        trace.unresolved.add("analysis_limit")     # not a literal: the model's fields are kept, said (P-4)
         return cls, None
     return cls, fields._Keep(include, exclude or {}) if include is not None or exclude else None
 

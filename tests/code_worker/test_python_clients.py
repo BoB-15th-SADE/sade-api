@@ -9,7 +9,7 @@ from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.compose_config import analyze_compose
 from sade_code_worker.scan.contract_validation import validate_artifacts
 from sade_code_worker.scan.ir.facts import EnvRef
-from sade_code_worker.scan.ir.links import call_url
+from sade_code_worker.scan.ir.links import call_url, request_path
 from sade_code_worker.scan.python import analyze_fastapi
 
 APP = "from fastapi import FastAPI\n\napp = FastAPI()\n"
@@ -1196,7 +1196,7 @@ async def by_factory(method: str):
 
 def test_calls_no_route_reaches_are_recorded_without_an_api():
     # C-02: a function no route reaches; E-9 (d): a partial-made object is not followed from the route, its method
-    # is recorded without an API; startup code (C-04) and test files are not walked; a lifespan-state client's base
+    # is recorded without an API; test files are not walked; a lifespan-state client's base
     # joins a relative path with a request value (H-PY-82)
     analysis = _analyze({"main.py": '''import os
 from contextlib import asynccontextmanager
@@ -1238,8 +1238,155 @@ def test_x():
     Redis.from_url("redis://cache:6379/0").set("k", 1)
 '''}, "fastapi\naiohttp\nredis\nsqlalchemy\n")
     assert _calls(analysis) == {("GET", "http://orders:8000/api/rel/{i}", "/o/{i}")}
+    # C-04: the ping lifespan sends is recorded without an API and said to run at startup
     assert sorted(_accesses(analysis), key=str) == [("delete", "write", [], None, None, None),
+                                                    ("ping", None, [], None, "cache", None),
                                                     ("scalars", None, None, None, None, None)]
     unconfirmed = [issue["detail"] for issue in analysis.flow_issues if issue["code"] == "ENTRY_API_UNRESOLVED"]
-    assert unconfirmed == ["No API path confirmed for call at svc/main.py:24",
+    assert unconfirmed == ["No API path confirmed for call at svc/main.py:11: it runs at application startup or "
+                           "shutdown (lifespan or a startup / shutdown hook), not in a request",
+                           "No API path confirmed for call at svc/main.py:24",
                            "No API path confirmed for call at svc/main.py:35"]
+
+
+
+LIFESPAN = '''import os
+from contextlib import asynccontextmanager
+import httpx
+from fastapi import FastAPI
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from models import Item
+
+engine = create_async_engine("postgresql+asyncpg://db:5432/app")
+FOO_URL = os.environ["FOO_URL"]
+
+async def warm(client):
+    await client.get("/warm")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT count(*) FROM items"))
+    app.state.http = httpx.AsyncClient(base_url=os.getenv("FOO_URL", "http://foo:9000"))
+    await app.state.http.get("/alive")
+    await warm(app.state.http)
+    yield
+
+app = FastAPI(lifespan=lifespan)
+
+class Repo:
+    def __init__(self, session: AsyncSession):
+        self.session = session
+
+    async def latest_n(self, limit: int | None):
+        q = select(Item).order_by(Item.id.desc())
+        if limit is not None:
+            q = q.limit(limit)
+        res = await self.session.execute(q)
+        return res.scalars().all()
+
+@app.post("/items")
+async def add(n: int):
+    async with httpx.AsyncClient() as c:
+        await c.post(f"{FOO_URL}/items", json={"n": n})
+    return await Repo(AsyncSession(engine)).latest_n(n)
+'''
+
+LIFESPAN_MODELS = '''from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+class Base(DeclarativeBase):
+    pass
+
+class Item(Base):
+    __tablename__ = "items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+'''
+
+
+def test_lifespan_sends_a_reassigned_select_and_an_env_base_path():
+    # C-04 / C-02 (fix_patterns misc-14): what lifespan and a helper it calls send is recorded without an API, the DB
+    # one said to run at startup; misc-15 (D-PG-20): q = q.limit(n) keeps read items; misc-16 (H-PY-63): the path
+    # after an environment base the deployment does not set is kept
+    analysis = _analyze({"main.py": LIFESPAN, "models.py": LIFESPAN_MODELS},
+                        requirements="fastapi\nhttpx\nsqlalchemy\nasyncpg\n")
+    ledger = analysis.ir_ledger
+    sent = sorted((call.location.line, call.method, request_path(call, call_url(call, ledger.settings(call.service))[0]),
+                   (call.entry_api or {}).get("path")) for call in ledger.calls.values())
+    assert sent == [(13, "GET", "/warm", None), (20, "GET", "/alive", None), (40, "POST", "/items", "/items")]
+    assert sorted(_accesses(analysis), key=str) == sorted([
+        ("execute", "read", ["items"], "Item", "db", "/items"), ("execute", "read", ["items"], None, "db", None)], key=str)
+    assert [issue["detail"] for issue in analysis.flow_issues if issue["code"] == "ENTRY_API_UNRESOLVED"] == [
+        "No API path confirmed for call at svc/main.py:18: it runs at application startup or shutdown (lifespan or a "
+        "startup / shutdown hook), not in a request"]
+    assert not [issue for issue in analysis.flow_issues if issue["code"] == "QUERY_UNRESOLVED"]
+
+
+def test_a_reassigned_statement_that_joins_or_differs_by_branch_is_not_guessed():
+    analysis = _analyze({"main.py": '''from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from models import Item, Other
+
+app = FastAPI()
+
+@app.get("/health")
+def health():
+    return {}
+
+async def joined(s: AsyncSession, k: bool):
+    q = select(Item)
+    if k:
+        q = q.join(Other)
+    await s.execute(q)
+
+async def either(s: AsyncSession, k: bool):
+    q = select(Item)
+    if k:
+        q = select(Other)
+    await s.execute(q)
+''', "models.py": LIFESPAN_MODELS + '''
+
+class Other(Base):
+    __tablename__ = "others"
+    id: Mapped[int] = mapped_column(primary_key=True)
+'''}, requirements="fastapi\nsqlalchemy\nasyncpg\n")
+    assert [row[1:3] for row in _accesses(analysis)] == [(None, None), (None, None)]
+
+
+
+def test_a_statement_name_rebound_by_a_loop_unpacking_walrus_or_with_is_not_guessed():
+    analysis = _analyze({"main.py": '''from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from models import Item
+
+app = FastAPI()
+
+@app.get("/health")
+def health():
+    return {}
+
+async def looped(s: AsyncSession, extra):
+    q = select(Item)
+    for q in extra:
+        await s.execute(q)
+
+async def unpacked(s: AsyncSession, build):
+    q, n = build(), 1
+    if n:
+        q = select(Item)
+    await s.execute(q)
+
+async def walrus(s: AsyncSession, build):
+    q = select(Item)
+    if (q := build()):
+        pass
+    await s.execute(q)
+
+async def within(s: AsyncSession, build):
+    q = select(Item)
+    with build() as q:
+        await s.execute(q)
+''', "models.py": LIFESPAN_MODELS}, requirements="fastapi\nsqlalchemy\nasyncpg\n")
+    assert [row[1:3] for row in _accesses(analysis)] == [(None, None)] * 4

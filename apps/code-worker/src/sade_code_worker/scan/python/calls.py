@@ -13,7 +13,7 @@ only creates clients and engines (C-04), and is not walked.
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sade_code_worker.pyrs_sources import PYTHON_HTTP_IMPORTS, unsupported_dependencies
 from sade_code_worker.scan.ir.facts import PARTIAL, UNRESOLVED, Call, ConfigRef, Literal, Location, Param, Status, \
@@ -180,6 +180,7 @@ class Ctx:
     entry: dict | None
     index: Index
     recorded: set = field(default_factory=set)
+    startup: bool = False                            # walking lifespan / startup code (C-04): no API, said so
 
 
 def flows(handler, settings, service_id, ledger, nodes, edges, issues, values: Values, dependencies=()) -> None:
@@ -211,9 +212,11 @@ def flows(handler, settings, service_id, ledger, nodes, edges, issues, values: V
 
 def unreached(project, settings, service_id, ledger, nodes, edges, issues, values: Values, failed) -> None:
     """C-02: the calls of project functions no route, dependency or middleware walk reached are recorded without an
-    API (ENTRY_API_UNRESOLVED, as a middleware's). Startup code (lifespan, on_startup / on_event functions and the
-    ones that set app.state or a `global`) only creates clients (C-04) and is not walked; nor are test files.
-    Run after every route of the scan was walked. failed(where, error) is the issue of one function that fails."""
+    API (ENTRY_API_UNRESOLVED, as a middleware's). Startup code (lifespan, on_startup / on_event functions) is
+    walked first, apart (C-04): what it and the helpers it calls send is recorded without an API and said to run at
+    startup; a client it creates is only configuration. Functions that set app.state or a `global` and test files
+    are not walked. Run after every route of the scan was walked. failed(where, error) is the issue of one function
+    that fails."""
     index = _index(project, values)
     ctx = Ctx(values, project, settings, ledger, nodes, edges, issues, safe_env(settings.env), service_id, None, index)
     startup = set(index.startup) | {(module.path, function.start_byte) for entries in
@@ -232,18 +235,19 @@ def unreached(project, settings, service_id, ledger, nodes, edges, issues, value
                                                        callee.type in ("identifier", "attribute")) else None
             if found and found[0] == "function":
                 stack.append((found[1], found[2]))
-    for module in sorted(set(project.modules.values()), key=lambda item: item.path):
-        name = module.path.rsplit("/", 1)[-1]
-        if name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py":
-            continue
-        for function in walk(module.root):
-            if function.type != "function_definition" or _enclosing(function.parent) is not None:
-                continue                              # a nested function is walked with the one around it
+    modules = [module for module in sorted(set(project.modules.values()), key=lambda item: item.path)
+               if not re.match(r"(test_.*|.*_test\.py|conftest\.py)$", module.path.rsplit("/", 1)[-1])]
+    tops = [(module, function) for module in modules for function in walk(module.root)
+            if function.type == "function_definition" and _enclosing(function.parent) is None]
+    for walking_startup in (True, False):         # startup first: a helper only it calls runs at startup
+        here = replace(ctx, startup=walking_startup)
+        for module, function in tops:
             key = (module.path, function.start_byte)
-            if key in index.reached or key in startup:
+            if key in index.reached or (key in index.startup) != walking_startup or \
+                    not walking_startup and key in startup:
                 continue
             try:                                      # one function that fails loses only its own calls
-                _visit(ctx, _frame(ctx, module, function))
+                _visit(here, _frame(here, module, function))
             except Exception as error:                # noqa: BLE001
                 issues.append(failed(f"calls of {module.path}:{module.line(function)} outside the routes", error))
 
@@ -1411,7 +1415,10 @@ def _database(ctx: Ctx, frame: Frame, node, detail: dict, client: Client | None,
                            "detail": f"{site['file']}:{site['line']}: {safe_text(reason_issue)}"})
     if ctx.entry is None:
         ctx.issues.append({"code": "ENTRY_API_UNRESOLVED", "at": f"/edges/{len(ctx.edges) - 1}",
-                           "detail": f"No API path confirmed for call at {site['file']}:{site['line']}"})
+                           "detail": f"No API path confirmed for call at {site['file']}:{site['line']}"
+                                     + (": it runs at application startup or shutdown (lifespan or a startup / "
+                                        "shutdown hook), not in a request"
+                                        if ctx.startup else "")})
 
 
 def _technology(client: Client | None, fallback: str | None) -> str | None:

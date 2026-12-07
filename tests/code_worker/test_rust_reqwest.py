@@ -9,7 +9,7 @@ from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.compose_config import analyze_compose
 from sade_code_worker.scan.contract_validation import validate_artifacts
 from sade_code_worker.scan.ir.facts import EnvRef, Literal, Param, Unknown
-from sade_code_worker.scan.ir.links import call_url
+from sade_code_worker.scan.ir.links import call_url, request_path
 from sade_code_worker.scan.rust import analyze_rust, reqwest_crates
 
 CARGO = '[package]\nname = "svc"\nversion = "0.1.0"\n\n[dependencies]\nreqwest = { version = "0.12", ' \
@@ -630,7 +630,8 @@ async fn f(c: Client) {
 
 def test_one_send_read_from_several_call_sites_is_one_request():
     # C-01, R-RQ-13 / 17: the send in send_to is one request; what its call sites share is kept, the rest is
-    # unresolved with the reason; a parameter of a function called from nowhere is Unknown, not a template
+    # unresolved with the reason; a parameter of a function called from nowhere is a runtime value P (R-RQ-31), and
+    # a URL that is that value alone stays unresolved, with no path
     code = {"main.rs": HEAD + '''async fn send_to(c: &Client, path: &str) { c.get(format!("http://x{path}")).send().await; }
 async fn lonely(c: &Client, path: &str) { c.get(path).send().await; }
 async fn f(c: Client) { send_to(&c, "/a").await; send_to(&c, "/b").await; }
@@ -639,8 +640,8 @@ async fn f(c: Client) { send_to(&c, "/a").await; send_to(&c, "/b").await; }
     assert _calls(analysis) == [("GET", None), ("GET", None)]
     facts = _facts(analysis)
     assert [call.url for call in facts] == [
-        [Literal("http://x/"), Unknown("fn send_to: the URL differs by call site")],
-        [Unknown("path is a parameter of fn lonely, called from no place in this crate")]]
+        [Literal("http://x/"), Unknown("fn send_to: the URL differs by call site")], [Param("path")]]
+    assert [request_path(call, None) for call in facts] == [None, None]
     assert _without(code, 'send_to(&c, "/b").await;') == [("GET", "http://x/a"), ("GET", None)]
 
 
@@ -1168,3 +1169,129 @@ def test_the_mapper_keeps_where_an_unresolved_rust_call_is_made(on):
     rows = [row for row in flow["unresolved"] if row["kind"] == "http"]
     assert [(item["file"], item["line"], item["method"], item["api_key"]) for row in rows
             for item in row["http_evidence"]] == [("svc/src/main.rs", 5, None, None)]
+
+
+
+P3_FORMAT = '''use reqwest::{Client, Method, RequestBuilder, Response, Url};
+
+const BASE: &str = "https://svc.example";
+
+async fn foo(c: &Client, base_url: &str, id: &str) -> reqwest::Result<()> {
+    let url = format!("{}/items", base_url);
+    c.get(&url).send().await?;
+    c.get(format!("{BASE}/items/{id}")).send().await?;
+    c.get(format!("{}/items/{}", BASE, id)).send().await?;
+    reqwest::get(format!("https://svc.example/items/{id}")).await?;
+    let b = Url::parse("https://svc.example/v9/").unwrap();
+    c.get(b.join(&format!("items/{id}")).unwrap()).send().await?;
+    let from_env = std::env::var("FOO_URL").expect("set");
+    c.post(format!("{from_env}/items")).send().await?;
+    Ok(())
+}
+
+struct Svc { c: Client, base: String }
+
+impl Svc {
+    fn req(&self, m: Method, p: &str) -> RequestBuilder {
+        self.c.request(m, format!("{}/v9/{p}", self.base))
+    }
+    async fn bar(&self, id: u64) -> reqwest::Result<Response> {
+        self.req(Method::PATCH, &format!("items/{id}")).send().await
+    }
+}
+'''
+
+P3_BUILDERS = '''use reqwest::{Client, Error, Method, RequestBuilder, IntoUrl};
+
+const BASE: &str = "https://svc.example";
+const ALIVE: &str = concat!(env!("FOO_BASE"), "/v9/alive");
+
+mod api {
+    use reqwest::{Client, RequestBuilder};
+    pub fn list(c: &Client) -> RequestBuilder { c.get(format!("{}/items", super::BASE)) }
+}
+fn with_headers(rb: RequestBuilder) -> Result<RequestBuilder, Error> { Ok(rb.header("x-a", "1")) }
+
+async fn foo(c: &Client, tok: Option<&str>) -> Result<(), Error> {
+    let mut rb = api::list(c);
+    if let Some(t) = tok { rb = rb.bearer_auth(t); }
+    rb = with_headers(rb)?;
+    rb.send().await?;
+    let r = c.get(format!("{}/items", BASE)).build()?;
+    c.execute(r).await?;
+    let alive = c.get(ALIVE).send();
+    tokio::spawn(alive);
+    Ok(())
+}
+
+struct S { c: Client }
+impl S {
+    async fn rb_for(&self, u: impl IntoUrl) -> Result<RequestBuilder, Error> {
+        Ok(self.c.request(Method::GET, u))
+    }
+    async fn go(&self, u: &str) -> Result<(), Error> {
+        self.rb_for(u).await?.send().await?;
+        Ok(())
+    }
+}
+
+async fn letelse(host: &str) -> bool {
+    let Ok(c) = Client::builder().build() else {
+        return false;
+    };
+    let url = format!("http://{}/", host);
+    c.get(&url).send().await.is_ok()
+}
+'''
+
+
+def _paths(analysis) -> list:
+    """(method, request path) of each Call, in source order."""
+    ledger = analysis.ir_ledger
+    return [(call.method, request_path(call, call_url(call, ledger.settings(call.service))[0]))
+            for call in _facts(analysis)]
+
+
+def test_runtime_format_arguments_are_placeholders_and_the_path_is_kept():
+    # R-RQ-31 / 33 / 36 (fix_patterns P3-1): a parameter of an entry function is P; a base the scan cannot tell still
+    # leaves the path after it, with each runtime value as {name}
+    assert _paths(_analyze({"main.rs": P3_FORMAT})) == [
+        ("GET", "/items"), ("GET", "/items/{id}"), ("GET", "/items/{id}"), ("GET", "/items/{id}"),
+        ("GET", "/v9/items/{id}"), ("POST", "/items"), ("PATCH", "/v9/items/{id}")]
+
+
+def test_builders_from_helpers_reassigned_async_and_a_let_else_client():
+    # R-RQ-15 / 16 / 17 / 18 / 32 / 34 and R-RQ-10 (fix_patterns P3-2, misc-17): one request per send / execute,
+    # read where the builder was made; concat!(env!(..), "/v9/alive") keeps its path
+    analysis = _analyze({"main.rs": P3_BUILDERS})
+    assert _paths(analysis) == [("GET", "/items"), ("GET", "/items"), ("GET", "/v9/alive"), ("GET", None),
+                                ("GET", "/")]
+    assert not _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
+
+
+
+def test_a_function_handed_on_as_a_value_or_called_from_a_bin_target_is_not_an_entry_point():
+    # R-RQ-31: only a function named nowhere else is an entry whose parameters are runtime values; one handed on as a
+    # value or called from another target keeps its argument unknown, so "/{path}" is never matched as a template
+    code = HEAD + '''async fn fetch(c: Client, path: &'static str) {
+    c.get(format!("http://users:8000/{path}")).send().await;
+}
+async fn run(c: Client) {
+    let f = fetch;
+    f(c, "api/v2/users").await;
+}
+'''
+    assert _paths(_analyze({"main.rs": code})) == [("GET", None)]
+    bin_code = HEAD + '''pub async fn fetch(c: &Client, path: &str) {
+    c.get(format!("http://users:8000/{path}")).send().await;
+}
+'''
+    analysis = _analyze({"lib.rs": bin_code}, extra={"svc/src/bin/tool.rs": "fn main() { svc::fetch(&c, \"api\"); }\n"})
+    assert _paths(analysis) == [("GET", None)]
+
+
+def test_a_value_right_after_a_literal_host_is_not_taken_for_the_origin():
+    from sade_code_worker.scan.ir.facts import Param as P
+    from sade_code_worker.scan.ir.links import _path_after_origin
+    assert _path_after_origin([Literal("http://svc"), P("prefix"), Literal("/items")]) is None
+    assert _path_after_origin([Literal("http://"), P("host"), Literal(":8080/items/"), P("id")]) == "/items/{id}"

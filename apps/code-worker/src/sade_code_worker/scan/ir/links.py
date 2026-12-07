@@ -18,7 +18,7 @@ from urllib.parse import urlparse, urljoin
 from sade_code_worker.scan.api_matching import match_target_api
 
 from . import IR_EMITTED, policy
-from .facts import RESOLVED, UNRESOLVED, Call, Literal
+from .facts import RESOLVED, UNRESOLVED, Call, Literal, Param
 from .values import join_url, resolve
 
 
@@ -90,11 +90,46 @@ def request_path(call, url: str | None) -> str | None:
     _, host, _, path = endpoint(url)
     if host is not None or path is not None:
         return path
+    if url is None and not call.base and call.framework in IR_EMITTED:
+        return _path_after_origin(call.url)
     relative = "".join(part.text for part in call.url if isinstance(part, Literal)) if all(
         isinstance(part, Literal) for part in call.url) else None
     if relative is not None and not re.match(r"^[a-z][a-z0-9+.-]*:", relative):
         return "/" + (relative.rstrip("/") + call.suffix).lstrip("/")
     return call.suffix if call.suffix.startswith("/") else None
+
+
+def _path_after_origin(fragments) -> str | None:
+    """The path of an absolute URL whose origin is not known (clients_db.md R-RQ-31, H-PY-63: [E(FOO_URL), L"/items"]
+    sends /items): the path starts at the first "/" after the origin, which is a leading value or scheme://host (the
+    host may be a value); a runtime value in the path is {name}, any other unknown piece leaves the path unknown."""
+    text, values = "", []
+    for fragment in fragments:
+        if isinstance(fragment, Literal):
+            if HOLE in fragment.text:
+                return None
+            text += fragment.text
+        else:
+            values.append(fragment)
+            text += HOLE
+    # a value right after a literal host ("http://svc{prefix}/items") may carry a path: not an origin
+    origin = re.match(r"^(?:\x00|[a-z][a-z0-9+.-]*://(?:\x00|[^/?#\x00]*)(?::[0-9]*)?)", text)
+    if origin is None or not text[origin.end():].startswith("/"):
+        return None                                   # "{base}items", or no origin: not a path of its own
+    later = iter(values[text[:origin.end()].count(HOLE):])
+    path = ""
+    for char in re.split(r"[?#]", text[origin.end():], maxsplit=1)[0]:
+        if char != HOLE:
+            path += char
+            continue
+        value = next(later)
+        if not isinstance(value, Param):
+            return None
+        path += "{" + value.name + "}"
+    return path
+
+
+HOLE = "\x00"                                         # a value's place in _path_after_origin's text
 
 
 def targets_from(ledger) -> list[Target]:

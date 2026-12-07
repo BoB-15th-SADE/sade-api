@@ -229,6 +229,8 @@ def orm_statement(tables: Tables, module: Module, node, scope: dict, depth: int 
     if node.type == "identifier" and scope.get(module.text(node)) is not None:
         name = module.text(node)
         return orm_statement(tables, module, scope[name], scope | {name: None}, depth + 1)
+    if node.type == "identifier" and module.text(node) in scope:
+        return _reassigned(tables, module, node, scope, depth)
     joined = []
     current = node
     while current is not None and current.type == "call":
@@ -251,6 +253,54 @@ def orm_statement(tables: Tables, module: Module, node, scope: dict, depth: int 
             joined += arguments(current)[0][:2 if verb == "join_from" else 1]
         current = target
     return None
+
+
+# clauses that narrow a statement without naming another table: q = q.limit(n) keeps what q reads (D-PG-20)
+NARROWING = {"where", "filter", "filter_by", "order_by", "limit", "offset", "slice", "options", "distinct", "group_by",
+             "having", "execution_options", "params", "with_for_update", "values", "returning", "fetch"}
+
+
+def _reassigned(tables: Tables, module: Module, node, scope: dict, depth: int):
+    """A statement variable the function assigns more than once (q = select(Item); q = q.limit(n)): the statement
+    when every assignment that does not build on the variable itself gives the same one and the ones that do only
+    narrow it; None otherwise (an augmented assignment, a join added later, different statements by branch)."""
+    name = module.text(node)
+    function = node.parent
+    while function is not None and function.type not in ("function_definition", "module"):
+        function = function.parent
+    if function is None:
+        return None
+    rest = {key: value for key, value in scope.items() if key != name}
+    found, stack = [], list((function.child_by_field_name("body") or function).named_children)
+    while stack:
+        item = stack.pop()
+        if item.type in ("function_definition", "lambda", "class_definition"):
+            continue
+        stack.extend(item.named_children)
+        bound = item.child_by_field_name("left") if item.type in ("for_statement", "for_in_clause") else \
+            item.child_by_field_name("name") if item.type == "named_expression" else \
+            item.child_by_field_name("alias") if item.type == "as_pattern" else None
+        left = item.child_by_field_name("left") if item.type in ("assignment", "augmented_assignment") else None
+        if left is not None and left.type != "identifier":
+            bound = left                           # q, n = ...: an unpacking
+        if bound is not None and any(node.type == "identifier" and module.text(node) == name
+                                     for node in [bound, *walk(bound)]):
+            return None                            # a loop variable, an unpacking, :=, with .. as q: not one value
+        if left is None or left.type != "identifier" or module.text(left) != name:
+            continue
+        right = item.child_by_field_name("right")
+        if item.type == "augmented_assignment" or right is None:
+            return None
+        root, verbs = right, set()
+        while root.type == "call" and root.child_by_field_name("function").type == "attribute":
+            verbs.add(module.text(root.child_by_field_name("function").child_by_field_name("attribute")))
+            root = root.child_by_field_name("function").child_by_field_name("object")
+        if root.type == "identifier" and module.text(root) == name:
+            if not verbs or not verbs <= NARROWING:
+                return None
+            continue
+        found.append(orm_statement(tables, module, right, rest, depth + 1))
+    return found[0] if found and found[0] is not None and all(item == found[0] for item in found) else None
 
 
 def _statement_tables(tables: Tables, module: Module, verb: str, items: list):

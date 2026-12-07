@@ -75,6 +75,10 @@ SEND_TEXT = re.compile(rb"\.\s*send\s*\(\s*\)")
 WRAP = b"fn __sade(){__sade("
 
 
+class Uncalled(str):
+    """argument(): the function is called from no place in the crate, so the parameter is a runtime value."""
+
+
 @dataclass
 class Req:
     method: str | None
@@ -429,6 +433,7 @@ class Crate:
 
     def __init__(self, sources: list[Source], aliases: set[str], directory: str = ".", name: str | None = None):
         self.sources = sources
+        self.elsewhere: list[bytes] = []        # the other .rs files of the scan (bin targets, other crates)
         self.aliases = aliases
         self.directory = directory
         self.name = (name or "").replace("-", "_")
@@ -813,6 +818,10 @@ class Crate:
         block = (node.parent.start_byte, node.parent.end_byte) if node.parent is not None else (0, 0)
         if pattern is None:
             return
+        inner = pattern.named_children if pattern.type == "tuple_struct_pattern" else []
+        if node.child_by_field_name("alternative") is not None and len(inner) == 2 and \
+                src.text(inner[0]) in ("Ok", "Some") and inner[1].type == "identifier":
+            pattern = inner[1]                     # let Ok(c) = Client::builder().build() else { .. } (R-RQ-10)
         if pattern.type == "identifier":
             lets.append(Binding(src.text(pattern), value, node.start_byte, node.end_byte, block, None, type_text))
         elif pattern.type == "tuple_pattern" and all(item.type == "identifier" for item in pattern.named_children):
@@ -953,12 +962,22 @@ class Crate:
         if maybe:
             return f"{parameter.name} is a parameter of fn {name}, which may be called at {', '.join(maybe[:3])} " \
                    "where this scan cannot tell"
+        if not sites and self._named_once(name):    # an entry point: its argument is a runtime value (R-RQ-31)
+            return Uncalled(f"{parameter.name} is a parameter of fn {name}, called from no place in this crate")
+        if not sites:                       # named elsewhere (handed on as a value, a bin target, another crate)
+            return f"{parameter.name} is a parameter of fn {name}, called from no place this scan reads"
         if len(sites) != 1:
-            return f"{parameter.name} is a parameter of fn {name}, called from " + \
-                (f"{len(sites)} places" if sites else "no place in this crate")
+            return f"{parameter.name} is a parameter of fn {name}, called from {len(sites)} places"
         src, call, site, _, _ = sites[0]
         args = self.bind(scope.src, scope.function, src, call, replace(site, depth=scope.depth + 1, notes=scope.notes))
         return args[parameter.name] if parameter.name in args else f"{parameter.name} is not passed"
+
+    def _named_once(self, name: str) -> bool:
+        """The function's name is written nowhere but its definition: in no source of the crate and in no other .rs
+        file of the scan (self.elsewhere), so nothing hands it on or calls it."""
+        word = re.compile(rb"\b" + re.escape(name.encode()) + rb"\b")
+        return sum(len(word.findall(src.data)) for src in self.sources) + \
+            sum(len(word.findall(text)) for text in self.elsewhere) <= 1
 
     def macro_args(self, src: Source, node: Node) -> list[Node]:
         """The arguments of a macro read as expressions (tree-sitter keeps a macro's body as tokens)."""
@@ -1001,6 +1020,10 @@ class Crate:
             return None
         scope = replace(scope, depth=scope.depth + 1)
         node = _strip(node)
+        while node is not None and node.type == "await_expression" and node.named_children:
+            node = _strip(node.named_children[0])          # self.rb_for(u).await?: what the async fn returns
+        if node is None:
+            return None
         kind, src = node.type, scope.src
         if kind in ("identifier", "self"):
             return self._kind_name(src.text(node), scope)
@@ -1444,6 +1467,8 @@ class Crate:
             if item.request:
                 return [Param(name)]
             argument = self.argument(scope, item)
+            if isinstance(argument, Uncalled):
+                return [Param(name)]
             if isinstance(argument, str):
                 return [_unknown(argument)]
             return self.fragments(argument[0], replace(argument[1], depth=scope.depth, notes=scope.notes))
