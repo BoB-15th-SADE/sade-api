@@ -517,3 +517,43 @@ def alias(body: Contact):
     assert sent["/upload"] == {"email"}
     assert "upload_not_followed" in _taint(out, "POST", "/upload")["unresolved"]
     assert "alias_keys_not_mapped" in _taint(out, "POST", "/alias")["unresolved"]
+
+
+def test_a_cookie_the_middleware_reads_is_handled_as_a_header_is(on):
+    # user decision 2026-12-07: cookies a project middleware reads are request fields of every API it covers and flow
+    # sources, as headers (fastapi.md / privacy.md E-4)
+    files = {"svc/requirements.txt": "fastapi\n", "svc/main.py": '''import logging
+from fastapi import FastAPI, Request
+from starlette.middleware.base import BaseHTTPMiddleware
+
+log = logging.getLogger(__name__)
+app = FastAPI()
+
+
+class Audit(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        log.info(request.cookies.get("session_email"))
+        return await call_next(request)
+
+
+app.add_middleware(Audit)
+
+
+@app.middleware("http")
+async def track(request: Request, call_next):
+    log.info(request.cookies["access_token"])
+    return await call_next(request)
+
+
+@app.get("/health")
+def health():
+    return {}
+'''}
+    out = _scan(files)
+    api = out["code_inventory.json"]["apis"][0]
+    assert [(item["in"], item["name"]) for item in api["fields"]["request"]["parameters"]] == [
+        ("cookie", "session_email"), ("cookie", "access_token")]
+    taint = _taint(out, "GET", "/health")
+    assert {(item["source"]["field"], item["source"]["in"], item["sink"]["line"]) for item in taint["findings"]} == {
+        ("session_email", "cookie", 11), ("access_token", "cookie", 20)}
+    assert taint["unresolved"] == []
