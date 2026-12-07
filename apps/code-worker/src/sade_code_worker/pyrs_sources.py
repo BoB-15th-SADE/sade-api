@@ -3,8 +3,8 @@ a language switched on (languages_enabled), so the Spring, Node.js and PHP selec
 
   Python  manifests inside the scan root (pyproject.toml, requirements*.txt, Pipfile, setup.cfg, setup.py); the *.py
           files of each folder whose manifest names fastapi, without virtual environments, tests and migrations.
-  Rust    Cargo.toml files inside the scan root; the *.rs files of each crate whose manifest names reqwest, without
-          build output, tests, benches and examples.
+  Rust    Cargo.toml and Cargo.lock files inside the scan root; the *.rs files of each crate whose manifest names reqwest
+          (by name or as a renamed package) or hyper, without build output, tests, benches and examples.
 Settings (.env, *.yaml, Compose, Dockerfile) are already read by the Spring selection.
 """
 
@@ -20,7 +20,12 @@ PYTHON_EXCLUDED = {"venv", ".venv", "env", ".env", "site-packages", "__pycache__
                    "alembic", "node_modules", ".git", "build", "dist", ".tox", ".mypy_cache", "docs"}
 RUST_EXCLUDED = {"target", "tests", "benches", "examples", ".git", "node_modules", "fuzz"}
 FASTAPI = re.compile(r"(?im)^[^#\n]*\bfastapi\b")
-REQWEST = re.compile(r"(?m)^\s*reqwest\b|\[(?:[\w.-]*\.)?dependencies\.reqwest\]")
+REQWEST = re.compile(r"(?m)^\s*reqwest\b|\[(?:[\w.-]*\.)?dependencies\.reqwest\]|\bpackage\s*=\s*[\"']reqwest[\"']")
+# the crates whose code the Rust phase reads: reqwest ones, and hyper ones (is hyper used as a client? R-RQ-50)
+# shortcut: a member naming reqwest only through a renamed workspace entry (`http = { workspace = true }`) is not
+# matched; read the root's [workspace.dependencies] if that turns up
+RUST_READ = re.compile(REQWEST.pattern + r"|^\s*hyper(?:-util)?\b|\[(?:[\w.-]*\.)?dependencies\.hyper(?:-util)?\]",
+                       re.MULTILINE)
 
 
 def _within(path: str, scan_root: str | None) -> bool:
@@ -42,18 +47,20 @@ def _under(path: str, folders: list[str]) -> bool:
 
 def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bool | None]) -> list[dict]:
     """Read the files of `paths` through `read` (same protocol as node_sources.plan); returns read issues."""
-    for enabled, is_manifest, wanted, suffix, excluded in (
-            (python_enabled(), python_manifest, FASTAPI, ".py", PYTHON_EXCLUDED),
-            (rust_enabled(), lambda path: PurePosixPath(path).name == "Cargo.toml", REQWEST, ".rs", RUST_EXCLUDED)):
+    for enabled, is_manifest, wanted, suffix, excluded, extra in (
+            (python_enabled(), python_manifest, FASTAPI, ".py", PYTHON_EXCLUDED, ()),
+            (rust_enabled(), lambda path: PurePosixPath(path).name == "Cargo.toml", RUST_READ, ".rs", RUST_EXCLUDED,
+             ("Cargo.lock",))):
         if not enabled:
             continue
         folders = []
         for path in sorted(paths):
-            if is_manifest(path) and _within(path, scan_root) and not _excluded(path, excluded):
+            if (is_manifest(path) or PurePosixPath(path).name in extra) and _within(path, scan_root) \
+                    and not _excluded(path, excluded):
                 text = read(path)
                 if text is None:
                     return []
-                if isinstance(text, str) and wanted.search(text):
+                if is_manifest(path) and isinstance(text, str) and wanted.search(text):
                     folders.append(posixpath.dirname(path) or ".")
         for path in sorted(paths):
             if (path.endswith(suffix) and _within(path, scan_root) and not _excluded(path, excluded)
@@ -79,7 +86,12 @@ PYTHON_HTTP_IMPORTS = {"urllib3": "urllib3", "pycurl": "pycurl", "httplib2": "ht
                        "requests_toolbelt": "requests-toolbelt", "uplink": "uplink", "zeep": "zeep", "gql": "gql",
                        "http.client": "http.client", "tornado.httpclient": "tornado.httpclient"}
 RUST_UNSUPPORTED = {"awc": "awc", "ureq": "ureq", "surf": "surf", "isahc": "isahc", "attohttpc": "attohttpc",
-                    "curl": "curl (libcurl)"}
+                    "curl": "curl (libcurl)", "minreq": "minreq", "ehttp": "ehttp", "http-client": "http-client",
+                    "reqwest-middleware": "reqwest-middleware", "reqwest-eventsource": "reqwest-eventsource",
+                    "reqwest-retry": "reqwest-retry", "hyper": "hyper (client)", "hyper-util": "hyper-util (client)"}
+# reqwest itself depends on hyper: a direct hyper dependency counts only where the crate's code uses its client API
+RUST_CLIENT_API = {"hyper": re.compile(r"\bhyper::(?:client\b|Client\b|\{[^}]*\b(?:client|Client)\b)"),
+                   "hyper-util": re.compile(r"\bhyper_util::(?:client\b|\{[^}]*\bclient\b)")}
 _SECTION = re.compile(r"^\s*\[+\s*([^\]]+?)\s*\]+")
 _NOT_RUNTIME = re.compile(r"(?i)\b(dev|test|tests|docs|lint|build)\b|dev-|build-|-dev\b")
 
@@ -116,8 +128,23 @@ def unsupported_dependencies(files: dict[str, str], scan_root: str | None, langu
                 continue
             if _NOT_RUNTIME.search(section):
                 continue
+            renamed = re.search(r"\bpackage\s*=\s*[\"']([^\"']+)[\"']", line) if language == "rust" else None
+            if renamed:                                    # http_client = { package = "reqwest" } is reqwest (R-RQ-03)
+                if renamed[1].lower() in names:
+                    found.append({"name": names[renamed[1].lower()], "manifest": path, "line": number})
+                continue
             match = pattern.match(line)
             if match:
                 found.append({"name": names[re.sub(r"[-_.]+", "-", match[1]).lower()], "manifest": path,
                               "line": number})
-    return found
+    return [item for item in found if _client_api_used(files, item)] if language == "rust" else found
+
+
+def _client_api_used(files: dict[str, str], item: dict) -> bool:
+    """hyper / hyper-util count where a source file of the crate names their client API; any other crate always."""
+    key = next((key for key, name in RUST_UNSUPPORTED.items() if name == item["name"]), None)
+    if key not in RUST_CLIENT_API:
+        return True
+    folder = posixpath.dirname(item["manifest"]) or "."
+    return any(path.endswith(".rs") and _under(path, [folder]) and not _excluded(path, RUST_EXCLUDED)
+               and RUST_CLIENT_API[key].search(text) for path, text in files.items())
