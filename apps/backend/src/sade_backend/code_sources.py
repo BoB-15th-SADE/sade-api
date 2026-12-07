@@ -691,7 +691,8 @@ def _route_map_views(flows: list[tuple]) -> list[dict]:
         config = requested.get("config") or source.get("config") or {}
         scope = {k: source.get(k, requested.get(k)) for k in ("source_id", "repo", "branch", "scan_root")}
         scope["scan_root"] = scope["scan_root"] or None
-        scope.update({k: requested.get(k) for k in ("profiles", "profiles_framework", "routing")})
+        scope.update({k: requested.get(k) for k in ("profiles", "profiles_framework")})
+        scope["routing"] = requested.get("routing_declaration")  # the key create_scan stores it under
         scope["config"] = {k: config.get(k) for k in ("repo", "ref", "path")}
         # Legacy records without provenance cannot safely be merged by display name alone.
         key = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest() if all(

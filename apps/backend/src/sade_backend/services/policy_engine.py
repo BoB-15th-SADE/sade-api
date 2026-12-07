@@ -175,7 +175,12 @@ def catalog(version: int, payload: dict[str, Any]) -> dict[str, Any]:
     custom = payload.get("custom_rules", [])
     defaults, impacts = default_impacts(), impact_overrides(payload)
     builtin = sensitive.builtin_rule_defaults()
-    overrides = sensitive.clean_builtin_overrides(payload.get("builtin_overrides"))
+    overrides = {}
+    for rid, change in (payload.get("builtin_overrides") or {}).items():
+        try:
+            overrides.update(sensitive.clean_builtin_overrides({rid: change}))
+        except ValueError:
+            pass  # like detection (_effective): a saved edit builtin.json no longer has is not applied
     types = []
     for type_id, label, category, _sensitivity, names in log_detection.TYPE_DEFS:
         rules = [{"id": rid, "mode": original["mode"],

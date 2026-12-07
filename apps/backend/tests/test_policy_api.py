@@ -84,6 +84,14 @@ def test_omitted_builtin_overrides_preserves_edits_and_empty_map_restores(monkey
     assert calls == ["classify"]
 
 
+def test_catalog_skips_a_saved_edit_of_a_rule_that_no_longer_exists():
+    payload = {**policy_engine.DEFAULT_RULES, "builtin_overrides": {
+        "builtin:gone:field": {"names": ["x"], "pattern": None, "enabled": True},
+        "builtin:birth_date:field": {"names": ["birth_record"], "pattern": None, "enabled": True}}}
+    rules = {r["id"]: r for t in policy_engine.catalog(1, payload)["types"] for r in t["rules"]}
+    assert "builtin:gone:field" not in rules and rules["builtin:birth_date:field"]["modified"]
+
+
 def test_builtin_sample_test_keeps_real_matching_semantics():
     c = TestClient(app)
     response = c.post("/api/v1/rules/sensitive/test", json={"mode": "value", "builtin_rule_id": "builtin:card_number:value",

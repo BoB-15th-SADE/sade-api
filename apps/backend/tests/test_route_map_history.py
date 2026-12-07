@@ -29,7 +29,7 @@ def test_scan_scope_separates_branches_roots_connections_and_requested_configura
     rows = [flow("main", 1), flow("new-commit", 1), flow("dev", 1, branch="dev"),
             flow("module", 1, root="services/partner"), flow("source", 1, source="github-2"),
             flow("profile", 1, options={"profiles": {"partner": ["prod"]}}),
-            flow("routing", 1, options={"routing": "version: 1"}),
+            flow("routing", 1, options={"routing_declaration": "version: 1"}),
             flow("config", 1, options={"config": {"repo": "acme/config", "ref": "main", "path": "partner"}})]
     routes = code_sources._route_map_views(rows)
     assert routes[0]["group_key"] == routes[1]["group_key"]
@@ -37,6 +37,7 @@ def test_scan_scope_separates_branches_roots_connections_and_requested_configura
     assert routes[2]["scope_label"] == "dev"
     assert "services/partner" in routes[3]["scope_label"]
     assert "prod" in routes[5]["scope_label"]
+    assert "sade-routing.yml" in routes[6]["scope_label"]
 
 
 def test_configuration_revisions_share_history_but_profile_activation_order_does_not():
