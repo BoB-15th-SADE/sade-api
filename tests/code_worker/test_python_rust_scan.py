@@ -648,3 +648,22 @@ def test_a_compose_command_replaces_the_dockerfile_cmd():
     plain = "services:\n  other:\n    build: ./other\n"
     assert _server_port(plain + "    command: python otherapp.py\n", main, dockerfile) == [9000]
     assert _server_port(plain, main, dockerfile) == []
+
+
+def test_an_api_below_a_prefix_hole_reaches_the_mapper_with_its_db_access_and_no_link(on):
+    # F-API-18: the hole `{?NAME}` is kept whole in the Mapper key (its "?" is no query); the agent's call to /orders
+    # never resolves to it, the code-worker's link targets keep the unresolved path out
+    files = dict(FLOWS)
+    files["api-a/app/main.py"] = "import os\n" + files["api-a/app/main.py"].replace(
+        'prefix="/orders"', 'prefix=os.environ["ORDERS_PREFIX"]')
+    out = scan_snapshot(snapshot(files), "scan-1")
+    mapped, _ = _mapped(out)
+    rows = {api["sade.api_key"]: api["sade.code"]["db_access"] for api in mapped["sade.apis"]}
+    assert {"api-a:POST:/{?ORDERS_PREFIX}", "api-a:GET:/{?ORDERS_PREFIX}/{}"} <= set(rows)
+    assert rows["api-a:POST:/{?ORDERS_PREFIX}"] and rows["api-a:GET:/{?ORDERS_PREFIX}/{}"]
+    flow = out["code_flow.json"]
+    agent = [edge for edge in _edges(flow, "http_call") if flow["nodes"][edge["from"]]["name"] == "agent"]
+    assert agent and all(edge["resolution"] != "resolved" and "target_api" not in edge for edge in agent)
+    from sade_analysis_worker.mapping.paths import code_path_key
+    assert code_path_key("/{?A}/x/", {"code": {"language": "python"}}) == "/{?A}/x"
+    assert code_path_key("/{?A}/x", {"code": {"language": "java"}}) == "/{"   # other languages: the rule unchanged

@@ -1390,3 +1390,99 @@ async def within(s: AsyncSession, build):
         await s.execute(q)
 ''', "models.py": LIFESPAN_MODELS}, requirements="fastapi\nsqlalchemy\nasyncpg\n")
     assert [row[1:3] for row in _accesses(analysis)] == [(None, None)] * 4
+
+
+
+def test_a_call_in_a_generic_crud_base_class_method_is_attributed_to_every_api_reaching_it():
+    # clients_db.md C-02 (as Node.js does): obj.method() on an object of a project subclass runs the base class's
+    # method, self.<attr> set by the base __init__ included; the model's table is not resolved (Node.js gives none)
+    analysis = _analyze({"main.py": '''import crud
+from fastapi import FastAPI
+
+app = FastAPI()
+
+@app.get("/customers/{id}")
+async def read_customer(id: int):
+    return await crud.customer.get(id=id)
+
+@app.post("/shelves")
+async def add_shelf(body: dict):
+    await crud.customer.get(id=1)
+    return await crud.shelf.create(obj_in=body)
+''', "crud.py": '''import os
+from typing import Generic, TypeVar
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+from models import Customer, Shelf
+
+Session = async_sessionmaker(create_async_engine(os.environ["DATABASE_URL"]))
+ModelT = TypeVar("ModelT")
+
+class CRUDBase(Generic[ModelT]):
+    def __init__(self, model):
+        self.model = model
+        self.engine = create_async_engine(os.environ["DATABASE_URL"])
+
+    async def get(self, *, id):
+        async with AsyncSession(self.engine) as session:
+            return (await session.execute(select(self.model).where(self.model.id == id))).scalar_one_or_none()
+
+    async def create(self, *, obj_in):
+        async with Session() as session:
+            session.add(self.model(**obj_in))
+            await session.commit()
+
+class CRUDCustomer(CRUDBase[Customer]): ...
+customer = CRUDCustomer(Customer)
+shelf = CRUDBase(Shelf)
+''', "models.py": LIFESPAN_MODELS}, requirements="fastapi\nsqlalchemy\nasyncpg\n")
+    rows = sorted((row[0], row[1], row[5]) for row in _accesses(analysis))
+    assert rows == [("add", "write", "/shelves"), ("execute", "read", "/customers/{id}"),
+                    ("execute", "read", "/shelves")]
+
+
+def test_an_inherited_method_follows_python_method_order_and_a_base_class_cycle_ends():
+    # C-02: Store(Left, Right) with Left(Base), Right(Base) runs Right.save (C3 order Store, Left, Right, Base), not
+    # Base.save; classes deriving from each other end the walk without an access
+    analysis = _analyze({"main.py": '''import store
+from fastapi import FastAPI
+
+app = FastAPI()
+
+@app.post("/save")
+async def save():
+    return await store.store.save()
+
+@app.get("/loop")
+async def loop():
+    return await store.loop.save()
+''', "store.py": '''import os
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from models import Customer
+
+engine = create_async_engine(os.environ["DATABASE_URL"])
+
+class Base:
+    async def save(self):
+        async with AsyncSession(engine) as session:
+            session.add(Customer())
+
+class Left(Base): ...
+
+class Right(Base):
+    async def save(self):
+        async with AsyncSession(engine) as session:
+            return await session.execute(select(Customer))
+
+class Store(Left, Right): ...
+
+class Ping(Pong): ...
+
+class Pong(Ping): ...
+
+store = Store()
+loop = Ping()
+''', "models.py": LIFESPAN_MODELS}, requirements="fastapi\nsqlalchemy\nasyncpg\n")
+    rows = sorted((row[0], row[1], row[5]) for row in _accesses(analysis))
+    assert [row for row in rows if row[2]] == [("execute", "read", "/save")]    # Base.save is reached by no API

@@ -364,6 +364,38 @@ def _method_of(module: Module, cls, name: str):
     return None
 
 
+def _lineage(ctx: Ctx, module: Module, cls, depth: int = 0, seen: tuple = ()) -> list:
+    """[(module, class)] of a project class and its project base classes in Python's method resolution order (C3:
+    a diamond's shared base after both sides), `Base[Model]` as Base; a cycle stops at the class seen before."""
+    bases = []
+    superclasses = cls.child_by_field_name("superclasses")
+    for item in superclasses.named_children if superclasses is not None and depth < 8 and cls not in seen else ():
+        item = item.child_by_field_name("value") if item.type == "subscript" else item
+        base = ctx.values.resolve(module, item) if item is not None and item.type in ("identifier", "attribute") \
+            else None
+        if base and base[0] == "class" and (base[1], base[2]) not in bases:
+            bases.append((base[1], base[2]))
+    lists = [_lineage(ctx, owner, klass, depth + 1, (*seen, cls)) for owner, klass in bases] + [list(bases)]
+    found = [(module, cls)]
+    while any(lists):
+        heads = [items[0] for items in lists if items]
+        # the first head in no other list's tail; an order C3 cannot make (Python refuses the class) takes it anyway
+        head = next((pair for pair in heads if not any(pair in items[1:] for items in lists)), heads[0])
+        if head not in found:
+            found.append(head)
+        lists = [[pair for pair in items if pair != head] for items in lists]
+    return found
+
+
+def _inherited(ctx: Ctx, module: Module, cls, name: str):
+    """(module, method) of obj.name on an object of cls: its own or a project base class's method (C-02)."""
+    for owner, klass in _lineage(ctx, module, cls):
+        method = _method_of(owner, klass, name)
+        if method is not None:
+            return owner, method
+    return None
+
+
 # ---------- frames, parameters and dependencies ----------
 
 def _frame(ctx: Ctx, module: Module, function, bound=None, instance=None, via=(), seen=frozenset(), depth=0,
@@ -682,9 +714,8 @@ def _resolve(ctx: Ctx, frame: Frame, node, module: Module | None = None, depth: 
                     return receiver
                 return None
             if isinstance(receiver, Instance):             # svc.make_client(): what the method returns
-                method = _method_of(receiver.module, receiver.cls, verb)
-                return _returned(ctx, receiver.module, method, frame.depth + 1, receiver) if method is not None \
-                    else None
+                found = _inherited(ctx, receiver.module, receiver.cls, verb)
+                return _returned(ctx, found[0], found[1], frame.depth + 1, receiver) if found is not None else None
         found = ctx.values.resolve(module, function) if function is not None and \
             function.type in ("identifier", "attribute") else None
         if not found and function is not None and function.type == "attribute":
@@ -795,7 +826,17 @@ def _self_attribute(ctx: Ctx, frame: Frame, attribute: str, depth: int):
 def _instance_attribute(ctx: Ctx, frame: Frame, instance: Instance, attribute: str, depth: int):
     """self.<attribute> of an object: assigned in a method (from an __init__ argument, followed to the creation call
     when known) or in the class body."""
-    module, cls = instance.module, instance.cls
+    typed = None
+    for module, cls in _lineage(ctx, instance.module, instance.cls):    # a base class's __init__ too (C-02)
+        found, annotated = _class_attribute(ctx, frame, instance, attribute, depth, module, cls)
+        if found is not None:
+            return found
+        typed = typed or annotated
+    return typed
+
+
+def _class_attribute(ctx: Ctx, frame: Frame, instance: Instance, attribute: str, depth: int, module: Module, cls):
+    """_instance_attribute in one class body: (what an assignment gives, the client an annotation names)."""
     typed = None
     for node in walk(cls.child_by_field_name("body") or cls):
         if node.type != "assignment":
@@ -831,19 +872,19 @@ def _instance_attribute(ctx: Ctx, frame: Frame, instance: Instance, attribute: s
                     caller = Frame(owner, owner.root, dict(scope), set(), dict(bound), depth=frame.depth)
                     found = _resolve(ctx, caller, argument, owner, depth + 1)
                     if found is not None:
-                        return found
+                        return found, typed
             method_frame = _frame(ctx, module, method, instance=instance, depth=frame.depth)
             found = _resolve(ctx, method_frame, right, module, depth + 1)
             if found is not None:
                 if isinstance(found, Client) and parameter in names and found.base and \
                         isinstance(found.base[0], Unknown):
                     found.base = [Unknown(f"client base_url unresolved: self.{attribute}")]
-                return found
+                return found, typed
         elif text == attribute and _class_of(node) is None and method is None:
             found = _resolve(ctx, frame, right, module, depth + 1)
             if found is not None:
-                return found
-    return typed
+                return found, typed
+    return None, typed
 
 
 # ---------- the walk ----------
@@ -910,9 +951,9 @@ def _call(ctx: Ctx, frame: Frame, node, callee) -> None:
         if isinstance(client, Instance):
             if _subclass_call(ctx, frame, node, verb, client):
                 return
-            method = _method_of(client.module, client.cls, verb)
-            if method is not None:
-                _follow(ctx, frame, client.module, method, module.site(node), node, client)
+            found = _inherited(ctx, client.module, client.cls, verb)
+            if found is not None:
+                _follow(ctx, frame, found[0], found[1], module.site(node), node, client)
             return
         if verb in db.SQL_METHODS or verb in ("scalars", "scalar", "exec"):
             _unproven(ctx, frame, node, verb, receiver)

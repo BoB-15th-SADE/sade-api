@@ -17,7 +17,7 @@ from .flow import PASSED_TECHNOLOGIES, address_unknown_db_id, address_unknown_sy
 from .hosts import REQUEST_HOST
 from .model import CountCallsByPath, Json, MappingInputs, MappingRetryableError, SpecUpload
 from .names import ServiceNames
-from .paths import (LogPathRewriter, case_insensitive_groups, declared_match, join_path, last_param_takes_rest, log_shaped_path, match_rank,
+from .paths import (code_path_key, LogPathRewriter, case_insensitive_groups, declared_match, join_path, last_param_takes_rest, log_shaped_path, match_rank,
                     server_path, split_candidates)
 
 # Alias suggestions (chapter 2, 11-27): a log-only service and a code or spec service that share this many APIs.
@@ -349,7 +349,7 @@ class InventoryBuilder:
                         if "next_route" in api["code"] and not api["code"]["next_route"].get("catch_all")}
             for index, api in apis:
                 full_path = join_path(prefix, api["path"])
-                path_key = make_path_key(full_path, "declared")
+                path_key = code_path_key(full_path, api)
                 catch_all = (api["code"].get("next_route") or {}).get("catch_all")
                 identity = None
                 if catch_all and (api["method"], make_path_key(api["path"], "declared")) in ordinary:

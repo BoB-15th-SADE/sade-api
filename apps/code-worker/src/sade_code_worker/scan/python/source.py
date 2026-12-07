@@ -632,6 +632,9 @@ class Values:
         config = _settings_config(owner, cls)
         right = assignment.child_by_field_name("right")
         default, alias = string_value(where, right), None
+        if default is None and right is not None and right.type in ("string", "binary_operator",
+                                                                    "parenthesized_expression"):
+            default = self._computed_default(where, hit[1], assignment, right)
         if right is not None and right.type == "call" and \
                 where.text(right.child_by_field_name("function")).rsplit(".", 1)[-1] == "Field":
             positional, keywords = arguments(right)
@@ -656,6 +659,36 @@ class Values:
         name = (config.get("env_prefix", "") if prefixed else "") + (alias or attribute)
         name = name if config.get("case_sensitive") == "True" else name.upper()
         return EnvRef(name, _env_default(name, default, attribute))
+
+    def _computed_default(self, module: Module, cls: Node, assignment: Node, right: Node) -> str | None:
+        """fastapi.md F-API-18 E-16: an f-string / `+` default made only of literals, fields the class body set
+        before it and module constants is the string computed once at class definition; anything else in it (an
+        environment read, a call, another object's attribute, a format spec) leaves the field without a default."""
+        if any(len(item.named_children) > 1 for item in walk(right) if item.type == "interpolation"):
+            return None
+        earlier = {}
+        for statement in (cls.child_by_field_name("body") or cls).named_children:
+            if statement.start_byte >= assignment.start_byte:
+                break
+            item = statement.named_children[0] if statement.type == "expression_statement" and \
+                statement.named_children else None
+            left = item.child_by_field_name("left") if item is not None and item.type == "assignment" else None
+            if left is not None and left.type == "identifier" and item.child_by_field_name("right") is not None:
+                earlier[module.text(left)] = item.child_by_field_name("right")
+        # a secret-named field's literal stays out when it reaches the default through another field (privacy.md)
+        used, todo = set(), [right]
+        while todo:
+            for item in walk(todo.pop()):
+                name = module.text(item) if item.type == "identifier" else None
+                if name and secret_name(name):
+                    return None
+                if name in earlier and name not in used:
+                    used.add(name)
+                    todo.append(earlier[name])
+        parts = self.fragments(module, right, earlier)
+        return "".join(part.text for part in parts) if parts and all(isinstance(part, Literal) for part in parts) \
+            else None
+
 
 def _settings_config(module: Module, cls: Node) -> dict:
     """env_prefix / env_prefix_target / case_sensitive of a BaseSettings class: literal text, Unknown when written

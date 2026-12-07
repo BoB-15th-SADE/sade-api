@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import os
+import re
 from typing import Any, Callable, Iterable, Mapping, Sequence
 from urllib.parse import urlsplit
 
@@ -450,3 +451,15 @@ def split_candidates(observed_key: str, keys: Sequence[str]) -> tuple[list[str],
         else:
             fixed.append(key)
     return fixed, general
+
+
+_PREFIX_HOLE = re.compile(r"\{\?([^/{}?]*)\}")
+
+
+def code_path_key(path: str, api: Mapping[str, Any]) -> str:
+    """make_path_key, keeping a FastAPI prefix hole `{?NAME}` (fastapi.md F-API-18) whole: its `?` is no query."""
+    if api["code"].get("language") != "python" or "{?" not in path:
+        return make_path_key(path, "declared")
+    names = []
+    key = make_path_key(_PREFIX_HOLE.sub(lambda m: names.append(m[1]) or f"\x00{len(names) - 1}\x00", path), "declared")
+    return re.sub("\x00(\\d+)\x00", lambda m: "{?" + names[int(m[1])] + "}", key)

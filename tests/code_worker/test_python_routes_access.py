@@ -195,7 +195,7 @@ def f(user=Depends(firebase)):
 ''')
     assert rows[("GET", "/p")]["code"]["auth_evidence"]["conditions"] == ["credential_presence_only"]
     evidence = rows[("GET", "/f")]["code"]["auth_evidence"]
-    assert evidence["mode"] == "required" and evidence["conditions"] == []
+    assert evidence["mode"] == "required" and evidence["conditions"] == ["unverified_unknown"]   # A2
     assert any("firebase_admin.auth.verify_id_token" in detail
                for detail in _codes(issues, "ACCESS_DECLARATION_UNRESOLVED"))
 
@@ -795,3 +795,329 @@ def c(u=Depends(require_role(Role.ADMIN))): ...
     assert [item["name"] for item in rows[("GET", "/c")]["fields"]["request"]["parameters"]] == ["x-token"]
     assert not [detail for detail in _codes(issues, "PARAMETERS_PARTIAL") + _codes(issues, "CALL_TARGET_UNRESOLVED")
                 if "main.py" in detail and ("/c" in detail or "require_role" in detail)]
+
+
+def test_a_prefix_from_a_setting_or_variable_with_no_value_is_shown_as_a_hole():
+    # F-API-18: no default / os.environ["X"] -> `{?X}` (the contract's leading "/" added); still unresolved with its
+    # issue, a path parameter below it stays one, and an unreadable prefix still gives no path
+    rows, issues = _scan('''import os
+from pydantic_settings import BaseSettings
+
+class Settings(BaseSettings):
+    API_PREFIX: str
+
+settings = Settings()
+app = FastAPI()
+r = APIRouter()
+e = APIRouter()
+o = APIRouter()
+
+@r.get("/users/{uid}")
+def user(uid: int):
+    return {}
+
+@e.get("/items")
+def items():
+    return []
+
+@o.get("/other")
+def other():
+    return []
+
+app.include_router(r, prefix=settings.API_PREFIX)
+app.include_router(e, prefix=os.environ["ITEMS_PREFIX"] + "/v1")
+app.include_router(o, prefix=pick())
+''', requirements="fastapi\npydantic-settings\n")
+    assert set(rows) == {("GET", "/{?API_PREFIX}/users/{uid}"), ("GET", "/{?ITEMS_PREFIX}/v1/items"), ("GET", None)}
+    assert rows[("GET", "/{?API_PREFIX}/users/{uid}")]["fields"]["request"]["parameters"] == [
+        {"in": "path", "name": "uid", "schema": {"type": "integer"}}]
+    assert len(_codes(issues, "API_MAPPING_UNRESOLVED")) == 3
+
+
+def test_a_settings_default_built_from_earlier_literal_fields_is_that_computed_string():
+    # F-API-18 E-16: computed once at class definition (env_dependent); a non-literal piece leaves no default
+    rows, _ = _scan('''import os
+from pydantic_settings import BaseSettings
+
+ROOT = "/api"
+
+class Settings(BaseSettings):
+    API_VERSION: str = "v1"
+    API_V1_STR: str = f"{ROOT}/{API_VERSION}"
+    ADMIN: str = API_V1_STR + "/admin"
+    FROM_ENV: str = f"/{os.getenv('X', 'x')}"
+    FORMATTED: str = f"/{API_VERSION:>4}"
+
+settings = Settings()
+app = FastAPI()
+a = APIRouter()
+b = APIRouter()
+c = APIRouter()
+d = APIRouter()
+
+@a.get("/items")
+def items():
+    return []
+
+@b.get("/users")
+def users():
+    return []
+
+@c.get("/env")
+def env():
+    return []
+
+@d.get("/fmt")
+def fmt():
+    return []
+
+app.include_router(a, prefix=settings.API_V1_STR)
+app.include_router(b, prefix=settings.ADMIN)
+app.include_router(c, prefix=settings.FROM_ENV)
+app.include_router(d, prefix=settings.FORMATTED)
+''', requirements="fastapi\npydantic-settings\n")
+    assert set(rows) == {("GET", "/api/v1/items"), ("GET", "/api/v1/admin/users"), ("GET", "/{?FROM_ENV}/env"),
+                         ("GET", "/{?FORMATTED}/fmt")}
+
+
+def test_auth_forms_a_scheme_subclass_a_factory_a_class_dependency_and_a_project_exception():
+    # fastapi.md A1 / A4' / A5, F-AUTH-04 / F-AUTH-07: a project subclass of a scheme class is that scheme; a factory
+    # with literal arguments gives the dependency it returns; a class in Depends runs its __init__; a project
+    # exception whose class sets code = 401 rejects; a rejection only on absence enforces presence
+    rows, _ = _scan('''import jwt
+from fastapi import Security
+from fastapi.security import APIKeyHeader, HTTPBearer, HTTPAuthorizationCredentials
+
+
+class AppError(Exception):
+    code = 500
+
+
+class Unauthorized(AppError):
+    code = 401
+
+
+class PrefixedKeyHeader(APIKeyHeader):
+    pass
+
+
+def _token(api_key: str = Security(PrefixedKeyHeader(name="Authorization"))) -> str:
+    prefix, _, token = api_key.partition(" ")
+    if prefix != "Key":
+        raise HTTPException(status_code=403)
+    return token
+
+
+def _token_optional(api_key: str = Security(PrefixedKeyHeader(name="Authorization", auto_error=False))) -> str:
+    return _token(api_key) if api_key else ""
+
+
+def token_dep(*, required: bool = True):
+    return _token if required else _token_optional
+
+
+class RequireAuth:
+    def __init__(self, token: HTTPAuthorizationCredentials = Depends(HTTPBearer(auto_error=False))):
+        if not token:
+            raise Unauthorized()
+
+
+app = FastAPI()
+
+
+@app.get("/me")
+def me(token=Depends(token_dep())):
+    return {}
+
+
+@app.get("/people")
+def people(token=Depends(token_dep(required=False))):
+    return {}
+
+
+@app.get("/jobs", dependencies=[Depends(RequireAuth)])
+def jobs():
+    return []
+''')
+    forms = {path: (api["code"]["auth_evidence"]["mode"], api["code"]["auth_evidence"]["conditions"])
+             for (_, path), api in rows.items()}
+    assert forms == {"/me": ("required", ["token_verification"]),
+                     "/people": ("optional", ["credential_branch_skipped", "token_verification"]),
+                     "/jobs": ("required", ["credential_presence_only"])}
+
+
+def test_auth_forms_a_comparison_a_lookup_a_guarding_middleware_and_a_middleware_setting_headers():
+    # A3: a rejection after comparing or looking up the credential verifies it; F-AUTH-13: a middleware rejecting
+    # after a digest comparison verifies; A8: a middleware that only sets a response header is no credential check
+    rows, _ = _scan('''import hmac
+from fastapi import Security
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials, APIKeyCookie
+from starlette.middleware.base import BaseHTTPMiddleware
+
+SERVICE_TOKEN = "x"
+SESSIONS = {}
+ADMIN_KEY = "k"
+
+
+def check(creds: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
+    if creds.credentials != SERVICE_TOKEN:
+        raise HTTPException(status_code=401)
+
+
+def session(sid: str = Security(APIKeyCookie(name="sid"))):
+    found = SESSIONS.get(sid)
+    if found is None:
+        raise HTTPException(status_code=401)
+    return found
+
+
+class AddHeaders(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        resp = await call_next(request)
+        resp.headers["x-app"] = "1"
+        return resp
+
+
+app = FastAPI()
+app.add_middleware(AddHeaders)
+admin = FastAPI()
+
+
+@admin.middleware("http")
+async def guard(request, call_next):
+    if not hmac.compare_digest(request.headers.get("x-admin-key", ""), ADMIN_KEY):
+        return JSONResponse({}, status_code=401)
+    return await call_next(request)
+
+
+@app.get("/compare")
+def compare(_=Depends(check)):
+    return {}
+
+
+@app.get("/cookie")
+def cookie(s=Depends(session)):
+    return {}
+
+
+@app.get("/open")
+def open_():
+    return {}
+
+
+@admin.get("/stats")
+def stats():
+    return {}
+''')
+    forms = {path: (api["code"]["auth_evidence"]["mode"], api["code"]["auth_evidence"]["conditions"])
+             for (_, path), api in rows.items()}
+    assert forms == {"/compare": ("required", ["token_verification"]), "/cookie": ("required", ["token_verification"]),
+                     "/open": ("anonymous", []), "/stats": ("required", ["token_verification"])}
+
+
+def test_auth_forms_an_else_rejection_another_status_a_swallowing_scheme_and_a_flag_expression():
+    # A5: a rejection in the else of `if creds:` enforces presence only; A3 names 401 / 403, a 404 verifies nothing;
+    # a scheme subclass whose __call__ swallows the rejection lets the request go on as auto_error=False does;
+    # `True if creds else False` is no anonymous branch
+    rows, _ = _scan('''from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+
+class OptionalBearer(HTTPBearer):
+    async def __call__(self, request):
+        try:
+            return await super().__call__(request)
+        except HTTPException:
+            return None
+
+
+def present(creds: HTTPAuthorizationCredentials = Depends(HTTPBearer(auto_error=False))):
+    if creds:
+        return creds
+    else:
+        raise HTTPException(status_code=401)
+
+
+def item_limit(item_id: int, creds: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
+    if item_id > 100:
+        raise HTTPException(status_code=404)
+    return creds
+
+
+def flag(creds: HTTPAuthorizationCredentials = Depends(HTTPBearer(auto_error=False))):
+    logged = True if creds else False
+    if not creds:
+        raise HTTPException(status_code=401)
+    return logged
+
+
+app = FastAPI()
+
+
+@app.get("/else")
+def else_(c=Depends(present)):
+    return {}
+
+
+@app.get("/items/{item_id}")
+def item(c=Depends(item_limit)):
+    return {}
+
+
+@app.get("/maybe")
+def maybe(c=Depends(OptionalBearer())):
+    return {}
+
+
+@app.get("/plain")
+def plain(c=Depends(HTTPBearer(auto_error=False))):
+    return {}
+
+
+@app.get("/flag")
+def flag_(c=Depends(flag)):
+    return {}
+''')
+    forms = {path: (api["code"]["auth_evidence"]["mode"], api["code"]["auth_evidence"]["conditions"])
+             if api["code"].get("auth_evidence") else None for (_, path), api in rows.items()}
+    assert forms["/else"] == ("required", ["credential_presence_only"])
+    assert forms["/items/{item_id}"] == ("required", ["credential_presence_only"])
+    assert forms["/flag"] == ("required", ["credential_presence_only"])
+    assert forms["/maybe"] == forms["/plain"] and (forms["/maybe"] or ("",))[0] != "required"
+
+
+def test_a_computed_settings_default_drawing_on_a_secret_named_field_is_not_kept():
+    # privacy.md: a secret-named field's literal is not kept as its own default, nor through another field
+    rows, _ = _scan('''from pydantic_settings import BaseSettings
+
+
+class Settings(BaseSettings):
+    DB_PASSWORD: str = "hunter2"
+    HIDDEN: str = f"/{DB_PASSWORD}"
+    PREFIX: str = HIDDEN + "/v1"
+    API: str = "/api"
+    OPEN: str = API + "/v1"
+
+
+settings = Settings()
+app = FastAPI()
+a = APIRouter()
+b = APIRouter()
+
+
+@a.get("/i")
+def i():
+    return []
+
+
+@b.get("/j")
+def j():
+    return []
+
+
+app.include_router(a, prefix=settings.PREFIX)
+app.include_router(b, prefix=settings.OPEN)
+''', requirements="fastapi\npydantic-settings\n")
+    paths = {path for _, path in rows}
+    assert "/api/v1/j" in paths and not any("hunter2" in (path or "") for path in paths)
+    assert "/i" not in paths and "/v1/i" not in paths

@@ -812,6 +812,8 @@ def _starlette(project, values, objects, module, node, owner, service, ledger, p
 def _row(project, service, route, computed, module, function, index, schemas) -> tuple[dict, list[bool], list[dict]]:
     issues = []
     path = computed.raw
+    if path is None and computed.shown is not None:    # F-API-18: `{?NAME}/items`, given the contract's leading "/"
+        path = computed.shown if computed.shown.startswith("/") else "/" + computed.shown
     method = route.method
     where = f"{module.path}:{module.line(function)}"
     dependencies = [project.route_dependencies[route.id]] if route.id in project.route_dependencies else []
@@ -861,7 +863,7 @@ def _row(project, service, route, computed, module, function, index, schemas) ->
         issues.append({**_failed(f"the fields of {where}", error), "at": f"/apis/{index}/fields"})
     access, declarations, auth_evidence, access_issues = _access(project, route, computed, module, function, index)
     issues += access_issues
-    if path is None:
+    if computed.raw is None:
         issues.append({"code": "API_MAPPING_UNRESOLVED", "at": f"/apis/{index}",
                        "detail": f"Mapping unresolved at {route.location.file}:{route.location.line}: "
                                  + "; ".join(computed.reasons or ["the path is not static"])})

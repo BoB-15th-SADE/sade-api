@@ -129,6 +129,10 @@ def join(syntax: str, base: str | None, tail: str | None) -> str | None:
 # hands over as it lists it (ir/listed.py, stage 6)
 LISTS_UNRESOLVED_PATHS = {"spring", "spring-raw", "listed"}
 
+# a framework whose listed path shows a router prefix from an environment / configuration value with no value as
+# `{?NAME}` (fastapi.md F-API-18); the route stays unresolved, and is no link target (it keeps raw None)
+SHOWS_PREFIX_HOLES = {"fastapi"}
+
 
 def _express_templates(raw: str, syntax: str) -> list[str]:
     from sade_code_worker.scan.node.engine.node_express import express_path, group_variants, optional_variants
