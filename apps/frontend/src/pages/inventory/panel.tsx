@@ -32,7 +32,7 @@ function Body({ api, runId }: { api: ApiDetail; runId: string }) {
           <DetailOverview api={api} runId={runId} narrow />
         </TabsContent>
         <TabsContent value="manage">
-          <DetailManage api={api} runId={runId} />
+          <DetailManage api={api} runId={runId} narrow />
         </TabsContent>
         <TabsContent value="fields">
           <DetailFields api={api} narrow />

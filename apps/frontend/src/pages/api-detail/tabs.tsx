@@ -250,6 +250,6 @@ export function DetailFields({ api, narrow }: { api: ApiDetail; narrow?: boolean
   return <FieldsTab api={api} narrow={narrow} />;
 }
 
-export function DetailManage({ api, runId = null }: { api: ApiDetail; runId?: string | null }) {
-  return <PriorityManagement priority={api.priority} usage={api.usage} runId={runId} />;
+export function DetailManage({ api, runId = null, narrow }: { api: ApiDetail; runId?: string | null; narrow?: boolean }) {
+  return <PriorityManagement priority={api.priority} usage={api.usage} runId={runId} narrow={narrow} />;
 }
