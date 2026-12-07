@@ -169,6 +169,8 @@ class RouteMapView(BaseModel):
     job_id: str | None
     created_at: datetime
     count: int
+    # failed: the scan read no rules, so count 0 means unknown, not none. partial: some files were not read.
+    scan_status: Literal["completed", "partial", "failed"] = "completed"
     repo: RepoView | None = None
     group_key: str | None = None
     scope_label: str | None = None

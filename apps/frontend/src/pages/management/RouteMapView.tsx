@@ -206,7 +206,7 @@ export function RouteMaps({ routes, repoOfScan, initialScanId }: { routes: Route
               </span>
             </button>
           </TableCell>
-          <TableCell className="text-center tabular-nums">{latest.count}</TableCell>
+          <TableCell className="text-center tabular-nums">{latest.scan_status === 'failed' ? t('Scan failed') : latest.scan_status === 'partial' ? t('{n} (partial)', { n: latest.count }) : latest.count}</TableCell>
           <TableCell className="text-xs text-muted-foreground"><Time value={latest.created_at} why="Not available" /></TableCell>
         </TableRow>
         {open && <TableRow className="hover:bg-transparent"><TableCell colSpan={3} className="p-0 first:pl-0 last:pr-0">
@@ -219,7 +219,7 @@ export function RouteMaps({ routes, repoOfScan, initialScanId }: { routes: Route
                 <SelectContent position="popper" align="end">{group.scans.map(scan => <SelectItem key={scan.id} value={scan.id}>
                   <span className="flex flex-col items-start gap-1 py-0.5">
                     <span className="flex items-center gap-2 text-xs"><span className="font-medium">{t(scan.id === latest.id ? 'Latest scan' : 'Previous scan')}</span><Time value={scan.created_at} why="Not available" /></span>
-                    <span className="flex items-center gap-2 text-xs text-muted-foreground">{t('{n} rules', { n: scan.count })}{scan.repo?.commit && <span className="font-mono">{scan.repo.commit.slice(0, 7)}</span>}</span>
+                    <span className="flex items-center gap-2 text-xs text-muted-foreground">{scan.scan_status === 'failed' ? t('Scan failed') : t(scan.scan_status === 'partial' ? '{n} rules (partial)' : '{n} rules', { n: scan.count })}{scan.repo?.commit && <span className="font-mono">{scan.repo.commit.slice(0, 7)}</span>}</span>
                   </span>
                 </SelectItem>)}</SelectContent>
               </Select>

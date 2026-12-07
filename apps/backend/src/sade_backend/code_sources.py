@@ -686,7 +686,7 @@ def _api_change_counts(current: dict, previous: dict | None) -> tuple[int | None
 def _route_map_views(flows: list[tuple]) -> list[dict]:
     """Keep empty snapshots in existing gateway histories; commits are versions, not scan scopes."""
     routes = []
-    for identifier, scan_id, created_at, flow, job_id, source, requested in flows:
+    for identifier, scan_id, created_at, flow, job_id, source, requested, scan_status in flows:
         source, requested = source or {}, requested or {}
         config = requested.get("config") or source.get("config") or {}
         scope = {k: source.get(k, requested.get(k)) for k in ("source_id", "repo", "branch", "scan_root")}
@@ -705,7 +705,7 @@ def _route_map_views(flows: list[tuple]) -> list[dict]:
             labels.append("sade-routing.yml (" + hashlib.sha256(scope["routing"].encode()).hexdigest()[:7] + ")")
         routes.append(dict(id=str(identifier), scan_id=scan_id, created_at=created_at,
                            count=sum(e["kind"] == "route" for e in flow["edges"]), job_id=str(job_id) if job_id else None,
-                           repo=flow["repo"], group_key=key, scope_label=", ".join(s for s in labels if s) or None))
+                           repo=flow["repo"], scan_status=scan_status, group_key=key, scope_label=", ".join(s for s in labels if s) or None))
     gateway_groups = {r["group_key"] for r in routes if r["count"] > 0}
     return [r for r in routes if r["group_key"] in gateway_groups]
 
@@ -731,7 +731,7 @@ def list_code_inventories(limit: int = Query(100,ge=1,le=500)):
                 ORDER BY p.created_at DESC,p.id DESC LIMIT 1
             ) prior ON true
             ORDER BY c.created_at DESC,c.id DESC""",(limit,)).fetchall()
-        flows=conn.execute("""SELECT f.id,f.scan_id,f.created_at,f.payload,f.job_id,f.source_ref,j.payload
+        flows=conn.execute("""SELECT f.id,f.scan_id,f.created_at,f.payload,f.job_id,f.source_ref,j.payload,f.scan_status
             FROM staging.code_flow f LEFT JOIN ops.jobs j ON j.id=f.job_id
             ORDER BY f.created_at DESC,f.id DESC LIMIT %s""",(limit,)).fetchall()
         mapped = conn.execute("""SELECT DISTINCT ON (scan_id) scan_id, run_id FROM (

@@ -10915,6 +10915,16 @@
             "title": "Scan Id",
             "type": "string"
           },
+          "scan_status": {
+            "default": "completed",
+            "enum": [
+              "completed",
+              "partial",
+              "failed"
+            ],
+            "title": "Scan Status",
+            "type": "string"
+          },
           "scope_label": {
             "anyOf": [
               {

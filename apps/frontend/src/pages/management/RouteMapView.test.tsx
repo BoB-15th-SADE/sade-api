@@ -9,8 +9,8 @@ import { RouteMaps } from './RouteMapView';
 import { formatDate } from '../../components/values';
 
 type RouteMap = Inventories['routes'][number];
-const map = (id: string, repo: string, day: number, count = 1, group = repo) => ({
-  id, scan_id: id, job_id: null, created_at: `2026-12-${String(day).padStart(2, '0')}T00:00:00Z`, count,
+const map = (id: string, repo: string, day: number, count = 1, group = repo, scan_status: RouteMap['scan_status'] = 'completed') => ({
+  id, scan_id: id, job_id: null, created_at: `2026-12-${String(day).padStart(2, '0')}T00:00:00Z`, count, scan_status,
   repo: { name: repo, commit: id }, group_key: group, scope_label: group.endsWith(':dev') ? 'dev' : 'main',
 });
 
@@ -90,6 +90,16 @@ describe('repository route histories', () => {
     expect(within(table).getByText('0')).toBeInTheDocument();
     await choose('Scan selection for acme/partner main', /^Previous scan.*old/);
     expect(await screen.findByText('/old')).toBeInTheDocument();
+  });
+
+  it('shows a failed scan as failed rather than as zero rules, and marks a partial scan', async () => {
+    setup([map('old', 'acme/partner', 1, 2, 'acme/partner', 'partial'), map('failed', 'acme/partner', 7, 0, 'acme/partner', 'failed')]);
+    const table = screen.getByRole('table', { name: 'Gateway route repositories' });
+    expect(within(table).getByText('Scan failed')).toBeInTheDocument();
+    expect(within(table).queryByText('0')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /View gateway rules/ }));
+    await choose('Scan selection for acme/partner main', /^Previous scan.*2 rules \(partial\)/);
+    expect(await screen.findAllByText('/old')).toHaveLength(2);
   });
 
   it('keeps different branches separate and opens a pinned older scan in the scan selector', async () => {

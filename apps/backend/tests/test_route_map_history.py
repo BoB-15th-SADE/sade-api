@@ -5,12 +5,12 @@ from sade_backend import code_sources
 from sade_backend.management_models import CodeInventoriesView
 
 
-def flow(scan, count, *, branch="main", root=None, options=None, source="github-1", repo="acme/partner"):
+def flow(scan, count, *, branch="main", root=None, options=None, source="github-1", repo="acme/partner", status="completed"):
     return (scan, scan, "2026-12-07T00:00:00Z",
             {"repo": {"name": repo, "commit": scan, "url": f"https://github.com/{repo}"},
              "edges": [{"kind": "route"}] * count}, None,
             {"source_id": source, "repo": repo, "branch": branch, "scan_root": root, "commit": scan},
-            options or {})
+            options or {}, status)
 
 
 def test_empty_latest_scan_remains_in_a_route_history_without_adding_unrelated_repositories():
@@ -54,3 +54,9 @@ def test_unknown_repository_scope_does_not_merge_unrelated_legacy_scans():
     a[5] = b[5] = {}
     routes = code_sources._route_map_views([tuple(a), tuple(b)])
     assert routes[0]["group_key"] != routes[1]["group_key"]
+
+
+def test_failed_and_partial_scans_keep_their_status_so_a_failed_zero_is_not_shown_as_no_rules():
+    routes = code_sources._route_map_views([flow("failed", 0, status="failed"), flow("partial", 2, status="partial"), flow("old", 3)])
+    assert [(r["scan_id"], r["scan_status"]) for r in routes] == [("failed", "failed"), ("partial", "partial"), ("old", "completed")]
+    assert CodeInventoriesView.model_validate({"items": [], "routes": routes}).routes[0].scan_status == "failed"

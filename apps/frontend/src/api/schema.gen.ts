@@ -3996,6 +3996,12 @@ export interface components {
       repo?: components["schemas"]["RepoView"] | null;
       /** Scan Id */
       scan_id: string;
+      /**
+       * Scan Status
+       * @default completed
+       * @enum {string}
+       */
+      scan_status?: "completed" | "partial" | "failed";
       /** Scope Label */
       scope_label?: string | null;
     };
