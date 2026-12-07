@@ -10,7 +10,7 @@ import { Hint, Time } from '../../components/values';
 import { accessScopeLook, DASH, lookClass, okClass, SOURCE_CLASS, type Look } from '../inventory/display';
 import { useInventoryT } from '../inventory/words';
 import { cn } from '@/lib/utils';
-import { Dash, Leaf, Tree } from './summary';
+import { Dash } from './summary';
 
 type Ladder = Extract<NonNullable<ApiPriority['assessment']>, { checks: unknown }>;
 type Evidence = ApiPriority['evidence'][number];
@@ -103,23 +103,28 @@ function RuleEvidence({ priority, narrow }: { priority: ApiPriority; narrow?: bo
     }
   }
   if (!lines.size) return null;
+  // A small table: a header naming the columns, a line between rows, the same column widths on every row.
+  const cols = narrow ? 'grid-cols-[132px_92px_minmax(0,1fr)]' : 'grid-cols-[200px_120px_minmax(0,1fr)]';
   return (
-    <Tree>{[...lines].map(([key, { code, value, sources, types }]) => {
-      const name = t(priorityWords[code] ?? code) + (value === false ? ` (${t('No')})` : value === null ? ` (${t('Unconfirmed')})` : '');
-      return (
-        <Leaf key={key}>
-          <span className={cn('grid min-w-0 items-start gap-x-2 text-[12.5px]', narrow ? 'grid-cols-[136px_92px_minmax(0,1fr)]' : 'grid-cols-[188px_112px_minmax(0,1fr)]')}>
-            <span className="truncate" title={name}>{name}</span>
-            <span className="flex gap-1">{(['log', 'code', 'spec', 'mapping'] as const).filter(s => sources.has(s)).map(s => (
+    <div className="overflow-hidden rounded-md border border-line text-[12.5px]" role="table" aria-label={t('Evidence')}>
+      <div className={cn('grid gap-x-3 bg-sunk px-3 py-1.5 text-[12px] text-muted-foreground', cols)} role="row">
+        <span role="columnheader">{t('Evidence')}</span><span role="columnheader">{t('Sources')}</span><span role="columnheader">{t('Sensitive Data')}</span>
+      </div>
+      {[...lines].map(([key, { code, value, sources, types }]) => {
+        const name = t(priorityWords[code] ?? code) + (value === false ? ` (${t('No')})` : value === null ? ` (${t('Unconfirmed')})` : '');
+        return (
+          <div key={key} className={cn('grid items-start gap-x-3 border-t border-line px-3 py-2', cols)} role="row">
+            <span className="truncate" title={name} role="cell">{name}</span>
+            <span className="flex gap-1" role="cell">{(['log', 'code', 'spec', 'mapping'] as const).filter(s => sources.has(s)).map(s => (
               <span key={s} className={s === 'mapping' ? 'rounded-sm bg-sunk px-1.5 text-[12px] text-muted-foreground' : SOURCE_CLASS[s]}>{t(SOURCE_WORD[s])}</span>
             ))}</span>
-            <span className="flex min-w-0 flex-wrap gap-1">{[...types].map(type => (
+            <span className="flex min-w-0 flex-wrap gap-1" role="cell">{types.size ? [...types].map(type => (
               <span key={type} className={cn('rounded-sm bg-danger-bg px-1.5 text-[12px] text-danger', mono)}>{type}</span>
-            ))}</span>
-          </span>
-        </Leaf>
-      );
-    })}</Tree>
+            )) : <span className="text-faint">{DASH}</span>}</span>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -132,11 +137,10 @@ export function LadderPriority({ priority, ladder, narrow }: { priority: ApiPrio
   return (
     <div className="flex flex-col gap-3">
       <Block title="Decision" aside={<span className="text-[12.5px] text-muted-foreground">{priority.rule_version}</span>}>
-        <div className="flex items-start gap-3 px-4 py-3.5" data-decision="">
+        <div className="flex items-center gap-3 px-4 py-3.5" data-decision="">
           {priority.grade ? <span className="rounded-sm bg-foreground px-2 py-0.5 font-semibold text-background">{priority.grade}</span> : <Dash why="Not enough data to judge" />}
           <div className="flex min-w-0 flex-col gap-1">
             <span className="text-[14.5px] font-medium">{priority.grade ? reasons.join(', ') : t('Not enough data to judge')}</span>
-            <RuleEvidence priority={priority} narrow={narrow} />
             {priority.grade === 'P1' && (
               <span className="mt-1 flex flex-wrap gap-x-4 text-[12.5px]">
                 <span className="text-muted-foreground">{t('Distinct delivery events')}</span>
@@ -147,6 +151,7 @@ export function LadderPriority({ priority, ladder, narrow }: { priority: ApiPrio
             )}
           </div>
         </div>
+        <div className="px-4 pb-3.5"><RuleEvidence priority={priority} narrow={narrow} /></div>
         <div className="border-t border-line"><Values ladder={ladder} narrow={narrow} /></div>
       </Block>
 
