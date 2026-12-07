@@ -3,6 +3,8 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import { server } from '../../test/setup';
 import { choose, recordRequests, renderApp } from '../../test/render';
+import { apiGet } from '../../api/client';
+import type { SensitiveRules } from '../../api/policy';
 
 const bodies = () => {
   const sent: { method: string; path: string; body: unknown }[] = [];
@@ -15,6 +17,85 @@ const bodies = () => {
 };
 
 describe('Data Types', () => {
+  it('opens built-in field rules, saves replacements and restores defaults without changing user rules', async () => {
+    const sent = bodies();
+    renderApp('/datatypes');
+    fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'BIRTH_DATE' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit rules for BIRTH_DATE' }));
+    let dialog = within(await screen.findByRole('dialog', { name: 'Edit built-in rules' }));
+    expect(dialog.getByRole('textbox', { name: 'Field names' })).toHaveValue('birth_date, birthdate, birthday, date_of_birth, dob, brth_ymd');
+    expect(dialog.getByRole('combobox', { name: 'Data type' })).toBeDisabled();
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Field names' }), { target: { value: 'birth_record' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const writes = () => sent.filter(s => s.method === 'PUT').map(s => s.body as { builtin_overrides: Record<string, { names: string[] }>; custom_rules: unknown[] });
+    expect(writes()[0]!.builtin_overrides['builtin:birth_date:field']!.names).toEqual(['birth_record']);
+    expect(writes()[0]!.custom_rules).toHaveLength(1);
+    expect(await screen.findByText('Detection rules changed. The Flow tab shows them after a code rescan.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: 'Detect BIRTH_DATE' }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Detect BIRTH_DATE' })).toHaveAttribute('aria-checked', 'false'));
+    expect(writes()[1]!.builtin_overrides).toEqual(writes()[0]!.builtin_overrides);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit rules for BIRTH_DATE' }));
+    dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.getByRole('textbox', { name: 'Field names' })).toHaveValue('birth_record');
+    fireEvent.click(dialog.getByRole('button', { name: 'Restore defaults' }));
+    expect(dialog.getByRole('textbox', { name: 'Field names' })).toHaveValue('birth_date, birthdate, birthday, date_of_birth, dob, brth_ymd');
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes()[2]!.builtin_overrides).toEqual({});
+    expect(writes()[2]!.custom_rules).toHaveLength(1);
+  }, 20_000);
+
+  it('loads existing value patterns and retains field edits when switching matching methods', async () => {
+    const sent = bodies();
+    renderApp('/datatypes');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit rules for EMAIL' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Field names' }), { target: { value: 'mailbox' } });
+    fireEvent.change(dialog.getByRole('combobox', { name: 'Match by' }), { target: { value: 'value' } });
+    expect(dialog.getByRole('textbox', { name: 'Pattern' })).not.toHaveValue('');
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Pattern' }), { target: { value: 'MAIL-\\d{4}' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sent.find(s => s.method === 'PUT')!.body).toMatchObject({ builtin_overrides: {
+      'builtin:email:field': { names: ['mailbox'], pattern: null, enabled: true },
+      'builtin:email:value': { names: [], pattern: 'MAIL-\\d{4}', enabled: true },
+    } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit rules for EMAIL' }));
+    const reopened = within(await screen.findByRole('dialog'));
+    expect(reopened.getByRole('textbox', { name: 'Field names' })).toHaveValue('mailbox');
+    fireEvent.change(reopened.getByRole('combobox', { name: 'Match by' }), { target: { value: 'value' } });
+    expect(reopened.getByRole('textbox', { name: 'Pattern' })).toHaveValue('MAIL-\\d{4}');
+  }, 20_000);
+
+  it('keeps the opening version and the draft when a built-in edit conflicts', async () => {
+    const original = await apiGet<SensitiveRules>('/rules/sensitive');
+    let changed = false;
+    server.use(
+      http.get('/api/v1/rules/sensitive', () => {
+        if (!changed) return undefined;
+        return HttpResponse.json({ ...original, version: 2 });
+      }),
+      http.put('/api/v1/rules/sensitive', () => {
+        changed = true;
+        return HttpResponse.json({ type: 'about:blank', title: 'Conflict', status: 409, detail: 'Version conflict' },
+          { status: 409, headers: { 'Content-Type': 'application/problem+json' } });
+      }),
+    );
+    const sent = bodies();
+    const { client } = renderApp('/datatypes');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit rules for EMAIL' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Field names' }), { target: { value: 'mailbox' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await dialog.findByText(/Someone else saved first/)).toBeInTheDocument();
+    expect(dialog.getByRole('textbox', { name: 'Field names' })).toHaveValue('mailbox');
+    await waitFor(() => expect(client.getQueryData<SensitiveRules>(['policy', '/rules/sensitive', undefined])?.version).toBe(2));
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent.filter(s => s.method === 'PUT')).toHaveLength(2));
+    expect(sent.filter(s => s.method === 'PUT').map(s => (s.body as { base_version: number }).base_version)).toEqual([1, 1]);
+  });
+
   it('lists the 19 built-in types with field and value rule marks', async () => {
     renderApp('/datatypes');
     expect(await screen.findByText('PASSPORT')).toBeInTheDocument();

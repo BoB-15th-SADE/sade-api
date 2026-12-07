@@ -38,3 +38,10 @@ def test_a_data_types_payload_becomes_a_rule_snapshot():
     assert CUSTOM["rules"][0]["id"] == "rule_1" and CUSTOM["rules"][0]["mode"] == "field"
     assert "passport" not in CUSTOM["enabled_types"]
     assert any(r["mode"] == "value" for r in CUSTOM["rules"])  # kept, never applied to declarations
+
+
+def test_builtin_edit_replaces_code_scan_names_and_restore_reinstates_them():
+    cfg = rules.validate_config({"builtin_overrides": {"builtin:birth_date:field": {"names": ["birth_record"]}}, "custom_rules": []})
+    assert classify("birth_record", cfg) == ("birth_date",)
+    assert classify("dob", cfg) == ()
+    assert classify("dob", rules.validate_config({"builtin_overrides": {}, "custom_rules": []})) == ("birth_date",)

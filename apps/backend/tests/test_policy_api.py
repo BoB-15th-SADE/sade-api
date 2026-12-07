@@ -60,6 +60,60 @@ def _put(**extra):
         "base_version": 1, "enabled_types": policy_engine.TYPE_IDS, "custom_rules": [], **extra})
 
 
+def test_builtin_edit_is_saved_returned_and_queues_reclassification(monkeypatch):
+    calls, saved = _fake_save(monkeypatch, {})
+    response = _put(builtin_overrides={"builtin:birth_date:field": {"names": ["birth_record"]}})
+    assert response.status_code == 202, response.text
+    assert saved["builtin_overrides"]["builtin:birth_date:field"]["names"] == ["birth_record"]
+    rule = next(t for t in response.json()["types"] if t["id"] == "birth_date")["rules"][0]
+    assert rule["names"] == ["birth_record"] and rule["modified"]
+    assert "dob" in rule["default_names"]
+    assert calls == ["classify"]
+
+
+def test_omitted_builtin_overrides_preserves_edits_and_empty_map_restores(monkeypatch):
+    before = {"builtin_overrides": {"builtin:birth_date:field": {"names": ["birth_record"], "pattern": None, "enabled": True}}}
+    calls, saved = _fake_save(monkeypatch, before)
+    assert _put().status_code == 200
+    assert saved["builtin_overrides"] == before["builtin_overrides"]
+    response = _put(builtin_overrides={})
+    assert response.status_code == 202, response.text
+    assert not saved.get("builtin_overrides")
+    rule = next(t for t in response.json()["types"] if t["id"] == "birth_date")["rules"][0]
+    assert "dob" in rule["names"] and not rule["modified"]
+    assert calls == ["classify"]
+
+
+def test_catalog_skips_a_saved_edit_of_a_rule_that_no_longer_exists():
+    payload = {**policy_engine.DEFAULT_RULES, "builtin_overrides": {
+        "builtin:gone:field": {"names": ["x"], "pattern": None, "enabled": True},
+        "builtin:birth_date:field": {"names": ["birth_record"], "pattern": None, "enabled": True}}}
+    rules = {r["id"]: r for t in policy_engine.catalog(1, payload)["types"] for r in t["rules"]}
+    assert "builtin:gone:field" not in rules and rules["builtin:birth_date:field"]["modified"]
+
+
+def test_builtin_sample_test_keeps_real_matching_semantics():
+    c = TestClient(app)
+    response = c.post("/api/v1/rules/sensitive/test", json={"mode": "value", "builtin_rule_id": "builtin:card_number:value",
+        "pattern": r"(?P<c>4\d{15})", "sample": "4111111111111112"})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"matched": False, "matches": []}
+
+
+@pytest.mark.parametrize("rid, change", [
+    ("builtin:nope:field", {"names": ["x"]}),
+    ("builtin:birth_date:field", {"names": []}),
+    ("builtin:email:value", {"pattern": "(a+)+$"}),
+    ("builtin:card_number:value", {"pattern": r"4\d{15}"}),
+])
+def test_invalid_builtin_edit_is_422_without_saving(monkeypatch, rid, change):
+    calls, saved = _fake_save(monkeypatch, {})
+    response = _put(builtin_overrides={rid: change})
+    assert response.status_code == 422, response.text
+    assert response.json()["errors"][0]["loc"] == ["body", "builtin_overrides", rid]
+    assert not calls and not saved
+
+
 @pytest.mark.parametrize("before, impacts, mapping", [
     ({}, {"email": "high"}, True),
     ({"impacts": {"email": "high"}}, {"email": "high"}, False),
@@ -200,7 +254,8 @@ def test_data_types_read_save_and_conflict(client, rules_restored):
     types = {t["id"]: t for t in saved.json()["types"]}
     assert types["ci"]["enabled"] is False
     assert types["account_number"]["rules"][-1] == {"id": "rule_2", "mode": "value", "names": [], "pattern": "ACC-[0-9]{8}",
-                                                    "enabled": False, "builtin": False}
+                                                    "enabled": False, "builtin": False, "modified": False,
+                                                    "default_names": [], "default_pattern": None, "validator": None}
     stale = client.put("/api/v1/rules/sensitive", json=body)
     assert stale.status_code == 409 and stale.json()["errors"][0]["loc"] == ["body", "base_version"]
     bad = client.put("/api/v1/rules/sensitive", json={**body, "base_version": 2,

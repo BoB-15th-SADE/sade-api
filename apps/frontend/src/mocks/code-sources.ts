@@ -2,7 +2,7 @@
 // with a configuration repository, the second with one that could not be read.
 // Test/development transport only; production builds do not include MSW.
 import { http, HttpResponse } from 'msw/http';
-import type { Connections, Repositories, Scan, ScanDetail, Scans } from '../api/management';
+import type { Connections, Inventories, Repositories, Scan, ScanDetail, Scans } from '../api/management';
 
 const BASE = '/api/v1/sources/code';
 const SOURCE = { source_id: 'demo', provider: 'github', base_url: 'https://github.com/shop-team', connected: true, authenticated: true };
@@ -39,10 +39,50 @@ function initial(): MockScan[] {
 let scans = initial();
 export function resetCodeSourceMocks() { scans = initial(); }
 
+// ?code=routes (or routes-empty) before # opens the gateway history demo without changing normal mocks.
+const routeDemoMode = () => new URLSearchParams(window.location.search).get('code');
+function routeDemo(): Inventories['routes'] {
+  if (!['routes', 'routes-empty'].includes(routeDemoMode() ?? '')) return [];
+  return [
+    { id: 'partner-latest', scan_id: 'partner-latest', job_id: null, created_at: '2026-11-23T12:00:00Z',
+      count: routeDemoMode() === 'routes-empty' ? 0 : 3, group_key: 'partner-main', scope_label: 'main',
+      repo: { name: 'meridian-platform/partner-service', commit: '26b8f84' } },
+    { id: 'transfer-latest', scan_id: 'transfer-latest', job_id: null, created_at: '2026-11-23T11:30:00Z', count: 2,
+      group_key: 'transfer-main', scope_label: 'main', repo: { name: 'meridian-platform/transfer-service', commit: '35c9a95' } },
+    { id: 'partner-previous', scan_id: 'partner-previous', job_id: null, created_at: '2026-11-23T08:00:00Z', count: 2,
+      group_key: 'partner-main', scope_label: 'main', repo: { name: 'meridian-platform/partner-service', commit: '15a7e73' } },
+    { id: 'partner-older', scan_id: 'partner-older', job_id: null, created_at: '2026-11-22T08:00:00Z', count: 1,
+      group_key: 'partner-main', scope_label: 'main', repo: { name: 'meridian-platform/partner-service', commit: '04f6d62' } },
+    { id: 'transfer-previous', scan_id: 'transfer-previous', job_id: null, created_at: '2026-11-22T09:00:00Z', count: 1,
+      group_key: 'transfer-main', scope_label: 'main', repo: { name: 'meridian-platform/transfer-service', commit: '24b8f84' } },
+    { id: 'legacy-latest', scan_id: 'legacy-latest', job_id: null, created_at: '2026-11-23T10:00:00Z', count: 0,
+      group_key: 'legacy-main', scope_label: 'main', repo: { name: 'meridian-platform/legacy-gateway', commit: '46d0ba6' } },
+    { id: 'legacy-previous', scan_id: 'legacy-previous', job_id: null, created_at: '2026-11-22T10:00:00Z', count: 1,
+      group_key: 'legacy-main', scope_label: 'main', repo: { name: 'meridian-platform/legacy-gateway', commit: '35c9a95' } },
+  ];
+}
+
 export const codeSourceHandlers = [
   http.get(BASE, () => HttpResponse.json<Connections>({ items: [SOURCE], next_cursor: null })),
   http.get(`${BASE}/scans`, () => HttpResponse.json<Scans>({ items: scans.map(s => s.scan) })),
-  http.get(`${BASE}/inventories`, () => HttpResponse.json({ items: [], routes: [] })),
+  http.get(`${BASE}/inventories`, () => HttpResponse.json({ items: [], routes: routeDemo() })),
+  http.get(`${BASE}/scans/:scanId/artifacts/code_flow`, ({ params }) => {
+    const map = routeDemo().find(r => r.scan_id === params.scanId);
+    if (!map) return;
+    const partner = map.group_key === 'partner-main', legacy = map.group_key === 'legacy-main';
+    const target = partner ? 'partner-service' : legacy ? 'legacy-service' : 'transfer-service';
+    const previous = map.scan_id !== 'partner-latest' && map.scan_id !== 'transfer-latest';
+    const prefix = partner ? previous ? '/legacy-banking' : '/open-banking' : legacy ? '/legacy' : previous ? '/v1/transfers' : '/transfers';
+    const targets = [target, partner ? 'account-service' : 'ledger-service', 'payment-service'];
+    return HttpResponse.json({ repo: map.repo, scan: { id: map.scan_id, status: 'completed', issues: [] },
+      nodes: { gateway: { kind: 'service', name: partner ? 'partner-gateway' : legacy ? 'legacy-gateway' : 'transfer-gateway' },
+        ...Object.fromEntries(targets.map(name => [name, { kind: 'service', name }])) },
+      edges: Array.from({ length: map.count }, (_, i) => ({ kind: 'route', from: 'gateway', to: targets[i], resolution: i === 0 ? 'candidate' : 'resolved',
+        route: { route_id: `${partner ? 'banking' : 'transfer'}-${i + 1}`, match: { kind: 'prefix',
+          path: `${prefix}${i === 1 ? '/accounts/' : i === 2 ? '/payments/' : '/'}`, methods: i === 0 ? ['*'] : i === 1 ? ['GET'] : ['POST'] },
+          rewrite: i === 0 ? { kind: 'identity' } : { kind: 'replace_prefix', from: prefix, to: '/internal' }, payload_passthrough: true },
+        evidence: [{ file: 'nginx.conf', line: 2 + i * 5 }] })) });
+  }),
   http.get(`${BASE}/${SOURCE.source_id}/repos`, () => HttpResponse.json<Repositories>({ next_cursor: null,
     items: REPOS.map(name => ({ name, private: true, default_branch: 'main', branches: ['main', 'dev'], branches_truncated: false })) })),
   http.post(`${BASE}/${SOURCE.source_id}/scans`, async ({ request }) => {

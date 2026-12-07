@@ -99,7 +99,8 @@ def put_sensitive_rules(body: SensitiveRulesPut, response: Response) -> dict[str
     """
     try:
         payload = engine.clean_rules(body.enabled_types, [r.model_dump() for r in body.custom_rules],
-                                     body.impacts or {})
+                                     body.impacts or {}, {rid: change.model_dump(exclude_unset=True)
+                                                         for rid, change in (body.builtin_overrides or {}).items()})
     except engine.InputError as e:
         raise _invalid(e) from None
     try:
@@ -109,6 +110,8 @@ def put_sensitive_rules(body: SensitiveRulesPut, response: Response) -> dict[str
             _, before = engine.current_rules(conn)
             if body.impacts is None:
                 payload = keep_impacts(payload, before)
+            if body.builtin_overrides is None and before.get("builtin_overrides"):
+                payload["builtin_overrides"] = before["builtin_overrides"]
             saved = engine.catalog(*engine.save_rules(conn, body.base_version, payload))
             new_rules = sensitive.effective(payload).version
             rules_changed = sensitive.effective(before).version != new_rules
@@ -164,7 +167,7 @@ def get_sensitive_rules_applied() -> dict[str, Any]:
 def test_sensitive_rule(body: RuleTestIn) -> dict[str, Any]:
     """Try one rule on a sample. Nothing is stored. A pattern outside the safe grammar is 422."""
     try:
-        return engine.rule_test(body.mode, body.names, body.pattern, body.sample)
+        return engine.rule_test(body.mode, body.names, body.pattern, body.sample, body.builtin_rule_id)
     except engine.InputError as e:
         raise _invalid(e) from None
 

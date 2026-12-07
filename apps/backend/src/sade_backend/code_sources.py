@@ -689,6 +689,33 @@ def _api_change_counts(current: dict, previous: dict | None) -> tuple[int | None
     return len(current_keys - previous_keys), len(previous_keys - current_keys)
 
 
+def _route_map_views(flows: list[tuple]) -> list[dict]:
+    """Keep empty snapshots in existing gateway histories; commits are versions, not scan scopes."""
+    routes = []
+    for identifier, scan_id, created_at, flow, job_id, source, requested, scan_status in flows:
+        source, requested = source or {}, requested or {}
+        config = requested.get("config") or source.get("config") or {}
+        scope = {k: source.get(k, requested.get(k)) for k in ("source_id", "repo", "branch", "scan_root")}
+        scope["scan_root"] = scope["scan_root"] or None
+        scope.update({k: requested.get(k) for k in ("profiles", "profiles_framework")})
+        scope["routing"] = requested.get("routing_declaration")  # the key create_scan stores it under
+        scope["config"] = {k: config.get(k) for k in ("repo", "ref", "path")}
+        # Legacy records without provenance cannot safely be merged by display name alone.
+        key = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest() if all(
+            scope.get(k) for k in ("source_id", "repo", "branch")) else "scan:" + scan_id
+        labels = [scope.get("branch"), scope.get("scan_root")]
+        labels += [f"{service}: {', '.join(profiles)}" for service, profiles in sorted((scope["profiles"] or {}).items())]
+        if config.get("repo"):
+            labels.append(f"{config['repo']}@{config.get('ref', 'main')}" + (f"/{config['path']}" if config.get("path") else ""))
+        if scope["routing"]:
+            labels.append("sade-routing.yml (" + hashlib.sha256(scope["routing"].encode()).hexdigest()[:7] + ")")
+        routes.append(dict(id=str(identifier), scan_id=scan_id, created_at=created_at,
+                           count=sum(e["kind"] == "route" for e in flow["edges"]), job_id=str(job_id) if job_id else None,
+                           repo=flow["repo"], scan_status=scan_status, group_key=key, scope_label=", ".join(s for s in labels if s) or None))
+    gateway_groups = {r["group_key"] for r in routes if r["count"] > 0}
+    return [r for r in routes if r["group_key"] in gateway_groups]
+
+
 @code_router.get("/inventories", response_model=CodeInventoriesView, responses=problems.responses(409))
 def list_code_inventories(limit: int = Query(100,ge=1,le=500)):
     with db.connect() as conn:
@@ -710,8 +737,9 @@ def list_code_inventories(limit: int = Query(100,ge=1,le=500)):
                 ORDER BY p.created_at DESC,p.id DESC LIMIT 1
             ) prior ON true
             ORDER BY c.created_at DESC,c.id DESC""",(limit,)).fetchall()
-        flows=conn.execute("""SELECT id,scan_id,created_at,payload,job_id FROM staging.code_flow
-            ORDER BY created_at DESC,id DESC LIMIT %s""",(limit,)).fetchall()
+        flows=conn.execute("""SELECT f.id,f.scan_id,f.created_at,f.payload,f.job_id,f.source_ref,j.payload,f.scan_status
+            FROM staging.code_flow f LEFT JOIN ops.jobs j ON j.id=f.job_id
+            ORDER BY f.created_at DESC,f.id DESC LIMIT %s""",(limit,)).fetchall()
         mapped = conn.execute("""SELECT DISTINCT ON (scan_id) scan_id, run_id FROM (
             SELECT code->>'scan_id' AS scan_id, run_id, finished_at FROM result.run,
                 jsonb_array_elements(COALESCE(inputs->'codes', '[]'::jsonb)) AS code
@@ -733,9 +761,7 @@ def list_code_inventories(limit: int = Query(100,ge=1,le=500)):
                 unbound_handlers=sum(a.get('code',{}).get('handler') is None for a in r[4]['apis']),
                 added_apis=added,removed_apis=removed,
                 previous_scan_id=r[6],previous_mapped_run_id=mapped_runs.get(r[6])))
-        result = {"items":items,
-            "routes":[dict(id=str(r[0]),scan_id=r[1],created_at=r[2],count=sum(e['kind']=='route' for e in r[3]['edges']),job_id=str(r[4]) if r[4] else None)
-                      for r in flows if any(e['kind']=='route' for e in r[3]['edges'])]}
+        result = {"items":items, "routes": _route_map_views(flows)}
         return CodeInventoriesView.model_validate(result)
     except (KeyError, TypeError, AttributeError, ValidationError):
         raise HTTPException(409,"Stored code inventory is incomplete; cannot display this result") from None

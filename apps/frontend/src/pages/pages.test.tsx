@@ -103,10 +103,14 @@ describe('Inventory', () => {
     await waitFor(() => expect(pageRows()).toHaveLength(10));
     const pager = within(screen.getByRole('navigation', { name: 'Pages' }));
     expect(pager.getByText('1-10 of 120')).toBeInTheDocument();
+    fireEvent.click(pager.getByRole('button', { name: 'Next 5 pages' }));
+    await waitFor(() => expect(pageRows()[0]).toHaveTextContent('/api/item/50'));
+    fireEvent.click(pager.getByRole('button', { name: 'Next 5 pages' }));
+    await waitFor(() => expect(pageRows()[0]).toHaveTextContent('/api/item/100'));
     fireEvent.click(pager.getByRole('button', { name: 'Page 12' }));
     await waitFor(() => expect(pageRows()[0]).toHaveTextContent('/api/item/110'));
     expect(lastApis(requests()).searchParams.get('offset')).toBe('110');
-    expect(pager.getByRole('button', { name: 'Next page' })).toBeDisabled();
+    expect(pager.getByRole('button', { name: 'Next 5 pages' })).toBeDisabled();
     // A new sort starts again from page 1.
     fireEvent.click(within(screen.getByRole('table')).getByRole('button', { name: 'Management Priority' }));
     await waitFor(() => expect(lastApis(requests()).searchParams.get('offset')).toBe('0'));
