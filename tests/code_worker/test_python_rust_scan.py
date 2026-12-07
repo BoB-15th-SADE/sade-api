@@ -178,6 +178,16 @@ def test_sanitize():
                                                             "database": "x"}
     assert safe_env({"DB_PASSWORD": ("hunter2", None), "API_URL": ("http://a:b@h/x?t=1", None)}) == {
         "env:DB_PASSWORD": "REDACTED", "env:API_URL": "http://h/x?t=REDACTED"}
+    # a host named like a secret keeps its port and path; secret pairs outside a URL authority are still removed
+    for host in ("auth", "token", "secret", "credentials"):
+        assert safe_text(f"http://{host}:8000/verify") == f"http://{host}:8000/verify"
+    assert safe_text("call http://auth:8000/verify with token: abc123, password=hunter2") == \
+        "call http://auth:8000/verify with token: REDACTED, password=REDACTED"
+    # a *_KEY setting is a secret; MONKEY / KEYBOARD_LAYOUT are not; a *_KEY URL is still a cleaned URL
+    assert safe_env({"STRIPE_KEY": ("sk", None), "KEY": ("k", None), "MONKEY": ("m", None),
+                     "KEYBOARD_LAYOUT": ("us", None), "CACHE_KEY": ("redis://u:p@cache:6379/0?x=1", None)}) == {
+        "env:STRIPE_KEY": "REDACTED", "env:KEY": "REDACTED", "env:MONKEY": "m", "env:KEYBOARD_LAYOUT": "us",
+        "env:CACHE_KEY": "redis://cache:6379/0?x=REDACTED"}
 
 
 def _mapped(out):
@@ -600,12 +610,12 @@ def test_an_unsupported_python_dependency_in_a_one_line_list_is_found():
         ("pyproject.toml", "Flask", 3), ("setup.py", "Django", 1)]
 
 
-def _server_port(compose: str, main: str):
+def _server_port(compose: str, main: str, extra: dict | None = None):
     from sade_code_worker.scan.compose_config import analyze_compose
     from sade_code_worker.scan.python import analyze_fastapi
     files = {"compose.yaml": compose, "other/requirements.txt": "fastapi\nuvicorn\n",
              "other/otherapp.py": "from fastapi import FastAPI\napp = FastAPI()\n\n@app.get('/o')\ndef o():\n"
-                                  "    return []\n" + main}
+                                  "    return []\n" + main, **(extra or {})}
     ledger = analyze_fastapi(files, analyze_compose(files)).ir_ledger
     return [config.value for config in ledger.configs if config.key == "uvicorn.port"]
 
@@ -622,3 +632,12 @@ def test_the_server_command_decides_the_port_over_uvicorn_run_in_code():
         == [8003]
     # only uvicorn.run counts: a project function named run is not the server
     assert _server_port(plain, "\ndef run(port):\n    return port\n\nrun(port=8002)\n") == []
+
+
+def test_a_compose_command_replaces_the_dockerfile_cmd():
+    # Compose `command: python otherapp.py` runs the script's uvicorn.run(port=9000), not the image's uvicorn CMD
+    main = '\nimport uvicorn\n\nif __name__ == "__main__":\n    uvicorn.run(app, host="0.0.0.0", port=9000)\n'
+    dockerfile = {"other/Dockerfile": 'FROM python:3.12\nCMD ["uvicorn", "otherapp:app", "--host", "0.0.0.0"]\n'}
+    plain = "services:\n  other:\n    build: ./other\n"
+    assert _server_port(plain + "    command: python otherapp.py\n", main, dockerfile) == [9000]
+    assert _server_port(plain, main, dockerfile) == []

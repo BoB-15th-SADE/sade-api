@@ -293,30 +293,79 @@ def decorator(values, module, node, found: Found) -> None:
                             "credential and its rejection was not read")
 
 
+# a credential by its name (header / cookie key, parameter or local name); a bare .headers / .cookies read is not one
+CREDENTIAL_NAME = re.compile(r"\.user\b|authori[sz]ation|token|credential|api[_-]?key|session", re.IGNORECASE)
+
+
+def _credential_parameter(values, module, name, annotation, default) -> bool:
+    """A handler parameter that is a credential: named like one, a Header / Cookie of a credential name, Security(),
+    or Depends() on a fastapi.security scheme."""
+    text = module.text(default) + module.text(annotation)
+    if CREDENTIAL_NAME.search(name) or re.search(r"\bSecurity\s*\(", text) or \
+            re.search(r"\b(?:Header|Cookie)\s*\(", text) and CREDENTIAL_NAME.search(text):
+        return True
+    for node in (item for top in (default, annotation) if top is not None for item in walk(top)):
+        if node.type != "call" or not module.text(node.child_by_field_name("function")).endswith("Depends"):
+            continue
+        positional, keywords = arguments(node)
+        target = positional[0] if positional else keywords.get("dependency")
+        if target is None:
+            continue
+        if _scheme(values, module, target):
+            return True
+        resolved = values.resolve(module, target) if target.type in ("identifier", "attribute") else None
+        if resolved and resolved[0] == "assign" and _scheme(values, resolved[1], resolved[2]):
+            return True
+    return False
+
+
+def _verifies(values, module, try_statement, names) -> bool:
+    """The try body calls a verification (jwt.decode ...) on a credential."""
+    for node in walk(try_statement.child_by_field_name("body") or try_statement):
+        if node.type != "call" or values.external(module, node.child_by_field_name("function")) not in VERIFY:
+            continue
+        arguments_node = node.child_by_field_name("arguments")
+        if arguments_node is not None and (CREDENTIAL_NAME.search(module.text(arguments_node)) or any(
+                item.type == "identifier" and module.text(item) in names for item in walk(arguments_node))):
+            return True
+    return False
+
+
 def handler_checks(values, module, function, found: Found) -> None:
-    """401 / 403 raised by the handler itself (F-AUTH-13): under a condition on a credential (a credential
-    parameter of the handler: a header / cookie / dependency or a name like token, or request.headers ...) required;
-    under another condition, some branch (partial); in an except clause or with no condition, not a credential check
-    the scan can tell (unread: the access is unknown)."""
+    """401 / 403 raised by the handler itself (F-AUTH-13): under a condition on a credential (a credential parameter
+    of the handler, a local read from request.headers / cookies under a credential name, or a credential named in the
+    condition) required; in an except clause guarding a verification call on a credential required; under another
+    condition, some branch (partial); in another except clause or with no condition, not a credential check the scan
+    can tell (unread: the access is unknown)."""
+    body = function.child_by_field_name("body") or function
     names = {name for name, annotation, default in parameters(module, function)
-             if CREDENTIAL.search(name) or READS.search(module.text(default)) or READS.search(module.text(annotation))
-             or re.search(r"\b(?:Depends|Security)\s*\(", module.text(default) + module.text(annotation))}
-    for item in walk(function.child_by_field_name("body") or function):
+             if _credential_parameter(values, module, name, annotation, default)}
+    for node in walk(body):
+        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+        read = module.text(right) if node.type == "assignment" and left is not None and \
+            left.type == "identifier" else ""
+        if re.search(r"\.(?:headers|cookies)\b", read) and CREDENTIAL_NAME.search(read):
+            names.add(module.text(left))
+    for item in walk(body):
         if item.type != "raise_statement" or not REJECT.search(module.text(item)):
             continue
         branch = item.parent
         while branch is not None and branch is not function and \
                 branch.type not in ("if_statement", "elif_clause", "except_clause", "except_group_clause"):
             branch = branch.parent
-        condition = branch.child_by_field_name("condition") if branch is not None and branch is not function and \
+        inside = branch is not None and branch is not function
+        if inside and branch.type in ("except_clause", "except_group_clause") and branch.parent is not None and \
+                _verifies(values, module, branch.parent, names):
+            found.required.append(("handler", _site(module, item), _kind(module.text(item)), "handler_method"))
+            continue
+        condition = branch.child_by_field_name("condition") if inside and \
             branch.type in ("if_statement", "elif_clause") else None
         if condition is None:
-            where = "in an except clause" if branch is not None and branch is not function else "with no condition"
+            where = "in an except clause" if inside else "with no condition"
             found.unread.append(f"{module.path}:{module.line(item)}: the handler raises {_kind(module.text(item))} "
                                 f"{where}; whether that is a credential check is not known")
             continue
-        text = module.text(condition)
-        on_credential = CREDENTIAL.search(text) or any(
+        on_credential = CREDENTIAL_NAME.search(module.text(condition)) or any(
             node.type == "identifier" and module.text(node) in names for node in walk(condition))
         if on_credential:
             found.required.append(("handler", _site(module, item), _kind(module.text(item)), "handler_method"))

@@ -18,7 +18,7 @@ import yaml
 from tree_sitter import Language, Node, Parser
 
 from sade_code_worker.scan.ir.facts import ConfigRef, EnvRef, Literal, Param, Unknown
-from sade_code_worker.scan.ir.sanitize import safe_env, safe_text, safe_url
+from sade_code_worker.scan.ir.sanitize import safe_env, safe_text, safe_url, secret_name
 
 PARSER = Parser(Language(tree_sitter_python.language()))
 MAX_DEPTH = 8
@@ -547,7 +547,7 @@ class Values:
             prefixed = target in ("all", "alias") if alias else target in ("all", "variable")
             name = (config.get("env_prefix", "") if prefixed else "") + (alias or attribute)
             name = name if config.get("case_sensitive") == "True" else name.upper()
-            return EnvRef(name, _env_default(name, default))
+            return EnvRef(name, _env_default(name, default, attribute))
         return None
 
 
@@ -588,10 +588,12 @@ def _config_value(module: Module, node: Node | None):
     return text if text is not None else Unknown("not static")
 
 
-def _env_default(name: str, text: str | None) -> str | None:
+def _env_default(name: str, text: str | None, field: str | None = None) -> str | None:
     """A source default of environment variable `name`, cleaned as a deployment value of that name is (a secret
-    name's value is not kept)."""
-    return None if text is None else safe_env({name: (text, None)})["env:" + name]
+    name's value is not kept); also not kept when the settings field holding it is named as a secret
+    (stripe_secret: str = Field("...", alias="STRIPE_SK"))."""
+    key = field if field and secret_name(field) else name
+    return None if text is None else safe_env({key: (text, None)})["env:" + key]
 
 
 def _joined(fragments: list) -> list:
@@ -599,8 +601,10 @@ def _joined(fragments: list) -> list:
     out: list = []
     for item in fragments:
         if isinstance(item, Literal) and out and isinstance(out[-1], Literal):
-            # cleaned again once joined: a query value or a URL password may come from another piece
-            out[-1] = Literal(safe_text(out[-1].text + item.text))
+            # cleaned again once joined: a query value or a URL password may come from another piece; a URL as a
+            # URL, unless it ends open ("http://auth:" + port, "...?" + query) where safe_url would drop the : / ?
+            text = out[-1].text + item.text
+            out[-1] = Literal(safe_url(text) if "://" in text and not text.endswith((":", "?")) else safe_text(text))
         else:
             out.append(item)
     return out

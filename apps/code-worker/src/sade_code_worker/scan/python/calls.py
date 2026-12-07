@@ -34,6 +34,10 @@ HTTP_FUNCTIONS = {"httpx": {*HTTP_METHODS, "request", "stream"}, "requests": {*H
 CLIENT_VERBS = {"httpx": {*HTTP_METHODS, "request", "stream", "send"}, "requests": {*HTTP_METHODS, "request", "send"},
                 "aiohttp": {*HTTP_METHODS, "request"}, "urllib": {"open"}}
 IN_PROCESS = ("ASGITransport", "WSGITransport", "MockTransport")
+# clients_db.md D-PG-01: statements that make no record, and DDL
+SQL_CONTROL = {"BEGIN", "START", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE", "SET", "RESET", "SHOW",
+               "LISTEN", "UNLISTEN", "NOTIFY", "LOCK", "VACUUM", "ANALYZE", "DISCARD"}
+SQL_DDL = {"CREATE", "ALTER", "DROP", "COMMENT"}
 SENSITIVE_QUERY = re.compile(r"(?i)token|key|secret|passw(or)?d|pwd|auth|signature|sig|session|credential")
 
 REDIS_FACTORIES = {"redis.Redis", "redis.StrictRedis", "redis.from_url", "redis.Redis.from_url",
@@ -216,7 +220,9 @@ def _index(project, values: Values) -> Index:
                 names = {module.text(item) for statement in walk(node.child_by_field_name("body") or node)
                          if statement.type == "global_statement" for item in statement.named_children}
                 for statement in walk(node.child_by_field_name("body") or node) if names else ():
-                    if statement.type == "assignment" and module.text(statement.child_by_field_name("left")) in names:
+                    # `client = None` (a shutdown hook's reset) is not a value calls go through
+                    if statement.type == "assignment" and module.text(statement.child_by_field_name("left")) in names \
+                            and getattr(statement.child_by_field_name("right"), "type", "none") != "none":
                         index.globals.setdefault((module.path, module.text(statement.child_by_field_name("left"))),
                                                  []).append((module, statement.child_by_field_name("right"), node))
             elif node.type == "assignment":
@@ -1236,18 +1242,25 @@ def _sql(ctx: Ctx, frame: Frame, node, verb: str, client: Client | None, stateme
     engine = client if client is not None else _engine(ctx, None)[0]
     technology = technology or _technology(engine, None)
     execution = {"type_name": _type_name_of(ctx, client), "method_name": verb}
-    if reason is None and sql is not None and db.SQL_START.match(db.uncommented(sql)):
+    head = (db.uncommented(sql).split() or [""])[0].upper().rstrip(";") if reason is None and sql else ""
+    if head in SQL_CONTROL:
+        return                                         # D-PG-01: transaction / session control makes no record
+    if reason is None and sql is not None and (db.SQL_START.match(db.uncommented(sql)) or head in SQL_DDL):
         sql = db.uncommented(sql)
         copy = db.copy_access(sql)
         if copy is not None:
             _copy_record(ctx, frame, node, verb, client, copy[0], copy[1], technology)
             return
         statements = analyze_sql(sql, "postgres")
-        detail = {"technology": technology, "operation": operation_of_statements(statements),
-                  "tables": physical_tables(statements), "execution": execution,
-                  "query": {"language": "sql", "statement": safe_text(sql)[:4000]}}
-        _database(ctx, frame, node, detail, client)
-        return
+        # DDL (D-PG-01 "ddl") is recorded as the shared SQL reading gives it (write on its table): the code_flow
+        # contract's operation has no "ddl"; DDL it cannot read falls to the unread statement below
+        operation = operation_of_statements(statements)
+        if operation is not None or head not in SQL_DDL:
+            detail = {"technology": technology, "operation": operation,
+                      "tables": physical_tables(statements), "execution": execution,
+                      "query": {"language": "sql", "statement": safe_text(sql)[:4000]}}
+            _database(ctx, frame, node, detail, client)
+            return
     if reason is None and sql is not None and client is not None and client.kind == "db":
         # a static statement the scan does not read (CALL proc(), SET ...): the access, its operation not known
         detail = {"technology": technology, "operation": None, "tables": None, "execution": execution,

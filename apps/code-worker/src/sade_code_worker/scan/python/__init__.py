@@ -105,20 +105,24 @@ def _modules(project: Project, files: dict[str, str], issues: list[dict]) -> Non
 
 
 def _server_commands(project: Project, settings, files: dict[str, str]) -> list[tuple[str, dict]]:
-    """(command text, source) of the Compose command and the Dockerfile CMD / ENTRYPOINT that start the server."""
+    """(command text, source) of the Compose entrypoint / command, or without one the Dockerfile CMD / ENTRYPOINT,
+    that start the server."""
     texts = []
     service = settings.compose
     if service is not None:
         try:
             document = yaml.safe_load(files.get(service.file, "")) or {}
-            command = ((document.get("services") or {}).get(service.key) or {}).get("command")
+            entry = (document.get("services") or {}).get(service.key) or {}
         except yaml.YAMLError:
-            command = None
-        if command:
-            texts.append((" ".join(map(str, command)) if isinstance(command, list) else str(command),
-                          {"file": service.file, "line": service.line}))
-        dockerfile = service.dockerfile_path or (posixpath.join(service.build_context, "Dockerfile")
-                                                 if service.build_context else None)
+            entry = {}
+        for key in ("entrypoint", "command"):
+            command = entry.get(key) if isinstance(entry, dict) else None
+            if command:
+                texts.append((" ".join(map(str, command)) if isinstance(command, list) else str(command),
+                              {"file": service.file, "line": service.line}))
+        # a Compose command / entrypoint replaces what the image starts: the Dockerfile CMD / ENTRYPOINT is not run
+        dockerfile = None if texts else service.dockerfile_path or (
+            posixpath.join(service.build_context, "Dockerfile") if service.build_context else None)
     else:
         dockerfile = posixpath.join(project.directory, "Dockerfile") if project.directory != "." else "Dockerfile"
     dockerfile = posixpath.normpath(dockerfile) if dockerfile else None

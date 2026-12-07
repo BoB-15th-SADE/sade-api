@@ -13,6 +13,7 @@ _USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s'\"]*@")
 _SECRET_PAIR = re.compile(r"(?i)\b(pass(?:word|wd)?|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|auth|"
                           r"authorization|requirepass|credentials?)(\s*[=:]\s*|\s+)(?:bearer\s+|basic\s+)?"
                           r"(\"[^\"]*\"|'[^']*'|[^\s,;&)\"']+)")
+_AUTHORITY = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^/\s?#'\"]*")   # scheme://host:port (a host named auth ...)
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}")
 _QUERY_VALUE = re.compile(r"([?&][^=&#\s]+=)[^&#\s'\"]*")
 
@@ -40,11 +41,20 @@ def safe_text(text: str | None) -> str | None:
         return None
     text = _USERINFO.sub(r"\1", text)
     text = _BEARER.sub(lambda match: f"{match.group(1)} {REDACTED}", text)
-    text = _SECRET_PAIR.sub(lambda match: f"{match.group(1)}{match.group(2)}{REDACTED}", text)
+    authorities = [match.span() for match in _AUTHORITY.finditer(text)]
+    text = _SECRET_PAIR.sub(lambda match: match.group(0) if any(start <= match.start() < end
+                                                                for start, end in authorities)
+                            else f"{match.group(1)}{match.group(2)}{REDACTED}", text)
     return _QUERY_VALUE.sub(lambda match: match.group(1) + REDACTED, text)
 
 
-_SECRET_NAME = re.compile(r"(?i)pass(word|wd)?|secret|token|api_?key|private_?key|access_?key|credential")
+_SECRET_NAME = re.compile(r"(?i)pass(word|wd)?|secret|token|api_?key|private_?key|access_?key|credential|"
+                          r"(?:^|_)key$")    # STRIPE_KEY, SIGNING_KEY; not MONKEY, KEYBOARD_LAYOUT
+
+
+def secret_name(name: str) -> bool:
+    """A setting name that says its value is a secret."""
+    return bool(_SECRET_NAME.search(name))
 
 
 def safe_env(env: dict) -> dict:

@@ -590,6 +590,40 @@ def direct(email: str):
     assert _taint(out, "POST", "/direct")["status"] == "complete"
 
 
+def test_a_nested_function_or_lambda_no_request_value_reaches_keeps_the_api_complete(on):
+    files = {"svc/requirements.txt": "fastapi\n", "svc/main.py": '''import logging
+from fastapi import FastAPI
+
+log = logging.getLogger(__name__)
+app = FastAPI()
+ITEMS = [{"name": "b"}, {"name": "a"}]
+
+@app.post("/map")
+def with_map(email: str):
+    names = list(map(lambda item: item["name"], ITEMS))
+    log.info("signup %s", email)
+    return {"names": names}
+
+@app.post("/helper")
+def with_helper(email: str):
+    def label(n):
+        return "item-" + str(n)
+    log.info("signup %s", email)
+    return {"label": label(3)}
+
+@app.post("/argument")
+def with_argument(email: str):
+    def label(n):
+        return "item-" + str(n)
+    return {"label": label(email)}
+'''}
+    out = _scan(files)
+    for path in ("/map", "/helper"):
+        assert _taint(out, "POST", path)["status"] == "complete"
+        assert _source_sinks(out, "POST", path) == {("email", "log")}
+    assert _taint(out, "POST", "/argument")["unresolved"] == ["call_target_unresolved"]
+
+
 def test_dependencies_nested_too_deep_and_recursion_with_request_values_say_the_limit(on):
     chain = "".join(f"def d{n}(x=Depends(d{n + 1})):\n    return x\n\n" for n in range(6, 0, -1))
     files = {"svc/requirements.txt": "fastapi\n", "svc/main.py": '''import logging

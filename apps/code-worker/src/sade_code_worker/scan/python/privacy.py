@@ -841,16 +841,17 @@ class Frame:
             return self.background(node)
         if callee.type == "identifier" and getattr(self.env.get(module.text(callee)), "request", None) == "next":
             return NONE                         # a middleware's call_next(request): the request goes on to the API
-        if self.local(callee):
-            self.args(node)
-            self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda is not run
-            return NONE
-        if (module.text(callee).rsplit(".", 1)[-1] in SCHEDULERS and
-                any(self.local(item) for item in node.child_by_field_name("arguments").named_children)):
-            self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda scheduled
+        scheduled = [item for item in node.child_by_field_name("arguments").named_children if self.local(item)] \
+            if module.text(callee).rsplit(".", 1)[-1] in SCHEDULERS else []
         positional, keywords, stars, doubles = self.args(node)
         everything = union([*positional, *keywords.values(), *stars, *doubles])
         carried = self.trace.expand(everything)
+        if self.local(callee):
+            if self.reaches(callee, carried):
+                self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda is not run
+            return NONE
+        if any(self.reaches(item, carried) for item in scheduled):
+            self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda scheduled
         name = module.text(callee)
         # sinks: the call itself sends what it is given
         if log_call(values, module, node, self.scope):
@@ -891,6 +892,24 @@ class Frame:
             node = node.named_children[0]
         return node is not None and (node.type == "lambda" or node.type == "identifier" and
                                      self.module.text(node) in self.local_functions)
+
+    def reaches(self, node, carried: set) -> bool:
+        """Whether a request value can reach a nested function / lambda that is not run: the call hands it one, or
+        its body reads a local / closure variable holding one. Only then is it call_target_unresolved."""
+        if carried:
+            return True
+        node = node.child_by_field_name("value") if node.type == "keyword_argument" else node
+        while node.type == "parenthesized_expression" and node.named_children:
+            node = node.named_children[0]
+        if node.type == "identifier":
+            name = self.module.text(node)
+            node = next((item for item in walk(self.function) if item.type == "function_definition" and
+                         item is not self.function and self.module.text(item.child_by_field_name("name")) == name),
+                        None) or self.scope.get(name)
+        if node is None:
+            return True                         # not found: not known to be free of request values
+        return any(item.type == "identifier" and self.module.text(item) in self.env and
+                   self.trace.expand(self.env[self.module.text(item)]) for item in walk(node))
 
     def outside(self, name: str, node, everything: Value, carried: set, doubles: list) -> Value:
         """A function or class outside the project: known responses and value functions, else not followed."""
@@ -1014,7 +1033,8 @@ class Frame:
             task.type in ("identifier", "attribute") else None
         carried = self.trace.expand(union([*positional[1:], *keywords.values(), *stars, *doubles]))
         if self.local(task):
-            self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda scheduled: not run
+            if self.reaches(task, carried):
+                self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda scheduled
             return NONE
         if not found or found[0] != "function":
             if task is not None and task.type == "attribute":

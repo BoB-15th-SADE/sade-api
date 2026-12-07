@@ -8,6 +8,7 @@ from .pyrs_fixtures import dump, snapshot
 from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.compose_config import analyze_compose
 from sade_code_worker.scan.contract_validation import validate_artifacts
+from sade_code_worker.scan.ir.facts import EnvRef
 from sade_code_worker.scan.ir.links import call_url
 from sade_code_worker.scan.python import analyze_fastapi
 
@@ -813,6 +814,7 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     hook_secret: str = "S3CR3T-SETTINGS-DEFAULT"
     api_token: str = Field(default="S3CR3T-FIELD-DEFAULT")
+    stripe_secret: str = Field("S3CR3T-ALIAS-DEFAULT", alias="STRIPE_SK")
 
 settings = Settings()
 app = FastAPI()
@@ -824,11 +826,21 @@ async def a():
         await c.get("https://hooks.example.com/h/" + settings.hook_secret)
         await c.get("https://hooks.example.com/t/" + settings.api_token)
         await c.get("https://hooks.example.com/p/" + os.environ.get("DB_PASSWORD", "S3CR3T-ENVIRON-GET"))
+        await c.get("https://hooks.example.com/s/" + settings.stripe_secret)
+        await c.get("https://hooks.example.com/k/" + os.getenv("STRIPE_KEY", "S3CR3T-KEY-DEFAULT"))
+        await c.get("https://hooks.example.com/m/" + os.getenv("MONKEY", "banana"))
 '''}
     out = scan_snapshot(snapshot(files), "scan-1")
     validate_artifacts(out)
-    assert len(out["code_flow.json"]["edges"]) == 4
+    assert len(out["code_flow.json"]["edges"]) == 7
     assert "S3CR3T" not in dump(out)
+    # the facts too: a default is dropped when either the field name or the variable name says secret
+    ledger = analyze_fastapi(files, analyze_compose(files)).ir_ledger
+    defaults = {part.name: part.default for call in ledger.calls.values() for part in call.url
+                if isinstance(part, EnvRef)}
+    assert defaults == {"BOT_TOKEN": "REDACTED", "HOOK_SECRET": "REDACTED", "API_TOKEN": "REDACTED",
+                        "DB_PASSWORD": "REDACTED", "STRIPE_SK": "REDACTED", "STRIPE_KEY": "REDACTED",
+                        "MONKEY": "banana"}
 
 
 def test_a_secret_joined_into_a_literal_is_cleaned_in_the_call_fact():
@@ -978,6 +990,21 @@ async def c():
                                 ("GET", "http://billing:8000/items", "/c")}
 
 
+def test_a_shutdown_hook_resetting_a_startup_global_to_none_keeps_the_call():
+    analysis = _analyze({"main.py": STARTUP.format(host="orders") + '''
+async def shutdown():
+    global client
+    await client.aclose()
+    client = None
+
+from fastapi import FastAPI
+app = FastAPI(on_startup=[startup], on_shutdown=[shutdown])
+app.include_router(router)
+'''}, "fastapi\nhttpx\n")
+    assert _calls(analysis) == {("GET", "http://orders:8000/items", "/orders")}
+    assert not [issue for issue in analysis.flow_issues if issue["code"] == "CALL_TARGET_UNRESOLVED"]
+
+
 def test_a_provider_returning_different_clients_is_not_guessed():
     analysis = _analyze({"main.py": "import httpx\n" + '''from fastapi import Depends, FastAPI
 app = FastAPI()
@@ -1003,6 +1030,19 @@ async def a(client: httpx.AsyncClient = Depends(regional), one: httpx.AsyncClien
                     "listed"]
 
 
+def test_a_host_named_auth_keeps_its_port_and_path():
+    analysis = _analyze({"main.py": "import httpx\n" + APP + '''HOST = "auth"
+
+@app.get("/a")
+async def a():
+    async with httpx.AsyncClient() as c:
+        await c.get(f"http://{HOST}:8000/verify")
+        await c.get("http://auth:8000/verify")
+        await c.get("http://token:" + "8000/verify#frag")
+'''}, "fastapi\nhttpx\n")
+    assert _calls(analysis) == {("GET", "http://auth:8000/verify", "/a"), ("GET", "http://token:8000/verify", "/a")}
+
+
 def test_statements_after_a_comment_and_statements_not_read_are_kept():
     analysis = _analyze({"main.py": '''import asyncpg
 from fastapi import FastAPI
@@ -1015,10 +1055,20 @@ async def a():
     await conn.execute("""-- note
         UPDATE plain SET kind = 'b'""")
     await conn.execute("CALL archive_orders()")
+''' + "".join(f'    await conn.execute("{control}")\n' for control in (
+        "SET search_path TO app", "BEGIN", "LISTEN order_events", "COMMIT", "SAVEPOINT s", "SHOW x", "ROLLBACK",
+        "NOTIFY ch", "LOCK TABLE t", "VACUUM", "ANALYZE t")) + '''
+    await conn.execute("CREATE TABLE IF NOT EXISTS audit (id int)")
+    await conn.execute("ALTER TABLE audit ADD COLUMN at int")
+    await conn.execute("DROP TABLE old_audit")
 '''}, "fastapi\nasyncpg\n")
+    # D-PG-01: control statements make no record; DDL is recorded as the shared SQL reading gives it
     assert _accesses(analysis) == [("execute", "write", ["audit_log"], None, "db", "/a"),
                                    ("execute", "write", ["plain"], None, "db", "/a"),
-                                   ("execute", None, None, None, "db", "/a")]
+                                   ("execute", None, None, None, "db", "/a"),
+                                   ("execute", "write", ["audit"], None, "db", "/a"),
+                                   ("execute", "write", ["audit"], None, "db", "/a"),
+                                   ("execute", "write", ["old_audit"], None, "db", "/a")]
     said = [issue["detail"] for issue in analysis.flow_issues if issue["code"] == "QUERY_UNRESOLVED"]
     assert said == ["svc/main.py:11: statement CALL is not read; its operation and tables are not known"]
 

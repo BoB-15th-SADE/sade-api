@@ -478,6 +478,49 @@ def key(x_api_key: str = Header(None)):
     assert _mode(rows, ("GET", "/key")) == "required"
 
 
+def test_a_handler_raise_on_a_header_local_or_a_failed_verify_is_required_and_on_other_values_optional():
+    rows, _ = _scan('''import jwt
+from fastapi import Query, Request
+
+app = FastAPI()
+
+class Settings:
+    signup_open = False
+
+def get_settings():
+    return Settings()
+
+@app.get("/me-auth")
+def me_auth(request: Request):
+    auth = request.headers.get("Authorization")
+    if auth is None:
+        raise HTTPException(status_code=401)
+    return {"ok": True}
+
+@app.get("/me-jwt")
+def me_jwt(authorization: str = Header(...)):
+    try:
+        claims = jwt.decode(authorization.split()[1], "k", algorithms=["HS256"])
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401)
+    return claims
+
+@app.get("/limit")
+def limited(limit: int = Query(10)):
+    if limit > 100:
+        raise HTTPException(status_code=403, detail="limit too high")
+    return []
+
+@app.post("/signup")
+def signup(settings: Settings = Depends(get_settings)):
+    if not settings.signup_open:
+        raise HTTPException(status_code=403, detail="signup closed")
+    return {}
+''', requirements="fastapi\npyjwt\n")
+    assert [_mode(rows, key) for key in (("GET", "/me-auth"), ("GET", "/me-jwt"), ("GET", "/limit"),
+                                         ("POST", "/signup"))] == ["required", "required", "optional", "optional"]
+
+
 def test_a_router_subclass_is_a_router_and_a_factory_router_is_reported():
     rows, issues = _scan('''class VersionedRouter(APIRouter):
     pass
