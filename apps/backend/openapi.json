@@ -10875,6 +10875,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "group_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Key"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -10890,9 +10901,30 @@
             ],
             "title": "Job Id"
           },
+          "repo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RepoView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scan_id": {
             "title": "Scan Id",
             "type": "string"
+          },
+          "scope_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Label"
           }
         },
         "required": [

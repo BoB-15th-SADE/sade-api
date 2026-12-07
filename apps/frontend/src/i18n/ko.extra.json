@@ -128,6 +128,18 @@
   "Pages Router"
  ],
  "exact": {
+  "Latest scan": "최신 스캔",
+  "Scan selection for {repo}": "{repo} 스캔 선택",
+  "Gateway rules for {repo}": "{repo} 게이트웨이 규칙",
+  "Gateway route repositories": "게이트웨이 경로 저장소",
+  "Rule count": "규칙 수",
+  "Previous scans": "이전 스캔",
+  "Previous scan": "이전 스캔",
+  "Previous scan selected": "이전 결과 보는 중",
+  "View gateway rules for {repo}": "{repo} 게이트웨이 규칙 보기",
+  "Previous scans for {repo}": "{repo} 이전 스캔 이력",
+  "{n} previous scans": "이력 {n}건",
+  "View scan {scan}": "스캔 {scan} 보기",
   "Close and reopen this editor to edit the latest rules.": "최신 규칙을 수정하려면 편집창을 닫았다가 다시 열어 주세요.",
   "Edit built-in rules": "기본 규칙 수정",
   "Edit rules for {type}": "{type} 규칙 수정",

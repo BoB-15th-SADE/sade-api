@@ -3987,12 +3987,17 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /** Group Key */
+      group_key?: string | null;
       /** Id */
       id: string;
       /** Job Id */
       job_id: string | null;
+      repo?: components["schemas"]["RepoView"] | null;
       /** Scan Id */
       scan_id: string;
+      /** Scope Label */
+      scope_label?: string | null;
     };
     /** RoutingGatewayPreviewView */
     RoutingGatewayPreviewView: {

@@ -24,7 +24,7 @@ import { Editor, Field, Note, Download } from './shared';
 import { ScanOptionsEditor } from './ScanOptionsEditor';
 import { AppliedScanOptions } from './AppliedScanOptions';
 import { scanBody, type ScanOptions } from './scan-options';
-import { RouteMaps } from './RouteMapView';
+import { RouteMaps, groupRouteMaps } from './RouteMapView';
 import { ColumnFilter, DateRangeFilter, inRange, type ColumnOption, type DateRange } from './column-filter';
 
 // Motion is used only where state changes: progress, rows arriving, panels opening. Reduced motion skips it.
@@ -615,7 +615,7 @@ function SourceCodeContent({ actions, sessionError }: { actions?: ReactNode; ses
       <PageTabsList aria-label={t('Source code views')} className="overflow-x-auto overflow-y-hidden">
         <PageTabsTrigger value="repositories">{t('Repositories')}</PageTabsTrigger>
         <PageTabsTrigger value="inventories">{t('Code inventories')}<TabCount>{inputs.data ? items.length : '—'}</TabCount></PageTabsTrigger>
-        <PageTabsTrigger value="routes">{t('Route maps')}<TabCount>{inputs.data ? routes.length : '—'}</TabCount></PageTabsTrigger>
+        <PageTabsTrigger value="routes">{t('Route maps')}<TabCount>{inputs.data ? groupRouteMaps(routes, repoOfScan).length : '—'}</TabCount></PageTabsTrigger>
       </PageTabsList>
       <TabsContent value="repositories" className="mt-0">
     {sources.isLoading ? <Loading /> : sources.error ? <ErrorState error={sources.error} what="connections" onRetry={() => void sources.refetch()} /> : <><Connect hasConnections={connections.size > 0} />{[...connections.values()].map(({ source, sourceIds }) => <GitHub key={source.source_id} source={source} scans={scans.data?.items.filter(scan => scan.source_id && sourceIds.has(scan.source_id)) ?? []} history={scans.data?.items ?? []} onDetails={s => { if (s.scan_id) setScan({ ...s,scan_id:s.scan_id }); }} />)}</>}
@@ -651,7 +651,7 @@ function SourceCodeContent({ actions, sessionError }: { actions?: ReactNode; ses
       })}</TableBody></Table></>}
     </TabsContent><TabsContent value="routes" className="mt-0">{inputs.isLoading ? <Loading /> : inputs.error ? <ErrorState error={inputs.error} what="code inventories" onRetry={() => void inputs.refetch()} /> : <>
       {routeScan && <div className="border-b px-5 py-2 text-sm"><Link className="text-primary-text underline" to="/code?tab=routes">{t('Show all route maps')}</Link></div>}
-      <RouteMaps routes={routeScan ? routes.filter(route => route.scan_id === routeScan) : routes} repoOfScan={repoOfScan} /></>}</TabsContent>
+      <RouteMaps key={routeScan ?? 'all'} routes={routes} repoOfScan={repoOfScan} initialScanId={routeScan} /></>}</TabsContent>
     </Tabs></Section>
     {scan && <ScanResults scan={scan} hasRoutes={routes.some(route => route.scan_id === scan.scan_id)} info={scans.data?.items.find(item => item.job_id === scan.job_id)} onClose={() => setScan(null)} />}
     {confirmInventoryDelete && <Editor title="Delete code inventories?" onClose={() => setConfirmInventoryDelete(false)}><div className="grid gap-4"><Note>{t('Delete {n} selected code inventories and their flow, generated OpenAPI, and sensitive results? Scan jobs and mapping history remain.', { n: selectedInventories.length })}</Note>{removeInventories.error && <ErrorState error={removeInventories.error} what="code inventories" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirmInventoryDelete(false)}>{t('Cancel')}</Button><Button variant="destructive" disabled={removeInventories.isPending || !selectedInventories.length} onClick={() => { followNextRun(); removeInventories.mutate({ ids: selectedInventories.map(item => item.id) }, { onSuccess: () => { setSelectedInventoryIds([]); setConfirmInventoryDelete(false); } }); }}>{t('Delete selected')}</Button></div></div></Editor>}

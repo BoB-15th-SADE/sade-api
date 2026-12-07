@@ -169,6 +169,9 @@ class RouteMapView(BaseModel):
     job_id: str | None
     created_at: datetime
     count: int
+    repo: RepoView | None = None
+    group_key: str | None = None
+    scope_label: str | None = None
 
 
 class CodeInventoriesView(BaseModel):
