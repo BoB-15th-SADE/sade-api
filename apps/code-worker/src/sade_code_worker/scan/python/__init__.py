@@ -182,7 +182,10 @@ class _Obj:
 
 
 def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = None,
-                    taken_names: set[str] | frozenset = frozenset(), compose_issues: bool = True) -> Analysis:
+                    taken_names: set[str] | frozenset = frozenset(), compose_issues: bool = True,
+                    sensitive_rules: dict | None = None) -> Analysis:
+    from sade_code_worker.scan.python.privacy import PythonPrivacy
+    privacy = PythonPrivacy(sensitive_rules)
     projects = fastapi_projects(files, scan_root)
     inventory_issues: list[dict] = [
         {"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
@@ -239,6 +242,12 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
             _flows(handlers_of, services, ledger, nodes, edges, flow_issues, Values(project.modules))
         except Exception as error:                     # noqa: BLE001
             flow_issues.append(_failed(f"calls of {route.location.file}:{route.location.line}", error))
+        try:                                           # personal request values (python/privacy.py)
+            api["code"]["privacy_taint"] = privacy.run(api, project, services[project.directory], module, function,
+                                                       Values(project.modules))
+        except Exception:                              # noqa: BLE001 - a reader bug: this API is partial
+            api["code"]["privacy_taint"] = {"status": "partial", "findings": [],
+                                            "unresolved": ["handler_body_unresolved"]}
     reached = {computed.route.id for computed in paths.compute(ledger) if computed.listed}
     for route_id, (project, module, function) in by_route.items():
         if route_id not in reached:
@@ -269,6 +278,8 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
     analysis = Analysis(apis, schemas.definitions, nodes, edges, inventory_issues, flow_issues, openapi_meta=metas,
                         api_history_eligible=eligible, definition_sources=schemas.sources)
     analysis.ir_ledger = ledger
+    if apis:
+        analysis.privacy_flows = privacy.output()
     return analysis
 
 
