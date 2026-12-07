@@ -81,7 +81,8 @@ const CODE_AUTH: Record<'declared' | 'not_declared' | 'unknown', Look> = {
 };
 const SPEC_AUTH: Record<'declared' | 'not_declared' | 'unknown', Look> = {
   declared: { ...AUTH_LOOK.required, hint: 'The spec sets security for this API.' },
-  not_declared: { ...AUTH_LOOK.none, hint: 'The spec sets no security for this API.' },
+  // No security in the spec does not show that anyone may call it: the priority rules do not count it as anonymous.
+  not_declared: { ...AUTH_LOOK.unknown, hint: 'The spec sets no security for this API.' },
   unknown: { ...AUTH_LOOK.unknown, hint: 'No login setting was found in the spec.' },
 };
 
@@ -128,6 +129,8 @@ function AuthCard({ api }: { api: ApiDetail }) {
   const summary = api.access.auth_summary;
   const look: Look = summary === 'unknown' && !api.sources.code && !api.sources.spec ? { text: DASH, tone: 'quiet', hint: 'No code or spec to check.' }
     : summary === 'unknown' && undecided ? { text: DASH, tone: 'quiet', hint: 'Auth code was found, but whether it requires a login could not be decided.' }
+    // "No auth" only from the code; a spec without security alone is no declaration.
+    : summary === 'none' && code !== 'not_declared' ? SPEC_AUTH.not_declared
     : AUTH_LOOK[summary] ?? AUTH_LOOK.unknown;
   return (
     <Card id="Authentication" icon={Fingerprint} label="Authentication" value={<Badge look={look} />}>
