@@ -891,3 +891,49 @@ def x(a: A, b: B, c: C): ...
     assert len(notes) == 3 and sum("too large" in note for note in notes) == 2 and \
         sum("escape" in note for note in notes) == 1
     assert not [issue for issue in analysis.inventory_issues if issue["code"] == "PYTHON_ANALYSIS_FAILED"]
+
+
+def test_a_union_with_a_bare_list_carries_items_beside_its_array_type(on):
+    # F-REQ-09 / F-RES-04: the contract wants items whenever the type names array, anyOf or not
+    out = scan_snapshot(snapshot({"requirements.txt": "fastapi\n", "main.py": HEAD + """
+class Item(BaseModel):
+    data: dict | list | str | None = None
+    extra: Optional[Union[list, int]] = None
+    pair: Union[List[int], List[str]] = []
+
+
+@app.post("/items", response_model=Item)
+def create(item: Item):
+    return item
+"""}), "scan-1")
+    validate_artifacts(out)
+    validate("inventory", out["code_inventory.json"])
+    item = out["code_inventory.json"]["$defs"]["Item"]["properties"]
+    assert item["data"]["type"] == ["object", "array", "string"] and item["data"]["items"] == {"state": "open"}
+    assert item["extra"]["type"] == ["array", "integer"] and item["extra"]["items"] == {"state": "open"}
+    assert item["pair"]["type"] == "array" and item["pair"]["items"] == {"state": "open"}
+
+
+def test_a_union_of_a_list_and_a_list_root_model_leaves_its_items_open(on):
+    # top-level items bind every array alternative: a list[int] member must not narrow a RootModel[list[str]] one
+    out = scan_snapshot(snapshot({"requirements.txt": "fastapi\n", "main.py": HEAD + """
+from pydantic import RootModel
+
+
+class Tags(RootModel[List[str]]):
+    pass
+
+
+class Item(BaseModel):
+    ids: Union[List[int], Tags]
+    one: Optional[List[int]] = None
+
+
+@app.post("/items")
+def create(item: Item):
+    return {}
+"""}), "scan-1")
+    validate("inventory", out["code_inventory.json"])
+    item = out["code_inventory.json"]["$defs"]["Item"]["properties"]
+    assert item["ids"]["items"] == {"state": "open"}
+    assert item["one"] == {"type": "array", "items": {"type": "integer"}}

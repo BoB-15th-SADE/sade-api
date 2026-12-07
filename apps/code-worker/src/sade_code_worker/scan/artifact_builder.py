@@ -1,6 +1,8 @@
 """Translate one analysis into the three CodeScan output contracts."""
 
+import copy
 from copy import deepcopy
+import json
 import re
 from typing import Any
 
@@ -451,13 +453,146 @@ def _drop_invalid(analysis: Analysis) -> None:
         analysis.edges[:] = [analysis.edges[index] for index in kept]
 
 
+NEW_LANGUAGES = ("python", "rust")
+NEW_SOURCES = (".py", ".pyi", ".rs")
+
+
+def _new_api(api) -> bool:
+    return isinstance(api, dict) and isinstance(api.get("code"), dict) and api["code"].get("language") in NEW_LANGUAGES
+
+
+def _new_edge(edge) -> bool:
+    evidence = edge.get("evidence") if isinstance(edge, dict) else None
+    return bool(evidence) and all(isinstance(item, dict) and str(item.get("file", "")).endswith(NEW_SOURCES)
+                                  for item in evidence)
+
+
+def _bundle(result: dict) -> dict:
+    stored = json.loads(json.dumps(result))            # what the classifier reads back from storage
+    return {"inventory": stored["code_inventory.json"], "flow": stored["code_flow.json"],
+            "openapi": {name.removeprefix("OpenAPI/").removesuffix(".json"): document
+                        for name, document in stored.items() if name.startswith("OpenAPI/")}}
+
+
+def _classifier_error(result: dict) -> Exception | None:
+    """The classifier's own input checks (contracts and semantics) on what is about to be stored; None: accepted."""
+    from sade_code_worker.analysis.sensitive.validation import validate_bundle
+    try:
+        validate_bundle(_bundle(result), diagnostics=[])
+    except Exception as error:                         # noqa: BLE001 - any refusal stops the classifier
+        return error
+    return None
+
+
+def _leave_out_apis(analysis: Analysis, indexes: set[int], reason: str) -> None:
+    for index in sorted(indexes):
+        code = analysis.apis[index]["code"]
+        analysis.inventory_issues.append({"code": "API_INVALID", "at": "/apis",
+                                          "detail": f"An API at {code.get('file')}:{code.get('line')} was left out: "
+                                                    f"{reason}"})
+    kept = [index for index in range(len(analysis.apis)) if index not in indexes]
+    _renumber(analysis.inventory_issues, "apis", kept)
+    analysis.apis[:] = [analysis.apis[index] for index in kept]
+    for parallel in (analysis.openapi_meta, analysis.api_history_eligible):
+        parallel[:] = [parallel[index] for index in kept if index < len(parallel)]
+
+
+def _guard_new_languages(snapshot, scan_id, analysis: Analysis, build_evidence, requested_profiles,
+                         result: dict) -> None:
+    """The classifier refuses this output: leave out or unresolve only the Python / Rust parts it refuses, each with
+    an issue, so one part never stops the classification of the rest (the scan is partial). Other languages' parts
+    are not touched; if the refusal is not theirs to fix, the output stays as it was."""
+    from sade_code_worker.analysis.sensitive.validation import validator
+    bundle = _bundle(result)
+    bad_apis: set[int] = set()
+    for error in validator("inventory").iter_errors(bundle["inventory"]):
+        path = list(error.absolute_path)
+        if len(path) > 1 and path[0] == "apis" and isinstance(path[1], int) and path[1] < len(analysis.apis) \
+                and _new_api(analysis.apis[path[1]]):
+            bad_apis.add(path[1])
+        elif len(path) > 1 and path[0] == "$defs" and path[1] in (analysis.definitions or {}) and str(
+                (analysis.definition_sources.get(path[1]) or {}).get("file", "")).endswith(NEW_SOURCES):
+            if analysis.definitions[path[1]] != {"state": "unresolved"}:
+                escaped = str(path[1]).replace("~", "~0").replace("/", "~1")
+                analysis.definitions[path[1]] = {"state": "unresolved"}
+                analysis.inventory_issues.append({"code": "SCHEMA_INVALID", "at": f"/$defs/{escaped}",
+                                                  "detail": "A type the scan built is refused by the classifier's "
+                                                            "input contract; it is left unresolved"})
+    seen = set()
+    for index, api in enumerate(analysis.apis):        # the classifier refuses two identical declarations
+        if api["method"] is None or api["path"] is None:
+            continue
+        key = json.dumps(api, sort_keys=True)
+        if key in seen and _new_api(api):
+            bad_apis.add(index)
+        seen.add(key)
+    if bad_apis:
+        _leave_out_apis(analysis, bad_apis, "the classifier's input checks refuse it")
+    bad_edges = set()
+    for error in validator("flow").iter_errors(bundle["flow"]):
+        path = list(error.absolute_path)
+        if len(path) > 1 and path[0] == "edges" and isinstance(path[1], int) and path[1] < len(analysis.edges) \
+                and _new_edge(analysis.edges[path[1]]):
+            bad_edges.add(path[1])
+    if bad_edges:
+        for index in sorted(bad_edges):
+            evidence = analysis.edges[index]["evidence"][0]
+            analysis.flow_issues.append({"code": "EDGE_INVALID", "at": "/edges",
+                                         "detail": f"A flow edge at {evidence.get('file')}:{evidence.get('line')} was "
+                                                   "left out: the classifier's input checks refuse it"})
+        kept = [index for index in range(len(analysis.edges)) if index not in bad_edges]
+        _renumber(analysis.flow_issues, "edges", kept)
+        analysis.edges[:] = [analysis.edges[index] for index in kept]
+    _drop_invalid(analysis)                            # edges naming an API left out lose that reference
+    # anything still refused: find the Python / Rust API that brings it, keeping a growing prefix of them
+    while _classifier_error(_assemble(snapshot, scan_id, analysis, build_evidence, requested_profiles)) is not None:
+        candidates = [index for index, api in enumerate(analysis.apis) if _new_api(api)]
+
+        def refused(keep: int) -> bool:
+            return _classifier_error(_without(snapshot, scan_id, analysis, build_evidence, requested_profiles,
+                                              set(candidates[keep:]))) is not None
+
+        if not candidates or refused(0):
+            return                                     # not a Python / Rust API's doing: the output stays as it is
+        low, high = 0, len(candidates)                 # keeping candidates[:low] is accepted, [:high] refused
+        while high - low > 1:
+            middle = (low + high) // 2
+            low, high = (low, middle) if refused(middle) else (middle, high)
+        _leave_out_apis(analysis, {candidates[high - 1]}, "the classifier's input checks refuse it")
+        _drop_invalid(analysis)
+
+
+def _without(snapshot, scan_id, analysis: Analysis, build_evidence, requested_profiles, indexes: set[int]) -> dict:
+    """The artifacts of this analysis without some APIs (a trial: the analysis itself is not changed)."""
+    trial = copy.copy(analysis)
+    trial.apis, trial.openapi_meta = list(analysis.apis), list(analysis.openapi_meta)
+    trial.api_history_eligible = list(analysis.api_history_eligible)
+    trial.inventory_issues, trial.flow_issues = deepcopy(analysis.inventory_issues), deepcopy(analysis.flow_issues)
+    trial.edges = deepcopy(analysis.edges)
+    trial.nodes = dict(analysis.nodes)
+    _leave_out_apis(trial, indexes, "trial")
+    _drop_invalid(trial)
+    return _assemble(snapshot, scan_id, trial, build_evidence, requested_profiles)
+
+
 def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, *,
                     build_evidence: list[dict] | None = None,
                     requested_profiles: dict[str, list[str]] | None = None) -> dict[str, dict]:
     # switches off: a contract error still fails the scan as before, so Spring / Node.js / PHP results stay as they were;
     # with a switch on, a dropped API leaves API_INVALID, which also makes code_evidence partial (code_declarations)
-    if python_enabled() or rust_enabled():
+    guarded = python_enabled() or rust_enabled()
+    if guarded:
         _drop_invalid(analysis)
+    result = _assemble(snapshot, scan_id, analysis, build_evidence, requested_profiles)
+    if guarded and _classifier_error(result) is not None:
+        _guard_new_languages(snapshot, scan_id, analysis, build_evidence, requested_profiles, result)
+        result = _assemble(snapshot, scan_id, analysis, build_evidence, requested_profiles)
+    validate_artifacts(result)
+    return result
+
+
+def _assemble(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, build_evidence, requested_profiles):
+    """The artifacts of one analysis, not yet checked."""
     inv_issues = deepcopy(snapshot.issues) + deepcopy(analysis.inventory_issues)
     if not build_evidence:
         for issue in inv_issues:
@@ -639,7 +774,6 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
             inventory["scan"] = _scan(scan_id, inv_issues)
             continue
         result[f"OpenAPI/{service}.json"] = doc
-    validate_artifacts(result)
     return result
 
 

@@ -332,7 +332,20 @@ class Reader:
             return _unresolved()
         if len(found) > 1:
             kind = self._union_type(found)
-            return {"type": kind, "anyOf": found} if kind else _unresolved()
+            if not kind:
+                return _unresolved()
+            union = {"type": kind, "anyOf": found}
+            if "array" in kind:                    # the contract wants items beside an array type, anyOf or not
+                def kinds(item):                   # a model $ref is its definition's type (unknown: maybe a list)
+                    kind = item.get("type") if "$ref" not in item else self.schemas.definitions.get(
+                        item["$ref"].removeprefix("#/$defs/"), {"type": "array"}).get("type", "array")
+                    return kind if isinstance(kind, list) else [kind]
+
+                arrays = [item for item in found if "array" in kinds(item)]
+                # top-level items bind every array alternative: only one plain list[...] member may give its own
+                single = len(arrays) == 1 and arrays[0].get("type") == "array" and "items" in arrays[0]
+                union["items"] = arrays[0]["items"] if single else {"state": "open"}
+            return union
         return found[0] if found else {"type": "null"}
 
     def _union_type(self, found: list[dict]):

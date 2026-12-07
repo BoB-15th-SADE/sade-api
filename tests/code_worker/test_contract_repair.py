@@ -119,3 +119,112 @@ def test_an_api_left_out_makes_the_code_evidence_partial(monkeypatch):
     assert "API_INVALID" in [issue["code"] for issue in out["code_inventory.json"]["scan"]["issues"]]
     payload = out["code_evidence.json"]["payload"]
     assert payload["status"] == "partial" and "source_partial" in payload["reasons"]
+
+
+GUARD_APP = {
+    "svc/requirements.txt": "fastapi\npydantic\n",
+    "svc/main.py": '''from fastapi import FastAPI
+from pydantic import BaseModel
+
+app = FastAPI()
+
+
+class Item(BaseModel):
+    name: str
+
+
+@app.get("/items", response_model=Item)
+def item():
+    return Item(name="a")
+
+
+@app.get("/other")
+def other(q: str):
+    return {}
+
+
+@app.get("/third")
+def third():
+    return {}
+''',
+}
+
+
+def _broken_fastapi(monkeypatch, corrupt):
+    """The FastAPI adapter's analysis, then made to break the classifier's input contract in a chosen way."""
+    import sade_code_worker.scan.python as python_scan
+
+    real = python_scan.analyze_fastapi
+
+    def broken(*args, **kwargs):
+        analysis = real(*args, **kwargs)
+        corrupt(analysis)
+        return analysis
+
+    monkeypatch.setattr(python_scan, "analyze_fastapi", broken)
+    monkeypatch.setenv("SADE_LANG_PYTHON", "1")
+
+
+def _scan_and_classify():
+    from sade_code_worker.analysis.sensitive.pipeline import analyze
+    from sade_code_worker.scan import scan_snapshot
+
+    from .pyrs_fixtures import snapshot
+
+    artifacts = scan_snapshot(snapshot(GUARD_APP), "scan-1")
+    openapi = {n.removeprefix("OpenAPI/").removesuffix(".json"): d for n, d in artifacts.items()
+               if n.startswith("OpenAPI/")}
+    report, _ = analyze(dict(inventory=artifacts["code_inventory.json"], flow=artifacts["code_flow.json"],
+                             openapi=openapi), {}, "2026-12-07T00:00:00Z")
+    return artifacts["code_inventory.json"], report
+
+
+def test_a_definition_the_classifier_refuses_becomes_unresolved_and_the_classifier_runs(monkeypatch):
+    def corrupt(analysis):                             # an array type without items: the product contract lets it by
+        analysis.definitions["Item"]["properties"]["name"] = {"type": ["array", "string"],
+                                                              "anyOf": [{"type": "array", "items": {"state": "open"}},
+                                                                        {"type": "string"}]}
+
+    _broken_fastapi(monkeypatch, corrupt)
+    inventory, report = _scan_and_classify()
+    assert inventory["$defs"]["Item"] == {"state": "unresolved"}
+    assert "SCHEMA_INVALID" in [issue["code"] for issue in inventory["scan"]["issues"]]
+    assert inventory["scan"]["status"] == "partial" and report["status"] in ("complete", "partial")
+    assert sorted(api["path"] for api in inventory["apis"]) == ["/items", "/other", "/third"]
+
+
+def test_two_identical_rows_keep_one_and_the_classifier_runs(monkeypatch):
+    def corrupt(analysis):
+        analysis.apis.append(dict(analysis.apis[0]))
+        analysis.openapi_meta.append(analysis.openapi_meta[0])
+        analysis.api_history_eligible.append(analysis.api_history_eligible[0])
+
+    _broken_fastapi(monkeypatch, corrupt)
+    inventory, report = _scan_and_classify()
+    assert sorted(api["path"] for api in inventory["apis"]) == ["/items", "/other", "/third"]
+    assert "API_INVALID" in [issue["code"] for issue in inventory["scan"]["issues"]]
+    assert inventory["scan"]["status"] == "partial" and report["status"] in ("complete", "partial")
+
+
+def test_an_api_row_the_classifier_refuses_is_left_out_alone_and_the_classifier_runs(monkeypatch):
+    def corrupt(analysis):                             # a parameter schema the classifier's contract refuses
+        row = next(api for api in analysis.apis if api["path"] == "/other")
+        row["fields"]["request"]["parameters"][0]["schema"] = {"type": ["array", "null"]}
+
+    _broken_fastapi(monkeypatch, corrupt)
+    inventory, report = _scan_and_classify()
+    assert sorted(api["path"] for api in inventory["apis"]) == ["/items", "/third"]
+    assert "API_INVALID" in [issue["code"] for issue in inventory["scan"]["issues"]]
+    assert inventory["scan"]["status"] == "partial" and report["status"] in ("complete", "partial")
+
+
+def test_a_semantic_refusal_the_contract_does_not_name_is_found_by_halving(monkeypatch):
+    def corrupt(analysis):                             # an issue pointing into the row at nothing: only the
+        index = next(i for i, api in enumerate(analysis.apis) if api["path"] == "/third")   # semantic checks see it
+        analysis.inventory_issues.append({"code": "X", "at": f"/apis/{index}/fields/nowhere",
+                                         "detail": "points at nothing"})
+
+    _broken_fastapi(monkeypatch, corrupt)
+    inventory, report = _scan_and_classify()
+    assert sorted(api["path"] for api in inventory["apis"]) == ["/items", "/other"]
+    assert inventory["scan"]["status"] == "partial" and report["status"] in ("complete", "partial")

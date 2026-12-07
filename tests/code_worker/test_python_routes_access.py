@@ -1371,10 +1371,7 @@ local_app.include_router(router, dependencies=[Depends(guard)])
     assert [issue["code"] for issue in analysis.inventory_issues].count("API_DUPLICATE") == 1
 
 
-def test_a_router_two_apps_include_with_different_middleware_stays_two_rows():
-    # a project middleware on one app only can change the privacy result: both rows stay and API_DUPLICATE tells it
-    files = dict(DUPLICATE_ROUTER)
-    files["svc/pkg/standalone.py"] = '''from fastapi import FastAPI
+RAW_MIDDLEWARE_APP = '''from fastapi import FastAPI
 from pkg.routes import router
 
 
@@ -1390,6 +1387,79 @@ local_app = FastAPI()
 local_app.add_middleware(Raw)
 local_app.include_router(router)
 '''
+
+
+def test_a_router_two_apps_include_with_a_middleware_that_changes_the_row_stays_two_rows():
+    # a project middleware on one app only changes the privacy result of a handler reading a personal value:
+    # the two final rows differ, so both stay and API_DUPLICATE tells it
+    files = dict(DUPLICATE_ROUTER)
+    files["svc/pkg/routes.py"] = '''import logging
+from fastapi import APIRouter
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+
+@router.get("/items")
+def items(email: str):
+    log.info(email)
+    return []
+'''
+    files["svc/pkg/standalone.py"] = RAW_MIDDLEWARE_APP
     analysis = analyze_fastapi(files, analyze_compose(files))
-    assert sorted(api["path"] or "" for api in analysis.apis) == ["", "", "/items", "/items"]
+    rows = [api for api in analysis.apis if api["path"] == "/items"]
+    assert len(rows) == 2 and rows[0] != rows[1]
     assert [issue["code"] for issue in analysis.inventory_issues].count("API_DUPLICATE") == 1
+    assert len(analysis.privacy_flows["flows"]) == 2  # one per row: the trial that compared them leaves none
+
+
+def test_a_row_dropped_after_a_trial_leaves_no_privacy_flow_behind():
+    files = dict(DUPLICATE_ROUTER)
+    files["svc/pkg/routes.py"] = '''import logging
+from fastapi import APIRouter
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+
+@router.get("/items")
+def items(email: str):
+    log.info(email)
+    return []
+'''
+    files["svc/pkg/standalone.py"] = '''from fastapi import FastAPI
+from pkg.routes import router
+
+local_app = FastAPI()
+
+
+@local_app.middleware("http")
+async def passthrough(request, call_next):
+    return await call_next(request)
+
+
+local_app.include_router(router)
+'''
+    analysis = analyze_fastapi(files, analyze_compose(files))
+    assert [api["path"] for api in analysis.apis if api["path"] == "/items"] == ["/items"]
+    assert len(analysis.privacy_flows["flows"]) == 1
+
+
+def test_a_router_two_apps_include_with_a_middleware_that_leaves_the_row_the_same_is_one_api(monkeypatch):
+    # the middleware differs but the final rows are the same (the handler reads no request value): one API, and the
+    # classifier runs
+    from .pyrs_fixtures import snapshot
+    from sade_code_worker.analysis.sensitive.pipeline import analyze
+    from sade_code_worker.scan import scan_snapshot
+
+    files = dict(DUPLICATE_ROUTER)
+    files["svc/pkg/standalone.py"] = RAW_MIDDLEWARE_APP
+    analysis = analyze_fastapi(files, analyze_compose(files))
+    assert [(api["method"], api["path"]) for api in analysis.apis] == [("GET", "/items"), ("GET", None)]
+    monkeypatch.setenv("SADE_LANG_PYTHON", "1")
+    artifacts = scan_snapshot(snapshot(files), "probe")
+    openapi = {n.removeprefix("OpenAPI/").removesuffix(".json"): d for n, d in artifacts.items()
+               if n.startswith("OpenAPI/")}
+    report, _ = analyze(dict(inventory=artifacts["code_inventory.json"], flow=artifacts["code_flow.json"],
+                             openapi=openapi), {}, "2026-12-07T00:00:00Z")
+    assert report["status"] in ("complete", "partial")

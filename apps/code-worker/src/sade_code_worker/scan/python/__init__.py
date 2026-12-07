@@ -209,7 +209,7 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
         except Exception as error:                     # noqa: BLE001 - one project's reader bug, the others stay
             inventory_issues.append(_failed("routes of " + project.directory, error))
     by_route = {route_id: item for route_id, *item in handlers}
-    emitted: set[str] = set()
+    emitted: dict[str, tuple[set, set]] = {}
     for computed in paths.compute(ledger):
         route = computed.route
         if route.framework != "fastapi" or not computed.listed or route.id not in by_route:
@@ -223,17 +223,38 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
             inventory_issues.append(_failed(f"{route.location.file}:{route.location.line}", error))
             continue
         _registration_notes(project, route, computed, api, index, issues)
-        # F-API-20: one route reached through two apps of a service with the same row, notes and dependencies
-        # and middleware (so the same flows and privacy result) is one API; any difference keeps both and API_DUPLICATE
         dependencies = _route_dependencies(project, route, computed, Values(project.modules))
+        unknown_includes = [] if route.id in project.starlette else _includes(project, list(computed.routers))[1]
+        middleware = applied_middleware(project, computed)
+
+        def privacy_taint(row):                        # personal request values (python/privacy.py), after the flows
+            try:
+                taint = privacy.run(row, project, services[project.directory], module, function,
+                                    Values(project.modules), [(owner, call) for owner, call, _ in dependencies],
+                                    fields.route_call(project, route, function), middleware)
+            except Exception:                          # noqa: BLE001 - a reader bug: this API is partial
+                taint = {"status": "partial", "findings": [], "unresolved": ["handler_body_unresolved"]}
+            if unknown_includes:
+                taint["status"] = "partial"
+                taint["unresolved"] = sorted({*taint.get("unresolved", []), "call_target_unresolved"})
+            return taint
+
+        # F-API-20: one route reached through two apps of a service is one API when its row, notes, dependencies (so
+        # its flows) and unknown includes are the same and, where the apps' middleware differs, so is the privacy
+        # result; any difference keeps both rows and API_DUPLICATE tells it
         same = json.dumps([api, [{**issue, "at": issue["at"].replace(f"/apis/{index}", "/apis/-")} for issue in issues],
                            [(owner.path, owner.text(call), scope) for owner, call, scope in dependencies],
-                           _includes(project, list(computed.routers))[1],
-                           [[(kind, site) for kind, _, _, site in group] for group in applied_middleware(project, computed)]],
-                          sort_keys=True, default=str)
+                           unknown_includes], sort_keys=True, default=str)
+        placed = json.dumps([[(kind, site) for kind, _, _, site in group] for group in middleware], default=str)
         if same in emitted:
-            continue
-        emitted.add(same)
+            seen_middleware, seen_rows = emitted[same]
+            if placed in seen_middleware:
+                continue
+            trial, recorded = json.loads(json.dumps(api)), len(privacy.flows)
+            trial["code"]["privacy_taint"] = privacy_taint(trial)
+            del privacy.flows[recorded:]               # a trial leaves no privacy flow behind
+            if json.dumps(trial, sort_keys=True) in seen_rows:
+                continue
         apis.append(api)
         metas.append({"parameters_required": required if route.id not in project.starlette else []})
         eligible.append(api["path"] is not None)
@@ -244,21 +265,13 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
                    [(owner, call) for owner, call, scope in dependencies if scope == "route_class"])
         except Exception as error:                     # noqa: BLE001
             flow_issues.append(_failed(f"calls of {route.location.file}:{route.location.line}", error))
-        try:                                           # personal request values (python/privacy.py)
-            api["code"]["privacy_taint"] = privacy.run(api, project, services[project.directory], module, function,
-                                                       Values(project.modules),
-                                                       [(owner, call) for owner, call, _ in dependencies],
-                                                       fields.route_call(project, route, function),
-                                                       applied_middleware(project, computed))
-        except Exception:                              # noqa: BLE001 - a reader bug: this API is partial
-            api["code"]["privacy_taint"] = {"status": "partial", "findings": [],
-                                            "unresolved": ["handler_body_unresolved"]}
-        for reason in [] if route.id in project.starlette else _includes(project, list(computed.routers))[1]:
+        api["code"]["privacy_taint"] = privacy_taint(api)
+        for reason in unknown_includes:
             flow_issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
                                 "detail": f"{api['method']} {api['path']}: {reason}; calls in them are not listed"})
-            taint = api["code"]["privacy_taint"]
-            taint["status"] = "partial"
-            taint["unresolved"] = sorted({*taint.get("unresolved", []), "call_target_unresolved"})
+        seen_middleware, seen_rows = emitted.setdefault(same, (set(), set()))
+        seen_middleware.add(placed)
+        seen_rows.add(json.dumps(api, sort_keys=True))
     reached = {computed.route.id for computed in paths.compute(ledger) if computed.listed}
     for route_id, (project, module, function) in by_route.items():
         if route_id not in reached:
