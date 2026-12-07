@@ -1,0 +1,367 @@
+"""FastAPI privacy flows (python/privacy.py): personal request values followed to the response, logs, databases,
+Redis and outbound HTTP calls, through the whole scan with SADE_LANG_PYTHON."""
+
+import copy
+
+import pytest
+
+from .pyrs_fixtures import dump, snapshot
+from sade_code_worker.analysis.sensitive.validation import validate
+from sade_code_worker.scan import scan_snapshot
+from sade_code_worker.scan.contract_validation import validate_artifacts
+
+APP = {
+    "compose.yaml": """services:
+  users:
+    build: ./users
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      DATABASE_URL: postgresql://app:S3CR3T-PG@db:5432/users
+      REDIS_URL: redis://cache:6379/0
+      MAILER_URL: http://mailer:9000
+  mailer:
+    build: ./mailer
+    command: uvicorn main:app --host 0.0.0.0 --port 9000
+  db:
+    image: postgres:16
+  cache:
+    image: redis:7
+""",
+    "users/requirements.txt": "fastapi\nuvicorn\nhttpx\nasyncpg\nredis\nsqlalchemy\nPyJWT\n",
+    "users/app/__init__.py": "",
+    "users/app/main.py": """import hashlib
+import logging
+
+import jwt
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, EmailStr
+from sqlalchemy.orm import Session
+
+from app import helpers, store
+from app.models import User, get_db
+
+app = FastAPI()
+log = logging.getLogger(__name__)
+
+
+class Address(BaseModel):
+    city: str
+    street_address: str
+
+
+class SignUp(BaseModel):
+    email: EmailStr
+    phone_number: str
+    nickname: str
+    password: str
+    address: Address
+
+
+@app.post("/users")
+async def sign_up(body: SignUp, tasks: BackgroundTasks):
+    log.info("signup %s", body.email)
+    print(f"phone={body.phone_number}")
+    digest = hashlib.sha256(body.password.encode()).hexdigest()
+    log.info(digest)
+    await store.save_user(body.email, digest)
+    tasks.add_task(helpers.welcome, body.email)
+    return {"email": body.email, "nickname": body.nickname}
+
+
+@app.get("/users/lookup")
+async def lookup(email: str, x_user_phone: str = Header()):
+    helpers.audit(email)
+    await store.cache.set(email, "1"); await store.cache.get(x_user_phone)
+    if len(email) > 3:
+        raise HTTPException(status_code=404, detail=f"no user {email}")
+    return JSONResponse(content={"who": email.lower()})
+
+
+@app.get("/users/{user_id}")
+async def get_user(user_id: int):
+    row = await store.load(user_id)
+    log.info(row["email"])
+    return row
+
+
+@app.post("/tokens")
+def token(body: SignUp):
+    helpers.audit(body.email)
+    return {"token": jwt.encode({"sub": body.email}, "k")}
+
+
+@app.put("/profile")
+def profile(body: SignUp, db: Session = Depends(get_db)):
+    db.add(User(email=body.email, nickname=body.nickname))
+    return {"ok": True}
+
+
+def current_token(authorization: str = Header()):
+    return authorization
+
+
+@app.get("/me")
+async def me(request: Request, token: str = Depends(current_token)):
+    log.warning(token)
+    data = await request.json()
+    log.info(data["email"])
+    return {"item": "x"}
+""",
+    "users/app/helpers.py": """import logging
+import os
+
+import httpx
+
+MAILER = os.getenv("MAILER_URL", "http://localhost:9000")
+logger = logging.getLogger("audit")
+
+
+def audit(email):
+    logger.info("lookup " + email)
+
+
+async def welcome(address):
+    async with httpx.AsyncClient() as client:
+        await client.post(f"{MAILER}/send", json={"to": address})
+""",
+    "users/app/store.py": """import os
+
+import asyncpg
+import redis.asyncio as redis
+
+DATABASE_URL = os.environ["DATABASE_URL"]
+cache = redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+
+
+async def save_user(email, password_hash):
+    conn = await asyncpg.connect(DATABASE_URL)
+    await conn.execute("INSERT INTO users (email, password) VALUES ($1, $2)", email, password_hash)
+
+
+async def load(user_id):
+    conn = await asyncpg.connect(DATABASE_URL)
+    return await conn.fetchrow("SELECT email, phone FROM users WHERE id = $1", user_id)
+""",
+    "users/app/models.py": """from sqlalchemy import Column, String, create_engine
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+engine = create_engine("postgresql://app@db:5432/users")
+SessionLocal = sessionmaker(bind=engine)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+    email = Column(String)
+    nickname = Column(String)
+
+
+def get_db():
+    db = SessionLocal()
+    return db
+""",
+    "mailer/requirements.txt": "fastapi\nuvicorn\n",
+    "mailer/main.py": """from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.post("/send")
+def send(payload: dict):
+    return {"ok": True}
+""",
+}
+
+
+@pytest.fixture
+def on(monkeypatch):
+    monkeypatch.setenv("SADE_LANG_PYTHON", "1")
+
+
+def _scan(files=APP):
+    out = scan_snapshot(snapshot(copy.deepcopy(files)), "scan-1")
+    validate_artifacts(out)
+    validate("inventory", out["code_inventory.json"])
+    return out
+
+
+def _taint(out, method, path):
+    return next(api["code"]["privacy_taint"] for api in out["code_inventory.json"]["apis"]
+                if api["method"] == method and api["path"] == path)
+
+
+def _flows(taint):
+    return sorted((item["source"]["field"], item["sink"]["kind"], item["sink"]["line"], bool(item.get("fragment")),
+                   bool(item.get("bg"))) for item in taint["findings"])
+
+
+def _source_sinks(out, method, path):
+    return {(item["source"]["field"], item["sink"]["kind"]) for item in _taint(out, method, path)["findings"]}
+
+
+def test_each_sink_kind_is_reached(on):
+    out = _scan()
+    assert _flows(_taint(out, "POST", "/users")) == [
+        ("email", "database", 12, False, False),        # asyncpg execute in store.save_user
+        ("email", "http", 16, False, True),             # httpx post in the background task
+        ("email", "log", 32, False, False),
+        ("email", "response", 38, False, False),
+        ("phone_number", "log", 33, True, False)]       # f-string with other text: a part
+    taint = _taint(out, "POST", "/users")
+    assert taint["status"] == "complete" and taint["unresolved"] == []
+    http = next(item for item in taint["findings"] if item["sink"]["kind"] == "http")
+    assert (http["sink"]["method"], http["sink"]["library"], http["sink"]["target"], http["sink"]["path"]) == \
+        ("POST", "httpx", "mailer", "/send")            # filled from the shared link of the same call site
+    assert http["via"] == [{"file": "users/app/main.py", "line": 37, "handler": "sign_up"}]
+    database = next(item for item in taint["findings"] if item["sink"]["kind"] == "database")
+    assert {key: database["sink"][key] for key in ("repository", "operation", "table", "system", "database")} == \
+        {"repository": "asyncpg.Connection", "operation": "write", "table": "users", "system": "postgresql",
+         "database": "users"}
+    assert database["source"] == {"field": "email", "in": "body", "file": "users/app/main.py", "line": 31,
+                                  "types": ["email"]}
+
+
+def test_redis_orm_exceptions_responses_and_dependencies(on):
+    out = _scan()
+    lookup = _taint(out, "GET", "/users/lookup")
+    assert _flows(lookup) == [
+        ("email", "database", 44, False, False),        # Redis set: the key
+        ("email", "log", 11, True, False),              # "lookup " + email in the shared helper
+        ("email", "response", 46, True, False),         # HTTPException(detail=f"...")
+        ("email", "response", 47, False, False),        # JSONResponse(content=...lower())
+        ("x-user-phone", "database", 44, False, False)]  # a header value as a Redis key
+    assert _flows(_taint(out, "PUT", "/profile")) == [("email", "database", 65, False, False)]
+    orm = _taint(out, "PUT", "/profile")["findings"][0]["sink"]
+    assert (orm["call"], orm["repository"], orm["table"]) == ("db.add", "sqlalchemy.orm.Session", "users")
+    me = _taint(out, "GET", "/me")
+    assert {(item["source"]["field"], item["source"]["in"], tuple(item["source"]["types"]))
+            for item in me["findings"]} == {("authorization", "header", ("access_token",)),
+                                            ("email", "body", ("email",))}
+
+
+def test_two_calls_on_one_line_are_two_sinks(on):
+    out = _scan()
+    sinks = [item["sink"] for item in _taint(out, "GET", "/users/lookup")["findings"]
+             if item["sink"]["kind"] == "database"]
+    assert sorted((sink["call"], sink["operation"]) for sink in sinks) == \
+        [("store.cache.get", "read"), ("store.cache.set", "write")]
+    assert len({sink["start_byte"] for sink in sinks}) == 2 and len({sink["line"] for sink in sinks}) == 1
+    source = APP["users/app/main.py"].encode()
+    assert [source[sink["start_byte"]:].split(b"(")[0].decode() for sink in sorted(sinks, key=lambda s: s["call"])] \
+        == ["store.cache.get", "store.cache.set"]       # the start byte names the call itself
+
+
+def test_a_hash_cuts_the_flow(on):
+    out = _scan()
+    assert all(item["source"]["field"] != "password" for item in _taint(out, "POST", "/users")["findings"])
+
+
+def test_an_outside_function_leaves_the_api_partial(on):
+    taint = _taint(_scan(), "POST", "/tokens")
+    assert taint["status"] == "partial" and taint["unresolved"] == ["call_target_unresolved"]
+    assert _flows(taint) == [("email", "log", 11, True, False)]   # jwt.encode's result is not followed
+
+
+def test_a_shared_helper_gives_one_flow_per_api(on):
+    out = _scan()
+    flows = out["code_flow.json"]["privacy_flows"]
+    assert flows["status"] == "ran"
+    audit = sorted((flow["entry_api"]["method"], flow["entry_api"]["path"], flow["entry_api"]["service"])
+                   for flow in flows["flows"] if flow["sink"]["file"] == "users/app/helpers.py"
+                   and flow["sink"]["kind"] == "log")
+    assert audit == [("GET", "/users/lookup", "users"), ("POST", "/tokens", "users")]
+
+
+def test_negative_cases(on):
+    out = _scan()
+    # a value read from the database is not a source; user_id is not personal
+    assert _taint(out, "GET", "/users/{user_id}") == {"status": "not_analyzed", "findings": [], "unresolved": []}
+    fields = {item["source"]["field"] for api in out["code_inventory.json"]["apis"]
+              for item in api["code"]["privacy_taint"]["findings"]}
+    assert "nickname" not in fields and "item" not in fields
+    assert _taint(out, "POST", "/send")["status"] == "not_analyzed"      # a dict body never read
+    assert "S3CR3T" not in dump(out)
+
+
+EXTRA = """import logging
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+
+from app.main import SignUp
+from app.models import User
+
+router = APIRouter()
+log = logging.getLogger(__name__)
+
+
+class Filters:
+    def __init__(self, mobile_phone: str, page: int = 1):
+        self.mobile_phone = mobile_phone
+        self.page = page
+
+
+class Contact(BaseModel):
+    home_address: str
+
+
+def describe(person, *rest, **more):
+    return person
+
+
+@router.post("/copy")
+def copy_user(body: SignUp, filters: Filters = Depends(), contact: Contact = Depends()):
+    first, second = body.email, body.nickname
+    data = body.model_dump()
+    user = User(**data)
+    log.info(user.email)
+    log.info(first)
+    log.info(body.email[:3])
+    log.info(data["address"]["street_address"])
+    log.info(len(body.phone_number))
+    log.info(filters.mobile_phone)
+    log.info(describe(contact.home_address))
+    log.info(" ".join([body.phone_number, "x"]))
+    log.info(str(body.password).upper())
+    return body
+"""
+
+
+def test_propagation_forms(on):
+    files = copy.deepcopy(APP)
+    files["users/app/extra.py"] = EXTRA
+    files["users/app/main.py"] += "\nfrom app import extra\napp.include_router(extra.router)\n"
+    out = _scan(files)
+    lines = {line: number for number, line in enumerate(EXTRA.splitlines(), 1)}
+    logs = {(item["source"]["field"], item["sink"]["line"], bool(item.get("fragment")))
+            for item in _taint(out, "POST", "/copy")["findings"] if item["sink"]["kind"] == "log"}
+    at = lambda text: lines["    log.info(" + text + ")"]
+    assert logs == {("email", at("user.email"), False),                      # **model_dump() into an ORM object
+                    ("email", at("first"), False),                           # tuple unpacking
+                    ("email", at("body.email[:3]"), True),                   # slicing: a part
+                    ("address.street_address", at('data["address"]["street_address"]'), False),
+                    ("mobile_phone", at("filters.mobile_phone"), False),     # a Depends() class's __init__
+                    ("home_address", at("describe(contact.home_address)"), False),
+                    ("phone_number", at('" ".join([body.phone_number, "x"])'), True),
+                    ("password", at("str(body.password).upper()"), False)}
+    response = {item["source"]["field"] for item in _taint(out, "POST", "/copy")["findings"]
+                if item["sink"]["kind"] == "response"}
+    assert response == {"email", "phone_number", "password", "address.street_address"}   # the whole model
+
+
+def test_a_handler_the_engine_fails_on_is_partial_and_the_scan_goes_on(on, monkeypatch):
+    from sade_code_worker.scan.python import privacy
+
+    def broken(self):
+        raise ValueError("S3CR3T-in-a-message")
+
+    monkeypatch.setattr(privacy.Frame, "run", broken)
+    out = _scan()
+    taints = [api["code"]["privacy_taint"] for api in out["code_inventory.json"]["apis"]]
+    assert {taint["status"] for taint in taints} == {"partial"}
+    assert all(taint["unresolved"] == ["handler_body_unresolved"] for taint in taints)
+    assert "S3CR3T" not in dump(out)
