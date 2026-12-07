@@ -780,3 +780,14 @@ def test_scope_with_http_method_is_not_read():
       @Bean @Order(2) SecurityFilterChain web(HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }"""), LOGIN_CONTROLLER)
     assert auth[("GET", "/orders/latest")] is None
+
+
+@pytest.mark.parametrize("hook", ["@Component class JwtFilter extends OncePerRequestFilter {}",
+                                  "class LoginCheck implements HandlerInterceptor {}"])
+def test_openapi_leaves_permit_all_unconfirmed_when_an_own_filter_may_check_logins(hook):
+    artifacts = _artifacts(LAMBDA_CHAIN, CONTROLLER + "\n" + hook)
+    doc = next(doc for name, doc in artifacts.items() if name.startswith("OpenAPI/"))
+    assert "security" not in doc["paths"]["/public/info"]["get"]
+    assert any(issue["code"] == "SECURITY_UNRESOLVED" and issue["at"] == "/paths/~1public~1info/get"
+               for issue in doc["x-sade"]["scan"]["issues"])
+    assert _auth(LAMBDA_CHAIN, CONTROLLER + "\n" + hook)[("GET", "/public/info")] == "anonymous"

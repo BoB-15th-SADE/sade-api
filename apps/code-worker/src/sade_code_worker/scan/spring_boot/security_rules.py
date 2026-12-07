@@ -975,7 +975,8 @@ class SecurityRules:
         if chain and chain.custom_authentication:
             return auth, None
         if mode == "anonymous":
-            return auth, {"mode": "anonymous"}
+            # a filter or interceptor of the module's own may still check logins outside the chain
+            return auth, None if module in getattr(self.unread_auth, "hooked", ()) else {"mode": "anonymous"}
         if mode != "required":
             return auth, None
         roles = {rule.role} if rule and rule.role else set()
