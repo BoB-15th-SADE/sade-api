@@ -486,6 +486,11 @@ def _new_edge(edge) -> bool:
                                   for item in evidence)
 
 
+def _new_output(analysis: Analysis) -> bool:
+    return any(map(_new_api, analysis.apis)) or any(map(_new_edge, analysis.edges)) or any(
+        str((source or {}).get("file", "")).endswith(NEW_SOURCES) for source in analysis.definition_sources.values())
+
+
 def _bundle(result: dict) -> dict:
     stored = json.loads(json.dumps(result))            # what the classifier reads back from storage
     return {"inventory": stored["code_inventory.json"], "flow": stored["code_flow.json"],
@@ -597,16 +602,15 @@ def _without(snapshot, scan_id, analysis: Analysis, build_evidence, requested_pr
 def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, *,
                     build_evidence: list[dict] | None = None,
                     requested_profiles: dict[str, list[str]] | None = None) -> dict[str, dict]:
-    # switches off: a contract error still fails the scan as before, so Spring / Node.js / PHP results stay as they were;
-    # with a switch on, a dropped API leaves API_INVALID, which also makes code_evidence partial (code_declarations)
-    guarded = python_enabled() or rust_enabled()
+    # only a scan with Python / Rust output is guarded: without one (or with both switches off) a contract error still
+    # fails the scan as before, so Spring / Node.js / PHP results stay as they were; when guarded, a dropped API leaves
+    # API_INVALID, which also makes code_evidence partial (code_declarations)
+    guarded = (python_enabled() or rust_enabled()) and _new_output(analysis)
     if guarded:
         _drop_invalid(analysis)
     result = _assemble(snapshot, scan_id, analysis, build_evidence, requested_profiles)
-    # the guard only ever touches Python / Rust parts: with none, skip the classifier check (its cost) altogether
-    new_output = any(map(_new_api, analysis.apis)) or any(map(_new_edge, analysis.edges)) or any(
-        str((source or {}).get("file", "")).endswith(NEW_SOURCES) for source in analysis.definition_sources.values())
-    if guarded and new_output and _classifier_error(result) is not None:
+    # the guard only ever touches Python / Rust parts: with none left, skip the classifier check (its cost) altogether
+    if guarded and _new_output(analysis) and _classifier_error(result) is not None:
         _guard_new_languages(snapshot, scan_id, analysis, build_evidence, requested_profiles, result)
         result = _assemble(snapshot, scan_id, analysis, build_evidence, requested_profiles)
     validate_artifacts(result)

@@ -1,15 +1,16 @@
-"""Languages still behind a switch (decision G1): SADE_LANG_PYTHON=1 (FastAPI), SADE_LANG_RUST=1 (reqwest calls).
+"""Language switches (decision G1): SADE_LANG_PYTHON (FastAPI), SADE_LANG_RUST (reqwest calls). On by default since
+stage 7; "0" turns a language off.
 
-Any other value, or none, leaves the language off from the very first step: its files are not read
-(github_source_reader, pyrs_sources), so the other languages' input, file limit and results stay as they were.
+A language that is off is off from the very first step: its files are not read (github_source_reader,
+pyrs_sources), so the other languages' input, file limit and results stay as they were without it.
 """
 
 import os
 
 
 def python_enabled() -> bool:
-    return os.environ.get("SADE_LANG_PYTHON", "").strip() == "1"
+    return os.environ.get("SADE_LANG_PYTHON", "1").strip() != "0"
 
 
 def rust_enabled() -> bool:
-    return os.environ.get("SADE_LANG_RUST", "").strip() == "1"
+    return os.environ.get("SADE_LANG_RUST", "1").strip() != "0"

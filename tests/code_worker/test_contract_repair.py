@@ -1,5 +1,5 @@
-"""One part the contract rejects leaves an issue and is left out; the rest of the scan stays (with SADE_LANG_PYTHON
-or SADE_LANG_RUST on)."""
+"""One part the contract rejects leaves an issue and is left out; the rest of the scan stays (in a scan with
+Python / Rust output)."""
 
 from sade_code_worker.scan.artifact_builder import _drop_invalid
 from sade_code_worker.scan.contract_validation import repair_type_node, validate_flow, validate_inventory
@@ -89,21 +89,16 @@ def test_with_the_switches_off_nothing_is_dropped(monkeypatch):
     # Spring / Node.js / PHP stay as they were: nothing is dropped unless SADE_LANG_PYTHON or SADE_LANG_RUST is on
     import pytest
     from sade_code_worker.scan import artifact_builder
-    monkeypatch.delenv("SADE_LANG_PYTHON", raising=False)
-    monkeypatch.delenv("SADE_LANG_RUST", raising=False)
+    monkeypatch.setenv("SADE_LANG_PYTHON", "0")
+    monkeypatch.setenv("SADE_LANG_RUST", "0")
     monkeypatch.setattr(artifact_builder, "_drop_invalid", lambda analysis: pytest.fail("dropped with switches off"))
     analysis = Analysis([{**_api("/b", {"type": "string"}, 2), "method": 7}], {}, {}, [], [], [])
     with pytest.raises(Exception):         # snapshot None: build_artifacts stops later, after the check
         artifact_builder.build_artifacts(None, "scan-1", analysis)
 
 
-def test_an_api_left_out_makes_the_code_evidence_partial(monkeypatch):
-    # a Spring API the contract rejects (a switch on) is no silent loss: Inventory issue and code_evidence partial
-    import textwrap
-    from sade_code_worker.github_source_reader import SourceSnapshot
-    from sade_code_worker.scan import artifact_builder, scan_snapshot
-    from .test_code_evidence import FILES
-    monkeypatch.setenv("SADE_LANG_PYTHON", "1")
+def _reject_post(monkeypatch):
+    from sade_code_worker.scan import artifact_builder
     real = artifact_builder.check_api
 
     def reject_post(api, base, defs):
@@ -111,9 +106,32 @@ def test_an_api_left_out_makes_the_code_evidence_partial(monkeypatch):
             raise ValueError(f"{base}/method: rejected")
         real(api, base, defs)
     monkeypatch.setattr(artifact_builder, "check_api", reject_post)
-    snapshot = SourceSnapshot("acme/demo", "https://github.com/acme/demo", "a" * 40, None,
-                              {path: textwrap.dedent(text) for path, text in FILES.items()})
-    out = scan_snapshot(snapshot, "scan-1")
+
+
+def _spring_snapshot(extra=None):
+    import textwrap
+    from sade_code_worker.github_source_reader import SourceSnapshot
+    from .test_code_evidence import FILES
+    return SourceSnapshot("acme/demo", "https://github.com/acme/demo", "a" * 40, None,
+                          {**{path: textwrap.dedent(text) for path, text in FILES.items()}, **(extra or {})})
+
+
+def test_without_python_or_rust_output_nothing_is_dropped(monkeypatch):
+    # stage 7: the switches are on by default, so a Spring-only scan must keep its old behaviour (nothing dropped)
+    import pytest
+    from sade_code_worker.scan import artifact_builder, scan_snapshot
+    monkeypatch.delenv("SADE_LANG_PYTHON", raising=False)
+    monkeypatch.delenv("SADE_LANG_RUST", raising=False)
+    monkeypatch.setattr(artifact_builder, "_drop_invalid", lambda analysis: pytest.fail("dropped without new output"))
+    assert scan_snapshot(_spring_snapshot(), "scan-1")["code_inventory.json"]["apis"]
+
+
+def test_an_api_left_out_makes_the_code_evidence_partial(monkeypatch):
+    # in a scan with Python output, a Spring API the contract rejects is no silent loss: issue and code_evidence partial
+    from sade_code_worker.scan import scan_snapshot
+    monkeypatch.setenv("SADE_LANG_PYTHON", "1")
+    _reject_post(monkeypatch)
+    out = scan_snapshot(_spring_snapshot(GUARD_APP), "scan-1")
     methods = [api["method"] for api in out["code_inventory.json"]["apis"]]
     assert "POST" not in methods and "GET" in methods
     assert "API_INVALID" in [issue["code"] for issue in out["code_inventory.json"]["scan"]["issues"]]

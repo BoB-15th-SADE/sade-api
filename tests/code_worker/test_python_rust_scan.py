@@ -26,8 +26,8 @@ def _edges(flow, kind):
 
 
 def test_switches_off_take_the_old_path(monkeypatch):
-    monkeypatch.delenv("SADE_LANG_PYTHON", raising=False)
-    monkeypatch.delenv("SADE_LANG_RUST", raising=False)
+    monkeypatch.setenv("SADE_LANG_PYTHON", "0")
+    monkeypatch.setenv("SADE_LANG_RUST", "0")
     out = scan_snapshot(snapshot(), "scan-1")
     assert out["code_inventory.json"]["apis"] == []
     assert _edges(out["code_flow.json"], "http_call") == []
@@ -287,8 +287,8 @@ def test_unsupported_python_frameworks_and_rust_clients_are_reported(on):
 
 
 def test_unsupported_dependencies_are_not_read_while_the_switches_are_off(monkeypatch):
-    monkeypatch.delenv("SADE_LANG_PYTHON", raising=False)
-    monkeypatch.delenv("SADE_LANG_RUST", raising=False)
+    monkeypatch.setenv("SADE_LANG_PYTHON", "0")
+    monkeypatch.setenv("SADE_LANG_RUST", "0")
     out = scan_snapshot(snapshot(UNSUPPORTED), "scan-1")
     assert not [issue for artifact in ("code_inventory.json", "code_flow.json")
                 for issue in out[artifact]["scan"]["issues"] if issue["code"] == "FRAMEWORK_UNSUPPORTED"]

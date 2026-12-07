@@ -785,8 +785,8 @@ async fn main() -> Result<(), reqwest::Error> {
 
 
 def test_switch_off_reads_no_rust(monkeypatch):
-    monkeypatch.delenv("SADE_LANG_RUST", raising=False)
-    monkeypatch.delenv("SADE_LANG_PYTHON", raising=False)
+    monkeypatch.setenv("SADE_LANG_RUST", "0")
+    monkeypatch.setenv("SADE_LANG_PYTHON", "0")
     out = scan_snapshot(snapshot(FLOW), "scan-1")
     assert not [edge for edge in out["code_flow.json"]["edges"] if edge["kind"] == "http_call"]
 
