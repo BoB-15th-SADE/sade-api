@@ -390,3 +390,130 @@ def declared(authorization: str = Header()):
     out = _scan(files)
     assert _taint(out, "GET", "/scheme")["findings"] == []
     assert [item["source"]["field"] for item in _taint(out, "GET", "/declared")["findings"]] == ["authorization"]
+
+
+def test_a_header_the_middleware_reads_is_a_source_of_every_api_at_the_middleware(on):
+    # privacy.md P-1 E-4: the project middleware's headers are request fields of each API it covers; the flow it
+    # makes is found once per API, located in the middleware
+    files = {"svc/requirements.txt": "fastapi\n", "svc/main.py": '''import logging
+from fastapi import FastAPI, Request
+from starlette.authentication import AuthenticationBackend
+from starlette.middleware import Middleware
+from starlette.middleware.authentication import AuthenticationMiddleware
+
+log = logging.getLogger(__name__)
+
+
+class Backend(AuthenticationBackend):
+    async def authenticate(self, conn):
+        log.info(conn.headers.get("x-user-email"))
+
+
+app = FastAPI(middleware=[Middleware(AuthenticationMiddleware, backend=Backend())])
+
+
+@app.middleware("http")
+async def audit(request: Request, call_next):
+    log.info(request.headers["authorization"])
+    return await call_next(request)
+
+
+@app.get("/a")
+def a():
+    return {}
+
+
+@app.get("/b")
+def b():
+    return {}
+'''}
+    out = _scan(files)
+    for path in ("/a", "/b"):
+        taint = _taint(out, "GET", path)
+        assert {(item["source"]["field"], item["sink"]["kind"], item["sink"]["line"]) for item in taint["findings"]} \
+            == {("x-user-email", "log", 12), ("authorization", "log", 20)}
+        assert taint["unresolved"] == []                   # call_next(request) hands the request on, nothing lost
+    params = {api["path"]: [(item["in"], item["name"]) for item in api["fields"]["request"]["parameters"]]
+              for api in out["code_inventory.json"]["apis"]}
+    assert params["/a"] == params["/b"] == [("header", "x-user-email"), ("header", "authorization")]
+
+
+def test_the_response_model_drops_what_it_does_not_name_and_says_what_it_cannot_read(on):
+    # a field the response model (or its include / exclude) leaves out is no response flow; a model the scan cannot
+    # close (extra="allow", a library base) takes the value whole; an upload, a by_alias dump and a filter that is not
+    # a literal are said
+    files = {"svc/requirements.txt": "fastapi\n", "svc/main.py": '''from fastapi import FastAPI, File, UploadFile
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+app = FastAPI()
+
+
+class SignUp(BaseModel):
+    email: EmailStr
+    phone: str
+    nickname: str
+
+
+class Contact(BaseModel):
+    email: EmailStr = Field(alias="contactEmail")
+
+
+class Out(BaseModel):
+    nickname: str
+    phone: str
+    contact: Contact
+
+
+class Open(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    nickname: str
+
+
+@app.post("/model", response_model=Out, response_model_exclude={"phone"})
+def model(body: SignUp):
+    return {"nickname": body.nickname, "phone": body.phone, "email": body.email,
+            "contact": {"contactEmail": body.email, "other": body.phone}}
+
+
+@app.post("/annotated")
+def annotated(body: SignUp) -> list[Out]:
+    return [body]
+
+
+@app.post("/open", response_model=Open)
+def opened(body: SignUp):
+    return {"nickname": body.nickname, "email": body.email}
+
+
+@app.post("/none", response_model=None)
+def none(body: SignUp):
+    return {"email": body.email}
+
+
+@app.post("/unread", response_model=Out, response_model_exclude=HIDDEN)
+def unread(body: SignUp):
+    return {"phone": body.phone}
+
+
+@app.post("/upload")
+def upload(email: str, file: UploadFile = File()):
+    return {"email": email}
+
+
+@app.post("/alias")
+def alias(body: Contact):
+    return body.model_dump(by_alias=True)
+'''}
+    out = _scan(files)
+    sent = {path: {item["source"]["field"] for item in _taint(out, "POST", path)["findings"]
+                   if item["sink"]["kind"] == "response"}
+            for path in ("/model", "/annotated", "/open", "/none", "/unread", "/upload")}
+    assert sent["/model"] == {"email"}                  # contact.contactEmail only; phone excluded, email not in Out
+    assert sent["/annotated"] == {"phone"}              # Out has no email
+    assert sent["/open"] == {"email"}                   # extra="allow": the value is taken whole
+    assert sent["/none"] == {"email"}
+    assert sent["/unread"] == {"phone"}
+    assert _taint(out, "POST", "/unread")["unresolved"] == ["response_filter_unresolved"]
+    assert sent["/upload"] == {"email"}
+    assert "upload_not_followed" in _taint(out, "POST", "/upload")["unresolved"]
+    assert "alias_keys_not_mapped" in _taint(out, "POST", "/alias")["unresolved"]

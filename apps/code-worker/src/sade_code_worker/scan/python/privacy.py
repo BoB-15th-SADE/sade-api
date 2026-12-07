@@ -21,7 +21,8 @@ sinks        the handler's return value, JSONResponse / Response classes, HTTPEx
              BackgroundTasks.add_task(fn, value) followed into fn (bg).
 Anything not followed makes the API `partial` with the reason in `unresolved`: a personal value given to a function
 outside the project or to a method whose target is not known (call_target_unresolved), a request map whose keys are
-not known reaching a sink (request_map_unresolved), middleware of the app (middleware_not_traced), a handler the
+not known reaching a sink (request_map_unresolved), a middleware of the app not read (middleware_not_traced; the
+project's own middleware runs before each API with the request, P-1 E-4), a handler the
 reader failed on (handler_body_unresolved) and the limits (analysis_limit, finding_limit).
 Nothing of a value is written: flows name fields, types, files and lines.
 """
@@ -96,7 +97,8 @@ class Value:
     sources: frozenset = frozenset()
     keys: dict = field(default_factory=dict)       # dict keys, list positions, object attributes
     model: Model | None = None
-    request: str | None = None          # "request" (the Request object) or "map:<in>" (request values read by key)
+    request: str | None = None          # "request" (the Request object), "map:<in>" (request values read by key),
+    #                                     "next" (a middleware's call_next)
     cls: tuple | None = None            # (module, class node) of a project object
 
     def merge(self, other: "Value") -> "Value":
@@ -167,6 +169,37 @@ def project_class(values, module, annotation):
         return None
     found = values.resolve(module, node)
     return (found[1], found[2]) if found and found[0] == "class" else None
+
+
+WRAPPERS = {"Optional", "Union", "list", "List", "Sequence", "set", "Set", "frozenset", "FrozenSet", "tuple", "Tuple",
+            "Annotated", "None", "typing", "t"}
+MODEL_BASES = {"BaseModel", "SQLModel", "object"}
+
+
+def response_class(values, module, annotation, depth: int = 0):
+    """The project model a response annotation validates into, when the scan knows every field pydantic keeps: one
+    class under Optional / list / ...; its bases project classes or BaseModel; no extra="allow". Else None: the
+    returned value is then taken whole (a generic Page[T], a union, a library model, a RootModel are not filtered)."""
+    names = {name.rsplit(".", 1)[-1] for name in re.findall(r"[A-Za-z_][\w.]*", module.text(annotation))} - WRAPPERS
+    cls = project_class(values, module, annotation) if len(names) == 1 else None
+    return cls if cls is not None and _closed(values, *cls, depth) else None
+
+
+def _closed(values, module, cls, depth: int = 0) -> bool:
+    if depth > MODEL_DEPTH or re.search(r"\bextra\s*=\s*(['\"]allow['\"]|Extra\.allow)|__root__|__getattr__|computed_field|model_serializer",
+                                        module.text(cls)):
+        return False
+    bases = cls.child_by_field_name("superclasses")
+    for base in bases.named_children if bases is not None else []:
+        if base.type == "keyword_argument":
+            continue
+        found = values.resolve(module, base) if base.type in ("identifier", "attribute") else None
+        if found and found[0] == "class":
+            if not _closed(values, found[1], found[2], depth + 1):
+                return False
+        elif module.text(base).rsplit(".", 1)[-1] not in MODEL_BASES:
+            return False
+    return True
 
 
 def class_members(values, module, cls, kind: str, depth: int = 0) -> dict:
@@ -259,6 +292,7 @@ class Trace:
         self.stack: list[tuple] = []
         self.frames = 0
         self.bg = 0
+        self.response: tuple = (None, None)    # (the response model's class, its include / exclude) when filtered
 
     # sources
 
@@ -266,6 +300,8 @@ class Trace:
                types: frozenset | None = None) -> Value:
         if not name:
             return NONE
+        if types is None and where == "header" and name.lower() == "authorization":
+            types = TOKEN                       # declared or read from request.headers alike (P-1)
         types = types if types is not None else self.privacy.types_of(name, annotation, owner)
         if not types:
             return NONE
@@ -305,6 +341,42 @@ class Trace:
             self.unresolved.add("request_map_unresolved")
         return found
 
+    def sent(self, value: Value, cls: tuple, keep, depth: int = 0) -> set:
+        """The sources of a returned value its response model lets through: a key or attribute the model (or its
+        response_model_include / exclude) does not name is dropped, as pydantic drops it; the rest as expand()."""
+        if depth > MODEL_DEPTH:
+            return self.expand(value)
+        found = set(value.sources)
+        if value.keys and all(key.isdigit() for key in value.keys):     # a list: each element
+            for child in value.keys.values():
+                found |= self.sent(child, cls, keep, depth + 1)
+            return found
+        accepted = {}                           # a key the model takes (field name or alias) -> (field, child model)
+        for name, (owner, annotation) in class_members(self.values, cls[0], cls[1], "fields").items():
+            if keep is not None and not keep(name):
+                continue
+            child = response_class(self.values, owner, annotation) if annotation is not None else None
+            accepted[name] = (name, child)
+            right = annotation.parent.child_by_field_name("right") if annotation is not None else None
+            for alias in re.findall(r"\b(?:validation_)?alias\s*=\s*['\"]([^'\"]+)['\"]",
+                                    owner.text(right) if right is not None else ""):
+                accepted[alias] = (name, child)
+        for key, child in value.keys.items():
+            if key in accepted:
+                name, model = accepted[key]
+                found |= self.sent(child, model, keep.sub(name) if keep else None, depth + 1) if model else \
+                    self.expand(child, depth + 1)
+        if value.model is not None:
+            for key, (name, model) in accepted.items():
+                if key == name:
+                    child = self.field(value.model, name)
+                    found |= self.sent(child, model, keep.sub(name) if keep else None, depth + 1) if model else \
+                        self.expand(child, depth + 1)
+        if value.request is not None:
+            self.sourced = True
+            self.unresolved.add("request_map_unresolved")
+        return found
+
     # parameters
 
     def parameter(self, module, function, name, annotation, default, path_vars: set, depth: int) -> Value:
@@ -335,10 +407,16 @@ class Trace:
         if base in ("dict", "Dict", "Mapping", "Any") and where in (None, "body", "form"):
             return Value(request="map:" + (where or "body"))
         if where == "file":
-            return NONE                       # shortcut: an upload's filename / content is not followed
+            self.unresolved.add("upload_not_followed")   # an upload's filename / content is not followed: said
+            return NONE
         where = where or "query"
-        alias = re.search(r"\balias\s*=\s*['\"]([^'\"]+)['\"]", written)
-        field_name = alias.group(1) if alias else name.replace("_", "-") if where == "header" else name
+        # the name the request carries, as python/fields.py reads it: validation_alias > alias (F-REQ-08), a header's
+        # underscores turned to dashes unless convert_underscores=False, header names in lower case
+        alias = re.search(r"\bvalidation_alias\s*=\s*['\"]([^'\"]+)['\"]", written) or \
+            re.search(r"(?<![\w.])alias\s*=\s*['\"]([^'\"]+)['\"]", written)
+        convert = not re.search(r"\bconvert_underscores\s*=\s*False\b", written)
+        field_name = alias.group(1) if alias else name.replace("_", "-") if where == "header" and convert else name
+        field_name = field_name.lower() if where == "header" else field_name
         if where == "header" and field_name.lower() == "authorization":
             return self.source(field_name, where, module, site, types=TOKEN)
         return self.source(field_name, where, module, site, owner.text(declared) if declared is not None else "")
@@ -481,8 +559,9 @@ class Frame:
             value = self.eval(node.named_children[0]) if node.named_children else NONE
             self.returns = self.returns.merge(value)
             if self.handler:
-                # shortcut: response_model= does not filter the fields, upgrade once python/fields.py reads it
-                self.sink({"kind": "response"}, node, self.trace.expand(value))
+                model, keep = self.trace.response
+                self.sink({"kind": "response"}, node, self.trace.sent(value, model, keep) if model is not None
+                          else self.trace.expand(value))
         elif kind == "if_statement":
             self.eval(node.child_by_field_name("condition"))
             before, outs, otherwise = self.env, [], False
@@ -742,6 +821,8 @@ class Frame:
             return NONE
         if callee.type == "attribute" and module.text(callee.child_by_field_name("attribute")) == "add_task":
             return self.background(node)
+        if callee.type == "identifier" and getattr(self.env.get(module.text(callee)), "request", None) == "next":
+            return NONE                         # a middleware's call_next(request): the request goes on to the API
         positional, keywords, stars, doubles = self.args(node)
         everything = union([*positional, *keywords.values(), *stars, *doubles])
         carried = self.trace.expand(everything)
@@ -817,7 +898,10 @@ class Frame:
             self.store(receiver_node, receiver.merge(given if verb == "update" else Value(frozenset(carried))))
             return NONE
         if verb in KEEP_METHODS:
-            # shortcut: a Pydantic field alias / by_alias dump keeps the Python name, upgrade with python/fields.py
+            if any(re.fullmatch(r"by_alias\s*=\s*True", module.text(item))
+                   for item in node.child_by_field_name("arguments").named_children):
+                # the dump's keys are the aliases; the value keeps the Python names, so a read by key may be missed
+                self.trace.unresolved.add("alias_keys_not_mapped")
             return receiver
         if verb in FRAGMENT_METHODS:
             return self.part(receiver.merge(union([*positional, *keywords.values(), *stars])))
@@ -927,6 +1011,26 @@ class Frame:
         self.trace.finding(sources, sink, self.via, start)
 
 
+def _response(values, module, function, options, trace: Trace) -> tuple:
+    """(class, keep) of the model FastAPI validates a handler's return value into: response_model=, else the return
+    annotation; (None, None) when the value is taken whole (none, response_model=None, not a model the scan reads)."""
+    from sade_code_worker.scan.python import fields
+    owner, call = options
+    owner = owner or module
+    keywords = arguments(call)[1] if call is not None else {}
+    holder, node = (owner, keywords["response_model"]) if "response_model" in keywords else \
+        (module, function.child_by_field_name("return_type"))
+    cls = response_class(values, holder, node) if node is not None and node.type != "none" else None
+    if cls is None:
+        return None, None
+    given = [keywords.get(name) for name in ("response_model_include", "response_model_exclude")]
+    include, exclude = (fields._filter(owner, item) if item is not None else None for item in given)
+    if any(item is not None and found is None for item, found in zip(given, (include, exclude))):
+        trace.unresolved.add("response_filter_unresolved")     # not a literal: the model's fields are kept, said
+        return cls, None
+    return cls, fields._Keep(include, exclude or {}) if include is not None or exclude else None
+
+
 class PythonPrivacy:
     def __init__(self, saved_rules: dict | None = None):
         from sade_common.sensitive import effective, name_key
@@ -948,12 +1052,28 @@ class PythonPrivacy:
         base = re.sub(r"^(Optional|Annotated)\[", "", annotation).split("[")[0].split("|")[0].split(",")[0].strip()
         return frozenset(types | self.ruleset.source_types(name, base or None))
 
-    def run(self, api: dict, project, settings, module, function, values, dependencies=()) -> dict:
+    def run(self, api: dict, project, settings, module, function, values, dependencies=(), options=(None, None)) \
+            -> dict:
         """dependencies: (module, Depends call) of the route's dependencies= lists (decorator, routers, includes,
-        application): they run on every request, and may log or send request values."""
+        application): they run on every request, and may log or send request values. options: (module, call) of the
+        route options, for response_model= and its include / exclude."""
         trace = Trace(self, values, project, safe_env(settings.env))
+        trace.response = _response(values, module, function, options, trace)
         entry = {"service": settings.name, "method": api["method"], "path": api["path"]}
+        untraced = False
         try:
+            # the app's project middleware runs on every request (privacy.md P-1 E-4): the headers it reads are
+            # request fields of this API, and what it does with them is found once per API, at the middleware
+            for kind, owner, node, site in project.middleware:
+                found = access.project_function(values, kind, owner, node)
+                names = [name for name, _, _ in parameters(*found) if name != "self"] if found else []
+                if found is None or not names or found[0].text(found[1].child_by_field_name("name")) == "__call__":
+                    external = (values.external(owner, node) or "") if node is not None and kind == "class" else ""
+                    untraced = untraced or external.rsplit(".", 1)[-1] not in access.QUIET | {access.AUTHENTICATION}
+                    continue
+                trace.function(found[0], found[1], {names[0]: Value(request="request"),
+                                                    **({names[1]: Value(request="next")} if len(names) > 1 else {})},
+                               [{"file": site["file"], "line": site["line"], "handler": None}], False)
             for owner, call in dependencies:
                 positional, keywords = arguments(call)
                 target = positional[0] if positional else keywords.get("dependency")
@@ -969,8 +1089,8 @@ class PythonPrivacy:
         except Exception:                       # noqa: BLE001 - code the reader cannot follow: this API is partial
             trace.sourced = True
             trace.unresolved.add("handler_body_unresolved")
-        if trace.sourced and project.middleware:
-            trace.unresolved.add("middleware_not_traced")   # app middleware may log or send request values
+        if trace.sourced and untraced:
+            trace.unresolved.add("middleware_not_traced")   # a middleware not read may log or send request values
         result = trace.result()
         for finding in result["findings"]:
             if len(self.flows) >= MAX_SCAN_FLOWS:

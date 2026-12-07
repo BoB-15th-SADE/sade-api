@@ -117,25 +117,64 @@ def _status(module: Module, node, default: str | None = "200") -> str | None:
     return found if found and STATUS.fullmatch(found) else None
 
 
-def _strings(module: Module, node) -> set[str] | None:
-    """Names of a set / list / tuple literal of strings, or the keys of a dict literal (shortcut: a nested include
-    or exclude of a dict literal is not applied, only its top-level keys; nested filters are rare)."""
+def _filter(module: Module, node):
+    """A response_model_include / exclude literal as {name: True | nested filter}: a set / list / tuple of names, or a
+    dict whose values are True / ... or a nested filter ({"__all__": f} of a list field is f). None: not read."""
     node = _bare(node)
     if node is None or node.type not in ("set", "list", "tuple", "dictionary"):
         return None
-    items = [child.child_by_field_name("key") if child.type == "pair" else child for child in node.named_children]
-    names = {string_value(module, item) for item in items}
-    return None if None in names else names
+    found = {}
+    for child in node.named_children:
+        key = string_value(module, child.child_by_field_name("key") if child.type == "pair" else child)
+        if key is None:
+            return None
+        value = _bare(child.child_by_field_name("value")) if child.type == "pair" else None
+        if value is None or value.type in ("true", "ellipsis"):
+            found[key] = True
+        else:
+            nested = _filter(module, value)
+            if nested is None:
+                return None
+            found[key] = nested
+    if set(found) == {"__all__"}:
+        return found["__all__"]
+    return None if "__all__" in found else found
+
+
+class _Keep:
+    """Which fields of a response model FastAPI sends (response_model_include / exclude), level by level."""
+
+    def __init__(self, include: dict | None, exclude: dict):
+        self.include, self.exclude = include, exclude
+
+    def __call__(self, name: str) -> bool:
+        return (self.include is None or name in self.include) and self.exclude.get(name) is not True
+
+    def sub(self, name: str):
+        include = self.include.get(name) if self.include is not None else None
+        exclude = self.exclude.get(name)
+        if not isinstance(include, dict) and not isinstance(exclude, dict):
+            return None
+        return _Keep(include if isinstance(include, dict) else None, exclude if isinstance(exclude, dict) else {})
+
+
+UNREAD_FILTER = object()
 
 
 def _put(properties: dict, path: list, schema: dict) -> None:
-    """A field at a (possibly nested, AliasPath) property path."""
-    if len(path) == 1:
-        properties.setdefault(path[0], schema)
-        return
-    child = properties.setdefault(path[0], {"type": "object", "properties": {}})
-    if "properties" in child:
-        _put(child["properties"], path[1:], schema)
+    """A field at a (possibly nested, AliasPath) property path; an int in the path is a list index: an array level."""
+    key, rest, arrays = path[0], path[1:], 0
+    while rest and isinstance(rest[0], int):
+        rest, arrays = rest[1:], arrays + 1
+    inner = schema if not rest else {"type": "object", "properties": {}}
+    value = inner
+    for _ in range(arrays):
+        value = {"type": "array", "items": value}
+    child = properties.setdefault(key, value)
+    for _ in range(arrays):
+        child = child.get("items", {}) if child.get("type") == "array" else {}
+    if rest and "properties" in child:
+        _put(child["properties"], rest, schema)
 
 
 def _mentions(schema, name: str) -> bool:
@@ -198,6 +237,8 @@ class Reader:
         self.reasons: dict[int, str] = {}           # id(unresolved body) -> why
         self.body_keys: list[str] = []
         self.typed: dict[str, object] = {}          # handler parameter -> annotation, for returned literals
+        self.bindings: list[dict] = []              # type variable -> (module, argument) of generic models read
+        self.notes: list[str] = []                  # types left unresolved inside a schema (TYPE_UNRESOLVED)
 
     # ---------- types ----------
 
@@ -246,6 +287,12 @@ class Reader:
             return self._scalar(name) or _unresolved()
         if node.type not in ("identifier", "attribute"):
             return _unresolved()
+        if node.type == "identifier" and self.bindings and module.text(node) in self.bindings[-1]:
+            bound = self.bindings.pop()                # the argument is written in the outer scope
+            try:
+                return self.type(*bound[module.text(node)], view, depth + 1, keep)
+            finally:
+                self.bindings.append(bound)
         found = self.values.resolve(module, node)
         if found and found[0] == "class":
             return self._class(found[1], found[2], view, depth, keep)
@@ -299,8 +346,19 @@ class Reader:
                              "float": "number", "true": "boolean", "false": "boolean",
                              "none": "null"}.get(_bare(item).type, "string") for item in items})
             return {"type": kinds[0] if len(kinds) == 1 else kinds}
-        # shortcut: a generic model Page[Item] is read as Page with its type variables unresolved; upgrade when
-        # generic models show up in real projects
+        found = self.values.resolve(module, head) if head.type in ("identifier", "attribute") else None
+        if found and found[0] == "class":
+            # a generic model Page[Item]: its type variables (class Page(BaseModel, Generic[T])) stand for the
+            # arguments; written inline, as each parametrization is its own shape
+            params = next((generic[1] for base in self._bases(found[2]) if (generic := _generic(base)) is not None
+                           and self._final(found[1], generic[0]) == "Generic"), [])
+            if params and len(params) == len(items):
+                self.bindings.append({found[1].text(param): (module, item) for param, item in zip(params, items)})
+                try:
+                    return self._model(found[1], found[2], view, depth + 1, keep)
+                finally:
+                    self.bindings.pop()
+            self.notes.append(f"the type arguments of {module.text(head)}[...] are not matched to its type variables")
         return self.type(module, head, view, depth + 1, keep)
 
     # ---------- models ----------
@@ -346,9 +404,21 @@ class Reader:
             return _unresolved()
         if kind.startswith("enum:"):
             return {"type": kind[5:]}
-        if keep is not None:                         # response_model_include / exclude: only this level, inline
-            return self._model(module, cls, view, depth, keep)
-        return self._ref(module, cls, view, depth)
+        config = self.fields(module, cls)[1]
+        if view != "py" and config.get("alias_generator") is not None and \
+                config["alias_generator"][1].type != "none" and self._generator(config) is None:
+            # a project's own alias generator: the names the model is sent and read by are not known
+            generator = config["alias_generator"]
+            self.notes.append(f"model {module.text(cls.child_by_field_name('name'))} names its fields with "
+                              f"alias_generator {generator[0].text(generator[1])[:60]}, which the scan does not read")
+            return _unresolved()
+        self.bindings.append({})                     # another class does not see a generic model's type variables
+        try:
+            if keep is not None:                     # response_model_include / exclude: only this level, inline
+                return self._model(module, cls, view, depth, keep)
+            return self._ref(module, cls, view, depth)
+        finally:
+            self.bindings.pop()
 
     def _ref(self, module, cls, view, depth) -> dict:
         schemas = self.schemas
@@ -383,7 +453,7 @@ class Reader:
         for item in fields.values():
             if keep is not None and not keep(item.name):
                 continue
-            schema = self.type(item.module, item.annotation, view, depth + 1)
+            schema = self.type(item.module, item.annotation, view, depth + 1, keep.sub(item.name) if keep else None)
             for path in self._names(item, config, view):
                 _put(properties, path, schema)
         return {"type": "object", "properties": properties}
@@ -462,21 +532,19 @@ class Reader:
         if name == "AliasChoices":
             return [path for item in positional for path in self._choices(module, item) or []] or None
         if name == "AliasPath":
-            # shortcut: the path stops at its first list index (AliasPath("names", 0) -> names); indexes are rare
-            path = []
+            path = []                                # a list index (AliasPath("names", 0)) is an array level
             for item in positional:
-                if item.type != "string":
-                    break
-                path.append(string_value(module, item))
-            return [path] if path and None not in path else None
+                text = module.text(item)
+                path.append(string_value(module, item) if item.type == "string" else
+                            int(text) if re.fullmatch(r"-?\d+", text.replace(" ", "")) else None)
+            return [path] if path and isinstance(path[0], str) and None not in path else None
         return None
 
     def _generator(self, config: dict):
         found = config.get("alias_generator")
         if found is None:
             return None
-        # shortcut: only pydantic.alias_generators functions are applied; a project's own generator (usual with v1)
-        # leaves field names, upgrade by reading simple generator bodies if they show up
+        # pydantic.alias_generators functions; a project's own generator is not read (the model is unresolved, _class)
         return GENERATORS.get(self._external(found[0], found[1], ("pydantic",)))
 
     def _names(self, item: _Field, config: dict, view: str) -> list[list]:
@@ -498,9 +566,12 @@ class Reader:
 
     # ---------- request ----------
 
-    def request(self, module: Module, function, variables: list[str], dependencies: list) -> tuple[list, list, dict]:
+    def request(self, module: Module, function, variables: list[str], dependencies: list,
+                middleware: list = ()) -> tuple[list, list, dict]:
         """(parameters, parameters_required, body) of a route; dependencies: (module, dependencies= node) of the
-        decorator, routers, include_router calls and the app."""
+        decorator, routers, include_router calls and the app; middleware: (module, function, request name) of the
+        app's project middleware, whose header / query / cookie reads are parameters of every route, as a Node.js
+        app.use() middleware's are (the decision on F-REQ-13: a library scheme's token is not one)."""
         requests = set()
         for name, annotation, default in parameters(module, function):
             if self._final(module, annotation) == "Request":
@@ -512,7 +583,18 @@ class Reader:
         for name in variables:                       # in the path template, not declared (F-REQ-01)
             self._add("path", name, {"type": "string"}, True)
         read = self._reads(module, function, requests) if requests else None
+        for owner, node, request in middleware:
+            self._request_maps(owner, node, {request})
         return self.parameters, self.required, self._body(read)
+
+    def _request_maps(self, module: Module, function, requests: set[str]) -> None:
+        """Literal keys read from request.headers / query_params / cookies in a function: parameters, not required."""
+        for node in walk(function.child_by_field_name("body") or function):
+            if node.type == "attribute" and module.text(node.child_by_field_name("object")) in requests:
+                where = {"query_params": "query", "headers": "header", "cookies": "cookie"}.get(
+                    module.text(node.child_by_field_name("attribute")))
+                if where:
+                    self._add(where, self._key(module, node), {"type": "string"}, False)
 
     def _add(self, where: str, name: str | None, schema: dict, required: bool) -> None:
         if not name:
@@ -668,11 +750,9 @@ class Reader:
                 module.text(node.child_by_field_name("attribute"))
             if owner in requests and attribute in ("json", "body", "form", "stream"):
                 read = read if read == "json" else attribute
-            where = {"query_params": "query", "headers": "header", "cookies": "cookie"}.get(attribute)
-            if owner in requests and where:
-                self._add(where, self._key(module, node), {"type": "string"}, False)
-            elif owner in documents and attribute == "get":
+            if owner in documents and attribute == "get":
                 keys.append(self._key(module, node))
+        self._request_maps(module, function, requests)
         keys += [string_value(module, node.child_by_field_name("subscript")) for node in walk(body)
                  if node.type == "subscript" and module.text(node.child_by_field_name("value")) in documents]
         self.body_keys = [key for key in dict.fromkeys(keys) if key]
@@ -727,6 +807,8 @@ class Reader:
                                            ("application/json", "json"))
         view = "py" if owner.text(keywords.get("response_model_by_alias")) == "False" else "out"
         keep = self._keep(owner, keywords)
+        unread_filter = keep is UNREAD_FILTER
+        keep = None if unread_filter else keep
         direct, plain = [], []
         for value in returns:
             response = self._direct(module, value)
@@ -751,7 +833,9 @@ class Reader:
                 body = self._unread("the handler yields items without an AsyncIterable[...] return type")
             found.append({"status_code": status, "headers": headers, "body": body})
         elif plain or not returns:
-            for body in self._bodies(module, plain, model, media, kind):
+            bodies = [self._unread("response_model_include / exclude is not a literal the scan reads")] \
+                if unread_filter and model is not None else self._bodies(module, plain, model, media, kind)
+            for body in bodies:
                 found.append({"status_code": status, "headers": headers,
                               "body": {"state": "absent"} if status and NO_BODY.fullmatch(status) else body})
         found += direct + [response for node in raises if (response := self._raised(module, node))]
@@ -787,11 +871,15 @@ class Reader:
         return [_json(self._literal(module, value), media) for value in plain]   # F-RES-11
 
     def _keep(self, module: Module, keywords: dict):
-        include = _strings(module, keywords.get("response_model_include"))
-        exclude = _strings(module, keywords.get("response_model_exclude")) or set()
+        """A _Keep for the route's response_model_include / exclude; None without them; UNREAD_FILTER when one is
+        not a literal the scan reads (the response body is then unresolved, never sent unfiltered)."""
+        given = [keywords.get(name) for name in ("response_model_include", "response_model_exclude")]
+        include, exclude = (_filter(module, node) if node is not None else None for node in given)
+        if any(node is not None and found is None for node, found in zip(given, (include, exclude))):
+            return UNREAD_FILTER
         if include is None and not exclude:
             return None
-        return lambda name: (include is None or name in include) and name not in exclude
+        return _Keep(include, exclude or {})
 
     def _literal(self, module: Module, node, depth: int = 0) -> dict:
         """The shape of a returned literal: keys of a dict, types of scalar literals."""
@@ -868,8 +956,8 @@ class Reader:
                     "detail": self._literal(module, detail) if detail is not None else {"type": "string"}}})}
 
     def _declared(self, module: Module, node, view: str, call) -> list:
-        """responses={404: {"model": Message}}: documented only, kept apart as declared evidence (F-RES-09).
-        shortcut: an entry without "model" (only a description or content example) is not listed."""
+        """responses={404: {"model": Message}}: documented only, kept apart as declared evidence (F-RES-09). An entry
+        without "model" is listed too: its content media types with an open schema, or a body not known."""
         node = _bare(node)
         if node is None or node.type != "dictionary":
             return []
@@ -880,9 +968,15 @@ class Reader:
                 continue
             model = next((item.child_by_field_name("value") for item in value.named_children if item.type == "pair"
                           and string_value(module, item.child_by_field_name("key")) == "model"), None)
-            if model is not None:
-                found.append({"status_code": _status(module, pair.child_by_field_name("key"), None), "headers": [],
-                              "body": _json(self.type(module, model, view))})
+            content = next((item.child_by_field_name("value") for item in value.named_children if item.type == "pair"
+                            and string_value(module, item.child_by_field_name("key")) == "content"), None)
+            media = [string_value(module, item.child_by_field_name("key")) for item in content.named_children
+                     if item.type == "pair"] if content is not None and content.type == "dictionary" else []
+            body = _json(self.type(module, model, view)) if model is not None else \
+                {"content": [{"media_type": item, "schema": {"state": "open"}} for item in media]} \
+                if media and None not in media else _unresolved()
+            found.append({"status_code": _status(module, pair.child_by_field_name("key"), None), "headers": [],
+                          "body": body})
         return [{"basis": "declared", "source": {"file": module.path, "line": module.line(call)},
                  "responses": found}] if found else []
 
@@ -920,4 +1014,6 @@ def issues(reader: Reader, index: int, where: str, body: dict, responses: list |
             found.append({"code": "RESPONSES_UNRESOLVED", "at": f"/apis/{index}/fields/responses/{position}/body",
                           "detail": f"Response body of {where} is not known: "
                                     + reader.reasons.get(id(response["body"]), "the body was not read")})
+    for note in dict.fromkeys(reader.notes):
+        found.append({"code": "TYPE_UNRESOLVED", "at": f"/apis/{index}/fields", "detail": f"{where}: {note}"})
     return found

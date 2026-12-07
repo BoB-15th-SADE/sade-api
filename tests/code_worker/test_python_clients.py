@@ -236,6 +236,47 @@ async def p(svc: Annotated[PaymentClient, Depends()]):
 '''
 
 
+def test_a_redis_method_passed_by_reference_is_said_not_read():
+    analysis = _analyze({"main.py": '''import redis
+from fastapi import BackgroundTasks, FastAPI
+
+app = FastAPI()
+r = redis.Redis(host="cache", port=6379)
+
+
+@app.post("/k")
+def k(tasks: BackgroundTasks):
+    tasks.add_task(r.delete, "k")
+'''}, "fastapi\nredis\n")
+    said = [issue["detail"] for issue in analysis.flow_issues if issue["code"] == "CALL_TARGET_UNRESOLVED"]
+    assert any("redis method delete passed by reference" in detail for detail in said)
+
+
+def test_app_state_assigned_two_different_clients_is_not_guessed():
+    analysis = _analyze({"main.py": '''import httpx
+from fastapi import FastAPI, Request
+
+app = FastAPI()
+
+
+@app.on_event("startup")
+async def one():
+    app.state.http = httpx.AsyncClient(base_url="http://a.example")
+
+
+async def reconfigure():
+    app.state.http = httpx.AsyncClient(base_url="http://b.example")
+
+
+@app.get("/x")
+async def x(request: Request):
+    await request.app.state.http.get("/y")
+'''})
+    assert not any("a.example" in (url or "") for _, url, _ in _calls(analysis))
+    said = [issue["detail"] for issue in analysis.flow_issues if issue["code"] == "CALL_TARGET_UNRESOLVED"]
+    assert any("state.http" in detail and "different values" in detail for detail in said)
+
+
 def test_clients_injected_by_lifespan_state_depends_classes_arguments_and_startup():
     # H-PY-81 app.state, H-PY-82 lifespan state, H-PY-83 Depends / Annotated alias, H-PY-84 class attribute and
     # function argument (and unresolved base kept as a path), H-PY-85 on_event("startup") global

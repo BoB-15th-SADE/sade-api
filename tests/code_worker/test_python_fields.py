@@ -71,6 +71,213 @@ def h(user_agent: str = Header(None), x_token: Annotated[list[str] | None, Heade
     assert analysis.openapi_meta[0]["parameters_required"] == [False, False, False, True, False]
 
 
+def test_alias_path_indexes_are_array_levels_and_an_own_alias_generator_is_not_guessed():
+    rows, analysis = _scan('''
+def shout(name: str) -> str:
+    return name.upper()
+
+
+class Loud(BaseModel):
+    model_config = ConfigDict(alias_generator=shout)
+    word: str
+
+
+class Picked(BaseModel):
+    first: str = Field(validation_alias=AliasPath("names", 0))
+    city: str = Field(validation_alias=AliasPath("homes", 0, "city"))
+
+
+@app.post("/loud")
+def loud(body: Loud) -> Loud:
+    return body
+
+
+@app.post("/picked")
+def picked(body: Picked):
+    return {}
+''')
+    assert _body(rows[("POST", "/loud")]) == ("application/json", {"state": "unresolved"})
+    assert _response(rows[("POST", "/loud")]) == ("200", ("application/json", {"state": "unresolved"}))
+    assert any("alias_generator shout" in issue["detail"] for issue in analysis.inventory_issues
+               if issue["code"] == "TYPE_UNRESOLVED")
+    picked = analysis.definitions[_body(rows[("POST", "/picked")])[1]["$ref"].rsplit("/", 1)[-1]]
+    assert picked["properties"] == {
+        "names": {"type": "array", "items": {"type": "string"}},
+        "homes": {"type": "array", "items": {"type": "object", "properties": {"city": {"type": "string"}}}}}
+
+
+def test_generic_models_take_their_type_arguments_or_say_they_cannot():
+    rows, analysis = _scan('''
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+
+class Pet(BaseModel):
+    nick: str
+
+
+class Page(BaseModel, Generic[T]):
+    items: list[T]
+    total: int
+
+
+class Special(Page[T]):
+    note: str
+
+
+@app.get("/pets", response_model=Page[Pet])
+def pets():
+    return {}
+
+
+@app.get("/ints")
+def ints() -> Page[int]:
+    return {}
+
+
+@app.get("/special", response_model=Special[Pet])
+def special():
+    return {}
+''')
+    assert _response(rows[("GET", "/pets")]) == ("200", ("application/json", {"type": "object", "properties": {
+        "items": {"type": "array", "items": {"$ref": "#/$defs/Pet"}}, "total": {"type": "integer"}}}))
+    assert _response(rows[("GET", "/ints")])[1][1]["properties"]["items"] == {"type": "array",
+                                                                             "items": {"type": "integer"}}
+    said = [issue["detail"] for issue in analysis.inventory_issues if issue["code"] == "TYPE_UNRESOLVED"]
+    assert len(said) == 1 and "Special[...]" in said[0]
+
+
+def test_nested_response_filters_apply_and_an_unread_one_leaves_the_body_unresolved():
+    rows, analysis = _scan('''
+class Address(BaseModel):
+    city: str
+    secret: str
+
+
+class Account(BaseModel):
+    name: str
+    password: str
+    address: Address
+    homes: list[Address]
+
+
+HIDDEN = make_filter()
+
+
+@app.get("/e", response_model=Account,
+         response_model_exclude={"password": True, "address": {"secret"}, "homes": {"__all__": {"secret"}}})
+def e():
+    return {}
+
+
+@app.get("/n", response_model=Account, response_model_include={"name": ..., "address": {"city"}})
+def n():
+    return {}
+
+
+@app.get("/x", response_model=Account, response_model_exclude=HIDDEN)
+def x():
+    return {}
+''')
+    city = {"type": "object", "properties": {"city": {"type": "string"}}}
+    assert _response(rows[("GET", "/e")]) == ("200", ("application/json", {"type": "object", "properties": {
+        "name": {"type": "string"}, "address": city, "homes": {"type": "array", "items": city}}}))
+    assert _response(rows[("GET", "/n")]) == ("200", ("application/json", {"type": "object", "properties": {
+        "name": {"type": "string"}, "address": city}}))
+    assert _response(rows[("GET", "/x")]) == ("200", "unresolved")
+    assert any("response_model_include / exclude" in issue["detail"] for issue in analysis.inventory_issues)
+
+
+def test_a_router_included_twice_takes_its_own_include_dependencies_or_says_it_cannot():
+    rows, analysis = _scan('''
+from fastapi import APIRouter
+
+def key(x_key: str = Header()):
+    return x_key
+
+def other(x_other: str = Header()):
+    return x_other
+
+once = APIRouter()
+twice = APIRouter()
+
+@once.get("/o")
+def o():
+    return {}
+
+@twice.get("/t")
+def t():
+    return {}
+
+app.include_router(once, prefix="/once", dependencies=[Depends(key)])
+app.include_router(twice, prefix="/v1", dependencies=[Depends(key)])
+app.include_router(twice, prefix="/v2", dependencies=[Depends(other)])
+''')
+    assert _params(rows[("GET", "/once/o")]) == [("header", "x-key", {"type": "string"})]
+    for path in ("/v1/t", "/v2/t"):
+        api = rows[("GET", path)]
+        assert _params(api) == []                     # neither list is applied to either path
+        assert api["code"]["access"] != "public"
+    said = [issue["detail"] for issue in analysis.inventory_issues if issue["code"] == "PARAMETERS_PARTIAL"]
+    assert len(said) == 2 and "included 2 times" in said[0]
+    assert analysis.flow_issues and all("included 2 times" in issue["detail"] for issue in analysis.flow_issues)
+
+
+def test_middleware_headers_are_parameters_of_every_route_and_scheme_tokens_are_not():
+    # the user's decision on F-REQ-13: like a Node.js app.use() middleware, a header the app's own middleware reads
+    # is a parameter of every route; a library security scheme's token is not one
+    rows, analysis = _scan('''
+from starlette.middleware.base import BaseHTTPMiddleware
+
+key = APIKeyHeader(name="X-Scheme-Key")
+
+
+@app.middleware("http")
+async def api_key(request: Request, call_next):
+    if request.headers.get("X-API-Key") != "k":
+        return JSONResponse({}, status_code=401)
+    return await call_next(request)
+
+
+class Tenant(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        request.state.tenant = request.headers["x-tenant"]
+        return await call_next(request)
+
+
+class Raw:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        headers = dict(scope["headers"])
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(Tenant)
+app.add_middleware(Raw)
+
+
+@app.get("/a")
+def a(q: str, token: str = Depends(key)):
+    return {}
+
+
+@app.get("/b")
+def b():
+    return {}
+''')
+    assert _params(rows[("GET", "/a")]) == [("query", "q", {"type": "string"}),
+                                            ("header", "x-api-key", {"type": "string"}),
+                                            ("header", "x-tenant", {"type": "string"})]
+    assert _params(rows[("GET", "/b")]) == [("header", "x-api-key", {"type": "string"}),
+                                            ("header", "x-tenant", {"type": "string"})]
+    assert analysis.openapi_meta[0]["parameters_required"] == [True, False, False]
+    raw = [issue for issue in analysis.inventory_issues if issue["code"] == "PARAMETERS_PARTIAL"]
+    assert len(raw) == 2 and "ASGI scope" in raw[0]["detail"]
+
+
 def test_path_and_query_parameters_in_both_forms():
     rows, analysis = _scan('''
 @app.get("/items/{item_id}/{other}")
@@ -363,7 +570,7 @@ class Message(BaseModel):
     message: str
 
 
-@app.get("/items/{item_id}", response_model=Item, responses={404: {"model": Message}})
+@app.get("/items/{item_id}", response_model=Item, responses={404: {"model": Message}, 401: {"description": "No"}, 409: {"content": {"text/plain": {}}}})
 def read(item_id: str):
     if item_id == "x":
         return JSONResponse(status_code=404, content={"message": "Item not found"})
@@ -408,7 +615,12 @@ def gone():
                                                                                    "line": HEAD.count("\n") + 10},
                                                    "responses": [{"status_code": "404", "headers": [], "body": {
                                                        "content": [{"media_type": "application/json",
-                                                                    "schema": {"$ref": "#/$defs/Message"}}]}}]}]
+                                                                    "schema": {"$ref": "#/$defs/Message"}}]}},
+                                                       {"status_code": "401", "headers": [],
+                                                        "body": {"state": "unresolved"}},
+                                                       {"status_code": "409", "headers": [], "body": {
+                                                           "content": [{"media_type": "text/plain",
+                                                                        "schema": {"state": "open"}}]}}]}]
     assert _response(rows[("GET", "/stream")]) == ("200", "unresolved")
     assert _response(rows[("GET", "/file")]) == ("200", "unresolved")
     stream_at = {issue["at"] for issue in analysis.inventory_issues if issue["code"] == "RESPONSES_UNRESOLVED"}

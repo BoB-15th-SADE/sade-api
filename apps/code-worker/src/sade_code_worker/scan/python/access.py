@@ -29,8 +29,8 @@ from sade_code_worker.scan.python.source import arguments, parameters, walk
 SCHEMES = {"OAuth2PasswordBearer", "OAuth2AuthorizationCodeBearer", "OAuth2", "OpenIdConnect", "HTTPBearer",
            "HTTPBasic", "HTTPDigest", "APIKeyHeader", "APIKeyQuery", "APIKeyCookie"}
 DEPENDS = {"fastapi.Depends", "fastapi.Security", "fastapi.params.Depends", "fastapi.params.Security"}
-# shortcut: a token is "verified" when a PyJWT / python-jose decode or a digest comparison is called, or a dependency
-# compares a header / cookie it reads and rejects; other libraries read as presence only
+# a token is "verified" when a PyJWT / python-jose decode or a digest comparison is called, or a dependency compares a
+# header / cookie it reads and rejects; a credential handed to another library leaves verification unknown (opaque)
 VERIFY = {"jwt.decode", "jose.jwt.decode", "jwt.api_jwt.decode", "secrets.compare_digest", "hmac.compare_digest"}
 REJECT = re.compile(r"\b40[13]\b|HTTP_40[13]_")
 REJECT_ANY = re.compile(r"HTTPException\s*\(\s*(?:status_code\s*=\s*)?(?:\d|status\.HTTP_4)|\b4\d\d\b")
@@ -54,6 +54,7 @@ class Found:
     declared: list = field(default_factory=list)      # (name, site, scope, declared_at, reaches a scheme?)
     required: list = field(default_factory=list)      # (name, site, kind, scope) decided outside dependencies
     partial: list = field(default_factory=list)       # sites of a handler rejection on a branch not about a credential
+    opaque: list = field(default_factory=list)        # sites where a credential goes to a library call not read
 
 
 @dataclass
@@ -169,12 +170,18 @@ def _checks(values, module, function, names, found: Found, depth, helper=False) 
     for item in walk(function.child_by_field_name("body") or function):
         if item.type == "call":
             callee = item.child_by_field_name("function")
-            if values.external(module, callee) in VERIFY:
+            external = values.external(module, callee)
+            if external in VERIFY:
                 found.verified.append(_site(module, item))
+            elif external is not None:
+                positional, keywords = arguments(item)
+                if any(module.text(arg).split(".", 1)[0] in names for arg in [*positional, *keywords.values()]):
+                    found.opaque.append({**_site(module, item), "call": external})
             elif not helper and depth < DEPTH and callee is not None and callee.type in ("identifier", "attribute"):
                 target = values.resolve(module, callee)
                 if target and target[0] == "function" and target[2] is not function:
-                    _checks(values, target[1], target[2], set(), found, depth + 1, helper=True)
+                    _checks(values, target[1], target[2], {name for name, *_ in parameters(target[1], target[2])},
+                            found, depth + 1, helper=True)
         elif item.type == "raise_statement" and REJECT_ANY.search(module.text(item)):
             found.rejects.append({**_site(module, item), "kind": _kind(module.text(item))})
         elif not helper and item.type == "attribute" and re.fullmatch(r"\w+\.(headers|cookies)", module.text(item)):
@@ -248,8 +255,32 @@ def handler_checks(values, module, function, found: Found) -> None:
             found.partial.append(_site(module, item))
 
 
+MIDDLEWARE_ENTRY = {"class": ("dispatch", "__call__"), "backend": ("authenticate",)}
+
+
+def project_function(values, kind, module, node):
+    """(module, function) a project middleware runs per request: the decorated function, its class's dispatch /
+    __call__, or a project AuthenticationBackend's authenticate (kind "backend", AuthenticationMiddleware(backend=));
+    None for a library middleware or one not found."""
+    if kind == "function":
+        return module, node
+    if node is not None and node.type == "call" and kind == "backend":
+        node = node.child_by_field_name("function")
+    if node is None or values.external(module, node) is not None or node.type not in ("identifier", "attribute"):
+        return None
+    target = values.resolve(module, node)
+    if not (target and target[0] == "class"):
+        return None
+    function = next((item for name in MIDDLEWARE_ENTRY[kind] for item in walk(target[2])
+                     if item.type == "function_definition" and target[1].text(item.child_by_field_name("name")) == name),
+                    None)
+    return (target[1], function) if function is not None else None
+
+
 def middleware(values, kind, module, node, site) -> Middleware:
     """What one middleware does to requests: per literal path, pass through or reject without a credential."""
+    if kind == "backend":                              # judged with its AuthenticationMiddleware entry
+        return Middleware(site, "authentication backend")
     if kind == "class":
         name = values.external(module, node) if node is not None else None
         if name is not None:
@@ -339,7 +370,12 @@ def judgement(found: Found, middleware_: list, path: str | None, where: str, ind
     if auto or (checked and not found.skipped) or required:
         mode = "required"
         conditions = ["token_verification"] if verified else \
-            ["credential_presence_only"] if auto or checked and found.schemes else []
+            ["credential_presence_only"] if (auto or checked and found.schemes) and not found.opaque else []
+        if not verified and found.opaque:
+            site = found.opaque[0]
+            issues.append({"code": "ACCESS_DECLARATION_UNRESOLVED", "at": f"/apis/{index}/code/access",
+                           "detail": f"Whether {where} verifies the credential is not known: it is passed to "
+                                     f"{site['call']} at {site['file']}:{site['line']}, which is not read"})
     elif found.schemes and (found.verified or found.rejects) and found.skipped:
         mode, conditions = "optional", ["credential_branch_skipped"] + (["token_verification"] if verified else [])
     elif found.partial and not unknown:

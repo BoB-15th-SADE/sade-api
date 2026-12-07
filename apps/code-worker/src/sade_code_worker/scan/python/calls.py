@@ -20,7 +20,7 @@ from sade_code_worker.scan.ir.facts import PARTIAL, UNRESOLVED, Call, ConfigRef,
     Unknown
 from sade_code_worker.scan.ir.sanitize import REDACTED, safe_env, safe_text
 from sade_code_worker.scan.python import database as db
-from sade_code_worker.scan.python.access import dependency_calls
+from sade_code_worker.scan.python.access import dependency_calls, project_function
 from sade_code_worker.scan.python.source import Module, Values, arguments, local_scope, parameters, string_value, walk
 
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "options", "head", "trace")
@@ -241,16 +241,17 @@ def _index(project, values: Values) -> Index:
                         index.middleware.append((module, definition))
             elif node.type == "call":
                 function = node.child_by_field_name("function")
-                if function is not None and function.type == "attribute" and \
-                        module.text(function.child_by_field_name("attribute")) == "add_middleware":
-                    positional, _ = arguments(node)
-                    found = values.resolve(module, positional[0]) if positional and \
-                        positional[0].type in ("identifier", "attribute") else None
-                    if found and found[0] == "class":
-                        method = _method_of(found[1], found[2], "dispatch") or _method_of(found[1], found[2],
-                                                                                          "__call__")
-                        if method is not None:
-                            index.middleware.append((found[1], method))
+                if function is not None and (function.type == "attribute" and module.text(
+                        function.child_by_field_name("attribute")) == "add_middleware" or values.external(
+                        module, function) in ("starlette.middleware.Middleware", "fastapi.middleware.Middleware")):
+                    # app.add_middleware(Cls) / Middleware(Cls) in FastAPI(middleware=[...]), and a project backend of
+                    # AuthenticationMiddleware(backend=...)
+                    positional, keywords = arguments(node)
+                    for kind, target in (("class", positional[0] if positional else None),
+                                         ("backend", keywords.get("backend"))):
+                        found = project_function(values, kind, module, target)
+                        if found is not None and found not in index.middleware:
+                            index.middleware.append(found)
                 elif (values.external(module, function) or "") in DB_FACTORIES:
                     index.engines.append(_db_client(values, module, node))
     return index
@@ -538,8 +539,17 @@ def _resolve(ctx: Ctx, frame: Frame, node, module: Module | None = None, depth: 
         attribute = module.text(node.child_by_field_name("attribute"))
         if re.search(r"(^|\.)state$", module.text(target)) and attribute in ctx.index.state:
             # app.state.http / request.app.state.http / request.state.http (lifespan state)
-            # shortcut: the first assignment of the name in path order; several differing ones -> list candidates
-            owner, value, function = ctx.index.state[attribute][0]
+            entries = ctx.index.state[attribute]
+            if len({(owner.path, owner.text(value)) for owner, value, _ in entries}) > 1:
+                # several differing assignments: which one a request sees is not known, so none is chosen
+                issue = {"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                         "detail": f"state.{attribute} at {module.path}:{module.line(node)} is assigned in "
+                                   + ", ".join(f"{owner.path}:{owner.line(value)}" for owner, value, _ in entries)
+                                   + " with different values; calls through it are not listed"}
+                if issue not in ctx.issues:
+                    ctx.issues.append(issue)
+                return None
+            owner, value, function = entries[0]
             scope_frame = _frame(ctx, owner, function, depth=frame.depth) if function is not None else \
                 Frame(owner, owner.root, {}, set(), {})
             return _resolve(ctx, scope_frame, value, owner, depth + 1)
@@ -792,7 +802,7 @@ REFERENCES = {"start_soon": 0, "to_thread": 0, "run_in_executor": 1, "run_sync":
 def _referenced(ctx: Ctx, frame: Frame, node, ref, positional: list, keywords: dict) -> bool:
     """An HTTP request passed by reference with its arguments (add_task(client.post, url), tg.start_soon(c.get, u),
     asyncio.to_thread(requests.get, u), loop.run_in_executor(None, requests.get, u)): it runs, so it is recorded at
-    the scheduling call. shortcut: Redis and database methods passed by reference are not read."""
+    the scheduling call. A Redis or database method passed so is not read: the scan says so (CALL_TARGET_UNRESOLVED)."""
     if ref is None or ref.type not in ("identifier", "attribute"):
         return False
     module = frame.module
@@ -805,6 +815,11 @@ def _referenced(ctx: Ctx, frame: Frame, node, ref, positional: list, keywords: d
         client = _resolve(ctx, frame, ref.child_by_field_name("object"))
         if isinstance(client, Client) and client.kind == "http" and not client.internal and verb != "stream" and                 verb in CLIENT_VERBS.get(client.library, ()):
             _http(ctx, frame, node, verb, client.library, client, (positional, keywords))
+            return True
+        if isinstance(client, Client) and client.kind != "http":
+            ctx.issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                               "detail": f"{client.library} method {verb} passed by reference at "
+                                         f"{module.path}:{module.line(node)} is not read; its access is not listed"})
             return True
     return False
 

@@ -588,3 +588,13 @@ def test_no_secret_of_an_analyzer_exception_reaches_the_result_the_log_or_the_ra
         scan_snapshot(snapshot(only_python), "scan-1")
     assert "S3CR3T" not in str(raised.value) and "db:5432" in str(raised.value)
     assert "S3CR3T" not in caplog.text
+
+
+def test_an_unsupported_python_dependency_in_a_one_line_list_is_found():
+    from sade_code_worker.pyrs_sources import unsupported_dependencies
+    files = {"setup.py": 'setup(name="django tools", install_requires=["fastapi>=0.100", "Django[argon2]>=4"])\n',
+             "pyproject.toml": '[project]\ndescription = "flask helpers"\ndependencies = ["flask ; python_version>\'3\'"]\n'
+                               '[project.optional-dependencies]\ndev = ["django"]\n'}
+    assert sorted((item["manifest"], item["name"], item["line"])
+                  for item in unsupported_dependencies(files, None, "python")) == [
+        ("pyproject.toml", "Flask", 3), ("setup.py", "Django", 1)]

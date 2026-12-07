@@ -98,8 +98,7 @@ _NOT_RUNTIME = re.compile(r"(?i)\b(dev|test|tests|docs|lint|build)\b|dev-|build-
 
 def unsupported_dependencies(files: dict[str, str], scan_root: str | None, language: str) -> list[dict]:
     """[{name, manifest, line}] of the unsupported frameworks (python), HTTP clients (python-http) or HTTP clients
-    (rust) a manifest declares as a runtime dependency. shortcut: line-based, so a setup.py list on one line or a
-    dependency named in an inline table is missed; read the TOML if that turns up."""
+    (rust) a manifest declares as a runtime dependency, read line by line (a Python list on one line included)."""
     names, is_manifest, excluded = (
         (PYTHON_UNSUPPORTED, python_manifest, PYTHON_EXCLUDED) if language == "python" else
         (PYTHON_HTTP_UNSUPPORTED, python_manifest, PYTHON_EXCLUDED) if language == "python-http" else
@@ -107,7 +106,10 @@ def unsupported_dependencies(files: dict[str, str], scan_root: str | None, langu
     # PEP 503: case, "-", "_" and "." spell one name
     pattern = re.compile(r"(?i)^\s*[\"']?(" + "|".join(re.escape(name).replace(r"\-", "[-_.]") for name in names)
                          + r")(?![\w.-])")
-    language = "python" if language == "python-http" else language
+    # a whole quoted requirement ("django>=4", 'flask[async]'), not a name inside other text
+    quoted = re.compile(r"(?i)[\"']\s*(" + "|".join(re.escape(name).replace(r"\-", "[-_.]") for name in names)
+                        + r")\s*(?:\[[^\]\"']*\])?\s*(?:[<>=!~;@][^\"']*)?[\"']")
+    language ="python" if language == "python-http" else language
     found = []
     for path, text in sorted(files.items()):
         if not is_manifest(path) or not _within(path, scan_root) or _excluded(path, excluded):
@@ -137,6 +139,10 @@ def unsupported_dependencies(files: dict[str, str], scan_root: str | None, langu
             if match:
                 found.append({"name": names[re.sub(r"[-_.]+", "-", match[1]).lower()], "manifest": path,
                               "line": number})
+            elif language == "python" and not _NOT_RUNTIME.search(line.split("[", 1)[0]):
+                # a list on one line: install_requires=["django", ...] (not extras_require={"dev": [...]})
+                found += [{"name": names[re.sub(r"[-_.]+", "-", item[1]).lower()], "manifest": path, "line": number}
+                          for item in quoted.finditer(line)]
     return [item for item in found if _client_api_used(files, item)] if language == "rust" else found
 
 

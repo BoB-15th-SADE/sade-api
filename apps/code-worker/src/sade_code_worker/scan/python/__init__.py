@@ -23,6 +23,7 @@ import yaml
 from sade_code_worker.pyrs_sources import FASTAPI, PYTHON_EXCLUDED, python_manifest, unsupported_dependencies
 from sade_code_worker.scan.ir import paths
 from sade_code_worker.scan.python import access, fields
+from sade_code_worker.scan.python.access import project_function
 from sade_code_worker.scan.python.calls import flows
 from sade_code_worker.scan.ir.facts import Ledger, Literal, Location, Mount, Route, Unknown
 from sade_code_worker.scan.ir.sanitize import safe_env, safe_text
@@ -48,7 +49,7 @@ class Project:
     modules: dict[str, Module] = field(default_factory=dict)
     objects: dict = field(default_factory=dict)                 # key -> _Obj (FastAPI() / APIRouter())
     route_dependencies: dict = field(default_factory=dict)      # route id -> (module, decorator dependencies=)
-    include_dependencies: dict = field(default_factory=dict)    # router key -> [(module, include_router dependencies=)]
+    include_dependencies: dict = field(default_factory=dict)    # (parent, child key) -> [(module, dependencies= | None)]
     middleware: list = field(default_factory=list)              # ("function" | "class", module, node, site)
     route_calls: dict = field(default_factory=dict)             # route id -> (module, decorator / registering call)
     route_decorators: dict = field(default_factory=dict)        # route id -> [(module, other decorator of the handler)]
@@ -223,10 +224,17 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
         try:                                           # personal request values (python/privacy.py)
             api["code"]["privacy_taint"] = privacy.run(api, project, services[project.directory], module, function,
                                                        Values(project.modules),
-                                                       [(owner, call) for owner, call, _ in dependencies])
+                                                       [(owner, call) for owner, call, _ in dependencies],
+                                                       fields.route_call(project, route, function))
         except Exception:                              # noqa: BLE001 - a reader bug: this API is partial
             api["code"]["privacy_taint"] = {"status": "partial", "findings": [],
                                             "unresolved": ["handler_body_unresolved"]}
+        for reason in [] if route.id in project.starlette else _includes(project, list(computed.routers))[1]:
+            flow_issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                                "detail": f"{api['method']} {api['path']}: {reason}; calls in them are not listed"})
+            taint = api["code"]["privacy_taint"]
+            taint["status"] = "partial"
+            taint["unresolved"] = sorted({*taint.get("unresolved", []), "call_target_unresolved"})
     reached = {computed.route.id for computed in paths.compute(ledger) if computed.listed}
     for route_id, (project, module, function) in by_route.items():
         if route_id not in reached:
@@ -423,6 +431,12 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
             issues.append(_prefix_error(obj.module, obj.node, bad))
             project.broken.add(obj.key)
         _, keywords = arguments(obj.node)
+        if obj.kind == "app" and keywords.get("middleware") is not None:      # FastAPI(middleware=[Middleware(..)])
+            for item in walk(keywords["middleware"]):
+                if item.type == "call" and \
+                        values.external(obj.module, item.child_by_field_name("function")) in MIDDLEWARE_WRAPPERS:
+                    wrapped, options = arguments(item)
+                    _middleware(project, values, obj.module, item, wrapped[0] if wrapped else None, options)
         if obj.kind == "app" and keywords.get("routes") is not None and keywords["routes"].type == "list":
             for item in keywords["routes"].named_children:
                 _starlette(project, values, objects, obj.module, item, obj.key, service, ledger, pending, mounted,
@@ -616,9 +630,7 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
                 _starlette(project, values, objects, module, item, owner.key, service, ledger, pending, mounted,
                            issues, 0)
     elif verb == "add_middleware":
-        name = values.external(module, positional[0]) if positional else None
-        if (name or "").rsplit(".", 1)[-1] not in PLAIN_MIDDLEWARE:
-            project.middleware.append(("class", module, positional[0] if positional else None, module.site(node)))
+        _middleware(project, values, module, node, positional[0] if positional else None, keywords)
     elif verb in ("websocket", "websocket_route", "add_api_websocket_route", "add_websocket_route"):
         if _object_of(project, values, objects, module, receiver) is not None:
             issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
@@ -627,9 +639,7 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
 
 
 def _include(project, values, module, node, parent, child, keywords, service, includes, issues) -> None:
-    if keywords.get("dependencies") is not None:
-        # shortcut: applies to every chain through the child router, as one include_router per router is the norm
-        project.include_dependencies.setdefault(child.key, []).append((module, keywords["dependencies"]))
+    project.include_dependencies.setdefault((parent.key, child.key), []).append((module, keywords.get("dependencies")))
     prefix = keywords.get("prefix")
     text = string_value(module, prefix) if prefix is not None else ""
     path = [Literal(text)] if text is not None else values.fragments(module, prefix)
@@ -693,15 +703,34 @@ def _row(project, service, route, computed, module, function, index, schemas) ->
     method = route.method
     where = f"{module.path}:{module.line(function)}"
     dependencies = [project.route_dependencies[route.id]] if route.id in project.route_dependencies else []
-    for key in computed.routers:
+    routers = list(computed.routers)
+    for position, key in enumerate(routers):
         obj = project.objects.get(key)
         if obj is not None and obj.dependencies is not None:
             dependencies.append((obj.module, obj.dependencies))
-        dependencies += project.include_dependencies.get(key, [])
-    reader = fields.Reader(Values(project.modules), schemas)
+        dependencies += _includes(project, routers[position - 1:position + 1] if position else [])[0]
+    unknown = _includes(project, routers)[1]
+    issues += [{"code": "PARAMETERS_PARTIAL", "at": f"/apis/{index}/fields/request/parameters", "detail": reason}
+               for reason in unknown]
+    values = Values(project.modules)
+    reader = fields.Reader(values, schemas)
+    middleware = []
+    for kind, owner, node, site in project.middleware:
+        found = project_function(values, kind, owner, node)
+        if found is None:
+            continue
+        names = [name for name, _, _ in parameters(*found) if name != "self"]
+        if found[1].child_by_field_name("name") is not None and \
+                found[0].text(found[1].child_by_field_name("name")) == "__call__":
+            if "headers" in found[0].text(found[1]) or "query_string" in found[0].text(found[1]):
+                issues.append({"code": "PARAMETERS_PARTIAL", "at": f"/apis/{index}/fields/request/parameters",
+                               "detail": f"Middleware at {site['file']}:{site['line']} reads the request through "
+                                         "the ASGI scope; the headers and query keys it reads are not listed"})
+        elif names:
+            middleware.append((found[0], found[1], names[0]))
     try:
         parameters_, required, body = reader.request(module, function, re.findall(r"\{(\w+)\}", path or ""),
-                                                     dependencies)
+                                                     dependencies, middleware)
         responses, evidence = reader.responses(module, function, fields.route_call(project, route, function))
         issues += fields.issues(reader, index, where, body, responses)
     except Exception as error:                         # noqa: BLE001 - one route's fields; the route stays
@@ -725,6 +754,17 @@ def _row(project, service, route, computed, module, function, index, schemas) ->
 
 
 PLAIN_MIDDLEWARE = {"CORSMiddleware", "GZipMiddleware", "TrustedHostMiddleware", "HTTPSRedirectMiddleware"}
+MIDDLEWARE_WRAPPERS = {"starlette.middleware.Middleware", "fastapi.middleware.Middleware"}
+
+
+def _middleware(project, values, module, node, cls, keywords) -> None:
+    """app.add_middleware(Cls, ...) / Middleware(Cls, ...) in FastAPI(middleware=[...]): the middleware, and the
+    project backend of an AuthenticationMiddleware(backend=...) (fastapi.md F-REQ-13 E-4)."""
+    name = (values.external(module, cls) if cls is not None else None) or ""
+    if name.rsplit(".", 1)[-1] not in PLAIN_MIDDLEWARE:
+        project.middleware.append(("class", module, cls, module.site(node)))
+    if name.rsplit(".", 1)[-1] == "AuthenticationMiddleware" and keywords.get("backend") is not None:
+        project.middleware.append(("backend", module, keywords["backend"], module.site(node)))
 
 
 def _registration_notes(project, route, computed, api, index, issues) -> None:
@@ -755,6 +795,8 @@ def _access(project, route, computed, module, function, index):
     for owner, decorator in project.route_decorators.get(route.id, []):
         access.decorator(values, owner, decorator, found)
     access.handler_checks(values, module, function, found)
+    if route.id not in project.starlette:
+        found.unread += _includes(project, list(computed.routers))[1]
     middleware = [access.middleware(values, *item) for item in project.middleware]
     return access.judgement(found, middleware, computed.raw, f"{module.path}:{module.line(function)}", index)
 
@@ -769,13 +811,30 @@ def _route_dependencies(project, route, computed, values) -> list:
     routers = list(computed.routers)
     apps = [position for position, key in enumerate(routers) if getattr(project.objects.get(key), "kind", "") == "app"]
     # a mounted sub-application does not inherit the parent's dependencies (F-API-13); Starlette routes take none
-    for key in [] if route.id in project.starlette else routers[apps[-1] if apps else 0:]:
+    chain = [] if route.id in project.starlette else routers[apps[-1] if apps else 0:]
+    for position, key in enumerate(chain):
         obj = project.objects.get(key)
         lists = ([(obj.module, obj.dependencies)] if obj is not None and obj.dependencies is not None else []) \
-            + project.include_dependencies.get(key, [])
+            + _includes(project, chain[position - 1:position + 1] if position else [])[0]
         sites += [(owner, call, "route_class") for owner, node in lists
                   for call in access.dependency_calls(values, owner, node)]
     return sites
+
+
+def _includes(project, routers) -> tuple[list, list[str]]:
+    """(module, dependencies=) of the include_router calls on a router chain, and why some are not known: a router
+    included twice under the same parent with different dependencies= (which include this path came through is not
+    told apart, so neither list is applied)."""
+    found, unknown = [], []
+    for parent, child in zip(routers, routers[1:]):
+        entries = project.include_dependencies.get((parent, child), [])
+        texts = {owner.text(node) if node is not None else None for owner, node in entries}
+        if len(texts) > 1:
+            unknown.append(f"router {child} is included {len(entries)} times in {parent} with different "
+                           "dependencies=; which of them run on this API is not known")
+        elif entries and entries[0][1] is not None:
+            found.append(entries[0])
+    return found, unknown
 
 
 def _duplicates(apis: list[dict], issues: list[dict]) -> None:

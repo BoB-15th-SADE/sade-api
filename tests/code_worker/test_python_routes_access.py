@@ -163,6 +163,43 @@ def items():
     assert "fake-super-secret" not in str(code)
 
 
+def test_a_token_handed_to_a_library_not_read_is_not_presence_only():
+    # a verification by a library the scan does not know must not read as "presence only"
+    rows, issues = _scan('''from fastapi.security import OAuth2PasswordBearer
+from firebase_admin import auth
+
+oauth2 = OAuth2PasswordBearer(tokenUrl="token")
+app = FastAPI()
+
+
+def check(token: str):
+    return auth.verify_id_token(token)
+
+
+def plain(token: str = Depends(oauth2)):
+    return token
+
+
+def firebase(token: str = Depends(oauth2)):
+    return check(token)
+
+
+@app.get("/p")
+def p(user=Depends(plain)):
+    return {}
+
+
+@app.get("/f")
+def f(user=Depends(firebase)):
+    return {}
+''')
+    assert rows[("GET", "/p")]["code"]["auth_evidence"]["conditions"] == ["credential_presence_only"]
+    evidence = rows[("GET", "/f")]["code"]["auth_evidence"]
+    assert evidence["mode"] == "required" and evidence["conditions"] == []
+    assert any("firebase_admin.auth.verify_id_token" in detail
+               for detail in _codes(issues, "ACCESS_DECLARATION_UNRESOLVED"))
+
+
 def test_a_credential_checked_when_present_and_let_through_when_absent_is_optional():
     # A4': auto_error=False, verified and rejected when present, None goes on
     rows, issues = _scan('''from fastapi.security import HTTPBearer
