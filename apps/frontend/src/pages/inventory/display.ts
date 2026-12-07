@@ -140,6 +140,8 @@ export const toneClass: Record<Tone, string> = {
   note: 'text-[12px] text-[#B7791F] dark:text-[#e3b25a]',
   quiet: 'text-muted-foreground',
 };
+// A value that is good news (API details: authentication required): the same badge in green.
+export const okClass = `${badge} bg-ok-bg text-ok`;
 // A normal value (Internal, Documented, Access Rule Found): the same badge in grey.
 export const normalClass = `${badge} bg-[#EEF1F5] text-muted-foreground dark:bg-sunk`;
 // Source tags: the same badge, one calm colour per source, apart from the risk colours above.
