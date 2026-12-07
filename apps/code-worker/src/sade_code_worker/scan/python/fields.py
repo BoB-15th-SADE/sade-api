@@ -1,0 +1,930 @@
+"""FastAPI request and response fields (stage 3): a route's parameters, request body and responses, with the Pydantic
+models, dataclasses and TypedDicts they name written once as shared $defs ({"$ref": "#/$defs/<Name>"}).
+
+Read without running anything (fastapi.md F-REQ, F-RES): the handler signature (Query / Path / Header / Cookie / Body /
+Form / File, default and Annotated forms), the Depends() functions and classes the route reaches, direct reads of the
+Request object, the route options (response_model=, status_code=, responses=, response_model_include= ...), the return
+annotation and the handler's return / yield / raise statements. No default value is copied into a schema.
+Names follow Pydantic: a request reads validation_alias > alias > alias_generator > field name; a response (FastAPI's
+response_model_by_alias=True) writes serialization_alias > alias > alias_generator > field name. One model may so give
+up to three definitions (request, response by alias, response by field name); identical ones share a name.
+"""
+
+import re
+from dataclasses import dataclass
+
+from sade_code_worker.scan.python import access
+from sade_code_worker.scan.python.source import Module, Values, arguments, parameters, string_value, walk
+
+MAX_DEPTH = 8
+DEPENDS_DEPTH = 4
+SCALARS = {"str": ("string",), "int": ("integer",), "float": ("number",), "bool": ("boolean",), "Decimal": ("number",),
+           "bytes": ("string", "binary"), "UploadFile": ("string", "binary"),
+           "UUID": ("string", "uuid"), "UUID1": ("string", "uuid1"), "UUID3": ("string", "uuid3"),
+           "UUID4": ("string", "uuid4"), "UUID5": ("string", "uuid5"),
+           "datetime": ("string", "date-time"), "AwareDatetime": ("string", "date-time"),
+           "NaiveDatetime": ("string", "date-time"), "PastDatetime": ("string", "date-time"),
+           "FutureDatetime": ("string", "date-time"), "date": ("string", "date"), "PastDate": ("string", "date"),
+           "FutureDate": ("string", "date"), "time": ("string", "time"), "timedelta": ("string", "duration"),
+           "EmailStr": ("string", "email"), "NameEmail": ("string", "name-email"),
+           "SecretStr": ("string", "password"), "SecretBytes": ("string", "password"),
+           "AnyUrl": ("string", "uri"), "AnyHttpUrl": ("string", "uri"), "HttpUrl": ("string", "uri"),
+           "IPvAnyAddress": ("string", "ipvanyaddress"), "StrictStr": ("string",), "StrictInt": ("integer",),
+           "StrictFloat": ("number",), "StrictBool": ("boolean",), "PositiveInt": ("integer",),
+           "NegativeInt": ("integer",), "NonNegativeInt": ("integer",), "NonPositiveInt": ("integer",),
+           "PositiveFloat": ("number",), "NegativeFloat": ("number",), "NonNegativeFloat": ("number",),
+           "constr": ("string",), "conint": ("integer",), "confloat": ("number",), "condecimal": ("number",),
+           "conbytes": ("string", "binary"), "condate": ("string", "date")}
+OPEN = {"Any", "object", "Json", "JsonValue"}
+ARRAYS = {"list", "List", "set", "Set", "frozenset", "FrozenSet", "Sequence", "MutableSequence", "Iterable",
+          "Collection", "tuple", "Tuple", "deque", "Deque", "AbstractSet", "conlist", "conset"}
+MAPS = {"dict", "Dict", "Mapping", "MutableMapping", "DefaultDict", "defaultdict", "OrderedDict"}
+STREAMS = {"AsyncIterable", "AsyncIterator", "AsyncGenerator", "Iterable", "Iterator", "Generator"}
+MODEL_BASES = {"BaseModel", "SQLModel", "RootModel", "TypedDict", "GenericModel"}
+ENUM_BASES = {"Enum", "StrEnum", "IntEnum", "Flag", "IntFlag"}
+MARKERS = {"Query": "query", "Path": "path", "Header": "header", "Cookie": "cookie", "Body": "body", "Form": "form",
+           "File": "file", "Depends": "depends", "Security": "depends"}
+# FastAPI fills these itself (F-REQ-13); sessions normally come through Depends, listed in case they do not
+INJECTED = {"Request", "Response", "BackgroundTasks", "WebSocket", "HTTPConnection", "SecurityScopes", "Session",
+            "AsyncSession"}
+# class -> (media type, kind); kind decides how the body is read
+RESPONSE_CLASSES = {"JSONResponse": ("application/json", "json"), "ORJSONResponse": ("application/json", "json"),
+                    "UJSONResponse": ("application/json", "json"), "HTMLResponse": ("text/html", "text"),
+                    "PlainTextResponse": ("text/plain", "text"), "RedirectResponse": (None, "redirect"),
+                    "StreamingResponse": (None, "stream"), "FileResponse": (None, "stream"),
+                    "EventSourceResponse": ("text/event-stream", "stream"), "Response": (None, "raw")}
+NO_BODY = re.compile(r"1\d\d|204|304")
+STATUS = re.compile(r"[1-5]\d\d|[1-5]XX|default")
+HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9a-z-]+")
+CONDITIONS = ("response_model_exclude_unset", "response_model_exclude_defaults", "response_model_exclude_none")
+
+
+def _pascal(name: str) -> str:
+    return "".join(part[:1].upper() + part[1:] for part in name.split("_"))
+
+
+# pydantic.alias_generators; a project's own generator function is not run (see _generator)
+GENERATORS = {"to_camel": lambda name: (lambda text: text[:1].lower() + text[1:])(_pascal(name)),
+              "to_pascal": _pascal,
+              "to_snake": lambda name: re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", name).lower()}
+
+
+def _unresolved() -> dict:
+    return {"state": "unresolved"}
+
+
+def _json(schema: dict, media: str | None = "application/json") -> dict:
+    return {"content": [{"media_type": media, "schema": schema}]}
+
+
+def _bare(node):
+    """The expression inside a `type` wrapper or parentheses."""
+    while node is not None and node.type in ("type", "parenthesized_expression") and node.named_children:
+        node = node.named_children[0]
+    return node
+
+
+def _generic(node):
+    """(head, [arguments]) of list[X] / Optional[X] / Annotated[...] in both parse forms, else None."""
+    node = _bare(node)
+    if node is None:
+        return None
+    if node.type == "generic_type" and node.named_children:
+        parameter = next((child for child in node.named_children if child.type == "type_parameter"), None)
+        return node.named_children[0], list(parameter.named_children) if parameter is not None else []
+    if node.type == "subscript":
+        return node.child_by_field_name("value"), node.children_by_field_name("subscript")
+    return None
+
+
+def _members(module: Module, node) -> list:
+    """The members of an `A | B | None` union."""
+    node = _bare(node)
+    if node is not None and node.type == "union_type":                  # the form inside an annotation
+        return [member for child in node.named_children for member in _members(module, child)]
+    if node is not None and node.type == "binary_operator" and module.text(node.child_by_field_name("operator")) == "|":
+        return _members(module, node.child_by_field_name("left")) + _members(module, node.child_by_field_name("right"))
+    return [node]
+
+
+def _status(module: Module, node, default: str | None = "200") -> str | None:
+    """"404" from 404, "404" / status.HTTP_404_NOT_FOUND; None when not static."""
+    if node is None:
+        return default
+    text = module.text(node)
+    found = text if node.type == "integer" else string_value(module, node) if node.type == "string" else \
+        (re.search(r"HTTP_(\d{3})(?:_|$)", text) or [None, None])[1]
+    return found if found and STATUS.fullmatch(found) else None
+
+
+def _strings(module: Module, node) -> set[str] | None:
+    """Names of a set / list / tuple literal of strings, or the keys of a dict literal (shortcut: a nested include
+    or exclude of a dict literal is not applied, only its top-level keys; nested filters are rare)."""
+    node = _bare(node)
+    if node is None or node.type not in ("set", "list", "tuple", "dictionary"):
+        return None
+    items = [child.child_by_field_name("key") if child.type == "pair" else child for child in node.named_children]
+    names = {string_value(module, item) for item in items}
+    return None if None in names else names
+
+
+def _put(properties: dict, path: list, schema: dict) -> None:
+    """A field at a (possibly nested, AliasPath) property path."""
+    if len(path) == 1:
+        properties.setdefault(path[0], schema)
+        return
+    child = properties.setdefault(path[0], {"type": "object", "properties": {}})
+    if "properties" in child:
+        _put(child["properties"], path[1:], schema)
+
+
+def _mentions(schema, name: str) -> bool:
+    return f'"#/$defs/{name}"' in repr(schema).replace("'", '"')
+
+
+@dataclass
+class _Field:
+    name: str
+    module: Module
+    annotation: object
+    value: object
+    alias: str | None = None
+    validation: list | None = None          # property paths a request may use (validation_alias)
+    serialization: str | None = None
+    exclude: bool = False
+
+
+class Schemas:
+    """The $defs of one scan, shared by every route (a model named by several routes is written once)."""
+
+    def __init__(self):
+        self.definitions: dict[str, dict] = {}
+        self.sources: dict[str, dict] = {}
+        self.names: dict[tuple, str] = {}           # (file, class start byte, view) -> definition name
+
+    def free(self, *candidates: str) -> str:
+        taken = set(self.definitions) | set(self.names.values())
+        for name in candidates:
+            if name not in taken:
+                return name
+        number = 2
+        while f"{candidates[-1]}_{number}" in taken:
+            number += 1
+        return f"{candidates[-1]}_{number}"
+
+
+def route_call(project, route, function):
+    """(module, call) carrying the route options: the registration call S0 records, else the handler's decorator."""
+    found = getattr(project, "route_calls", {}).get(route.id)
+    if found is not None:
+        return found
+    parent = function.parent
+    for decorator in parent.named_children if parent is not None and parent.type == "decorated_definition" else []:
+        if decorator.type == "decorator" and decorator.start_byte == route.location.start_byte and \
+                decorator.named_children and decorator.named_children[0].type == "call":
+            return None, decorator.named_children[0]
+    return None, None
+
+
+class Reader:
+    """Fields of one route."""
+
+    def __init__(self, values: Values, schemas: Schemas):
+        self.values, self.schemas = values, schemas
+        self.parameters: list[dict] = []
+        self.required: list[bool] = []
+        self.parts: list[tuple] = []                # (key, schema, kind json | form | file, embed, model)
+        self.seen: set = set()
+        self.reasons: dict[int, str] = {}           # id(unresolved body) -> why
+        self.body_keys: list[str] = []
+        self.typed: dict[str, object] = {}          # handler parameter -> annotation, for returned literals
+
+    # ---------- types ----------
+
+    def _final(self, module: Module, node) -> str:
+        """The last name of what a type or callee names: "EmailStr" for pydantic.EmailStr."""
+        node = _bare(node)
+        if node is None or node.type not in ("identifier", "attribute"):
+            return ""
+        found = self.values.resolve(module, node)
+        if found and found[0] == "external":
+            return (found[2] or found[1]).rsplit(".", 1)[-1]
+        return module.text(node).rsplit(".", 1)[-1]
+
+    def _external(self, module: Module, node, prefixes=("fastapi", "starlette", "sse_starlette")) -> str:
+        """The last name of an external callee from one of the prefixes, else ""."""
+        name = self.values.external(module, node) if node is not None and node.type in ("identifier", "attribute") \
+            else None
+        return name.rsplit(".", 1)[-1] if name and name.startswith(prefixes) else ""
+
+    def type(self, module: Module, node, view: str, depth: int = 0, keep=None) -> dict:
+        """The TypeNode of an annotation or a response_model= expression; keep filters a response model's fields."""
+        node = _bare(node)
+        if node is None:
+            return {"state": "open"}
+        if depth > MAX_DEPTH:
+            return _unresolved()
+        if node.type == "none":
+            return {"type": "null"}
+        if node.type == "string":                    # a forward reference "Item"
+            text = string_value(module, node)
+            found = self.values.resolve_name(module, text) if text and text.isidentifier() else None
+            return self._class(found[1], found[2], view, depth, keep) if found and found[0] == "class" else \
+                _unresolved()
+        members = _members(module, node)
+        if len(members) > 1:
+            return self._union(module, members, view, depth, keep)
+        generic = _generic(node)
+        if generic is not None:
+            return self._generic_type(module, *generic, view, depth, keep)
+        if node.type == "call":                      # constr(...), conlist(str, ...)
+            name = self._final(module, node.child_by_field_name("function"))
+            if name in ARRAYS:
+                positional, keywords = arguments(node)
+                item = positional[0] if positional else keywords.get("item_type")
+                return {"type": "array", "items": self.type(module, item, view, depth + 1)}
+            return self._scalar(name) or _unresolved()
+        if node.type not in ("identifier", "attribute"):
+            return _unresolved()
+        found = self.values.resolve(module, node)
+        if found and found[0] == "class":
+            return self._class(found[1], found[2], view, depth, keep)
+        if found and found[0] == "assign":           # a type alias: UserId = int
+            return self.type(found[1], found[2], view, depth + 1, keep)
+        name = self._final(module, node)
+        if name == "None":
+            return {"type": "null"}
+        if name in OPEN:
+            return {"state": "open"}
+        if name in ARRAYS:
+            return {"type": "array", "items": {"state": "open"}}
+        if name in MAPS:
+            return {"type": "object", "additionalProperties": True}
+        return self._scalar(name) or _unresolved()
+
+    @staticmethod
+    def _scalar(name: str) -> dict | None:
+        found = SCALARS.get(name)
+        return None if found is None else {"type": found[0], **({"format": found[1]} if len(found) > 1 else {})}
+
+    def _union(self, module, members, view, depth, keep) -> dict:
+        kept = [member for member in members if not (member.type == "none" or module.text(member) == "None")]
+        if len(kept) == 1:
+            return self.type(module, kept[0], view, depth + 1, keep)
+        found = []
+        for member in kept:
+            schema = self.type(module, member, view, depth + 1, keep)
+            if schema not in found:
+                found.append(schema)
+        return found[0] if len(found) == 1 else {"anyOf": found} if found else {"type": "null"}
+
+    def _generic_type(self, module, head, items, view, depth, keep) -> dict:
+        name = self._final(module, head)
+        if name == "Optional" and items:
+            return self.type(module, items[0], view, depth + 1, keep)
+        if name == "Union":
+            return self._union(module, [_bare(item) for item in items], view, depth, keep)
+        if name == "Annotated" and items:
+            return self.type(module, items[0], view, depth + 1, keep)
+        if name in ARRAYS or name in STREAMS:
+            items = [item for item in items if module.text(item) not in ("...", "Ellipsis")]
+            schema = self._union(module, [_bare(item) for item in items], view, depth, keep) if items else \
+                {"state": "open"}
+            return {"type": "array", "items": schema}
+        if name in MAPS:
+            value = self.type(module, items[1], view, depth + 1, keep) if len(items) > 1 else True
+            return {"type": "object", "additionalProperties": value}
+        if name == "Literal":
+            kinds = sorted({{"string": "string", "concatenated_string": "string", "integer": "integer",
+                             "float": "number", "true": "boolean", "false": "boolean",
+                             "none": "null"}.get(_bare(item).type, "string") for item in items})
+            return {"type": kinds[0] if len(kinds) == 1 else kinds}
+        # shortcut: a generic model Page[Item] is read as Page with its type variables unresolved; upgrade when
+        # generic models show up in real projects
+        return self.type(module, head, view, depth + 1, keep)
+
+    # ---------- models ----------
+
+    def _bases(self, cls) -> list:
+        found = cls.child_by_field_name("superclasses")
+        return [item for item in found.named_children if item.type != "keyword_argument"] if found is not None else []
+
+    def _kind(self, module: Module, cls, depth: int = 0) -> str | None:
+        """model | enum:<type> | None for a project class."""
+        if depth > MAX_DEPTH:
+            return None
+        parent = cls.parent
+        if parent is not None and parent.type == "decorated_definition" and any(
+                re.search(r"\bdataclass\b", module.text(item)) for item in parent.named_children
+                if item.type == "decorator"):
+            return "model"
+        names = []
+        for base in self._bases(cls):
+            head = (_generic(base) or (base,))[0]
+            found = self.values.resolve(module, head) if head.type in ("identifier", "attribute") else None
+            if found and found[0] == "class":
+                kind = self._kind(found[1], found[2], depth + 1)
+                if kind:
+                    return kind
+            names.append(self._final(module, head))
+        if any(name in MODEL_BASES for name in names):
+            return "model"
+        if any(name in ENUM_BASES for name in names):
+            if "int" in names or "IntEnum" in names or "IntFlag" in names:
+                return "enum:integer"
+            first = next((statement.named_children[0].child_by_field_name("right")
+                          for statement in cls.child_by_field_name("body").named_children
+                          if statement.type == "expression_statement" and statement.named_children
+                          and statement.named_children[0].type == "assignment"), None)
+            return "enum:integer" if "str" not in names and first is not None and first.type == "integer" \
+                else "enum:string"
+        return None
+
+    def _class(self, module, cls, view, depth, keep=None) -> dict:
+        kind = self._kind(module, cls)
+        if kind is None:
+            return _unresolved()
+        if kind.startswith("enum:"):
+            return {"type": kind[5:]}
+        if keep is not None:                         # response_model_include / exclude: only this level, inline
+            return self._model(module, cls, view, depth, keep)
+        return self._ref(module, cls, view, depth)
+
+    def _ref(self, module, cls, view, depth) -> dict:
+        schemas = self.schemas
+        key = (module.path, cls.start_byte, view)
+        if key not in schemas.names:
+            base = module.text(cls.child_by_field_name("name"))
+            name = schemas.names[key] = schemas.free(base, f"{base}_{view}", f"{module.name}.{base}",
+                                                     f"{module.name}.{base}_{view}")
+            try:
+                schema = self._model(module, cls, view, depth)
+            except Exception:
+                schemas.names.pop(key)               # no $ref to a definition that was never written
+                raise
+            twin = next((other for found, other in schemas.names.items()
+                         if found[:2] == key[:2] and found != key and schemas.definitions.get(other) == schema), None)
+            if twin is not None and not _mentions(schema, name):
+                schemas.names[key] = twin
+            else:
+                schemas.definitions[name] = schema
+                schemas.sources[name] = {"file": module.path, "line": module.line(cls)}
+        return {"$ref": "#/$defs/" + schemas.names[key]}
+
+    def _model(self, module, cls, view, depth, keep=None) -> dict:
+        fields, config = self.fields(module, cls)
+        root = next((items[0] for base in self._bases(cls) if (generic := _generic(base)) is not None
+                     and self._final(module, generic[0]) == "RootModel" for items in [generic[1]] if items), None)
+        if root is not None or "__root__" in fields:        # RootModel[X] (v2) / __root__: X (v1)
+            item = fields.get("__root__")
+            return self.type(item.module, item.annotation, view, depth + 1, keep) if item else \
+                self.type(module, root, view, depth + 1, keep)
+        properties: dict = {}
+        for item in fields.values():
+            if keep is not None and not keep(item.name):
+                continue
+            schema = self.type(item.module, item.annotation, view, depth + 1)
+            for path in self._names(item, config, view):
+                _put(properties, path, schema)
+        return {"type": "object", "properties": properties}
+
+    def fields(self, module: Module, cls, depth: int = 0) -> tuple[dict, dict]:
+        """(name -> _Field, config) of a model, its project base classes' fields first."""
+        fields: dict = {}
+        config: dict = {}
+        for base in self._bases(cls) if depth <= MAX_DEPTH else []:
+            head = (_generic(base) or (base,))[0]
+            found = self.values.resolve(module, head) if head.type in ("identifier", "attribute") else None
+            if found and found[0] == "class":
+                inherited, settings = self.fields(found[1], found[2], depth + 1)
+                fields.update(inherited)
+                config.update(settings)
+        arguments_ = cls.child_by_field_name("superclasses")
+        for item in arguments_.named_children if arguments_ is not None else []:
+            if item.type == "keyword_argument":           # class M(BaseModel, alias_generator=to_camel)
+                config[module.text(item.child_by_field_name("name"))] = (module, item.child_by_field_name("value"))
+        for statement in (cls.child_by_field_name("body") or cls).named_children:
+            if statement.type == "class_definition" and module.text(statement.child_by_field_name("name")) == "Config":
+                for inner in walk(statement.child_by_field_name("body")):       # v1: class Config
+                    if inner.type == "assignment" and inner.child_by_field_name("right") is not None:
+                        config[module.text(inner.child_by_field_name("left"))] = (module,
+                                                                                inner.child_by_field_name("right"))
+                continue
+            if statement.type != "expression_statement" or not statement.named_children or \
+                    statement.named_children[0].type != "assignment":
+                continue
+            assignment = statement.named_children[0]
+            left, kind, right = (assignment.child_by_field_name(name) for name in ("left", "type", "right"))
+            name = module.text(left)
+            if name == "model_config" and right is not None:                  # v2: ConfigDict(...) or {...}
+                config.update(self._config(module, right))
+            elif left.type == "identifier" and kind is not None and not name.startswith("_") or name == "__root__":
+                if kind is not None and "ClassVar" not in module.text(kind):
+                    fields[name] = self._field(module, name, kind, right)
+        return fields, config
+
+    @staticmethod
+    def _config(module: Module, node) -> dict:
+        if node.type == "call":
+            return {key: (module, value) for key, value in arguments(node)[1].items()}
+        if node.type == "dictionary":
+            return {string_value(module, pair.child_by_field_name("key")): (module, pair.child_by_field_name("value"))
+                    for pair in node.named_children if pair.type == "pair"}
+        return {}
+
+    def _field(self, module: Module, name: str, annotation, value) -> _Field:
+        found = _Field(name, module, annotation, value)
+        calls = [value] if value is not None and value.type == "call" else []
+        generic = _generic(annotation)
+        if generic is not None and self._final(module, generic[0]) == "Annotated":
+            calls += [_bare(item) for item in generic[1][1:] if _bare(item).type == "call"]
+        for call in calls:
+            if self._final(module, call.child_by_field_name("function")) != "Field":
+                continue
+            _, keywords = arguments(call)
+            found.alias = string_value(module, keywords.get("alias")) or found.alias
+            found.serialization = string_value(module, keywords.get("serialization_alias")) or found.serialization
+            found.validation = self._choices(module, keywords.get("validation_alias")) or found.validation
+            found.exclude = found.exclude or module.text(keywords.get("exclude")) == "True"
+        return found
+
+    def _choices(self, module: Module, node) -> list | None:
+        """Property paths of a validation_alias: "x", AliasChoices("a", "b"), AliasPath("addr", "zip")."""
+        if node is None:
+            return None
+        if node.type == "string":
+            text = string_value(module, node)
+            return [[text]] if text else None
+        if node.type != "call":
+            return None
+        name = self._final(module, node.child_by_field_name("function"))
+        positional, _ = arguments(node)
+        if name == "AliasChoices":
+            return [path for item in positional for path in self._choices(module, item) or []] or None
+        if name == "AliasPath":
+            # shortcut: the path stops at its first list index (AliasPath("names", 0) -> names); indexes are rare
+            path = []
+            for item in positional:
+                if item.type != "string":
+                    break
+                path.append(string_value(module, item))
+            return [path] if path and None not in path else None
+        return None
+
+    def _generator(self, config: dict):
+        found = config.get("alias_generator")
+        if found is None:
+            return None
+        # shortcut: only pydantic.alias_generators functions are applied; a project's own generator (usual with v1)
+        # leaves field names, upgrade by reading simple generator bodies if they show up
+        return GENERATORS.get(self._external(found[0], found[1], ("pydantic",)))
+
+    def _names(self, item: _Field, config: dict, view: str) -> list[list]:
+        generator = self._generator(config)
+        generated = generator(item.name) if generator and item.name != "__root__" else None
+        if view == "in":
+            return item.validation or [[item.alias or generated or item.name]]
+        if item.exclude:
+            return []
+        return [[item.name]] if view == "py" else [[item.serialization or item.alias or generated or item.name]]
+
+    def model_class(self, module: Module, node):
+        """(module, class) when an annotation names a project model."""
+        node = _bare(node)
+        found = self.values.resolve(module, node) if node is not None and node.type in ("identifier", "attribute") \
+            else None
+        return (found[1], found[2]) if found and found[0] == "class" and \
+            self._kind(found[1], found[2]) == "model" else None
+
+    # ---------- request ----------
+
+    def request(self, module: Module, function, variables: list[str], dependencies: list) -> tuple[list, list, dict]:
+        """(parameters, parameters_required, body) of a route; dependencies: (module, dependencies= node) of the
+        decorator, routers, include_router calls and the app."""
+        requests = set()
+        for name, annotation, default in parameters(module, function):
+            if self._final(module, annotation) == "Request":
+                requests.add(name)
+            self._param(module, name, annotation, default, variables, 0)
+        for owner, node in dependencies:
+            for call in access.dependency_calls(self.values, owner, node):
+                self._depends(owner, call, None, variables, 1)
+        for name in variables:                       # in the path template, not declared (F-REQ-01)
+            self._add("path", name, {"type": "string"}, True)
+        read = self._reads(module, function, requests) if requests else None
+        return self.parameters, self.required, self._body(read)
+
+    def _add(self, where: str, name: str | None, schema: dict, required: bool) -> None:
+        if not name:
+            return
+        if where == "header":
+            name = name.lower()
+            if not HEADER_NAME.fullmatch(name):
+                return
+        if (where, name) in self.seen:
+            return
+        self.seen.add((where, name))
+        self.parameters.append({"in": where, "name": name, "schema": schema})
+        self.required.append(required)
+
+    def _annotation(self, module: Module, annotation):
+        """(module, type, metadata) with an Annotated alias (CurrentUser = Annotated[...]) followed."""
+        node = _bare(annotation)
+        if node is not None and node.type in ("identifier", "attribute"):
+            found = self.values.resolve(module, node)
+            if found and found[0] == "assign" and (generic := _generic(found[2])) is not None and \
+                    self._final(found[1], generic[0]) == "Annotated":
+                module, node = found[1], found[2]
+        generic = _generic(node)
+        if generic is not None and self._final(module, generic[0]) == "Annotated" and generic[1]:
+            return module, generic[1][0], [_bare(item) for item in generic[1][1:]]
+        return module, node, []
+
+    def _marker(self, module: Module, node) -> str | None:
+        if node is None or node.type != "call":
+            return None
+        name = self._external(module, node.child_by_field_name("function"), ("fastapi",))
+        return MARKERS.get(name)
+
+    def _defaults(self, module: Module, node) -> bool:
+        """A default value is given (Query(...), Field() and Field(...) give none)."""
+        if node is None:
+            return False
+        if node.type == "call" and (self._marker(module, node) or
+                                    self._final(module, node.child_by_field_name("function")) == "Field"):
+            positional, keywords = arguments(node)
+            first = positional[0] if positional else keywords.get("default")
+            return "default_factory" in keywords or first is not None and module.text(first) not in ("...", "Ellipsis")
+        return True
+
+    def _param(self, module, name, annotation, default, variables, depth) -> None:
+        owner, kind_node, metadata = self._annotation(module, annotation)
+        marker = next(((owner, item) for item in metadata if self._marker(owner, item)), None)
+        required = not self._defaults(module, default)
+        if marker is None and self._marker(module, default):
+            marker = (module, default)
+        kind = self._marker(*marker) if marker else None
+        if kind == "depends":
+            self._depends(marker[0], marker[1], (owner, kind_node), variables, depth + 1)
+            return
+        if self._final(owner, kind_node) in INJECTED:
+            return
+        keywords = arguments(marker[1])[1] if marker else {}
+        alias = string_value(marker[0], keywords.get("alias") or keywords.get("validation_alias")) if marker else None
+        schema = self.type(owner, kind_node, "in")
+        if kind == "path" or kind is None and name in variables:
+            if name in variables:
+                variables.remove(name)
+            self._add("path", alias or name, schema, True)
+        elif kind in ("query", "header", "cookie"):
+            convert = kind == "header" and module.text(keywords.get("convert_underscores")) != "False"
+            model = self.model_class(owner, kind_node)
+            if model is not None:                    # a parameter model (F-REQ-07): each field is a parameter
+                fields, config = self.fields(*model)
+                for item in fields.values():
+                    wire = self._names(item, config, "in")[0][0]
+                    wire = wire.replace("_", "-") if convert and not (item.alias or item.validation) else wire
+                    self._add(kind, wire, self.type(item.module, item.annotation, "in"),
+                              not self._defaults(item.module, item.value))
+                return
+            self._add(kind, alias or (name.replace("_", "-") if convert else name), schema, required)
+        elif kind in ("body", "form", "file"):
+            embed = module.text(keywords.get("embed")) == "True"
+            self.parts.append((alias or name, schema, "json" if kind == "body" else kind, embed,
+                               self.model_class(owner, kind_node) is not None))
+        elif "UploadFile" in {self._final(owner, kind_node), *(self._final(owner, item) for item in
+                                                                (_generic(kind_node) or (None, []))[1])}:
+            self.parts.append((name, schema, "file", False, False))
+        elif self._is_scalar(schema):                # F-REQ-02: list[str] without Query() is a body (FastAPI)
+            self._add("query", name, schema, required)
+        else:
+            self.parts.append((name, schema, "json", False, False))
+
+    @staticmethod
+    def _is_scalar(schema: dict) -> bool:
+        if "anyOf" in schema:
+            return all(Reader._is_scalar(item) for item in schema["anyOf"])
+        kind = schema.get("type")
+        return schema.get("state") == "open" or kind in ("string", "integer", "number", "boolean", "null") or \
+            isinstance(kind, list) and not {"object", "array"} & set(kind)
+
+    def _depends(self, module, call, annotated, variables, depth) -> None:
+        """The request parameters of a Depends() target (F-REQ-12) and of a security scheme (F-REQ-13)."""
+        if depth > DEPENDS_DEPTH:
+            return
+        positional, keywords = arguments(call)
+        target = positional[0] if positional else keywords.get("dependency")
+        if target is None and annotated is not None:            # Depends() takes the annotated class
+            module, target = annotated
+        target = _bare(target)
+        if target is None or self._scheme(module, target):
+            return
+        found = self.values.resolve(module, target) if target.type in ("identifier", "attribute") else None
+        if not found or found[0] not in ("assign", "function", "class"):
+            return                                   # outside the project, or a factory's result: not read
+        owner, node = found[1], found[2]
+        if found[0] == "assign":
+            self._scheme(owner, node)
+            return
+        if (owner.path, node.start_byte) in self.seen:
+            return
+        self.seen.add((owner.path, node.start_byte))
+        if found[0] == "class":
+            init = next((item for item in (node.child_by_field_name("body") or node).named_children
+                         if item.type == "function_definition"
+                         and owner.text(item.child_by_field_name("name")) == "__init__"), None)
+            if init is None and self._kind(owner, node) == "model":   # a dataclass / model: its fields
+                for item in self.fields(owner, node)[0].values():
+                    self._param(item.module, item.name, item.annotation, item.value, variables, depth)
+                return
+            node = init
+        for name, annotation, default in parameters(owner, node) if node is not None else []:
+            self._param(owner, name, annotation, default, variables, depth)
+
+    def _scheme(self, module: Module, node) -> bool:
+        """A fastapi.security scheme object: the header / query / cookie it reads (F-REQ-13)."""
+        if node is None or node.type != "call":
+            return False
+        name = self.values.external(module, node.child_by_field_name("function")) or ""
+        scheme = name.rsplit(".", 1)[-1]
+        if not name.startswith("fastapi.security") or scheme not in access.SCHEMES:
+            return False
+        _, keywords = arguments(node)
+        required = module.text(keywords.get("auto_error")) != "False"
+        where = {"APIKeyQuery": "query", "APIKeyCookie": "cookie"}.get(scheme, "header")
+        wire = string_value(module, keywords.get("name")) if scheme.startswith("APIKey") else "authorization"
+        self._add(where, wire, {"type": "string"}, required)
+        return True
+
+    def _reads(self, module: Module, function, requests: set[str]) -> str | None:
+        """Literal keys a handler reads from the Request it takes (F-REQ-15): query / header / cookie parameters,
+        body keys of `data = await request.json()`. Returns the body reader used (json, body, form, stream)."""
+        body = function.child_by_field_name("body") or function
+        documents, read, keys = set(), None, []
+        for node in walk(body):
+            if node.type == "assignment":
+                right = _bare(node.child_by_field_name("right"))
+                right = right.named_children[-1] if right is not None and right.type == "await" else right
+                callee = right.child_by_field_name("function") if right is not None and right.type == "call" else None
+                if callee is not None and callee.type == "attribute" and \
+                        module.text(callee) in {f"{name}.json" for name in requests}:
+                    documents.add(module.text(node.child_by_field_name("left")))
+            if node.type != "attribute":
+                continue
+            owner, attribute = module.text(node.child_by_field_name("object")), \
+                module.text(node.child_by_field_name("attribute"))
+            if owner in requests and attribute in ("json", "body", "form", "stream"):
+                read = read if read == "json" else attribute
+            where = {"query_params": "query", "headers": "header", "cookies": "cookie"}.get(attribute)
+            if owner in requests and where:
+                self._add(where, self._key(module, node), {"type": "string"}, False)
+            elif owner in documents and attribute == "get":
+                keys.append(self._key(module, node))
+        keys += [string_value(module, node.child_by_field_name("subscript")) for node in walk(body)
+                 if node.type == "subscript" and module.text(node.child_by_field_name("value")) in documents]
+        self.body_keys = [key for key in dict.fromkeys(keys) if key]
+        return read
+
+    @staticmethod
+    def _key(module: Module, node) -> str | None:
+        """"q" of x["q"] / x.get("q") where node is x (or x.get)."""
+        parent = node.parent
+        if parent is not None and parent.type == "subscript":
+            return string_value(module, parent.child_by_field_name("subscript"))
+        if parent is not None and parent.type == "attribute" and module.text(parent.child_by_field_name("attribute")) \
+                == "get":
+            parent = parent.parent
+        if parent is not None and parent.type == "call":
+            positional, _ = arguments(parent)
+            return string_value(module, positional[0]) if positional else None
+        return None
+
+    def _body(self, read: str | None) -> dict:
+        if not self.parts:
+            if read is None:
+                return {"state": "absent"}
+            if read == "json" and self.body_keys:
+                return _json({"type": "object", "properties": {key: _unresolved() for key in self.body_keys}})
+            body = _unresolved()
+            self.reasons[id(body)] = f"the handler reads the request body with request.{read}() and no literal key"
+            return body
+        kinds = {kind for _, _, kind, _, _ in self.parts}
+        if kinds & {"form", "file"}:
+            media = "multipart/form-data" if "file" in kinds else "application/x-www-form-urlencoded"
+            if len(self.parts) == 1 and self.parts[0][4]:          # a form model: its fields are the form
+                return _json(self.parts[0][1], media)
+            return _json({"type": "object", "properties": {key: schema for key, schema, *_ in self.parts}}, media)
+        if len(self.parts) == 1 and not self.parts[0][3]:
+            return _json(self.parts[0][1])
+        return _json({"type": "object", "properties": {key: schema for key, schema, *_ in self.parts}})
+
+    # ---------- responses ----------
+
+    def responses(self, module: Module, function, options) -> tuple[list | None, list]:
+        """(responses, response_evidence) of a route; options: (module, call) carrying the route options."""
+        owner, call = options
+        owner = owner or module
+        keywords = arguments(call)[1] if call is not None else {}
+        status = _status(owner, keywords.get("status_code"))
+        returns, raises, yields = _statements(function)
+        self.typed = {name: annotation for name, annotation, _ in parameters(module, function) if annotation}
+        headers = None if any(self._final(module, annotation) == "Response"
+                              for _, annotation, _ in parameters(module, function)) else []
+        media, kind = RESPONSE_CLASSES.get(self._external(owner, keywords.get("response_class")),
+                                           ("application/json", "json"))
+        view = "py" if owner.text(keywords.get("response_model_by_alias")) == "False" else "out"
+        keep = self._keep(owner, keywords)
+        direct, plain = [], []
+        for value in returns:
+            response = self._direct(module, value)
+            (direct if response is not None else plain).append(response if response is not None else value)
+        model, stream = None, None
+        annotation = function.child_by_field_name("return_type")
+        if "response_model" in keywords:
+            if keywords["response_model"].type != "none":
+                model = self.type(owner, keywords["response_model"], view, keep=keep)
+        elif annotation is not None:
+            generic = _generic(annotation)
+            head = self._final(module, generic[0] if generic else annotation)
+            if yields and head in STREAMS:
+                stream = self.type(module, generic[1][0], view) if generic and generic[1] else None
+            elif head not in RESPONSE_CLASSES:
+                model = self.type(module, annotation, view, keep=keep)
+        found = []
+        if yields:                                   # F-RES-12: JSON Lines, or SSE with EventSourceResponse
+            if stream is not None:
+                body = _json(stream, "text/event-stream" if media == "text/event-stream" else "application/jsonl")
+            else:
+                body = self._unread("the handler yields items without an AsyncIterable[...] return type")
+            found.append({"status_code": status, "headers": headers, "body": body})
+        elif plain or not returns:
+            for body in self._bodies(module, plain, model, media, kind):
+                found.append({"status_code": status, "headers": headers,
+                              "body": {"state": "absent"} if status and NO_BODY.fullmatch(status) else body})
+        found += direct + [response for node in raises if (response := self._raised(module, node))]
+        evidence = self._declared(owner, keywords.get("responses"), view, call)
+        conditions = [name for name in CONDITIONS if owner.text(keywords.get(name)) == "True"]
+        main = [item for item in found[:1] if model is not None]
+        if conditions and main:                      # F-RES-06: these fields may be left out
+            evidence.append({"basis": "conditional", "source": {"file": owner.path, "line": owner.line(call)},
+                             "conditions": [f"{name}=True: a field without a value may be left out"
+                                            for name in conditions], "responses": main})
+        unique = []
+        for item in found:
+            if item not in unique:
+                unique.append(item)
+        return unique or None, evidence
+
+    def _unread(self, reason: str) -> dict:
+        body = _unresolved()
+        self.reasons[id(body)] = reason
+        return body
+
+    def _bodies(self, module, plain, model, media, kind) -> list[dict]:
+        if kind == "stream" or kind == "raw":
+            return [self._unread("the response class sends a body the scan does not read")]
+        if kind == "redirect":
+            return [{"state": "absent"}]
+        if kind == "text":
+            return [_json({"type": "string"}, media)]
+        if model is not None:
+            return [_json(model, media)]
+        if not plain:                                # no return: FastAPI sends null
+            return [_json({"type": "null"}, media)]
+        return [_json(self._literal(module, value), media) for value in plain]   # F-RES-11
+
+    def _keep(self, module: Module, keywords: dict):
+        include = _strings(module, keywords.get("response_model_include"))
+        exclude = _strings(module, keywords.get("response_model_exclude")) or set()
+        if include is None and not exclude:
+            return None
+        return lambda name: (include is None or name in include) and name not in exclude
+
+    def _literal(self, module: Module, node, depth: int = 0) -> dict:
+        """The shape of a returned literal: keys of a dict, types of scalar literals."""
+        node = _bare(node)
+        if node is None:
+            return {"type": "null"}
+        if depth > MAX_DEPTH:
+            return _unresolved()
+        kind = {"string": "string", "concatenated_string": "string", "integer": "integer", "float": "number",
+                "true": "boolean", "false": "boolean", "none": "null"}.get(node.type)
+        if kind:
+            return {"type": kind}
+        if node.type in ("list", "tuple"):
+            return {"type": "array", "items": self._literal(module, node.named_children[0], depth + 1)
+                    if node.named_children else {"state": "open"}}
+        if node.type == "identifier" and module.text(node) in self.typed:
+            return self.type(module, self.typed[module.text(node)], "out", depth + 1)
+        if node.type != "dictionary":
+            return _unresolved()
+        properties = {}
+        for pair in node.named_children:
+            key = string_value(module, pair.child_by_field_name("key")) if pair.type == "pair" else None
+            if key is None:
+                return {"type": "object", "additionalProperties": _unresolved()}
+            properties[key] = self._literal(module, pair.child_by_field_name("value"), depth + 1)
+        return {"type": "object", "properties": properties}
+
+    def _headers(self, module: Module, node) -> list | None:
+        if node is None:
+            return []
+        if node.type != "dictionary":
+            return None
+        names = [string_value(module, pair.child_by_field_name("key")) for pair in node.named_children
+                 if pair.type == "pair"]
+        if None in names:
+            return None
+        return [{"name": name.lower(), "schema": {"type": "string"}} for name in dict.fromkeys(names)
+                if HEADER_NAME.fullmatch(name.lower())]
+
+    def _direct(self, module: Module, node) -> dict | None:
+        """A Response the handler builds and returns itself (F-RES-07, F-RES-08); it skips response_model."""
+        node = _bare(node)
+        if node is None or node.type != "call":
+            return None
+        name = self._external(module, node.child_by_field_name("function"))
+        if name not in RESPONSE_CLASSES:
+            return None
+        media, kind = RESPONSE_CLASSES[name]
+        positional, keywords = arguments(node)
+        status = _status(module, positional[1] if len(positional) > 1 else keywords.get("status_code"),
+                         "307" if kind == "redirect" else "200")
+        if "media_type" in keywords:
+            media = string_value(module, keywords["media_type"])
+        content = positional[0] if positional else keywords.get("content")
+        if kind == "stream":
+            body = self._unread(f"{name} streams a body the scan does not read")
+        elif kind == "redirect" or content is None or status and NO_BODY.fullmatch(status):
+            body = {"state": "absent"}
+        else:
+            body = _json(self._literal(module, content) if kind == "json" else {"type": "string"}, media)
+        return {"status_code": status, "headers": self._headers(module, keywords.get("headers")), "body": body}
+
+    def _raised(self, module: Module, node) -> dict | None:
+        """raise HTTPException(404, "...") in the handler: FastAPI answers {"detail": ...} (F-RES-10)."""
+        call = _bare(node.named_children[0]) if node.named_children else None
+        if call is None or call.type != "call" or \
+                self._external(module, call.child_by_field_name("function")) != "HTTPException":
+            return None
+        positional, keywords = arguments(call)
+        detail = positional[1] if len(positional) > 1 else keywords.get("detail")
+        return {"status_code": _status(module, positional[0] if positional else keywords.get("status_code"), None),
+                "headers": self._headers(module, keywords.get("headers")),
+                "body": _json({"type": "object", "properties": {
+                    "detail": self._literal(module, detail) if detail is not None else {"type": "string"}}})}
+
+    def _declared(self, module: Module, node, view: str, call) -> list:
+        """responses={404: {"model": Message}}: documented only, kept apart as declared evidence (F-RES-09).
+        shortcut: an entry without "model" (only a description or content example) is not listed."""
+        node = _bare(node)
+        if node is None or node.type != "dictionary":
+            return []
+        found = []
+        for pair in node.named_children:
+            value = pair.child_by_field_name("value") if pair.type == "pair" else None
+            if value is None or value.type != "dictionary":
+                continue
+            model = next((item.child_by_field_name("value") for item in value.named_children if item.type == "pair"
+                          and string_value(module, item.child_by_field_name("key")) == "model"), None)
+            if model is not None:
+                found.append({"status_code": _status(module, pair.child_by_field_name("key"), None), "headers": [],
+                              "body": _json(self.type(module, model, view))})
+        return [{"basis": "declared", "source": {"file": module.path, "line": module.line(call)},
+                 "responses": found}] if found else []
+
+
+def _statements(function) -> tuple[list, list, bool]:
+    """(returned expressions, raise statements, yields?) of a handler, nested functions and classes left out."""
+    returns, raises, yields = [], [], False
+    stack = list((function.child_by_field_name("body") or function).children)
+    while stack:
+        node = stack.pop()
+        if node.type in ("function_definition", "lambda", "class_definition", "decorated_definition"):
+            continue
+        if node.type == "return_statement":
+            returns.append(node.named_children[0] if node.named_children else None)
+        elif node.type == "raise_statement":
+            raises.append(node)
+        elif node.type == "yield":
+            yields = True
+        stack.extend(node.children)
+    return returns, raises, yields
+
+
+def issues(reader: Reader, index: int, where: str, body: dict, responses: list | None) -> list[dict]:
+    """REQUEST_BODY_UNRESOLVED / RESPONSES_UNRESOLVED where a body is really not known."""
+    found = []
+    if body.get("state") == "unresolved":
+        found.append({"code": "REQUEST_BODY_UNRESOLVED", "at": f"/apis/{index}/fields/request/body",
+                      "detail": f"Request body of {where} is not known: "
+                                + reader.reasons.get(id(body), "the body was not read")})
+    if responses is None:
+        found.append({"code": "RESPONSES_UNRESOLVED", "at": f"/apis/{index}/fields/responses",
+                      "detail": f"No response the handler sends could be read at {where}"})
+    for position, response in enumerate(responses or []):
+        if response["body"].get("state") == "unresolved":
+            found.append({"code": "RESPONSES_UNRESOLVED", "at": f"/apis/{index}/fields/responses/{position}/body",
+                          "detail": f"Response body of {where} is not known: "
+                                    + reader.reasons.get(id(response["body"]), "the body was not read")})
+    return found
