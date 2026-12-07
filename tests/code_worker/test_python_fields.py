@@ -695,3 +695,50 @@ def test_the_full_scan_inventory_is_valid_and_the_classifier_reads_the_formats(o
     # P-1: EmailStr and SecretStr are judged by their type, whatever the field is called
     assert declared == {"/$defs/SignUp/properties/contact": "email", "/$defs/SignUp/properties/secret": "password",
                         "/$defs/Account/properties/contact": "email"}
+
+
+def test_a_dependency_not_read_is_said_and_a_callable_instance_gives_its_call_parameters():
+    rows, analysis = _scan('''def tenant(header_name: str):
+    def read(x_tenant: str = Header()):
+        return x_tenant
+    return read
+
+class Pager:
+    def __call__(self, page: int = 1):
+        return page
+
+class Opaque:
+    pass
+
+@app.get("/a")
+def a(t: str = Depends(tenant("x")), p: int = Depends(Pager()), o=Depends(Opaque())):
+    return 1
+''')
+    assert rows[("GET", "/a")]["fields"]["request"]["parameters"] == [{"in": "query", "name": "page",
+                                                                       "schema": {"type": "integer"}}]
+    partial = [issue["detail"] for issue in analysis.inventory_issues if issue["code"] == "PARAMETERS_PARTIAL"]
+    assert len(partial) == 2 and 'dependency tenant("x") is not read' in partial[0] and \
+        "dependency Opaque() has no __call__" in partial[1]
+
+
+def test_a_middleware_not_read_or_on_an_app_not_resolved_leaves_the_parameters_partial():
+    rows, analysis = _scan('''from app_factory import make_app
+
+class NoDispatch:
+    pass
+
+other = make_app()
+app.add_middleware(NoDispatch)
+
+@other.middleware("http")
+async def gate(request: Request, call_next):
+    return await call_next(request)
+
+@app.get("/a")
+def a():
+    return 1
+''')
+    partial = [issue["detail"] for issue in analysis.inventory_issues if issue["code"] == "PARAMETERS_PARTIAL"]
+    assert len(partial) == 2
+    assert any("is not read (no dispatch / __call__ found)" in item for item in partial)
+    assert any("is added to an app the scan did not resolve" in item for item in partial)

@@ -598,3 +598,27 @@ def test_an_unsupported_python_dependency_in_a_one_line_list_is_found():
     assert sorted((item["manifest"], item["name"], item["line"])
                   for item in unsupported_dependencies(files, None, "python")) == [
         ("pyproject.toml", "Flask", 3), ("setup.py", "Django", 1)]
+
+
+def _server_port(compose: str, main: str):
+    from sade_code_worker.scan.compose_config import analyze_compose
+    from sade_code_worker.scan.python import analyze_fastapi
+    files = {"compose.yaml": compose, "other/requirements.txt": "fastapi\nuvicorn\n",
+             "other/otherapp.py": "from fastapi import FastAPI\napp = FastAPI()\n\n@app.get('/o')\ndef o():\n"
+                                  "    return []\n" + main}
+    ledger = analyze_fastapi(files, analyze_compose(files)).ir_ledger
+    return [config.value for config in ledger.configs if config.key == "uvicorn.port"]
+
+
+def test_the_server_command_decides_the_port_over_uvicorn_run_in_code():
+    # a server command without --port listens on its default; uvicorn.run(port=) under __main__ is not what it runs
+    main = '\nimport uvicorn\n\nif __name__ == "__main__":\n    uvicorn.run(app, port=8001)\n'
+    command = "services:\n  other:\n    build: ./other\n    command: uvicorn otherapp:app --host 0.0.0.0\n"
+    assert _server_port(command, main) == []
+    assert _server_port(command.replace("--host", "--port 9000 --host"), main) == [9000]
+    plain = "services:\n  other:\n    build: ./other\n"
+    assert _server_port(plain, main) == [8001]
+    assert _server_port(plain, '\nif __name__ == "__main__":\n    import uvicorn\n    uvicorn.run(app, port=8003)\n') \
+        == [8003]
+    # only uvicorn.run counts: a project function named run is not the server
+    assert _server_port(plain, "\ndef run(port):\n    return port\n\nrun(port=8002)\n") == []

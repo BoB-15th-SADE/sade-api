@@ -63,9 +63,11 @@ LOG_LEVELS = {"debug", "info", "warning", "warn", "error", "exception", "critica
 LOG_ROOTS = {"logging", "structlog", "loguru"}
 LOGGER_FACTORIES = {"logging.getLogger", "structlog.get_logger", "structlog.getLogger", "structlog.stdlib.get_logger"}
 LOGGER_CHAINS = {"bind", "opt", "new", "getChild", "patch", "contextualize"}
-ORM_WRITES = {"add", "add_all", "merge", "bulk_save_objects", "bulk_insert_mappings", "execute"}
 INJECTED = {"Response", "BackgroundTasks", "WebSocket", "Session", "AsyncSession", "SecurityScopes"}
 REQUESTS = {"Request", "HTTPConnection"}
+# calls that run a function they are given (a nested function or lambda handed to one is not run: said)
+SCHEDULERS = {"add_task", "BackgroundTask", "create_task", "ensure_future", "gather", "run_in_executor", "to_thread",
+              "start_soon", "submit", "run_sync", "call_soon", "call_later", "Thread", "Timer", "run", "map"}
 MARKERS = re.compile(r"\b(Query|Header|Cookie|Body|Form|File|Path)\(")
 REQUEST_MAPS = {"headers": "header", "query_params": "query", "cookies": "cookie", "path_params": "path"}
 TOKEN = frozenset({"access_token"})   # an Authorization header or a security scheme's credential
@@ -449,7 +451,16 @@ class Trace:
                 return NONE
             found = values.resolve(module, target) if target.type in ("identifier", "attribute") else None
             holder = found[1] if found and found[0] in ("function", "class") else module
-        if not found or found[0] not in ("function", "class") or depth > MODEL_DEPTH:
+            if not found and not (target.type in ("identifier", "attribute") and values.external(module, target)):
+                # a lambda, a factory's result or an object made in place: what it reads is not followed, said
+                # (sourced: it may read request values, so the API is partial rather than "not analyzed")
+                self.sourced = True
+                self.unresolved.add("call_target_unresolved")
+        if found and found[0] in ("function", "class") and depth > MODEL_DEPTH:
+            self.sourced = True                              # dependencies nested deeper are not followed, said
+            self.unresolved.add("analysis_limit")
+            return NONE
+        if not found or found[0] not in ("function", "class"):
             return NONE
         via = [{"file": module.path, "line": module.line(call), "handler": None}]
         if found[0] == "function":
@@ -474,6 +485,9 @@ class Trace:
     def function(self, module, function, env: dict, via: list, handler: bool) -> tuple[Value, dict]:
         key = (module.path, function.start_byte)
         if key in self.stack:
+            # a recursive call is not run again; with request values in its arguments a flow in it may be missed
+            if any(not value.empty() for value in env.values() if isinstance(value, Value)):
+                self.unresolved.add("analysis_limit")
             return NONE, env
         if len(self.stack) >= MAX_DEPTH or self.frames >= MAX_FRAMES:
             self.unresolved.add("analysis_limit")
@@ -541,6 +555,10 @@ class Frame:
         self.returns = NONE
         self.scope = local_scope(module, function)
         self.name = module.text(function.child_by_field_name("name")) or "(lambda)"
+        # functions defined in this one and names given a lambda: not run (a call or a schedule of one is said)
+        self.local_functions = {module.text(node.child_by_field_name("name")) for node in walk(function)
+                                if node.type == "function_definition" and node is not function} | \
+            {name for name, value in self.scope.items() if value is not None and value.type == "lambda"}
 
     def run(self) -> None:
         body = self.function.child_by_field_name("body")
@@ -823,6 +841,13 @@ class Frame:
             return self.background(node)
         if callee.type == "identifier" and getattr(self.env.get(module.text(callee)), "request", None) == "next":
             return NONE                         # a middleware's call_next(request): the request goes on to the API
+        if self.local(callee):
+            self.args(node)
+            self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda is not run
+            return NONE
+        if (module.text(callee).rsplit(".", 1)[-1] in SCHEDULERS and
+                any(self.local(item) for item in node.child_by_field_name("arguments").named_children)):
+            self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda scheduled
         positional, keywords, stars, doubles = self.args(node)
         everything = union([*positional, *keywords.values(), *stars, *doubles])
         carried = self.trace.expand(everything)
@@ -858,6 +883,14 @@ class Frame:
         if carried:                             # a callable value: its target is not known
             self.trace.unresolved.add("call_target_unresolved")
         return NONE
+
+    def local(self, node) -> bool:
+        """A lambda, or the name of a function defined in this one (or of a local lambda)."""
+        node = node.child_by_field_name("value") if node is not None and node.type == "keyword_argument" else node
+        while node is not None and node.type == "parenthesized_expression" and node.named_children:
+            node = node.named_children[0]
+        return node is not None and (node.type == "lambda" or node.type == "identifier" and
+                                     self.module.text(node) in self.local_functions)
 
     def outside(self, name: str, node, everything: Value, carried: set, doubles: list) -> Value:
         """A function or class outside the project: known responses and value functions, else not followed."""
@@ -980,6 +1013,9 @@ class Frame:
         found = self.values.resolve(self.module, task) if task is not None and \
             task.type in ("identifier", "attribute") else None
         carried = self.trace.expand(union([*positional[1:], *keywords.values(), *stars, *doubles]))
+        if self.local(task):
+            self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda scheduled: not run
+            return NONE
         if not found or found[0] != "function":
             if task is not None and task.type == "attribute":
                 receiver = self.eval(task.child_by_field_name("object"))
@@ -1052,19 +1088,21 @@ class PythonPrivacy:
         base = re.sub(r"^(Optional|Annotated)\[", "", annotation).split("[")[0].split("|")[0].split(",")[0].strip()
         return frozenset(types | self.ruleset.source_types(name, base or None))
 
-    def run(self, api: dict, project, settings, module, function, values, dependencies=(), options=(None, None)) \
-            -> dict:
+    def run(self, api: dict, project, settings, module, function, values, dependencies=(), options=(None, None),
+            middleware=((), ())) -> dict:
         """dependencies: (module, Depends call) of the route's dependencies= lists (decorator, routers, includes,
         application): they run on every request, and may log or send request values. options: (module, call) of the
-        route options, for response_model= and its include / exclude."""
+        route options, for response_model= and its include / exclude. middleware: (the project middleware that run
+        on this API, those whose app is not known), each (kind, module, node, site)."""
         trace = Trace(self, values, project, safe_env(settings.env))
         trace.response = _response(values, module, function, options, trace)
         entry = {"service": settings.name, "method": api["method"], "path": api["path"]}
-        untraced = False
+        applied, unplaced = middleware
+        untraced = bool(unplaced)
         try:
             # the app's project middleware runs on every request (privacy.md P-1 E-4): the headers it reads are
             # request fields of this API, and what it does with them is found once per API, at the middleware
-            for kind, owner, node, site in project.middleware:
+            for kind, owner, node, site in applied:
                 found = access.project_function(values, kind, owner, node)
                 names = [name for name, _, _ in parameters(*found) if name != "self"] if found else []
                 if found is None or not names or found[0].text(found[1].child_by_field_name("name")) == "__call__":

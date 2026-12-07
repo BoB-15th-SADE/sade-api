@@ -343,3 +343,182 @@ app.mount("/sub", sub)
 ''')
     assert _mode(rows, ("GET", "/top")) == "required"
     assert _mode(rows, ("GET", "/sub/open")) == "anonymous"
+
+
+def test_two_projects_with_the_same_module_and_app_name_keep_their_own_routes():
+    # object keys carry the file path: billing/main.py:app and orders/main.py:app are two apps, two root mounts
+    def service(path):
+        return f'from fastapi import FastAPI\napp = FastAPI()\n\n@app.get("{path}")\ndef h():\n    return []\n'
+    files = {"billing/requirements.txt": "fastapi\n", "billing/main.py": service("/invoices"),
+             "orders/requirements.txt": "fastapi\n", "orders/main.py": service("/orders")}
+    analysis = analyze_fastapi(files, analyze_compose(files))
+    assert sorted((api["service"]["name"], api["path"]) for api in analysis.apis) == \
+        [("billing", "/invoices"), ("orders", "/orders")]
+    assert sorted(mount.id for mount in analysis.ir_ledger.mounts) == ["root:billing/main.py:app",
+                                                                       "root:orders/main.py:app"]
+
+
+def test_middleware_runs_on_the_routes_of_the_app_it_is_added_to():
+    # fastapi.md E-4: a sub-application's middleware is not the parent's; the parent's wraps the mounted app too
+    rows, _ = _scan('''from fastapi import Request
+from fastapi.responses import JSONResponse
+
+app = FastAPI()
+admin = FastAPI()
+
+@admin.middleware("http")
+async def admin_auth(request: Request, call_next):
+    if not request.headers.get("authorization"):
+        return JSONResponse({"detail": "no"}, status_code=401)
+    return await call_next(request)
+
+@app.middleware("http")
+async def trace(request: Request, call_next):
+    request.state.trace = request.query_params.get("trace")
+    return await call_next(request)
+
+@app.get("/public")
+def public():
+    return 1
+
+@admin.get("/stats")
+def stats():
+    return 1
+
+app.mount("/admin", admin)
+''')
+    assert _mode(rows, ("GET", "/public")) == "anonymous"
+    assert _mode(rows, ("GET", "/admin/stats")) == "required"
+    names = lambda key: {item["name"] for item in rows[key]["fields"]["request"]["parameters"]}  # noqa: E731
+    assert names(("GET", "/public")) == {"trace"}
+    assert names(("GET", "/admin/stats")) == {"trace", "authorization"}
+
+
+def test_a_callable_instance_dependency_runs_its_call_method():
+    rows, issues = _scan('''from fastapi import Request
+
+app = FastAPI()
+
+class RoleChecker:
+    def __init__(self, role: str):
+        self.role = role
+    def __call__(self, request: Request):
+        if request.headers.get("x-role") != self.role:
+            raise HTTPException(status_code=403)
+
+class KeyChecker:
+    def __call__(self, request: Request):
+        if request.headers.get("x-api-key") != "k":
+            raise HTTPException(status_code=401)
+
+class Opaque:
+    pass
+
+def require(role: str):
+    def checker(x_role: str = Header()):
+        if x_role != role:
+            raise HTTPException(status_code=403)
+    return checker
+
+check_key = KeyChecker()
+
+@app.get("/a", dependencies=[Depends(RoleChecker("admin"))])
+def a():
+    return 1
+
+@app.get("/b", dependencies=[Depends(check_key)])
+def b():
+    return 1
+
+@app.get("/c", dependencies=[Depends(KeyChecker())])
+def c():
+    return 1
+
+@app.get("/d", dependencies=[Depends(Opaque())])
+def d():
+    return 1
+
+@app.get("/e", dependencies=[Depends(require("admin"))])
+def e():
+    return 1
+''')
+    assert [_mode(rows, ("GET", path)) for path in ("/a", "/b", "/c", "/e")] == ["required"] * 4
+    assert rows[("GET", "/d")]["code"]["access"] is None
+    assert any("dependency Opaque has no __call__" in detail for detail in _codes(issues, "ACCESS_DECLARATION_UNRESOLVED"))
+
+
+def test_a_handler_raise_counts_only_under_a_credential_condition():
+    rows, issues = _scan('''import httpx
+
+app = FastAPI()
+
+@app.get("/proxy")
+async def proxy():
+    try:
+        return httpx.get("https://example.com/x").json()
+    except httpx.HTTPError:
+        raise HTTPException(status_code=403, detail="upstream refused")
+
+@app.get("/missing")
+def missing(item_id: int):
+    found = None
+    if found is None:
+        raise HTTPException(status_code=403)
+    return found
+
+@app.get("/key")
+def key(x_api_key: str = Header(None)):
+    if x_api_key is None:
+        raise HTTPException(status_code=401)
+    return 1
+''')
+    assert rows[("GET", "/proxy")]["code"]["access"] is None
+    assert any("raises 403 in an except clause" in detail for detail in _codes(issues, "ACCESS_DECLARATION_UNRESOLVED"))
+    assert _mode(rows, ("GET", "/missing")) == "optional"
+    assert _mode(rows, ("GET", "/key")) == "required"
+
+
+def test_a_router_subclass_is_a_router_and_a_factory_router_is_reported():
+    rows, issues = _scan('''class VersionedRouter(APIRouter):
+    pass
+
+def make_router(prefix):
+    return APIRouter(prefix=prefix)
+
+v1 = VersionedRouter(prefix="/v1")
+v2 = make_router("/v2")
+app = FastAPI()
+
+@v1.get("/users")
+def users():
+    return []
+
+@v2.get("/users")
+def users2():
+    return []
+
+app.include_router(v1)
+app.include_router(v2)
+''')
+    assert set(rows) == {("GET", "/v1/users")}
+    assert any(detail.startswith("main.py:") and "the router v2 of this route" in detail for detail in
+               _codes(issues, "API_MAPPING_UNRESOLVED"))
+
+
+def test_source_text_in_reasons_is_cleaned():
+    rows, issues = _scan('''import os
+
+app = FastAPI()
+
+def check(token):
+    return token
+
+@app.get(f"/hook/{os.getenv('HOOK_PATH', 'token=S3CR3T-ROUTE')}")
+def hook():
+    return 1
+
+@app.get("/b", dependencies=[Depends(lambda: check(token="S3CR3T-LAMBDA"))])
+def b():
+    return 1
+''')
+    assert "S3CR3T" not in repr(issues) and "S3CR3T" not in repr(rows)

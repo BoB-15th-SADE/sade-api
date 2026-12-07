@@ -24,6 +24,7 @@ Judgement:
 import re
 from dataclasses import dataclass, field
 
+from sade_code_worker.scan.ir.sanitize import safe_text
 from sade_code_worker.scan.python.source import arguments, parameters, walk
 
 SCHEMES = {"OAuth2PasswordBearer", "OAuth2AuthorizationCodeBearer", "OAuth2", "OpenIdConnect", "HTTPBearer",
@@ -115,7 +116,7 @@ def follow(values, module, call, scope, found: Found, depth=0, declared_at=None)
     before = len(found.schemes), len(found.rejects)
     _reach(values, module, target, scope, found, depth, declared_at)
     if (len(found.schemes), len(found.rejects)) != before:
-        found.declared.append((module.text(target)[:100], _site(module, target), scope, declared_at,
+        found.declared.append((safe_text(module.text(target))[:100], _site(module, target), scope, declared_at,
                                len(found.schemes) > before[0]))
 
 
@@ -135,7 +136,8 @@ def _reach(values, module, target, scope, found: Found, depth, declared_at) -> N
     if inline:
         found.schemes.append((*inline, "", _site(module, target), declared_at, scope))
         return
-    if target.type == "call":                      # Depends(factory(...)): the factory's result is not read
+    called = target.type == "call"                 # Depends(Checker("admin")): an object FastAPI calls
+    if called:
         target = target.child_by_field_name("function")
     resolved = values.resolve(module, target) if target.type in ("identifier", "attribute") else None
     if resolved and resolved[0] == "assign":
@@ -144,17 +146,39 @@ def _reach(values, module, target, scope, found: Found, depth, declared_at) -> N
             found.schemes.append((*scheme, resolved[1].text(target)[:100], _site(resolved[1], resolved[2]),
                                   declared_at, scope))
             return
-    followable = bool(resolved) and resolved[0] in ("function", "class")
+        value = resolved[2]                        # check = Checker(): the object is called per request
+        made = values.resolve(resolved[1], value.child_by_field_name("function")) if value.type == "call" and \
+            value.child_by_field_name("function").type in ("identifier", "attribute") else None
+        if made and made[0] == "class":
+            resolved, called = made, True
+    if called and resolved and resolved[0] == "function":     # Depends(require("admin")): the function it returns
+        inner = _returned_function(resolved[1], resolved[2])
+        resolved, called = (("function", resolved[1], inner), False) if inner is not None else (None, called)
+    followable = bool(resolved) and resolved[0] in ("function", "class") and not (called and resolved[0] == "function")
+    text = safe_text(module.text(target))[:100]
     if not followable or depth >= DEPTH:
-        found.unread.append(f"{module.path}:{module.line(target)}: dependency {module.text(target)[:100]} is "
+        found.unread.append(f"{module.path}:{module.line(target)}: dependency {text} is "
                             + (f"not followed past {DEPTH} functions" if followable else "not read"))
         return
     owner, function = resolved[1], resolved[2]
-    if resolved[0] == "class":                     # a class dependency: its __init__ parameters
-        function = next((item for item in walk(function) if item.type == "function_definition"
-                         and owner.text(item.child_by_field_name("name")) == "__init__"), None)
-        if function is None:
+    if resolved[0] == "class":
+        # FastAPI calls the dependency: a class makes an object (its __init__ runs), an object runs its __call__
+        entry = "__call__" if called else "__init__"
+        method = _method(owner, function, entry)
+        if method is None:
+            bases = function.child_by_field_name("superclasses")
+            inherited = any((values.resolve(owner, base) or ("",))[0] == "class" for base in
+                            (bases.named_children if bases is not None else ()) if base.type in ("identifier",
+                                                                                               "attribute"))
+            if called or inherited:                # the code that runs is not in this class: not read, said
+                found.unread.append(f"{module.path}:{module.line(target)}: dependency {text} has no {entry} the "
+                                    "scan read")
+            else:                                  # a plain class / model / dataclass: its fields only
+                for item in walk(function.child_by_field_name("body") or function):
+                    if item.type == "assignment" and READS.search(owner.text(item.child_by_field_name("right"))):
+                        found.reads.append(_site(owner, item))
             return
+        function = method
     for _, call, _ in handler_dependencies(values, owner, function):
         _reach_call(values, owner, call, "callee_method", found, depth + 1, declared_at)
     names = set()
@@ -163,6 +187,32 @@ def _reach(values, module, target, scope, found: Found, depth, declared_at) -> N
         if READS.search(owner.text(default)) or READS.search(owner.text(annotation)):
             found.reads.append(_site(owner, default if default is not None else annotation))
     _checks(values, owner, function, names, found, depth)
+
+
+def _returned_function(module, factory):
+    """The function a dependency factory defines in its body and returns on every return; None otherwise."""
+    body = factory.child_by_field_name("body") or factory
+    nested = {module.text(item.child_by_field_name("name")): item for item in body.named_children
+              if item.type == "function_definition"}
+    returns, stack = [], list(body.named_children)
+    while stack:
+        node = stack.pop()
+        if node.type in ("function_definition", "lambda", "class_definition"):
+            continue
+        if node.type == "return_statement":
+            returns.append(module.text(node.named_children[0]) if node.named_children else "")
+        stack.extend(node.named_children)
+    return nested[returns[0]] if returns and len(set(returns)) == 1 and returns[0] in nested else None
+
+
+def _method(module, cls, name: str):
+    """A method the class body defines (decorated or not)."""
+    for item in (cls.child_by_field_name("body") or cls).named_children:
+        item = item.child_by_field_name("definition") if item.type == "decorated_definition" else item
+        if item is not None and item.type == "function_definition" and \
+                module.text(item.child_by_field_name("name")) == name:
+            return item
+    return None
 
 
 def _checks(values, module, function, names, found: Found, depth, helper=False) -> None:
@@ -218,7 +268,8 @@ def decorator(values, module, node, found: Found) -> None:
     callee = expression.child_by_field_name("function") if expression is not None and expression.type == "call" \
         else expression
     if callee is None or callee.type not in ("identifier", "attribute"):
-        found.unread.append(f"{module.path}:{module.line(node)}: decorator {module.text(node)[:80]} is not read")
+        found.unread.append(f"{module.path}:{module.line(node)}: decorator {safe_text(module.text(node))[:80]} is "
+                            "not read")
         return
     name = values.external(module, callee)
     if name in ("starlette.authentication.requires", "fastapi.security.requires"):
@@ -226,30 +277,48 @@ def decorator(values, module, node, found: Found) -> None:
         return
     target = values.resolve(module, callee)
     if not (target and target[0] == "function"):
-        found.unread.append(f"{module.path}:{module.line(node)}: decorator {module.text(callee)[:80]} is not read")
+        found.unread.append(f"{module.path}:{module.line(node)}: decorator {safe_text(module.text(callee))[:80]} is "
+                            "not read")
         return
     owner, function = target[1], target[2]
     text = owner.text(function)
     rejects = [item for item in walk(function) if item.type in ("raise_statement", "return_statement")
                and REJECT.search(owner.text(item))]
     if rejects:
-        found.required.append((owner.text(callee)[:80] if owner is module else module.text(callee)[:80],
+        found.required.append((safe_text(module.text(callee))[:80],
                                _site(owner, rejects[0]), _kind(owner.text(rejects[0])), "handler_method"))
     elif CREDENTIAL.search(text):
-        found.unread.append(f"{owner.path}:{owner.line(function)}: decorator {module.text(callee)[:80]} reads a "
+        found.unread.append(f"{owner.path}:{owner.line(function)}: decorator {safe_text(module.text(callee))[:80]} "
+                            "reads a "
                             "credential and its rejection was not read")
 
 
 def handler_checks(values, module, function, found: Found) -> None:
-    """401 / 403 raised by the handler itself (F-AUTH-13): on a credential check required, else on some branch."""
+    """401 / 403 raised by the handler itself (F-AUTH-13): under a condition on a credential (a credential
+    parameter of the handler: a header / cookie / dependency or a name like token, or request.headers ...) required;
+    under another condition, some branch (partial); in an except clause or with no condition, not a credential check
+    the scan can tell (unread: the access is unknown)."""
+    names = {name for name, annotation, default in parameters(module, function)
+             if CREDENTIAL.search(name) or READS.search(module.text(default)) or READS.search(module.text(annotation))
+             or re.search(r"\b(?:Depends|Security)\s*\(", module.text(default) + module.text(annotation))}
     for item in walk(function.child_by_field_name("body") or function):
         if item.type != "raise_statement" or not REJECT.search(module.text(item)):
             continue
         branch = item.parent
-        while branch is not None and branch is not function and branch.type not in ("if_statement", "elif_clause"):
+        while branch is not None and branch is not function and \
+                branch.type not in ("if_statement", "elif_clause", "except_clause", "except_group_clause"):
             branch = branch.parent
-        condition = branch.child_by_field_name("condition") if branch is not None and branch is not function else None
-        if condition is None or NONE_TEST.match(module.text(condition)) or CREDENTIAL.search(module.text(condition)):
+        condition = branch.child_by_field_name("condition") if branch is not None and branch is not function and \
+            branch.type in ("if_statement", "elif_clause") else None
+        if condition is None:
+            where = "in an except clause" if branch is not None and branch is not function else "with no condition"
+            found.unread.append(f"{module.path}:{module.line(item)}: the handler raises {_kind(module.text(item))} "
+                                f"{where}; whether that is a credential check is not known")
+            continue
+        text = module.text(condition)
+        on_credential = CREDENTIAL.search(text) or any(
+            node.type == "identifier" and module.text(node) in names for node in walk(condition))
+        if on_credential:
             found.required.append(("handler", _site(module, item), _kind(module.text(item)), "handler_method"))
         else:
             found.partial.append(_site(module, item))
@@ -291,7 +360,7 @@ def middleware(values, kind, module, node, site) -> Middleware:
                 Middleware(site, short, unknown=f"middleware {short} at {site['file']}:{site['line']} is not read")
         target = values.resolve(module, node) if node is not None and node.type in ("identifier", "attribute") else None
         if not (target and target[0] == "class"):
-            return Middleware(site, module.text(node)[:80] if node is not None else "?",
+            return Middleware(site, safe_text(module.text(node))[:80] if node is not None else "?",
                               unknown=f"middleware at {site['file']}:{site['line']} is not read")
         module, node = target[1], next((item for item in walk(target[2]) if item.type == "function_definition" and
                                         target[1].text(item.child_by_field_name("name")) in ("dispatch", "__call__")),

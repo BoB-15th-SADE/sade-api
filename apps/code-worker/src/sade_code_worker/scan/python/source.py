@@ -34,6 +34,7 @@ class Module:
     assigns: dict[str, Node] = field(default_factory=dict)        # module-level name -> value expression
     functions: dict[str, Node] = field(default_factory=dict)      # module-level def name -> function_definition
     classes: dict[str, Node] = field(default_factory=dict)        # module-level class name -> class_definition
+    reassigned: set[str] = field(default_factory=set)             # module names given differing values more than once
 
     def text(self, node: Node | None) -> str:
         return node.text.decode("utf-8", "replace") if node is not None else ""
@@ -101,7 +102,37 @@ def parse(path: str, text: str, name: str) -> Module:
             if definition is not None and definition.type in ("function_definition", "class_definition"):
                 table = module.functions if definition.type == "function_definition" else module.classes
                 table.setdefault(module.text(definition.child_by_field_name("name")), definition)
+    module.reassigned = _reassigned(module)
     return module
+
+
+def _reassigned(module: Module) -> set[str]:
+    """Module names given a value more than once, not all the same literal text: at module level (also inside if /
+    try), by += there, or through `global` in a function. Which value a request sees is not known statically."""
+    values: dict[str, list] = {}
+    stack = list(module.root.named_children)
+    while stack:
+        node = stack.pop()
+        if node.type in ("function_definition", "class_definition", "lambda"):
+            continue
+        if node.type in ("assignment", "augmented_assignment"):
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is not None and left.type == "identifier":
+                values.setdefault(module.text(left), []).append(
+                    None if node.type == "augmented_assignment" or right is None else module.text(right))
+        stack.extend(node.named_children)
+    for node in walk(module.root):
+        if node.type != "global_statement":
+            continue
+        function = node.parent
+        while function is not None and function.type != "function_definition":
+            function = function.parent
+        names = {module.text(item) for item in node.named_children}
+        for item in walk(function) if function is not None else ():
+            left = item.child_by_field_name("left") if item.type in ("assignment", "augmented_assignment") else None
+            if left is not None and left.type == "identifier" and module.text(left) in names:
+                values.setdefault(module.text(left), []).append(None)
+    return {name for name, found in values.items() if len(found) > 1 and (None in found or len(set(found)) > 1)}
 
 
 def _absolute(module: Module, origin: Node | None, package: str) -> str:
@@ -254,14 +285,14 @@ class Values:
             env = self.env_read(module, node)
             if env is not None:
                 return [env]
-            if call_name(module, node) in ("str", "f"):
+            if call_name(module, node) == "str" and self.resolve_name(module, "str") is None:
                 positional, _ = arguments(node)
                 return self.fragments(module, positional[0], scope, params, depth + 1) if positional else \
                     [Unknown("no value")]
             formed = self._call_value(module, node, scope, params, depth)
             if formed is not None:
                 return formed
-            return [Unknown(f"value of a call to {call_name(module, node)[:80]} is not static")]
+            return [Unknown(f"value of a call to {safe_text(call_name(module, node))[:80]} is not static")]
         if kind == "subscript":
             value = node.child_by_field_name("value")
             if value is not None and module.text(value) in ("os.environ", "environ"):
@@ -281,6 +312,8 @@ class Values:
                 return [Param(name)]
             found = self.resolve_name(module, name)
             if found and found[0] == "assign":
+                if name in found[1].reassigned:
+                    return [Unknown(f"{name} is assigned more than once in {found[1].path}")]
                 return self.fragments(found[1], found[2], None, None, depth + 1)
             return [Unknown(f"value of {name} is not known")]
         if kind == "attribute":
@@ -289,8 +322,11 @@ class Values:
                 return [settings]
             found = self.resolve(module, node)
             if found and found[0] == "assign":
+                name = module.text(node.child_by_field_name("attribute"))
+                if name in found[1].reassigned:
+                    return [Unknown(f"{name} is assigned more than once in {found[1].path}")]
                 return self.fragments(found[1], found[2], None, None, depth + 1)
-            return [Unknown(f"value of {module.text(node)[:80]} is not known")]
+            return [Unknown(f"value of {safe_text(module.text(node))[:80]} is not known")]
         return [Unknown(f"{kind} is not a static value")]
 
     def env_read(self, module: Module, node: Node) -> EnvRef | None:
@@ -303,7 +339,7 @@ class Values:
         if not key:
             return None
         default = positional[1] if len(positional) > 1 else keywords.get("default")
-        return EnvRef(key, safe_text(string_value(module, default)) if default is not None else None)
+        return EnvRef(key, _env_default(key, string_value(module, default)))
 
     def _call_value(self, module: Module, node: Node, scope: dict, params: set, depth: int) -> list | None:
         """"{}/x".format(a), "/".join([a, "x"]), urljoin(a, b), a configuration file's .get("key"); None otherwise."""
@@ -467,28 +503,95 @@ class Values:
                 return found[1], found[2]
         return None
 
-    def settings_field(self, module: Module, node: Node, scope: dict | None = None) -> EnvRef | None:
+    def settings_field(self, module: Module, node: Node, scope: dict | None = None) -> EnvRef | Unknown | None:
         """`settings.redis_url` where settings is an instance of a pydantic BaseSettings class (also get_settings()
-        and a Depends(get_settings) parameter the caller put in scope): the environment variable of that field
-        (case-insensitive by default: written upper-case) with the field's literal default."""
+        and a Depends(get_settings) parameter the caller put in scope): the environment variable of that field with
+        the field's literal default (clients_db.md H-PY-66): the field name with env_prefix (model_config =
+        SettingsConfigDict(...) or pydantic v1 `class Config`), or its alias / validation_alias / v1 Field(env=)
+        without the prefix; upper-cased unless case_sensitive=True. Unknown when that name is not static."""
         base = node.child_by_field_name("object")
         found = self.settings_class(module, base, scope) if base is not None else None
         if found is None:
             return None
         owner, cls = found
         attribute = module.text(node.child_by_field_name("attribute"))
-        prefix = ""
-        for statement in walk(cls.child_by_field_name("body")):
-            if statement.type == "assignment" and owner.text(statement.child_by_field_name("left")) == "env_prefix":
-                prefix = string_value(owner, statement.child_by_field_name("right")) or ""
+        config = _settings_config(owner, cls)
         for statement in (cls.child_by_field_name("body") or cls).named_children:
             assignment = statement.named_children[0] if statement.type == "expression_statement" and \
                 statement.named_children else None
-            if assignment is not None and assignment.type == "assignment" and \
-                    owner.text(assignment.child_by_field_name("left")) == attribute:
-                default = string_value(owner, assignment.child_by_field_name("right"))
-                return EnvRef((prefix + attribute).upper(), safe_text(default))
+            if assignment is None or assignment.type != "assignment" or \
+                    owner.text(assignment.child_by_field_name("left")) != attribute:
+                continue
+            right = assignment.child_by_field_name("right")
+            default, alias = string_value(owner, right), None
+            if right is not None and right.type == "call" and \
+                    owner.text(right.child_by_field_name("function")).rsplit(".", 1)[-1] == "Field":
+                positional, keywords = arguments(right)
+                given = positional[0] if positional else keywords.get("default")
+                factory = keywords.get("default_factory")
+                if given is None and factory is not None and factory.type == "lambda":
+                    given = factory.child_by_field_name("body")
+                default = string_value(owner, given)
+                for key in ("validation_alias", "alias", "env"):
+                    if key in keywords:
+                        alias = string_value(owner, keywords[key])
+                        if alias is None:
+                            return Unknown(f"the environment variable of {attribute} is not static: "
+                                           f"{key}={safe_text(owner.text(keywords[key]))[:80]}")
+                        break
+            unknown = next((key for key in ("env_prefix", "env_prefix_target", "case_sensitive")
+                            if isinstance(config.get(key), Unknown)), None)
+            if unknown:
+                return Unknown(f"{unknown} of the settings class of {attribute} is not static")
+            target = config.get("env_prefix_target") or "variable"
+            prefixed = target in ("all", "alias") if alias else target in ("all", "variable")
+            name = (config.get("env_prefix", "") if prefixed else "") + (alias or attribute)
+            name = name if config.get("case_sensitive") == "True" else name.upper()
+            return EnvRef(name, _env_default(name, default))
         return None
+
+
+def _settings_config(module: Module, cls: Node) -> dict:
+    """env_prefix / env_prefix_target / case_sensitive of a BaseSettings class: literal text, Unknown when written
+    but not static. Read from model_config = SettingsConfigDict(...) / dict(...) / {...} and from `class Config`."""
+    found: dict = {}
+    body = cls.child_by_field_name("body") or cls
+    for statement in body.named_children:
+        assignment = statement.named_children[0] if statement.type == "expression_statement" and \
+            statement.named_children else None
+        if assignment is None or assignment.type != "assignment":
+            continue
+        left, right = module.text(assignment.child_by_field_name("left")), assignment.child_by_field_name("right")
+        if left == "model_config" and right is not None:
+            if right.type == "call":
+                pairs = arguments(right)[1].items()
+            elif right.type == "dictionary":
+                pairs = [(string_value(module, pair.child_by_field_name("key")) or "",
+                          pair.child_by_field_name("value")) for pair in right.named_children if pair.type == "pair"]
+            else:
+                return {"env_prefix": Unknown("model_config is not static")}
+            for key, value in pairs:
+                found[key] = _config_value(module, value)
+    for statement in body.named_children:                     # pydantic v1: class Config: env_prefix = "APP_"
+        if statement.type == "class_definition" and module.text(statement.child_by_field_name("name")) == "Config":
+            for item in walk(statement.child_by_field_name("body") or statement):
+                if item.type == "assignment":
+                    found.setdefault(module.text(item.child_by_field_name("left")),
+                                     _config_value(module, item.child_by_field_name("right")))
+    return found
+
+
+def _config_value(module: Module, node: Node | None):
+    if node is not None and node.type in ("true", "false"):
+        return module.text(node)
+    text = string_value(module, node)
+    return text if text is not None else Unknown("not static")
+
+
+def _env_default(name: str, text: str | None) -> str | None:
+    """A source default of environment variable `name`, cleaned as a deployment value of that name is (a secret
+    name's value is not kept)."""
+    return None if text is None else safe_env({name: (text, None)})["env:" + name]
 
 
 def _joined(fragments: list) -> list:
@@ -496,7 +599,8 @@ def _joined(fragments: list) -> list:
     out: list = []
     for item in fragments:
         if isinstance(item, Literal) and out and isinstance(out[-1], Literal):
-            out[-1] = Literal(out[-1].text + item.text)
+            # cleaned again once joined: a query value or a URL password may come from another piece
+            out[-1] = Literal(safe_text(out[-1].text + item.text))
         else:
             out.append(item)
     return out
@@ -509,7 +613,7 @@ def _urljoin(base: list, url: list) -> list:
     """urllib.parse.urljoin (RFC 3986) over fragments: exact when both are literal, else as far as the literal parts
     decide it."""
     if all(isinstance(item, Literal) for item in base + url):
-        return [Literal(urljoin("".join(item.text for item in base), "".join(item.text for item in url)))]
+        return [Literal(safe_text(urljoin("".join(item.text for item in base), "".join(item.text for item in url))))]
     head = url[0] if url else None
     if isinstance(head, Literal) and _ORIGIN.match(head.text):
         return url                                              # an absolute URL replaces the base
@@ -541,23 +645,44 @@ def _read_config(text: str | None, kind: str):
         return None
 
 
+PATTERNS = ("pattern_list", "tuple_pattern", "list_pattern", "list_splat_pattern", "tuple", "list")
+
+
 def local_scope(module: Module, function: Node) -> dict:
-    """name -> value of the names a function assigns once (a second assignment makes the name unknown)."""
+    """name -> value of the names a function assigns once (assigned again with another value, by +=, by unpacking or
+    as a loop variable, the name is unknown: None)."""
     scope: dict = {}
+
+    def bind(name: str, value) -> None:
+        same = name in scope and scope[name] is not None and value is not None and \
+            module.text(scope[name]) == module.text(value)
+        scope[name] = value if name not in scope or same else None
+
     for node in walk(function.child_by_field_name("body") or function):
-        if node.type == "assignment":
+        if node.type in ("assignment", "augmented_assignment"):
             left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
             if left is not None and left.type == "identifier" and right is not None:
-                name = module.text(left)
-                scope[name] = None if name in scope else right
+                bind(module.text(left), right if node.type == "assignment" else None)
+            elif left is not None and left.type in PATTERNS:
+                for item in walk(left):
+                    if item.type == "identifier" and item.parent.type in PATTERNS:
+                        bind(module.text(item), None)
+        elif node.type in ("for_statement", "for_in_clause"):
+            left = node.child_by_field_name("left")
+            for item in walk(left) if left is not None else ():
+                if item.type == "identifier":
+                    bind(module.text(item), None)
+        elif node.type == "named_expression":
+            name = node.child_by_field_name("name")
+            if name is not None:
+                bind(module.text(name), None)
         elif node.type == "with_item":
             value = node.child_by_field_name("value")
             if value is not None and value.type == "as_pattern":
                 alias = value.child_by_field_name("alias")
                 expression = value.named_children[0] if value.named_children else None
                 if alias is not None and expression is not None:
-                    name = module.text(alias)
-                    scope[name] = None if name in scope else expression
+                    bind(module.text(alias), expression)
     return scope
 
 

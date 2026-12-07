@@ -130,7 +130,7 @@ class Frame:
 class Index:
     """Project-wide lookups, built once per project."""
     state: dict = field(default_factory=dict)        # app.state / lifespan state name -> [(module, expr, function)]
-    globals: dict = field(default_factory=dict)      # module-level name assigned under `global` -> (module, expr, fn)
+    globals: dict = field(default_factory=dict)      # (module path, name) set under `global` -> [(module, expr, fn)]
     middleware: list = field(default_factory=list)   # (module, function)
     engines: list = field(default_factory=list)      # every DB engine / pool / connection created
     tables: object = None
@@ -217,8 +217,8 @@ def _index(project, values: Values) -> Index:
                          if statement.type == "global_statement" for item in statement.named_children}
                 for statement in walk(node.child_by_field_name("body") or node) if names else ():
                     if statement.type == "assignment" and module.text(statement.child_by_field_name("left")) in names:
-                        index.globals.setdefault(module.text(statement.child_by_field_name("left")),
-                                                 (module, statement.child_by_field_name("right"), node))
+                        index.globals.setdefault((module.path, module.text(statement.child_by_field_name("left"))),
+                                                 []).append((module, statement.child_by_field_name("right"), node))
             elif node.type == "assignment":
                 left = node.child_by_field_name("left")
                 if left is not None and left.type == "attribute" and \
@@ -349,11 +349,13 @@ def _bind_parameters(ctx: Ctx, frame: Frame) -> None:
 
 
 def _parameter_depends(ctx: Ctx, module: Module, function):
-    """(module, Depends call) of a function's parameters (also through an Annotated alias)."""
+    """(module, Depends call, (module, annotated class)) of a function's parameters (also through an Annotated
+    alias); the annotated class is what a bare Depends() makes."""
     for _, annotation, default in parameters(module, function):
-        yield from ((module, call) for call in dependency_calls(ctx.values, module, default))
         owner, value = _annotated(ctx, module, annotation)
-        yield from ((owner, call) for call in dependency_calls(ctx.values, owner, value))
+        typed = (owner, _type_name(owner, value))
+        yield from ((module, call, typed) for call in dependency_calls(ctx.values, module, default))
+        yield from ((owner, call, typed) for call in dependency_calls(ctx.values, owner, value))
 
 
 def _type_name(module: Module, annotation):
@@ -369,10 +371,13 @@ def _type_name(module: Module, annotation):
     return annotation if annotation.type in ("identifier", "attribute") else None
 
 
-def _dependency(ctx: Ctx, frame: Frame, module: Module, call) -> None:
-    """A Depends(dep) of the route: dep runs on every request of the API, so its calls are the API's (C-02)."""
+def _dependency(ctx: Ctx, frame: Frame, module: Module, call, typed=None) -> None:
+    """A Depends(dep) of the route: dep runs on every request of the API, so its calls are the API's (C-02).
+    typed: (module, class node) of the parameter's annotation, which a bare Depends() makes."""
     positional, keywords = arguments(call)
     target = positional[0] if positional else keywords.get("dependency")
+    if target is None and typed is not None and typed[1] is not None:
+        module, target = typed
     found = ctx.values.resolve(module, target) if target is not None and \
         target.type in ("identifier", "attribute") else None
     if found and found[0] == "function":
@@ -403,12 +408,36 @@ def _returned(ctx: Ctx, module: Module, function, depth: int):
     if depth > CALL_DEPTH:
         return None
     frame = _frame(ctx, module, function, depth=depth)
-    for node in walk(function.child_by_field_name("body") or function):
+    given = {}
+    stack = list((function.child_by_field_name("body") or function).named_children)
+    while stack:
+        node = stack.pop()
+        if node.type in ("function_definition", "lambda", "class_definition"):
+            continue                                     # a nested function's return is not this one's
+        stack.extend(node.named_children)
         if node.type in ("return_statement", "yield") and node.named_children:
             found = _resolve(ctx, frame, node.named_children[0])
             if found is not None:
-                return found
-    return None
+                given.setdefault(_identity(found), (found, node))
+    if len(given) > 1:                                   # one client per branch: which one a request gets is not known
+        lines = sorted(module.line(node) for _, node in given.values())
+        issue = {"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                 "detail": f"{module.text(function.child_by_field_name('name'))} at {module.path}:"
+                           f"{module.line(function)} returns different clients (lines "
+                           f"{', '.join(map(str, lines))}); calls through it are not listed"}
+        if issue not in ctx.issues:
+            ctx.issues.append(issue)
+        return None
+    return next(iter(given.values()))[0] if given else None
+
+
+def _identity(found) -> tuple:
+    """What tells two resolved clients / objects apart."""
+    if isinstance(found, Instance):
+        return "instance", found.module.path, found.cls.start_byte
+    address = (found.module.path if found.module else None, getattr(found.address, "start_byte", None))
+    return ("client", found.kind, found.library, found.type_name, repr(found.base), repr(found.params), address,
+            found.mode, found.reason)
 
 
 # ---------- clients ----------
@@ -526,13 +555,11 @@ def _resolve(ctx: Ctx, frame: Frame, node, module: Module | None = None, depth: 
             return frame.instance
         found = ctx.values.resolve_name(module, name)
         if found and found[0] == "assign":
-            if found[2].type == "none" and name in ctx.index.globals:      # set by a startup function
-                owner, value, function = ctx.index.globals[name]
-                return _resolve(ctx, _frame(ctx, owner, function, depth=frame.depth), value, owner, depth + 1)
+            if found[2].type == "none" and (found[1].path, name) in ctx.index.globals:   # set by a startup function
+                return _global(ctx, frame, found[1], name, node, depth)
             return _resolve(ctx, frame, found[2], found[1], depth + 1)
-        if name in ctx.index.globals and not found:
-            owner, value, function = ctx.index.globals[name]
-            return _resolve(ctx, _frame(ctx, owner, function, depth=frame.depth), value, owner, depth + 1)
+        if not found and (module.path, name) in ctx.index.globals:
+            return _global(ctx, frame, module, name, node, depth)
         return None
     if node.type == "attribute":
         target = node.child_by_field_name("object")
@@ -560,8 +587,26 @@ def _resolve(ctx: Ctx, frame: Frame, node, module: Module | None = None, depth: 
             return _instance_attribute(ctx, frame, holder, attribute, depth)
         found = ctx.values.resolve(module, node)
         if found and found[0] == "assign":
+            if found[2].type == "none" and (found[1].path, attribute) in ctx.index.globals:   # other.client
+                return _global(ctx, frame, found[1], attribute, node, depth)
             return _resolve(ctx, frame, found[2], found[1], depth + 1)
     return None
+
+
+def _global(ctx: Ctx, frame: Frame, owner: Module, name: str, node, depth: int):
+    """A module global of `owner` set by `global name` in a function (a startup hook); None, said, when functions
+    assign it different values."""
+    entries = ctx.index.globals[(owner.path, name)]
+    if len({(module.path, module.text(value)) for module, value, _ in entries}) > 1:
+        issue = {"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                 "detail": f"{name} used at {frame.module.path}:{frame.module.line(node)} is set by `global` in "
+                           + ", ".join(f"{module.path}:{module.line(value)}" for module, value, _ in entries)
+                           + " with different values; calls through it are not listed"}
+        if issue not in ctx.issues:
+            ctx.issues.append(issue)
+        return None
+    module, value, function = entries[0]
+    return _resolve(ctx, _frame(ctx, module, function, depth=frame.depth), value, module, depth + 1)
 
 
 def _self_attribute(ctx: Ctx, frame: Frame, attribute: str, depth: int):
@@ -624,8 +669,8 @@ def _visit(ctx: Ctx, frame: Frame) -> None:
             ctx.issues.append(issue)
         return
     frame.seen = frame.seen | {(module.path, function.start_byte)}
-    for owner, call in _parameter_depends(ctx, module, function):
-        _dependency(ctx, frame, owner, call)
+    for owner, call, typed in _parameter_depends(ctx, module, function):
+        _dependency(ctx, frame, owner, call, typed)
     for node in walk(function.child_by_field_name("body") or function):
         if node.type != "call":
             continue
@@ -652,7 +697,10 @@ def _call(ctx: Ctx, frame: Frame, node, callee) -> None:
     if direct in ("psycopg2.extras.execute_values", "psycopg2.extras.execute_batch"):
         positional, _ = arguments(node)
         cursor = _resolve(ctx, frame, positional[0]) if positional else None
-        _sql(ctx, frame, node, verb, cursor if isinstance(cursor, Client) else None, positional[1:2])
+        if isinstance(cursor, Client) and cursor.kind == "db":
+            _sql(ctx, frame, node, verb, cursor, positional[1:2])
+        else:
+            _unproven(ctx, frame, node, verb, positional[0] if positional else None, positional[1:2])
         return
     if direct and direct.endswith("BackgroundTask"):               # Response(background=BackgroundTask(fn))
         positional, keywords = arguments(node)
@@ -672,18 +720,8 @@ def _call(ctx: Ctx, frame: Frame, node, callee) -> None:
             if method is not None:
                 _follow(ctx, frame, client.module, method, module.site(node), node, client)
             return
-        if verb in db.SQL_METHODS:
-            statement = (arguments(node)[0] or [None])[0]
-            orm = db.orm_statement(ctx.index.tables, module, statement, frame.scope)
-            if orm is not None:
-                _orm_record(ctx, frame, node, verb, None, orm)
-            else:
-                _sql(ctx, frame, node, verb, None)
-            return
-        if verb in ("scalars", "scalar", "exec"):
-            orm = db.orm_statement(ctx.index.tables, module, (arguments(node)[0] or [None])[0], frame.scope)
-            if orm is not None:
-                _orm_record(ctx, frame, node, verb, None, orm)
+        if verb in db.SQL_METHODS or verb in ("scalars", "scalar", "exec"):
+            _unproven(ctx, frame, node, verb, receiver)
             return
         if verb == "add_task":
             positional, keywords = arguments(node)
@@ -967,6 +1005,8 @@ def _http(ctx: Ctx, frame: Frame, node, verb: str, library: str, client: Client 
         query += _query(ctx, frame, module, keywords.get("params"))
     url = ctx.values.fragments(request_module, url_node, request_scope, frame.params) if url_node is not None \
         else [Unknown("no URL")]
+    reasons += [value for key, value in query if key is None]
+    query = [(key, value) for key, value in query if key is not None]
     if query:
         joiner = "&" if any(isinstance(part, Literal) and "?" in part.text for part in url) else "?"
         for position, (key, value) in enumerate(query):
@@ -1051,14 +1091,25 @@ def _query(ctx: Ctx, frame: Frame, module: Module, node) -> list:
     template variable, a literal passes through ir/sanitize."""
     if node is not None and node.type == "identifier":
         module, node = _definition(frame, node, module)
-    if node is None or node.type != "dictionary":
+    if node is None:
         return []
+    if node.type == "dictionary":
+        pairs = [(pair.child_by_field_name("key"), pair.child_by_field_name("value")) for pair in node.named_children
+                 if pair.type == "pair"]
+    elif node.type in ("list", "tuple") and all(item.type == "tuple" and len(item.named_children) == 2
+                                               for item in node.named_children):
+        pairs = [tuple(item.named_children) for item in node.named_children]      # params=[("k", v), ...]
+    else:
+        # (None, reason) entries: the caller says the query is not read
+        return [(None, f"params= at {module.path}:{module.line(node)} is not a literal dict or list of pairs; its "
+                       "query keys are not listed")]
     found = []
-    for pair in node.named_children:
-        key = string_value(module, pair.child_by_field_name("key")) if pair.type == "pair" else None
+    for key_node, value in pairs:
+        key = string_value(module, key_node)
         if not key:
+            found.append((None, f"a params= key at {module.path}:{module.line(key_node)} is not a literal; it is "
+                                "not listed"))
             continue
-        value = pair.child_by_field_name("value")
         literal = string_value(module, value) if value is not None else None
         if value is not None and literal is None and value.type in ("integer", "float"):
             literal = module.text(value)
@@ -1093,15 +1144,35 @@ def _record_call(ctx: Ctx, frame: Frame, node, method, url, library, base, reaso
 # ---------- databases ----------
 
 def _engine(ctx: Ctx, client: Client | None) -> tuple[Client | None, str | None]:
-    """The client whose address applies: its own, else the project's only engine / pool / connection."""
+    """The client whose address applies: its own; else none, with why. The project's only engine is not taken for
+    a connection not shown to come from it (a sqlite3 connection next to a PostgreSQL engine is not PostgreSQL)."""
     if client is not None and client.address is not None:
         return client, None
     engines = ctx.index.engines
+    reason = client.reason if client is not None and client.reason else "the engine of this connection is not known"
     if len(engines) == 1:
-        return engines[0], None
-    reason = client.reason if client is not None and client.reason else "no engine or pool was found" \
-        if not engines else "the project creates several engines; the one this connection uses is not known"
+        reason += f"; the project's only engine ({engines[0].site['file']}:{engines[0].site['line']}) is not shown " \
+                  "to be the one it uses"
     return None, reason
+
+
+def _unproven(ctx: Ctx, frame: Frame, node, verb: str, receiver, statement_nodes=None) -> None:
+    """.execute() / .fetch() ... on an object not shown to be a database client: a SQL or ORM statement there is
+    said (an issue), not recorded as a database access."""
+    module = frame.module
+    positional, _ = arguments(node)
+    statement = (statement_nodes if statement_nodes is not None else positional[:1] or [None])[0]
+    if statement is None:
+        return
+    sql, _, _ = db.sql_text(ctx.values, module, statement, frame.scope, frame.params)
+    if not (sql is not None and db.SQL_START.match(db.uncommented(sql)) or
+            db.orm_statement(ctx.index.tables, module, statement, frame.scope) is not None):
+        return
+    site = module.site(node)
+    ctx.issues.append({"code": "DATABASE_UNRESOLVED", "at": "/edges",
+                       "detail": f"{site['file']}:{site['line']}: .{verb}() runs a SQL or ORM statement on "
+                                 f"{safe_text(module.text(receiver))[:80] if receiver is not None else 'an object'}, "
+                                 "which is not shown to be a database client; it is not listed as a database access"})
 
 
 def _database(ctx: Ctx, frame: Frame, node, detail: dict, client: Client | None, reason_issue: str | None = None):
@@ -1151,10 +1222,7 @@ def _technology(client: Client | None, fallback: str | None) -> str | None:
 
 
 def _type_name_of(ctx: Ctx, client: Client | None) -> str:
-    if client is not None:
-        return client.type_name
-    engine, _ = _engine(ctx, None)
-    return engine.type_name if engine is not None else "connection"
+    return client.type_name if client is not None else "connection"
 
 
 def _sql(ctx: Ctx, frame: Frame, node, verb: str, client: Client | None, statement_nodes=None) -> None:
@@ -1168,7 +1236,8 @@ def _sql(ctx: Ctx, frame: Frame, node, verb: str, client: Client | None, stateme
     engine = client if client is not None else _engine(ctx, None)[0]
     technology = technology or _technology(engine, None)
     execution = {"type_name": _type_name_of(ctx, client), "method_name": verb}
-    if reason is None and sql is not None and db.SQL_START.match(sql):
+    if reason is None and sql is not None and db.SQL_START.match(db.uncommented(sql)):
+        sql = db.uncommented(sql)
         copy = db.copy_access(sql)
         if copy is not None:
             _copy_record(ctx, frame, node, verb, client, copy[0], copy[1], technology)
@@ -1179,12 +1248,20 @@ def _sql(ctx: Ctx, frame: Frame, node, verb: str, client: Client | None, stateme
                   "query": {"language": "sql", "statement": safe_text(sql)[:4000]}}
         _database(ctx, frame, node, detail, client)
         return
+    if reason is None and sql is not None and client is not None and client.kind == "db":
+        # a static statement the scan does not read (CALL proc(), SET ...): the access, its operation not known
+        detail = {"technology": technology, "operation": None, "tables": None, "execution": execution,
+                  "query": {"language": "sql", "statement": safe_text(sql)[:4000]}}
+        _database(ctx, frame, node, detail, client,
+                  f"statement {safe_text((db.uncommented(sql).split() or ['(empty)'])[0])[:40]} is not read; its "
+                  "operation and tables are not known")
+        return
     if reason is None:
-        return                                         # not a SQL statement the scan can read (or not SQL at all)
+        return
     if sql is None and (client is None or client.kind != "db"):
         return                                         # a run-time statement on an object not known as a database
     # D-PG-02: a statement built at run time: the operation its leading keyword gives, tables unknown
-    keyword = db.SQL_START.match(sql or "")
+    keyword = db.SQL_START.match(db.uncommented(sql or ""))
     operation = {"select": "read", "table": "read", "values": "read", "insert": "write", "update": "write",
                  "delete": "write", "merge": "write", "upsert": "write", "truncate": "write"}.get(
         keyword.group(1).lower() if keyword else "")
