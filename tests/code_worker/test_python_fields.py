@@ -75,13 +75,13 @@ def test_path_and_query_parameters_in_both_forms():
     rows, analysis = _scan('''
 @app.get("/items/{item_id}/{other}")
 def f(item_id: Annotated[int, Path(ge=1)], request: Request, tasks: BackgroundTasks, flag: bool,
-      q: Annotated[str | None, Query(alias="item-query")] = None, q2: str = Query(..., alias="x"),
+      q: Annotated[str | None, Query(alias="item-query")] = None, q2: str = Query(..., alias="x", validation_alias="x2"),
       limit: int = 10, tags: List[int] = Query([]), names: list[str] | None = None, any_value=None):
     return {}
 ''')
     api = rows[("GET", "/items/{item_id}/{other}")]
     assert _params(api) == [("path", "item_id", {"type": "integer"}), ("query", "flag", {"type": "boolean"}),
-                            ("query", "item-query", {"type": "string"}), ("query", "x", {"type": "string"}),
+                            ("query", "item-query", {"type": "string"}), ("query", "x2", {"type": "string"}),
                             ("query", "limit", {"type": "integer"}),
                             ("query", "tags", {"type": "array", "items": {"type": "integer"}}),
                             ("query", "any_value", {"state": "open"}), ("path", "other", {"type": "string"})]
@@ -107,6 +107,7 @@ class User(BaseModel):
     mail: str = Field(validation_alias=AliasChoices("mail", "e_mail"))
     zip: str = Field(validation_alias=AliasPath("addr", "zip"))
     display: str = Field(serialization_alias="displayName")
+    both: str = Field(alias="aliasName", validation_alias="validName")     # F-REQ-08: validation_alias first
 
 
 class Legacy(BaseModel):
@@ -164,7 +165,7 @@ def points(point: Point, payload: dict[str, Any] = Body(alias="extra")):
         "userName": {"type": "string"}, "email": {"type": "string", "format": "email"},
         "password": {"type": "string", "format": "password"}, "mail": {"type": "string"},
         "e_mail": {"type": "string"}, "addr": {"type": "object", "properties": {"zip": {"type": "string"}}},
-        "display": {"type": "string"}}
+        "display": {"type": "string"}, "validName": {"type": "string"}}
     assert _body(rows[("POST", "/legacy")]) == ("application/json", {"$ref": "#/$defs/Legacy"})
     assert defs["Legacy"]["properties"] == {"phoneNumber": {"type": "string"}}
     assert _body(rows[("PUT", "/items/{item_id}")]) == ("application/json", {"type": "object", "properties": {
@@ -180,7 +181,7 @@ def points(point: Point, payload: dict[str, Any] = Body(alias="extra")):
     assert _body(rows[("POST", "/points")]) == ("application/json", {"type": "object", "properties": {
         "point": {"$ref": "#/$defs/Point"}, "extra": {"type": "object", "additionalProperties": {"state": "open"}}}})
     assert defs["Point"]["properties"] == {"x": {"type": "integer"}, "y": {"type": "integer"}}
-    assert analysis.definition_sources["Item"] == {"file": "main.py", "line": HEAD.count("\n") + 26}
+    assert analysis.definition_sources["Item"] == {"file": "main.py", "line": HEAD.count("\n") + 27}
 
 
 def test_form_and_file_bodies_take_form_media_types():
@@ -258,9 +259,8 @@ def i(commons: Annotated[CommonQueryParams, Depends()], user=Depends(current_use
     assert analysis.openapi_meta[0]["parameters_required"] == [False, False, True, False]
     assert _params(rows[("GET", "/i")]) == [
         ("query", "q", {"type": "string"}), ("query", "skip", {"type": "integer"}),
-        ("header", "authorization", {"type": "string"}), ("header", "x-api-key", {"type": "string"}),
-        ("header", "x-token", {"type": "string"})]
-    assert analysis.openapi_meta[1]["parameters_required"] == [False, False, True, False, True]
+        ("header", "x-token", {"type": "string"})]       # security schemes add none, as in Spring and Node.js
+    assert analysis.openapi_meta[1]["parameters_required"] == [False, False, True]
     assert rows[("GET", "/i")]["fields"]["request"]["body"] == {"state": "absent"}
 
 
@@ -338,8 +338,8 @@ def u() -> Union[Image, Address]:
     assert defs["User"]["properties"] == {
         "userName": {"type": "string"}, "email": {"type": "string", "format": "email"},
         "password": {"type": "string", "format": "password"}, "mail": {"type": "string"},
-        "zip": {"type": "string"}, "displayName": {"type": "string"}}
-    assert set(defs["User_py"]["properties"]) == {"user_name", "email", "password", "mail", "zip", "display"}
+        "zip": {"type": "string"}, "displayName": {"type": "string"}, "aliasName": {"type": "string"}}
+    assert set(defs["User_py"]["properties"]) == {"user_name", "email", "password", "mail", "zip", "display", "both"}
     # F-RES-03: only BaseUser's fields leave, never UserIn's password
     assert _response(rows[("POST", "/user/")]) == ("201", ("application/json", {"$ref": "#/$defs/BaseUser"}))
     assert set(defs["BaseUser"]["properties"]) == {"email", "full_name"}

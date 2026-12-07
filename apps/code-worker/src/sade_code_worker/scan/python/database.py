@@ -357,25 +357,64 @@ def address(values, client, env: dict) -> tuple[dict | None, str | None, str | N
         value = resolve(values.fragments(module, url_node), env)
         if value.text is None:
             return None, "; ".join(value.reasons) or "the address is not static", None
-        parts = dsn_parts(value.text) if "://" in value.text else _conninfo(value.text)
-        if parts is None or not parts["host"]:
+        parts = dsn_parts(value.text) if "://" in value.text else _conninfo(value.text) if value.text.strip() else \
+            EMPTY_DSN if client.kind == "db" else None
+        if parts is None:
             return None, "the address is not a URL with a host", None
         system = "redis" if parts["scheme"] in ("redis", "rediss") else DB_SCHEMES.get(parts["scheme"])
         if system is None:
             return None, f"{parts['scheme']} is not a database the scan knows", None
+        if system == "postgresql":
+            parts, reason = _libpq(parts, env)
+            if parts is None:
+                return None, reason, None
+        elif not parts["host"]:
+            return None, "the address is not a URL with a host", None
         return _node(system, parts["host"], parts["port"], parts["database"], client), None, parts["database"]
-    if client.kind == "redis" or any(key in keywords for key in ("host", "dbname", "database")):
+    if client.kind == "redis":
         host = _text(values, module, keywords.get("host"), env) if "host" in keywords else "localhost"
-        port_text = _text(values, module, keywords.get("port"), env) if "port" in keywords else \
-            ("6379" if client.kind == "redis" else "5432")
-        name_node = next((keywords[key] for key in ("db", "dbname", "database") if key in keywords), None)
-        name = _text(values, module, name_node, env) if name_node is not None else None
+        port_text = _text(values, module, keywords.get("port"), env) if "port" in keywords else "6379"
+        name = _text(values, module, keywords["db"], env) if "db" in keywords else None
         if host is None:
             return None, "the database host is not static", None
-        system = "redis" if client.kind == "redis" else "postgresql"
         port = int(port_text) if port_text and str(port_text).isdecimal() else None
-        return _node(system, host, port, name, client), None, name
+        return _node("redis", host, port, name, client), None, name
+    if any(key in keywords for key in ("host", "port", "dbname", "database")) or client.library in LIBPQ_DRIVERS:
+        # PostgreSQL keywords, or a driver connect() with none: what is left out comes from the libpq environment
+        texts = {key: _text(values, module, keywords[name], env) for key, names in
+                 (("host", ("host",)), ("port", ("port",)), ("database", ("dbname", "database")))
+                 for name in names if name in keywords}
+        if any(value is None for value in texts.values()):
+            return None, "the database address is not static", None
+        port = texts.get("port")
+        parts, reason = _libpq({"scheme": "postgresql", "host": texts.get("host"),
+                                "port": int(port) if port and str(port).isdecimal() else None,
+                                "database": texts.get("database")}, env)
+        if parts is None:
+            return None, reason, None
+        return _node("postgresql", parts["host"], parts["port"], parts["database"], client), None, parts["database"]
     return None, "the connection has no address argument", None
+
+
+EMPTY_DSN = {"scheme": "postgresql", "host": None, "port": None, "database": None}
+LIBPQ_DRIVERS = ("asyncpg", "psycopg")
+
+
+def _libpq(parts: dict, env: dict) -> tuple[dict | None, str | None]:
+    """D-PG-12: what a PostgreSQL connection leaves out, libpq and asyncpg take from PGHOST / PGPORT (5432) /
+    PGDATABASE. PGUSER and PGPASSWORD are never read. A host given in the code keeps its port as written."""
+    filled = dict(parts)
+    if not filled["host"]:
+        host = env.get("env:PGHOST")
+        if not host:
+            return None, "the connection leaves the host to PGHOST, which is not set for this service"
+        port = filled["port"] or env.get("env:PGPORT") or "5432"
+        if not str(port).isdecimal():
+            return None, "PGPORT is not a port number"
+        filled.update(host=host, port=int(port))
+    if not filled["database"] and env.get("env:PGDATABASE"):
+        filled["database"] = env["env:PGDATABASE"]
+    return filled, None
 
 
 def _text(values, module: Module, node, env: dict) -> str | None:
@@ -392,7 +431,7 @@ def _node(system, host, port, name, client) -> dict:
 def _conninfo(text: str) -> dict | None:
     """libpq key=value connection string -> {scheme, host, port, database} (never the user or password)."""
     pairs = dict(re.findall(r"(\w+)\s*=\s*'?([^'\s]*)'?", text))
-    if "host" not in pairs and "dbname" not in pairs:
+    if not pairs:
         return None
     port = pairs.get("port")
     return {"scheme": "postgresql", "host": pairs.get("host"), "port": int(port) if port and port.isdecimal() else None,

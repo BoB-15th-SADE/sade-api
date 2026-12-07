@@ -365,3 +365,28 @@ def test_a_handler_the_engine_fails_on_is_partial_and_the_scan_goes_on(on, monke
     assert {taint["status"] for taint in taints} == {"partial"}
     assert all(taint["unresolved"] == ["handler_body_unresolved"] for taint in taints)
     assert "S3CR3T" not in dump(out)
+
+
+def test_a_security_scheme_credential_starts_no_flow(on):
+    # privacy.md P-1 / fastapi.md F-REQ-13 as corrected (E-2): only a header the project declares is a source
+    files = {"svc/requirements.txt": "fastapi\n", "svc/main.py": '''import logging
+from fastapi import Depends, FastAPI, Header
+from fastapi.security import OAuth2PasswordBearer
+
+log = logging.getLogger(__name__)
+app = FastAPI()
+oauth2 = OAuth2PasswordBearer(tokenUrl="token")
+
+
+@app.get("/scheme")
+def scheme(token: str = Depends(oauth2)):
+    log.info(token)
+
+
+@app.get("/declared")
+def declared(authorization: str = Header()):
+    log.info(authorization)
+'''}
+    out = _scan(files)
+    assert _taint(out, "GET", "/scheme")["findings"] == []
+    assert [item["source"]["field"] for item in _taint(out, "GET", "/declared")["findings"]] == ["authorization"]

@@ -154,7 +154,9 @@ class Ctx:
     recorded: set = field(default_factory=set)
 
 
-def flows(handler, settings, service_id, ledger, nodes, edges, issues, values: Values) -> None:
+def flows(handler, settings, service_id, ledger, nodes, edges, issues, values: Values, dependencies=()) -> None:
+    """dependencies: (module, Depends call) of the route's routers, includes and application (their dependencies=);
+    the decorator's own list is read here."""
     api, project, module, function = handler
     index = _index(project, values)
     env = safe_env(settings.env)
@@ -174,6 +176,8 @@ def flows(handler, settings, service_id, ledger, nodes, edges, issues, values: V
             listed = arguments(call)[1].get("dependencies") if call is not None and call.type == "call" else None
             for depends in dependency_calls(values, module, listed):
                 _dependency(ctx, frame, module, depends)
+    for owner, depends in dependencies:
+        _dependency(ctx, frame, owner, depends)
     _visit(ctx, frame)
 
 
@@ -372,6 +376,25 @@ def _dependency(ctx: Ctx, frame: Frame, module: Module, call) -> None:
         target.type in ("identifier", "attribute") else None
     if found and found[0] == "function":
         _follow(ctx, frame, found[1], found[2], module.site(call))
+        return
+    if found and found[0] == "class":                 # Depends(Cls): Cls.__init__ runs
+        init = _method_of(found[1], found[2], "__init__")
+        if init is not None:
+            _follow(ctx, frame, found[1], init, module.site(call), instance=Instance(found[1], found[2]))
+        return
+    if target is None or target.type in ("identifier", "attribute") and \
+            ctx.values.external(module, target) is not None:
+        return                                        # Depends() on the annotation, a library's dependency
+    if found and found[0] == "assign" and found[2].type == "call" and \
+            ctx.values.external(found[1], found[2].child_by_field_name("function")) is not None:
+        return                                        # a library object: a security scheme, a limiter
+    if ctx.entry:
+        # the API's calls are partial: say which dependency is not followed rather than skip it quietly
+        site = module.site(call)
+        ctx.issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                           "detail": f"Dependency {safe_text(module.text(target))[:80]} of {ctx.entry['method']} "
+                                     f"{ctx.entry['path']} at {site['file']}:{site['line']} is not followed: "
+                                     f"calls in it are not listed"})
 
 
 def _returned(ctx: Ctx, module: Module, function, depth: int):
@@ -633,6 +656,8 @@ def _call(ctx: Ctx, frame: Frame, node, callee) -> None:
             _client_call(ctx, frame, node, verb, client)
             return
         if isinstance(client, Instance):
+            if _subclass_call(ctx, frame, node, verb, client):
+                return
             method = _method_of(client.module, client.cls, verb)
             if method is not None:
                 _follow(ctx, frame, client.module, method, module.site(node), node, client)
@@ -654,9 +679,72 @@ def _call(ctx: Ctx, frame: Frame, node, callee) -> None:
             positional, keywords = arguments(node)
             _background(ctx, frame, node, positional[0] if positional else keywords.get("func"))
             return
+        if verb in REFERENCES:
+            positional, keywords = arguments(node)
+            at = REFERENCES[verb]
+            if len(positional) > at and _referenced(ctx, frame, node, positional[at], positional[at + 1:], keywords):
+                return
     target = values.resolve(module, callee) if callee.type in ("identifier", "attribute") else None
     if target and target[0] == "function":
         _follow(ctx, frame, target[1], target[2], module.site(node), node)
+
+
+def _client_class(ctx: Ctx, instance: Instance):
+    """(client class, [(module, class)] from the object's class up) when a project class derives from an HTTP client
+    class (requests.Session, httpx.Client ...), else None."""
+    chain, module, cls = [], instance.module, instance.cls
+    while cls is not None and len(chain) < 8:
+        chain.append((module, cls))
+        bases = cls.child_by_field_name("superclasses")
+        following = None
+        for base in bases.named_children if bases is not None else []:
+            if base.type not in ("identifier", "attribute"):
+                continue
+            name = ctx.values.external(module, base)
+            if name in HTTP_CLIENTS and HTTP_CLIENTS[name][0] != "urllib":
+                return name, chain
+            found = ctx.values.resolve(module, base)
+            if found and found[0] == "class" and following is None:
+                following = found[1], found[2]
+        module, cls = following if following is not None else (None, None)
+    return None
+
+
+def _subclass_call(ctx: Ctx, frame: Frame, node, verb: str, instance: Instance) -> bool:
+    """H-PY-33: a request on an object of a project subclass of an HTTP client. Without an override of the verb or
+    of request / send it is the base client's request; with one, the override is followed (other calls in it count)
+    and the request is recorded with an unresolved URL ("custom Session subclass")."""
+    found = _client_class(ctx, instance)
+    if found is None:
+        return False
+    type_name, chain = found
+    library, is_async = HTTP_CLIENTS[type_name]
+    if verb not in CLIENT_VERBS[library]:
+        return False
+    module = frame.module
+    override = next(((owner, method, name) for name in (verb, "request", "send") for owner, cls in chain
+                     if (method := _method_of(owner, cls, name)) is not None), None)
+    if override is None:
+        base = None
+        if instance.creation is not None and library == "httpx":
+            owner, call, scope, _ = instance.creation
+            base_node = arguments(call)[1].get("base_url")
+            base = ctx.values.fragments(owner, base_node, scope) if base_node is not None else None
+        _client_call(ctx, frame, node, verb, Client("http", library, type_name, base, module=module,
+                                                    site=module.site(node), is_async=is_async))
+        return True
+    owner, method, name = override
+    _follow(ctx, frame, owner, method, module.site(node), node, instance)
+    if not _sent(module, node, frame.function, is_async):
+        return True
+    positional, keywords = arguments(node)
+    http_method = verb.upper() if verb in HTTP_METHODS else \
+        _method(frame, module, positional[0] if positional else keywords.get("method")) if verb == "request" else None
+    cls_name = chain[0][0].text(chain[0][1].child_by_field_name("name"))
+    _record_call(ctx, frame, node, http_method,
+                 [Unknown(f"custom Session subclass: {cls_name}.{name} overrides {type_name}.{name}")],
+                 library, None, [])
+    return True
 
 
 def _follow(ctx: Ctx, frame: Frame, module: Module, function, site: dict, call=None, instance=None) -> None:
@@ -679,11 +767,14 @@ def _background(ctx: Ctx, frame: Frame, node, task) -> None:
     """BackgroundTasks.add_task(fn) / BackgroundTask(fn): fn runs after the API answered (G5), from a handler or one
     of its dependencies alike; without the API no mark."""
     module = frame.module
-    found = ctx.values.resolve(module, task) if task is not None and task.type in ("identifier", "attribute") else None
-    if not (found and found[0] == "function"):
-        return
     calls, first = set(ctx.ledger.calls), len(ctx.edges)
-    _follow(ctx, frame, found[1], found[2], module.site(node))
+    positional, keywords = arguments(node)
+    rest = positional[1:] if positional and positional[0].start_byte == getattr(task, "start_byte", None) else positional
+    if not _referenced(ctx, frame, node, task, rest, {key: value for key, value in keywords.items() if key != "func"}):
+        found = ctx.values.resolve(module, task) if task is not None and task.type in ("identifier", "attribute")             else None
+        if not (found and found[0] == "function"):
+            return
+        _follow(ctx, frame, found[1], found[2], module.site(node))
     if ctx.entry:
         for edge in ctx.edges[first:]:
             edge["after_response"] = True
@@ -691,7 +782,31 @@ def _background(ctx: Ctx, frame: Frame, node, task) -> None:
             ctx.ledger.calls[key].after_response = True
 
 
-GATHER = ("gather", "create_task", "ensure_future", "wait_for", "shield", "wait", "as_completed", "start_soon")
+# a coroutine handed to these runs (C-05); a request passed by reference with its arguments runs too (REFERENCES:
+# the position of the function argument)
+GATHER = ("gather", "create_task", "ensure_future", "wait_for", "shield", "wait", "as_completed", "start_soon", "run",
+          "run_until_complete", "run_coroutine_threadsafe")
+REFERENCES = {"start_soon": 0, "to_thread": 0, "run_in_executor": 1, "run_sync": 0}
+
+
+def _referenced(ctx: Ctx, frame: Frame, node, ref, positional: list, keywords: dict) -> bool:
+    """An HTTP request passed by reference with its arguments (add_task(client.post, url), tg.start_soon(c.get, u),
+    asyncio.to_thread(requests.get, u), loop.run_in_executor(None, requests.get, u)): it runs, so it is recorded at
+    the scheduling call. shortcut: Redis and database methods passed by reference are not read."""
+    if ref is None or ref.type not in ("identifier", "attribute"):
+        return False
+    module = frame.module
+    library, _, verb = (ctx.values.external(module, ref) or "").rpartition(".")
+    if library in HTTP_FUNCTIONS and verb in HTTP_FUNCTIONS[library] and verb != "stream":
+        _http(ctx, frame, node, verb, "urllib" if library == "urllib.request" else library, None, (positional, keywords))
+        return True
+    if ref.type == "attribute":
+        verb = module.text(ref.child_by_field_name("attribute"))
+        client = _resolve(ctx, frame, ref.child_by_field_name("object"))
+        if isinstance(client, Client) and client.kind == "http" and not client.internal and verb != "stream" and                 verb in CLIENT_VERBS.get(client.library, ()):
+            _http(ctx, frame, node, verb, client.library, client, (positional, keywords))
+            return True
+    return False
 
 
 def _sent(module: Module, node, function, is_async: bool, context_manager: bool = False) -> bool:
@@ -711,6 +826,8 @@ def _sent(module: Module, node, function, is_async: bool, context_manager: bool 
     if in_with or parent.type in ("await", "return_statement", "yield", "list", "tuple", "list_comprehension",
                                   "generator_expression", "list_splat"):
         return True
+    if parent.type == "keyword_argument":                   # asyncio.create_task(coro=client.get(u))
+        parent = parent.parent
     if parent.type == "argument_list":
         name = module.text(parent.parent.child_by_field_name("function")) if parent.parent is not None else ""
         return name.rsplit(".", 1)[-1] in GATHER
@@ -804,9 +921,10 @@ def _executed(module: Module, node, function) -> bool:
 
 # ---------- HTTP ----------
 
-def _http(ctx: Ctx, frame: Frame, node, verb: str, library: str, client: Client | None) -> None:
+def _http(ctx: Ctx, frame: Frame, node, verb: str, library: str, client: Client | None, args=None) -> None:
+    """args: (positional, keywords) of a request passed by reference (add_task(client.post, url)), else the call's."""
     module = frame.module
-    positional, keywords = arguments(node)
+    positional, keywords = args if args is not None else arguments(node)
     base = client.base if client is not None else None
     query = list(client.params) if client is not None else []
     reasons = []

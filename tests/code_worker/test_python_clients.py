@@ -634,3 +634,128 @@ def test_no_secret_of_a_failing_flow_analysis_reaches_the_diagnostics(on, monkey
                 if issue["code"] == "PYTHON_ANALYSIS_FAILED"]
     assert failures and "db:5432" in failures[0]
     assert "S3CR3T" not in dump(out) and "S3CR3T" not in caplog.text
+
+
+SUBCLASS = "import httpx\nimport requests\n" + APP + '''
+
+class ApiSession(requests.Session):
+    def request(self, method, url, *args, **kwargs):
+        return super().request(method, self.base + url, *args, **kwargs)
+
+
+class Plain(requests.Session):
+    pass
+
+
+class Pinned(httpx.Client):
+    pass
+
+
+@app.get("/s")
+def s():
+    ApiSession().get("/users")
+    Plain().post("http://plain.example/p")
+    Pinned(base_url="http://pinned.example/v1").get("/x")
+'''
+
+
+def test_session_subclasses_follow_the_base_client_or_say_the_override(on):
+    # H-PY-33: no override -> the base client's request; an override of request -> an unresolved URL, said
+    analysis = _analyze({"main.py": SUBCLASS})
+    assert _calls(analysis) >= {("POST", "http://plain.example/p", "/s"), ("GET", "http://pinned.example/v1/x", "/s")}
+    custom = next(call for call in analysis.ir_ledger.calls.values() if call.method == "GET" and call.library == "requests")
+    assert custom.status.state == "unresolved"
+    assert "custom Session subclass: ApiSession.request" in custom.status.reason
+
+
+LIBPQ = "import asyncpg\nimport psycopg2\n" + APP + '''
+
+@app.get("/a")
+async def a():
+    conn = await asyncpg.connect()
+    await conn.fetch("SELECT id FROM accounts")
+
+
+@app.get("/b")
+def b():
+    psycopg2.connect("dbname=ledger").cursor().execute("SELECT id FROM entries")
+
+
+@app.get("/c")
+def c():
+    psycopg2.connect(host="db", dbname="main").cursor().execute("SELECT 1 FROM t")
+'''
+
+
+def test_an_address_left_out_comes_from_the_libpq_environment(on):
+    # D-PG-12 edge: PGHOST / PGPORT (5432) / PGDATABASE fill what the code leaves out; PGPASSWORD is never kept
+    compose = {"compose.yaml": "services:\n  svc:\n    build: ./svc\n    environment:\n      PGHOST: pg\n"
+                               "      PGDATABASE: app\n      PGUSER: u\n      PGPASSWORD: S3CR3T-PG\n"}
+    analysis = _analyze({"main.py": LIBPQ}, "fastapi\nasyncpg\npsycopg2\n", compose)
+    nodes = sorted((node["host"], node["port"], node["name"]) for node in analysis.nodes.values()
+                   if node["kind"] == "database")
+    assert nodes == [("db", None, "main"), ("pg", 5432, "app"), ("pg", 5432, "ledger")]
+    assert "S3CR3T" not in str(analysis.nodes) + str(analysis.edges)
+    unset = _analyze({"main.py": LIBPQ}, "fastapi\nasyncpg\npsycopg2\n")
+    reasons = [issue["detail"] for issue in unset.flow_issues if issue["code"] == "DATABASE_UNRESOLVED"]
+    assert len(reasons) == 2 and all("PGHOST, which is not set" in reason for reason in reasons)
+
+
+ROUTER_DEPS = "import httpx\nimport logging\nfrom fastapi import APIRouter, Depends\n" + APP + '''
+log = logging.getLogger(__name__)
+
+
+def audit(email: str):
+    httpx.post("http://audit.example/a")
+    log.info(email)
+
+
+router = APIRouter(dependencies=[Depends(audit), Depends(lambda: None)])
+
+
+@router.get("/r")
+def r():
+    return {}
+
+
+app.include_router(router)
+'''
+
+
+def test_router_dependencies_are_walked_and_the_rest_is_said(on):
+    analysis = _analyze({"main.py": ROUTER_DEPS})
+    assert ("POST", "http://audit.example/a", "/r") in _calls(analysis)
+    assert any(issue["code"] == "CALL_TARGET_UNRESOLVED" and "GET /r" in issue["detail"] and "lambda" in issue["detail"]
+               for issue in analysis.flow_issues)
+    taint = analysis.apis[0]["code"]["privacy_taint"]
+    assert taint["status"] == "partial" and "call_target_unresolved" in taint["unresolved"]
+    assert any(finding["sink"]["kind"] == "log" for finding in taint["findings"])     # the query email reaches the log
+
+
+SCHEDULED = "import asyncio\nimport anyio\nimport httpx\nimport requests\nfrom fastapi import BackgroundTasks\n" + APP + '''
+client = httpx.AsyncClient()
+
+
+@app.get("/t")
+async def t(tasks: BackgroundTasks):
+    asyncio.create_task(coro=client.get("http://kw.example/k"))
+    await asyncio.to_thread(requests.get, "http://thread.example/t")
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(client.post, "http://soon.example/s")
+    tasks.add_task(client.put, "http://later.example/l")
+    client.delete("http://never.example/n")
+
+
+def main():
+    asyncio.run(client.get("http://run.example/r"))
+'''
+
+
+def test_calls_run_without_await_are_recorded_and_dropped_coroutines_are_not(on):
+    analysis = _analyze({"main.py": SCHEDULED})
+    found = {(method, url) for method, url, _ in _calls(analysis)}
+    assert {("GET", "http://kw.example/k"), ("GET", "http://thread.example/t"), ("POST", "http://soon.example/s"),
+            ("PUT", "http://later.example/l")} <= found
+    assert ("DELETE", "http://never.example/n") not in found
+    later = next(call for call in analysis.ir_ledger.calls.values() if call.method == "PUT")
+    assert later.after_response

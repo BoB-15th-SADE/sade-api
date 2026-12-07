@@ -213,13 +213,17 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
         eligible.append(api["path"] is not None)
         inventory_issues.extend(issues)
         handlers_of = api, project, module, function
+        # dependencies= of the decorator, routers, includes and application: they run on every request of the API
+        dependencies = _route_dependencies(project, route, computed, Values(project.modules))
         try:
-            _flows(handlers_of, services, ledger, nodes, edges, flow_issues, Values(project.modules, files))
+            _flows(handlers_of, services, ledger, nodes, edges, flow_issues, Values(project.modules, files),
+                   [(owner, call) for owner, call, scope in dependencies if scope == "route_class"])
         except Exception as error:                     # noqa: BLE001
             flow_issues.append(_failed(f"calls of {route.location.file}:{route.location.line}", error))
         try:                                           # personal request values (python/privacy.py)
             api["code"]["privacy_taint"] = privacy.run(api, project, services[project.directory], module, function,
-                                                       Values(project.modules))
+                                                       Values(project.modules),
+                                                       [(owner, call) for owner, call, _ in dependencies])
         except Exception:                              # noqa: BLE001 - a reader bug: this API is partial
             api["code"]["privacy_taint"] = {"status": "partial", "findings": [],
                                             "unresolved": ["handler_body_unresolved"]}
@@ -745,6 +749,20 @@ def _access(project, route, computed, module, function, index):
     values = Values(project.modules)
     found = access.Found()
     sites = [(owner, call, "handler_method") for owner, call, _ in access.handler_dependencies(values, module, function)]
+    sites += _route_dependencies(project, route, computed, values)
+    for owner, call, scope in sites:
+        access.follow(values, owner, call, scope, found)
+    for owner, decorator in project.route_decorators.get(route.id, []):
+        access.decorator(values, owner, decorator, found)
+    access.handler_checks(values, module, function, found)
+    middleware = [access.middleware(values, *item) for item in project.middleware]
+    return access.judgement(found, middleware, computed.raw, f"{module.path}:{module.line(function)}", index)
+
+
+def _route_dependencies(project, route, computed, values) -> list:
+    """(module, Depends call, scope) of the route's dependencies= lists: its decorator ("route_method"), then its
+    routers, includes and application ("route_class"). They run on every request of the API."""
+    sites = []
     if route.id in project.route_dependencies:
         owner, node = project.route_dependencies[route.id]
         sites += [(owner, call, "route_method") for call in access.dependency_calls(values, owner, node)]
@@ -757,13 +775,7 @@ def _access(project, route, computed, module, function, index):
             + project.include_dependencies.get(key, [])
         sites += [(owner, call, "route_class") for owner, node in lists
                   for call in access.dependency_calls(values, owner, node)]
-    for owner, call, scope in sites:
-        access.follow(values, owner, call, scope, found)
-    for owner, decorator in project.route_decorators.get(route.id, []):
-        access.decorator(values, owner, decorator, found)
-    access.handler_checks(values, module, function, found)
-    middleware = [access.middleware(values, *item) for item in project.middleware]
-    return access.judgement(found, middleware, computed.raw, f"{module.path}:{module.line(function)}", index)
+    return sites
 
 
 def _duplicates(apis: list[dict], issues: list[dict]) -> None:
@@ -781,7 +793,8 @@ def _duplicates(apis: list[dict], issues: list[dict]) -> None:
 
 # ---------- calls and database accesses (calls.py, database.py) ----------
 
-def _flows(handler, services, ledger, nodes, edges, issues, values: Values) -> None:
+def _flows(handler, services, ledger, nodes, edges, issues, values: Values, dependencies=()) -> None:
     api, project, module, function = handler
     settings = services[project.directory]
-    flows(handler, settings, service_node_id(project.directory, settings.name), ledger, nodes, edges, issues, values)
+    flows(handler, settings, service_node_id(project.directory, settings.name), ledger, nodes, edges, issues, values,
+          dependencies)

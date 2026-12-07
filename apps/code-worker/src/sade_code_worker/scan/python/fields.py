@@ -570,7 +570,7 @@ class Reader:
         if self._final(owner, kind_node) in INJECTED:
             return
         keywords = arguments(marker[1])[1] if marker else {}
-        alias = string_value(marker[0], keywords.get("alias") or keywords.get("validation_alias")) if marker else None
+        alias = string_value(marker[0], keywords.get("validation_alias") or keywords.get("alias")) if marker else None
         schema = self.type(owner, kind_node, "in")
         if kind == "path" or kind is None and name in variables:
             if name in variables:
@@ -642,19 +642,12 @@ class Reader:
             self._param(owner, name, annotation, default, variables, depth)
 
     def _scheme(self, module: Module, node) -> bool:
-        """A fastapi.security scheme object: the header / query / cookie it reads (F-REQ-13)."""
+        """A fastapi.security scheme object (F-REQ-13, as corrected): it adds no request parameter, the way Spring
+        Security and Node.js library middleware (passport) add none; the credential shows in the access judgement."""
         if node is None or node.type != "call":
             return False
         name = self.values.external(module, node.child_by_field_name("function")) or ""
-        scheme = name.rsplit(".", 1)[-1]
-        if not name.startswith("fastapi.security") or scheme not in access.SCHEMES:
-            return False
-        _, keywords = arguments(node)
-        required = module.text(keywords.get("auto_error")) != "False"
-        where = {"APIKeyQuery": "query", "APIKeyCookie": "cookie"}.get(scheme, "header")
-        wire = string_value(module, keywords.get("name")) if scheme.startswith("APIKey") else "authorization"
-        self._add(where, wire, {"type": "string"}, required)
-        return True
+        return name.startswith("fastapi.security") and name.rsplit(".", 1)[-1] in access.SCHEMES
 
     def _reads(self, module: Module, function, requests: set[str]) -> str | None:
         """Literal keys a handler reads from the Request it takes (F-REQ-15): query / header / cookie parameters,

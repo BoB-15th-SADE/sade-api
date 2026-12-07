@@ -366,11 +366,9 @@ class Trace:
                     holder, node = resolved[1], resolved[2]
                     scheme = access._scheme(values, holder, node)
             if scheme is not None:
-                kind = scheme[0]
-                name = string_value(holder, arguments(node)[1].get("name")) if kind.startswith("APIKey") else None
-                where = {"APIKeyQuery": "query", "APIKeyCookie": "cookie"}.get(kind, "header")
-                name = name or "authorization"
-                return self.source(name, where, module, call, types=self.privacy.types_of(name) or TOKEN)
+                # privacy.md P-1 / fastapi.md F-REQ-13 as corrected (E-2): a library scheme's credential is no request
+                # field, so no flow starts from it; it shows in the access judgement only
+                return NONE
             found = values.resolve(module, target) if target.type in ("identifier", "attribute") else None
             holder = found[1] if found and found[0] in ("function", "class") else module
         if not found or found[0] not in ("function", "class") or depth > MODEL_DEPTH:
@@ -950,12 +948,20 @@ class PythonPrivacy:
         base = re.sub(r"^(Optional|Annotated)\[", "", annotation).split("[")[0].split("|")[0].split(",")[0].strip()
         return frozenset(types | self.ruleset.source_types(name, base or None))
 
-    def run(self, api: dict, project, settings, module, function, values) -> dict:
+    def run(self, api: dict, project, settings, module, function, values, dependencies=()) -> dict:
+        """dependencies: (module, Depends call) of the route's dependencies= lists (decorator, routers, includes,
+        application): they run on every request, and may log or send request values."""
         trace = Trace(self, values, project, safe_env(settings.env))
         entry = {"service": settings.name, "method": api["method"], "path": api["path"]}
         try:
-            # shortcut: dependencies= of the decorator / router are not run (they return nothing to the handler),
-            # upgrade when one logs request values in practice
+            for owner, call in dependencies:
+                positional, keywords = arguments(call)
+                target = positional[0] if positional else keywords.get("dependency")
+                if target is None or target.type in ("identifier", "attribute") and \
+                        (values.resolve(owner, target) or values.external(owner, target)):
+                    trace.dependency(owner, call, owner, None, 0)
+                else:                                   # a lambda or an expression: not followed, said
+                    trace.unresolved.add("call_target_unresolved")
             env = trace.parameters(module, function, set(re.findall(r"\{(\w+)", api["path"] or "")), 0)
             trace.function(module, function, env, [], True)
         except RecursionError:
