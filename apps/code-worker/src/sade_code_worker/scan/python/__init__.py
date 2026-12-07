@@ -13,6 +13,7 @@ FastAPI version rules for late includes, the access judgement (access.py), reque
 and the privacy flow engine (privacy.py). WebSocket endpoints are reported, not listed.
 """
 
+import json
 import posixpath
 import re
 import tomllib
@@ -208,6 +209,7 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
         except Exception as error:                     # noqa: BLE001 - one project's reader bug, the others stay
             inventory_issues.append(_failed("routes of " + project.directory, error))
     by_route = {route_id: item for route_id, *item in handlers}
+    emitted: set[str] = set()
     for computed in paths.compute(ledger):
         route = computed.route
         if route.framework != "fastapi" or not computed.listed or route.id not in by_route:
@@ -221,13 +223,22 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
             inventory_issues.append(_failed(f"{route.location.file}:{route.location.line}", error))
             continue
         _registration_notes(project, route, computed, api, index, issues)
+        # F-API-20: one route reached through two apps of a service with the same row, notes and dependencies
+        # and middleware (so the same flows and privacy result) is one API; any difference keeps both and API_DUPLICATE
+        dependencies = _route_dependencies(project, route, computed, Values(project.modules))
+        same = json.dumps([api, [{**issue, "at": issue["at"].replace(f"/apis/{index}", "/apis/-")} for issue in issues],
+                           [(owner.path, owner.text(call), scope) for owner, call, scope in dependencies],
+                           _includes(project, list(computed.routers))[1],
+                           [[(kind, site) for kind, _, _, site in group] for group in applied_middleware(project, computed)]],
+                          sort_keys=True, default=str)
+        if same in emitted:
+            continue
+        emitted.add(same)
         apis.append(api)
         metas.append({"parameters_required": required if route.id not in project.starlette else []})
         eligible.append(api["path"] is not None)
         inventory_issues.extend(issues)
         handlers_of = api, project, module, function
-        # dependencies= of the decorator, routers, includes and application: they run on every request of the API
-        dependencies = _route_dependencies(project, route, computed, Values(project.modules))
         try:
             _flows(handlers_of, services, ledger, nodes, edges, flow_issues, Values(project.modules, files),
                    [(owner, call) for owner, call, scope in dependencies if scope == "route_class"])
