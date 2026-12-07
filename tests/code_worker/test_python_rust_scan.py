@@ -193,9 +193,9 @@ def test_redis_commands_reach_the_api_rows_and_the_backend_model(on):
         ("redis", "redis", "get"), ("redis", "redis", "set")}
     assert {(edge["source"], edge["target"]) for edge in flow["edges"]} == {
         ("svc:agent", "svc:api-a"), ("svc:api-a", "svc:api-b"), ("svc:api-a", "db:postgresql/db:5432/orders"),
-        ("svc:api-a", "db:redis/cache:6379/0")}
+        ("svc:api-a", "db:scan-1/database_api_a_redis_cache_0")}  # a Redis index is no name: the Mapper id needs one
     lines = {edge["id"]: FlowEdge.model_validate(edge) for edge in flow["edges"]}
-    redis = lines["svc:api-a->db:redis/cache:6379/0#database"]
+    redis = lines["svc:api-a->db:scan-1/database_api_a_redis_cache_0#database"]
     assert [(site.command, site.operation, f"{site.file}:{site.line}") for site in redis.sites] == [
         ("get", "read", "api-a/app/routers/orders.py:22"), ("set", "write", "api-a/app/routers/orders.py:25")]
     agent = lines["svc:agent->svc:api-a#http"]

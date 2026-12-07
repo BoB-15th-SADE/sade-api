@@ -29,7 +29,7 @@ ALLOWED = {
     # helpers the PHP analyzer and the config repository borrow
     ("scan/php/plain.py", "jdbc_access"), ("scan/php/privacy.py", "privacy_flows"),
     # the FastAPI analyzer reads SQL text with the same statement reader
-    ("scan/python/__init__.py", "sql_statements"),
+    ("scan/python/calls.py", "sql_statements"),
     ("config_repository.py", "spring_config"),
 }
 

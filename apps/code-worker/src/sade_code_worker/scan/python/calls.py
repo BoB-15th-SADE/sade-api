@@ -1,0 +1,1180 @@
+"""FastAPI calls: from each route handler (and the dependencies, background tasks and project functions it reaches),
+the HTTP requests it sends (Call facts, linked by the shared IR, ir/output.py) and its database accesses
+(database_access edges, database.py), per clients_db.md A, B, C.
+
+One call model for every HTTP library (A.0): a client is created (with a base_url, default params and a transport),
+a method and a URL are read from the call, and the call must be a send (an awaited / entered coroutine for the async
+clients, C-05; .send() for a built request). The client a call is made on is followed through locals, module globals,
+`global` assignments in a startup function, app.state / lifespan state, Depends() dependencies, function arguments and
+service class attributes. URLs stay fragment lists (the calculator joins the base): httpx's join appends; aiohttp's is
+RFC 3986, written here as far as the fragments decide it (see _aiohttp_base).
+Calls in middleware are recorded without an API (no evidence ties a middleware to one API); lifespan / startup code
+only creates clients and engines (C-04), and is not walked.
+"""
+
+import re
+from dataclasses import dataclass, field
+
+from sade_code_worker.pyrs_sources import PYTHON_HTTP_IMPORTS, unsupported_dependencies
+from sade_code_worker.scan.ir.facts import PARTIAL, UNRESOLVED, Call, ConfigRef, Literal, Location, Param, Status, \
+    Unknown
+from sade_code_worker.scan.ir.sanitize import REDACTED, safe_env, safe_text
+from sade_code_worker.scan.python import database as db
+from sade_code_worker.scan.python.access import dependency_calls
+from sade_code_worker.scan.python.source import Module, Values, arguments, local_scope, parameters, string_value, walk
+
+HTTP_METHODS = ("get", "post", "put", "patch", "delete", "options", "head", "trace")
+# client classes: (library, async)
+HTTP_CLIENTS = {"httpx.AsyncClient": ("httpx", True), "httpx.Client": ("httpx", False),
+                "requests.Session": ("requests", False), "requests.session": ("requests", False),
+                "requests.sessions.Session": ("requests", False), "aiohttp.ClientSession": ("aiohttp", True),
+                "urllib.request.build_opener": ("urllib", False)}
+HTTP_FUNCTIONS = {"httpx": {*HTTP_METHODS, "request", "stream"}, "requests": {*HTTP_METHODS, "request"},
+                  "aiohttp": {"request"}, "urllib.request": {"urlopen"}}
+CLIENT_VERBS = {"httpx": {*HTTP_METHODS, "request", "stream", "send"}, "requests": {*HTTP_METHODS, "request", "send"},
+                "aiohttp": {*HTTP_METHODS, "request"}, "urllib": {"open"}}
+IN_PROCESS = ("ASGITransport", "WSGITransport", "MockTransport")
+SENSITIVE_QUERY = re.compile(r"(?i)token|key|secret|passw(or)?d|pwd|auth|signature|sig|session|credential")
+
+REDIS_FACTORIES = {"redis.Redis", "redis.StrictRedis", "redis.from_url", "redis.Redis.from_url",
+                   "redis.StrictRedis.from_url", "redis.client.Redis", "redis.asyncio.Redis",
+                   "redis.asyncio.from_url", "redis.asyncio.Redis.from_url", "redis.asyncio.StrictRedis",
+                   "redis.asyncio.client.Redis", "aioredis.from_url", "aioredis.Redis", "aioredis.Redis.from_url"}
+REDIS_POOLS = {"redis.ConnectionPool", "redis.ConnectionPool.from_url", "redis.BlockingConnectionPool",
+               "redis.asyncio.ConnectionPool", "redis.asyncio.ConnectionPool.from_url",
+               "redis.asyncio.BlockingConnectionPool"}
+REDIS_UNREAD = {"redis.Sentinel": "Redis Sentinel", "redis.sentinel.Sentinel": "Redis Sentinel",
+                "redis.asyncio.Sentinel": "Redis Sentinel", "redis.asyncio.sentinel.Sentinel": "Redis Sentinel",
+                "redis.RedisCluster": "Redis Cluster", "redis.cluster.RedisCluster": "Redis Cluster",
+                "redis.asyncio.RedisCluster": "Redis Cluster", "redis.asyncio.cluster.RedisCluster": "Redis Cluster"}
+DB_FACTORIES = {"sqlalchemy.create_engine": "sqlalchemy", "sqlalchemy.engine.create_engine": "sqlalchemy",
+                "sqlalchemy.ext.asyncio.create_async_engine": "sqlalchemy", "sqlmodel.create_engine": "sqlmodel",
+                "asyncpg.create_pool": "asyncpg", "asyncpg.connect": "asyncpg", "psycopg.connect": "psycopg",
+                "psycopg.AsyncConnection.connect": "psycopg", "psycopg.Connection.connect": "psycopg",
+                "psycopg_pool.ConnectionPool": "psycopg", "psycopg_pool.AsyncConnectionPool": "psycopg",
+                "psycopg2.connect": "psycopg", "psycopg2.pool.SimpleConnectionPool": "psycopg",
+                "psycopg2.pool.ThreadedConnectionPool": "psycopg"}
+# the object a factory returns, written as execution.type_name
+DB_CLASSES = {"asyncpg.connect": "asyncpg.Connection", "asyncpg.create_pool": "asyncpg.Pool",
+              "sqlalchemy.create_engine": "sqlalchemy.engine.Engine", "sqlmodel.create_engine": "sqlalchemy.engine.Engine",
+              "sqlalchemy.engine.create_engine": "sqlalchemy.engine.Engine",
+              "sqlalchemy.ext.asyncio.create_async_engine": "sqlalchemy.ext.asyncio.AsyncEngine",
+              "psycopg.connect": "psycopg.Connection", "psycopg.AsyncConnection.connect": "psycopg.AsyncConnection",
+              "psycopg2.connect": "psycopg2.extensions.connection"}
+ASYNC_DB = {"asyncpg.connect", "asyncpg.create_pool", "sqlalchemy.ext.asyncio.create_async_engine",
+            "psycopg.AsyncConnection.connect", "psycopg_pool.AsyncConnectionPool"}
+SESSIONS = {"sqlalchemy.orm.sessionmaker": ("sqlalchemy", "sqlalchemy.orm.Session", False),
+            "sqlalchemy.orm.Session": ("sqlalchemy", "sqlalchemy.orm.Session", False),
+            "sqlalchemy.orm.scoped_session": ("sqlalchemy", "sqlalchemy.orm.Session", False),
+            "sqlalchemy.ext.asyncio.async_sessionmaker": ("sqlalchemy", "sqlalchemy.ext.asyncio.AsyncSession", True),
+            "sqlalchemy.ext.asyncio.AsyncSession": ("sqlalchemy", "sqlalchemy.ext.asyncio.AsyncSession", True),
+            "sqlmodel.Session": ("sqlmodel", "sqlmodel.Session", False),
+            "sqlmodel.ext.asyncio.session.AsyncSession": ("sqlmodel", "sqlmodel.ext.asyncio.session.AsyncSession",
+                                                          True)}
+# a parameter annotated with one of these is that kind of client, its address unknown when nothing binds it
+TYPED = {**{name: ("http", library, is_async) for name, (library, is_async) in HTTP_CLIENTS.items()},
+         "redis.Redis": ("redis", "redis", False), "redis.asyncio.Redis": ("redis", "redis", True),
+         "redis.asyncio.client.Redis": ("redis", "redis", True), "redis.client.Redis": ("redis", "redis", False),
+         "asyncpg.Connection": ("db", "asyncpg", True), "asyncpg.Pool": ("db", "asyncpg", True),
+         "asyncpg.pool.Pool": ("db", "asyncpg", True), "psycopg.Connection": ("db", "psycopg", False),
+         "psycopg.AsyncConnection": ("db", "psycopg", True),
+         **{name: ("db", library, is_async) for name, (library, _, is_async) in SESSIONS.items()}}
+DERIVED = {"begin", "connect", "acquire", "cursor", "begin_nested", "get_connection", "getconn"}
+ORM_METHODS = {"get", "query", "add", "add_all", "delete", "merge", "scalars", "scalar", "exec", "stream",
+               "stream_scalars", "run_sync"}
+COPY_METHODS = {"copy_from": "write", "copy_to": "read", "copy_expert": None, "copy": None,
+                "copy_from_table": "read", "copy_from_query": "read", "copy_to_table": "write",
+                "copy_records_to_table": "write"}
+CALL_DEPTH = 4   # project functions followed from a route handler
+
+
+@dataclass
+class Client:
+    kind: str                  # http | redis | db
+    library: str               # httpx | requests | aiohttp | urllib | redis | the DB technology
+    type_name: str             # the client class, as written in the import
+    base: list | None = None   # base_url fragments (HTTP)
+    params: list = field(default_factory=list)   # default query fragments (HTTP)
+    address: object = None     # the creation call the address is read from (Redis, DB); None: not known
+    module: Module | None = None
+    site: dict | None = None
+    is_async: bool = False
+    internal: bool = False     # an in-process transport (ASGITransport ...): no network request
+    mode: str | None = None    # redis: pipeline | pubsub
+    executed: bool = False     # a pipeline run by Redis.transaction()
+    reason: str | None = None  # why the address is not known
+
+
+@dataclass
+class Instance:
+    """An object of a project class: its creation call, when known, binds the __init__ arguments."""
+    module: Module
+    cls: object
+    creation: tuple | None = None          # (module, call node, scope, bound)
+
+
+@dataclass
+class Frame:
+    module: Module
+    function: object
+    scope: dict
+    params: set
+    bound: dict                             # parameter -> Client | Instance
+    instance: Instance | None = None
+    via: list = field(default_factory=list)
+    seen: frozenset = frozenset()
+    depth: int = 0
+
+
+@dataclass
+class Index:
+    """Project-wide lookups, built once per project."""
+    state: dict = field(default_factory=dict)        # app.state / lifespan state name -> [(module, expr, function)]
+    globals: dict = field(default_factory=dict)      # module-level name assigned under `global` -> (module, expr, fn)
+    middleware: list = field(default_factory=list)   # (module, function)
+    engines: list = field(default_factory=list)      # every DB engine / pool / connection created
+    tables: object = None
+    walked: bool = False                             # middleware visited, unsupported libraries reported
+
+
+@dataclass
+class Ctx:
+    values: Values
+    project: object
+    settings: object
+    ledger: object
+    nodes: dict
+    edges: list
+    issues: list
+    env: dict
+    service_id: str
+    entry: dict | None
+    index: Index
+    recorded: set = field(default_factory=set)
+
+
+def flows(handler, settings, service_id, ledger, nodes, edges, issues, values: Values) -> None:
+    api, project, module, function = handler
+    index = _index(project, values)
+    env = safe_env(settings.env)
+    if not index.walked:
+        index.walked = True
+        issues.extend(_unsupported(project, values))
+        for owner, middleware in index.middleware:
+            ctx = Ctx(values, project, settings, ledger, nodes, edges, issues, env, service_id, None, index)
+            _visit(ctx, _frame(ctx, owner, middleware))
+    entry = {"method": api["method"], "path": api["path"]} if api["method"] and api["path"] else None
+    ctx = Ctx(values, project, settings, ledger, nodes, edges, issues, env, service_id, entry, index)
+    frame = _frame(ctx, module, function)
+    parent = function.parent
+    if parent is not None and parent.type == "decorated_definition":       # @router.get(..., dependencies=[...])
+        for decorator in parent.named_children:
+            call = decorator.named_children[0] if decorator.type == "decorator" and decorator.named_children else None
+            listed = arguments(call)[1].get("dependencies") if call is not None and call.type == "call" else None
+            for depends in dependency_calls(values, module, listed):
+                _dependency(ctx, frame, module, depends)
+    _visit(ctx, frame)
+
+
+def _unsupported(project, values: Values) -> list[dict]:
+    """H-PY-90: HTTP libraries the scan does not read, declared by the project's manifests or imported by its code."""
+    found, issues = set(), []
+    for item in unsupported_dependencies(values.files, None, "python-http"):
+        if project.directory == "." or item["manifest"].startswith(project.directory + "/"):
+            found.add(item["name"])
+            issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/edges",
+                           "detail": f"{item['name']} is a dependency of {item['manifest']} ({item['manifest']}:"
+                                     f"{item['line']}); its HTTP calls are not listed"})
+    pattern = re.compile(r"^\s*(?:from|import)\s+(" + "|".join(map(re.escape, PYTHON_HTTP_IMPORTS)) + r")(?!\w)",
+                         re.M)
+    for module in sorted(set(project.modules.values()), key=lambda item: item.path):
+        text = module.source.decode("utf-8", "replace")
+        for match in pattern.finditer(text):
+            name = PYTHON_HTTP_IMPORTS[match.group(1)]
+            if name not in found:
+                found.add(name)
+                line = text.count("\n", 0, match.start()) + 1
+                issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/edges",
+                               "detail": f"{name} is imported at {module.path}:{line}; its HTTP calls are not listed"})
+    return issues
+
+
+def _index(project, values: Values) -> Index:
+    index = getattr(project, "_calls_index", None)
+    if index is not None:
+        return index
+    index = Index(tables=db.Tables(values))
+    project._calls_index = index
+    for module in sorted(set(project.modules.values()), key=lambda item: item.path):
+        for node in walk(module.root):
+            if node.type == "function_definition":
+                names = {module.text(item) for statement in walk(node.child_by_field_name("body") or node)
+                         if statement.type == "global_statement" for item in statement.named_children}
+                for statement in walk(node.child_by_field_name("body") or node) if names else ():
+                    if statement.type == "assignment" and module.text(statement.child_by_field_name("left")) in names:
+                        index.globals.setdefault(module.text(statement.child_by_field_name("left")),
+                                                 (module, statement.child_by_field_name("right"), node))
+            elif node.type == "assignment":
+                left = node.child_by_field_name("left")
+                if left is not None and left.type == "attribute" and \
+                        module.text(left.child_by_field_name("object")).endswith("state"):
+                    index.state.setdefault(module.text(left.child_by_field_name("attribute")), []).append(
+                        (module, node.child_by_field_name("right"), _enclosing(node)))
+            elif node.type == "yield" and node.named_children and node.named_children[0].type == "dictionary":
+                for pair in node.named_children[0].named_children:      # lifespan state: yield {"http": client}
+                    key = string_value(module, pair.child_by_field_name("key")) if pair.type == "pair" else None
+                    if key:
+                        index.state.setdefault(key, []).append((module, pair.child_by_field_name("value"),
+                                                                _enclosing(node)))
+            elif node.type == "decorated_definition":
+                definition = node.child_by_field_name("definition")
+                for decorator in node.named_children:
+                    call = decorator.named_children[0] if decorator.type == "decorator" and decorator.named_children \
+                        else None
+                    if call is not None and call.type == "call" and \
+                            module.text(call.child_by_field_name("function")).endswith(".middleware"):
+                        index.middleware.append((module, definition))
+            elif node.type == "call":
+                function = node.child_by_field_name("function")
+                if function is not None and function.type == "attribute" and \
+                        module.text(function.child_by_field_name("attribute")) == "add_middleware":
+                    positional, _ = arguments(node)
+                    found = values.resolve(module, positional[0]) if positional and \
+                        positional[0].type in ("identifier", "attribute") else None
+                    if found and found[0] == "class":
+                        method = _method_of(found[1], found[2], "dispatch") or _method_of(found[1], found[2],
+                                                                                          "__call__")
+                        if method is not None:
+                            index.middleware.append((found[1], method))
+                elif (values.external(module, function) or "") in DB_FACTORIES:
+                    index.engines.append(_db_client(values, module, node))
+    return index
+
+
+def _enclosing(node):
+    while node is not None and node.type != "function_definition":
+        node = node.parent
+    return node
+
+
+def _class_of(function):
+    node = function.parent
+    while node is not None and node.type in ("decorated_definition", "block"):
+        node = node.parent
+    return node if node is not None and node.type == "class_definition" else None
+
+
+def _method_of(module: Module, cls, name: str):
+    for statement in (cls.child_by_field_name("body") or cls).named_children:
+        definition = statement.child_by_field_name("definition") if statement.type == "decorated_definition" \
+            else statement
+        if definition is not None and definition.type == "function_definition" and \
+                module.text(definition.child_by_field_name("name")) == name:
+            return definition
+    return None
+
+
+# ---------- frames, parameters and dependencies ----------
+
+def _frame(ctx: Ctx, module: Module, function, bound=None, instance=None, via=(), seen=frozenset(), depth=0) -> Frame:
+    frame = Frame(module, function, local_scope(module, function), {name for name, _, _ in parameters(module, function)},
+                  dict(bound or {}), instance, list(via), seen, depth)
+    _bind_parameters(ctx, frame)
+    return frame
+
+
+def _annotated(ctx: Ctx, module: Module, annotation):
+    """(module, node) of a parameter's annotation, through an Annotated alias (ClientDep = Annotated[...])."""
+    if annotation is not None and annotation.type == "type" and annotation.named_children:
+        annotation = annotation.named_children[0]
+    if annotation is not None and annotation.type == "identifier":
+        found = ctx.values.resolve(module, annotation)
+        if found and found[0] == "assign":
+            return found[1], found[2]
+    return module, annotation
+
+
+def _bind_parameters(ctx: Ctx, frame: Frame) -> None:
+    """Depends(dep) parameters -> what dep returns or yields; a parameter typed as a client class -> that client with
+    an unknown address; a settings class (Depends(get_settings)) -> scope, read by Values.settings_field."""
+    module = frame.module
+    for name, annotation, default in parameters(module, frame.function):
+        if name in frame.bound:
+            continue
+        owner, value = _annotated(ctx, module, annotation)
+        depends = [(module, call) for call in dependency_calls(ctx.values, module, default)] + \
+            [(owner, call) for call in dependency_calls(ctx.values, owner, value)]
+        for depends_module, call in depends[:1]:
+            positional, keywords = arguments(call)
+            target = positional[0] if positional else keywords.get("dependency")
+            if target is None:                       # Depends(): the annotated class itself
+                target_module, target = owner, _type_name(owner, value)
+            else:
+                target_module = depends_module
+            if target is None:
+                continue
+            if ctx.values.settings_class(target_module, target):
+                if target_module is module:
+                    frame.scope[name] = target
+                continue
+            found = ctx.values.resolve(target_module, target) if target.type in ("identifier", "attribute") else None
+            if found and found[0] == "function" and frame.depth <= CALL_DEPTH:
+                resolved = _returned(ctx, found[1], found[2], frame.depth + 1)
+                if resolved is not None:
+                    frame.bound[name] = resolved
+            elif found and found[0] == "class":
+                frame.bound[name] = Instance(found[1], found[2])
+        if depends or name in frame.bound:
+            continue
+        typed = _type_name(owner, value)
+        external = ctx.values.external(owner, typed) if typed is not None else None
+        if external in TYPED:
+            kind, library, is_async = TYPED[external]
+            frame.bound[name] = Client(kind, library, external, base=[Unknown(f"client base_url unresolved: {name}")],
+                                       module=module, is_async=is_async,
+                                       reason=f"the client {name} is a parameter whose creation is not known")
+        elif typed is not None and ctx.values.settings_class(owner, typed):
+            if owner is module:
+                frame.scope[name] = typed
+        elif typed is not None:
+            found = ctx.values.resolve(owner, typed)
+            if found and found[0] == "class":
+                frame.bound[name] = Instance(found[1], found[2])
+
+
+def _parameter_depends(ctx: Ctx, module: Module, function):
+    """(module, Depends call) of a function's parameters (also through an Annotated alias)."""
+    for _, annotation, default in parameters(module, function):
+        yield from ((module, call) for call in dependency_calls(ctx.values, module, default))
+        owner, value = _annotated(ctx, module, annotation)
+        yield from ((owner, call) for call in dependency_calls(ctx.values, owner, value))
+
+
+def _type_name(module: Module, annotation):
+    """The class node of an annotation: X, Optional[X], Annotated[X, ...]."""
+    if annotation is None:
+        return None
+    if annotation.type == "type" and annotation.named_children:
+        annotation = annotation.named_children[0]
+    if annotation.type in ("generic_type", "subscript"):
+        inner = [child for child in annotation.named_children if child.type in ("type_parameter", "type")]
+        args = inner[0].named_children if inner else annotation.named_children[1:]
+        return _type_name(module, args[0]) if args else None
+    return annotation if annotation.type in ("identifier", "attribute") else None
+
+
+def _dependency(ctx: Ctx, frame: Frame, module: Module, call) -> None:
+    """A Depends(dep) of the route: dep runs on every request of the API, so its calls are the API's (C-02)."""
+    positional, keywords = arguments(call)
+    target = positional[0] if positional else keywords.get("dependency")
+    found = ctx.values.resolve(module, target) if target is not None and \
+        target.type in ("identifier", "attribute") else None
+    if found and found[0] == "function":
+        _follow(ctx, frame, found[1], found[2], module.site(call))
+
+
+def _returned(ctx: Ctx, module: Module, function, depth: int):
+    """The client / instance a function returns or yields (a Depends() provider, a get_client() helper)."""
+    if depth > CALL_DEPTH:
+        return None
+    frame = _frame(ctx, module, function, depth=depth)
+    for node in walk(function.child_by_field_name("body") or function):
+        if node.type in ("return_statement", "yield") and node.named_children:
+            found = _resolve(ctx, frame, node.named_children[0])
+            if found is not None:
+                return found
+    return None
+
+
+# ---------- clients ----------
+
+def _db_client(values: Values, module: Module, node) -> Client:
+    callee = values.external(module, node.child_by_field_name("function")) or ""
+    return Client("db", DB_FACTORIES[callee], DB_CLASSES.get(callee, callee), address=node, module=module,
+                  site=module.site(node), is_async=callee in ASYNC_DB)
+
+
+def _create(ctx: Ctx, frame: Frame, module: Module, node, depth: int):
+    """The client a creation call makes: httpx.AsyncClient(base_url=...), redis.asyncio.from_url(...), an engine, a
+    session (bound to its engine)."""
+    values = ctx.values
+    callee = values.external(module, node.child_by_field_name("function")) or ""
+    positional, keywords = arguments(node)
+    if callee in HTTP_CLIENTS:
+        library, is_async = HTTP_CLIENTS[callee]
+        base = keywords.get("base_url")
+        _, transport = _definition(frame, keywords.get("transport"), module)
+        transport_name = values.external(module, transport.child_by_field_name("function")) or "" \
+            if transport is not None and transport.type == "call" else ""
+        return Client("http", library, callee,
+                      values.fragments(module, base, frame.scope if module is frame.module else None)
+                      if base is not None else None,
+                      _query(ctx, frame, module, keywords.get("params")), module=module, site=module.site(node),
+                      is_async=is_async, internal=transport_name.endswith(IN_PROCESS) or "app" in keywords)
+    if callee in REDIS_FACTORIES:           # the client class: redis.asyncio.from_url -> redis.asyncio.Redis
+        type_name = callee.removesuffix(".from_url")
+        type_name = type_name if type_name.rsplit(".", 1)[-1] in ("Redis", "StrictRedis") else type_name + ".Redis"
+        is_async = "asyncio" in callee or callee.startswith("aioredis")
+        pool = keywords.get("connection_pool")
+        if pool is not None:
+            found = _resolve(ctx, frame, pool, module, depth + 1)
+            if isinstance(found, Client):
+                return Client("redis", "redis", type_name, address=found.address, module=found.module,
+                              site=found.site, is_async=is_async, reason=found.reason)
+        return Client("redis", "redis", type_name, address=node, module=module, site=module.site(node),
+                      is_async=is_async)
+    if callee in REDIS_POOLS:
+        return Client("redis", "redis", callee, address=node, module=module, site=module.site(node),
+                      is_async="asyncio" in callee)
+    if callee.endswith(".from_pool") and callee.startswith("redis"):
+        found = _resolve(ctx, frame, positional[0], module, depth + 1) if positional else None
+        if isinstance(found, Client):
+            return Client("redis", "redis", callee.removesuffix(".from_pool"), address=found.address,
+                          module=found.module, site=found.site, is_async="asyncio" in callee, reason=found.reason)
+    if callee in REDIS_UNREAD:
+        return Client("redis", "redis", callee, module=module, site=module.site(node), is_async="asyncio" in callee,
+                      reason=f"{REDIS_UNREAD[callee]} addresses are not read")
+    if callee in DB_FACTORIES:
+        return _db_client(values, module, node)
+    if callee in SESSIONS:
+        library, type_name, is_async = SESSIONS[callee]
+        bind = keywords.get("bind") or (positional[0] if positional else None)
+        engine = _resolve(ctx, frame, bind, module, depth + 1) if bind is not None else None
+        if isinstance(engine, Client) and engine.kind == "db":
+            return Client("db", library, type_name, address=engine.address, module=engine.module, site=engine.site,
+                          is_async=is_async, reason=engine.reason)
+        return Client("db", library, type_name, module=module, site=module.site(node), is_async=is_async,
+                      reason="the engine this session is bound to is not known")
+    return None
+
+
+def _resolve(ctx: Ctx, frame: Frame, node, module: Module | None = None, depth: int = 0):
+    """The Client or Instance an expression gives, or None. module: where node is written (frame.module by
+    default); the frame's scope and bindings apply only there."""
+    module = module or frame.module
+    local = module is frame.module
+    if node is None or depth > 12:
+        return None
+    if node.type in ("await", "parenthesized_expression") and node.named_children:
+        return _resolve(ctx, frame, node.named_children[-1], module, depth + 1)
+    if node.type == "call":
+        function = node.child_by_field_name("function")
+        created = _create(ctx, frame, module, node, depth)
+        if created is not None:
+            return created
+        if function is not None and function.type == "attribute":
+            verb = module.text(function.child_by_field_name("attribute"))
+            receiver = _resolve(ctx, frame, function.child_by_field_name("object"), module, depth + 1)
+            if isinstance(receiver, Client):
+                if receiver.kind == "redis" and verb in ("pipeline", "pubsub", "json", "master_for", "slave_for"):
+                    mode = {"pipeline": "pipeline", "pubsub": "pubsub"}.get(verb, receiver.mode)
+                    prefix = "redis.asyncio.client." if receiver.is_async else "redis.client."
+                    type_name = {"pipeline": prefix + "Pipeline", "pubsub": prefix + "PubSub"}.get(
+                        verb, receiver.type_name)
+                    return Client(**{**receiver.__dict__, "mode": mode, "type_name": type_name})
+                if receiver.mode == "pipeline":                # pipe.incr(k).expire(k): the pipeline again
+                    return receiver
+                if receiver.kind == "db" and verb in DERIVED:
+                    return receiver
+                if receiver.kind == "http" and verb == "build_opener":
+                    return receiver
+                return None
+        found = ctx.values.resolve(module, function) if function is not None and \
+            function.type in ("identifier", "attribute") else None
+        if found and found[0] == "assign":                 # SessionLocal() where SessionLocal = sessionmaker(...)
+            return _resolve(ctx, frame, found[2], found[1], depth + 1)
+        if found and found[0] == "function":
+            return _returned(ctx, found[1], found[2], frame.depth + 1)
+        if found and found[0] == "class":
+            scope = frame.scope if local else {}
+            return Instance(found[1], found[2], (module, node, scope, frame.bound if local else {}))
+        return None
+    if node.type == "identifier":
+        name = module.text(node)
+        if local and name in frame.bound:
+            return frame.bound[name]
+        if local and frame.scope.get(name) is not None:
+            value = frame.scope[name]
+            inner = Frame(**{**frame.__dict__, "scope": frame.scope | {name: None}})
+            return _resolve(ctx, inner, value, module, depth + 1)
+        if local and name == "self" and frame.instance is not None:
+            return frame.instance
+        found = ctx.values.resolve_name(module, name)
+        if found and found[0] == "assign":
+            if found[2].type == "none" and name in ctx.index.globals:      # set by a startup function
+                owner, value, function = ctx.index.globals[name]
+                return _resolve(ctx, _frame(ctx, owner, function, depth=frame.depth), value, owner, depth + 1)
+            return _resolve(ctx, frame, found[2], found[1], depth + 1)
+        if name in ctx.index.globals and not found:
+            owner, value, function = ctx.index.globals[name]
+            return _resolve(ctx, _frame(ctx, owner, function, depth=frame.depth), value, owner, depth + 1)
+        return None
+    if node.type == "attribute":
+        target = node.child_by_field_name("object")
+        attribute = module.text(node.child_by_field_name("attribute"))
+        if re.search(r"(^|\.)state$", module.text(target)) and attribute in ctx.index.state:
+            # app.state.http / request.app.state.http / request.state.http (lifespan state)
+            # shortcut: the first assignment of the name in path order; several differing ones -> list candidates
+            owner, value, function = ctx.index.state[attribute][0]
+            scope_frame = _frame(ctx, owner, function, depth=frame.depth) if function is not None else \
+                Frame(owner, owner.root, {}, set(), {})
+            return _resolve(ctx, scope_frame, value, owner, depth + 1)
+        if local and module.text(target) == "self":
+            return _self_attribute(ctx, frame, attribute, depth)
+        holder = _resolve(ctx, frame, target, module, depth + 1) if target.type in ("identifier", "attribute") else None
+        if isinstance(holder, Instance):
+            return _instance_attribute(ctx, frame, holder, attribute, depth)
+        found = ctx.values.resolve(module, node)
+        if found and found[0] == "assign":
+            return _resolve(ctx, frame, found[2], found[1], depth + 1)
+    return None
+
+
+def _self_attribute(ctx: Ctx, frame: Frame, attribute: str, depth: int):
+    instance = frame.instance
+    if instance is None:
+        cls = _class_of(frame.function)
+        if cls is None:
+            return None
+        instance = Instance(frame.module, cls)
+    return _instance_attribute(ctx, frame, instance, attribute, depth)
+
+
+def _instance_attribute(ctx: Ctx, frame: Frame, instance: Instance, attribute: str, depth: int):
+    """self.<attribute> of an object: assigned in a method (from an __init__ argument, followed to the creation call
+    when known) or in the class body."""
+    module, cls = instance.module, instance.cls
+    for node in walk(cls.child_by_field_name("body") or cls):
+        if node.type != "assignment":
+            continue
+        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+        text = module.text(left)
+        method = _enclosing(node)
+        if text == f"self.{attribute}" and method is not None:
+            parameter = module.text(right) if right is not None and right.type == "identifier" else None
+            names = [name for name, _, _ in parameters(module, method)]
+            if parameter in names and instance.creation is not None:
+                owner, call, scope, bound = instance.creation
+                positional, keywords = arguments(call)
+                position = names.index(parameter)
+                argument = keywords.get(parameter) or (positional[position] if position < len(positional) else None)
+                if argument is not None:
+                    caller = Frame(owner, owner.root, dict(scope), set(), dict(bound), depth=frame.depth)
+                    found = _resolve(ctx, caller, argument, owner, depth + 1)
+                    if found is not None:
+                        return found
+            method_frame = _frame(ctx, module, method, instance=instance, depth=frame.depth)
+            found = _resolve(ctx, method_frame, right, module, depth + 1)
+            if found is not None:
+                if isinstance(found, Client) and parameter in names and found.base and \
+                        isinstance(found.base[0], Unknown):
+                    found.base = [Unknown(f"client base_url unresolved: self.{attribute}")]
+                return found
+        elif text == attribute and _class_of(node) is None and method is None:
+            return _resolve(ctx, frame, right, module, depth + 1)
+    return None
+
+
+# ---------- the walk ----------
+
+def _visit(ctx: Ctx, frame: Frame) -> None:
+    module, function = frame.module, frame.function
+    if (module.path, function.start_byte) in frame.seen:
+        return
+    if frame.depth > CALL_DEPTH:
+        # calls past the depth are not followed: say so, and the result is partial
+        issue = {"code": "CALL_LIMIT", "at": "/edges",
+                 "detail": f"Calls deeper than {CALL_DEPTH} functions are not followed: {module.path}:"
+                           f"{module.line(function)}"}
+        if issue not in ctx.issues:
+            ctx.issues.append(issue)
+        return
+    frame.seen = frame.seen | {(module.path, function.start_byte)}
+    for owner, call in _parameter_depends(ctx, module, function):
+        _dependency(ctx, frame, owner, call)
+    for node in walk(function.child_by_field_name("body") or function):
+        if node.type != "call":
+            continue
+        callee = node.child_by_field_name("function")
+        if callee is None:
+            continue
+        try:
+            _call(ctx, frame, node, callee)
+        except Exception as error:                     # noqa: BLE001 - one call site, the others stay
+            ctx.issues.append({"code": "PYTHON_ANALYSIS_FAILED", "at": "/edges",
+                               "detail": f"Call at {module.path}:{module.line(node)} could not be analyzed: "
+                                         f"{type(error).__name__}"})
+
+
+def _call(ctx: Ctx, frame: Frame, node, callee) -> None:
+    module, values = frame.module, ctx.values
+    direct = values.external(module, callee) if callee.type in ("identifier", "attribute") else None
+    library, _, verb = (direct or "").rpartition(".")
+    if library in HTTP_FUNCTIONS and verb in HTTP_FUNCTIONS[library]:
+        is_async = library == "aiohttp"
+        if _sent(module, node, frame.function, is_async, verb == "stream"):
+            _http(ctx, frame, node, verb, "urllib" if library == "urllib.request" else library, None)
+        return
+    if direct in ("psycopg2.extras.execute_values", "psycopg2.extras.execute_batch"):
+        positional, _ = arguments(node)
+        cursor = _resolve(ctx, frame, positional[0]) if positional else None
+        _sql(ctx, frame, node, verb, cursor if isinstance(cursor, Client) else None, positional[1:2])
+        return
+    if direct and direct.endswith("BackgroundTask"):               # Response(background=BackgroundTask(fn))
+        positional, keywords = arguments(node)
+        _background(ctx, frame, node, positional[0] if positional else keywords.get("func"))
+        return
+    if callee.type == "attribute":
+        verb = module.text(callee.child_by_field_name("attribute"))
+        receiver = callee.child_by_field_name("object")
+        client = _resolve(ctx, frame, receiver)
+        if isinstance(client, Client):
+            _client_call(ctx, frame, node, verb, client)
+            return
+        if isinstance(client, Instance):
+            method = _method_of(client.module, client.cls, verb)
+            if method is not None:
+                _follow(ctx, frame, client.module, method, module.site(node), node, client)
+            return
+        if verb in db.SQL_METHODS:
+            statement = (arguments(node)[0] or [None])[0]
+            orm = db.orm_statement(ctx.index.tables, module, statement, frame.scope)
+            if orm is not None:
+                _orm_record(ctx, frame, node, verb, None, orm)
+            else:
+                _sql(ctx, frame, node, verb, None)
+            return
+        if verb in ("scalars", "scalar", "exec"):
+            orm = db.orm_statement(ctx.index.tables, module, (arguments(node)[0] or [None])[0], frame.scope)
+            if orm is not None:
+                _orm_record(ctx, frame, node, verb, None, orm)
+            return
+        if verb == "add_task":
+            positional, keywords = arguments(node)
+            _background(ctx, frame, node, positional[0] if positional else keywords.get("func"))
+            return
+    target = values.resolve(module, callee) if callee.type in ("identifier", "attribute") else None
+    if target and target[0] == "function":
+        _follow(ctx, frame, target[1], target[2], module.site(node), node)
+
+
+def _follow(ctx: Ctx, frame: Frame, module: Module, function, site: dict, call=None, instance=None) -> None:
+    """A project function the walk reaches: its arguments that are clients bind its parameters."""
+    bound = {}
+    if call is not None:
+        positional, keywords = arguments(call)
+        names = [name for name, _, _ in parameters(module, function)]
+        for position, name in enumerate(names):
+            argument = keywords.get(name) or (positional[position] if position < len(positional) else None)
+            found = _resolve(ctx, frame, argument) if argument is not None else None
+            if found is not None:
+                bound[name] = found
+    if instance is None and call is not None and _class_of(function) is not None and frame.instance is not None:
+        instance = frame.instance                                  # self.helper() keeps the object
+    _visit(ctx, _frame(ctx, module, function, bound, instance, frame.via + [site], frame.seen, frame.depth + 1))
+
+
+def _background(ctx: Ctx, frame: Frame, node, task) -> None:
+    """BackgroundTasks.add_task(fn) / BackgroundTask(fn): fn runs after the API answered (G5), from a handler or one
+    of its dependencies alike; without the API no mark."""
+    module = frame.module
+    found = ctx.values.resolve(module, task) if task is not None and task.type in ("identifier", "attribute") else None
+    if not (found and found[0] == "function"):
+        return
+    calls, first = set(ctx.ledger.calls), len(ctx.edges)
+    _follow(ctx, frame, found[1], found[2], module.site(node))
+    if ctx.entry:
+        for edge in ctx.edges[first:]:
+            edge["after_response"] = True
+        for key in ctx.ledger.calls.keys() - calls:
+            ctx.ledger.calls[key].after_response = True
+
+
+GATHER = ("gather", "create_task", "ensure_future", "wait_for", "shield", "wait", "as_completed", "start_soon")
+
+
+def _sent(module: Module, node, function, is_async: bool, context_manager: bool = False) -> bool:
+    """C-05: an async client's call sends only when awaited, entered (async with), returned to the caller or handed
+    to asyncio.gather / create_task; a stream() sends when its context is entered."""
+    if not is_async and not context_manager:
+        return True
+    parent = node.parent
+    while parent is not None and parent.type == "parenthesized_expression":
+        parent = parent.parent
+    if parent is None:
+        return False
+    in_with = parent.type == "with_item" or (parent.type == "as_pattern" and parent.parent is not None
+                                             and parent.parent.type == "with_item")
+    if context_manager:
+        return in_with
+    if in_with or parent.type in ("await", "return_statement", "yield", "list", "tuple", "list_comprehension",
+                                  "generator_expression", "list_splat"):
+        return True
+    if parent.type == "argument_list":
+        name = module.text(parent.parent.child_by_field_name("function")) if parent.parent is not None else ""
+        return name.rsplit(".", 1)[-1] in GATHER
+    if parent.type == "assignment" and parent.child_by_field_name("left") is not None and \
+            parent.child_by_field_name("left").type == "identifier":
+        name = module.text(parent.child_by_field_name("left"))
+        for item in walk(function.child_by_field_name("body") or function):
+            if item.type == "identifier" and module.text(item) == name and item.parent is not None and \
+                    item.parent.type in ("await", "return_statement", "list", "tuple", "argument_list"):
+                return True
+    return False
+
+
+def _client_call(ctx: Ctx, frame: Frame, node, verb: str, client: Client) -> None:
+    module = frame.module
+    if client.kind == "http":
+        if client.internal or verb not in CLIENT_VERBS.get(client.library, ()):
+            return
+        if _sent(module, node, frame.function, client.is_async, verb == "stream"):
+            _http(ctx, frame, node, verb, client.library, client)
+        return
+    if client.kind == "redis":
+        if verb == "transaction" and client.mode is None:     # r.transaction(func, *watches): func runs a pipeline
+            positional, _ = arguments(node)
+            found = ctx.values.resolve(module, positional[0]) if positional and \
+                positional[0].type in ("identifier", "attribute") else None
+            if found and found[0] == "function":
+                names = [name for name, _, _ in parameters(found[1], found[2])]
+                pipe = Client(**{**client.__dict__, "mode": "pipeline", "executed": True,
+                                 "type_name": ("redis.asyncio.client." if client.is_async else "redis.client.")
+                                 + "Pipeline"})
+                _visit(ctx, _frame(ctx, found[1], found[2], {names[0]: pipe} if names else {},
+                                   via=frame.via + [module.site(node)], seen=frame.seen, depth=frame.depth + 1))
+            return
+        if verb not in db.REDIS_COMMANDS:
+            return
+        if client.mode == "pipeline":
+            # buffered commands count only when the pipeline is executed in the same function (D-RD-20)
+            if not client.executed and not _executed(module, node, frame.function):
+                return
+        elif not (verb in db.REDIS_NOT_SENT or verb.endswith("_iter")) and \
+                not _sent(module, node, frame.function, client.is_async):
+            return
+        detail = {"technology": "redis", "operation": db.redis_operation(module, node, verb), "tables": [],
+                  "execution": {"type_name": client.type_name, "method_name": verb}}
+        _database(ctx, frame, node, detail, client)
+        return
+    # db
+    if verb in db.SQL_METHODS or verb in ORM_METHODS or verb in COPY_METHODS:
+        if not _sent(module, node, frame.function, client.is_async) and verb not in ("add", "add_all", "query"):
+            return
+    if verb in COPY_METHODS:
+        _copy(ctx, frame, node, verb, client)
+    elif verb == "run_sync":
+        positional, _ = arguments(node)
+        found = ctx.values.resolve(module, positional[0]) if positional and \
+            positional[0].type in ("identifier", "attribute") else None
+        if found and found[0] == "function":
+            names = [name for name, _, _ in parameters(found[1], found[2])]
+            sync = Client(**{**client.__dict__, "is_async": False})
+            _visit(ctx, _frame(ctx, found[1], found[2], {names[0]: sync} if names else {},
+                               via=frame.via + [module.site(node)], seen=frame.seen, depth=frame.depth + 1))
+    elif verb in db.SQL_METHODS or verb in ("scalars", "scalar", "exec", "stream", "stream_scalars"):
+        statement = (arguments(node)[0] or [None])[0]
+        orm = db.orm_statement(ctx.index.tables, module, statement, frame.scope)
+        if orm is not None:
+            _orm_record(ctx, frame, node, verb, client, orm)
+        elif verb in db.SQL_METHODS:
+            _sql(ctx, frame, node, verb, client)
+    elif client.library in ("sqlalchemy", "sqlmodel") and verb in ORM_METHODS:
+        _orm(ctx, frame, node, verb, client)
+
+
+def _executed(module: Module, node, function) -> bool:
+    """Is the pipeline this command is buffered on executed in the function (pipe.execute(), or .execute() ending
+    the command's own chain)?"""
+    receiver = node.child_by_field_name("function").child_by_field_name("object")
+    while receiver.type == "call" and receiver.child_by_field_name("function").type == "attribute" and \
+            module.text(receiver.child_by_field_name("function").child_by_field_name("attribute")) != "pipeline":
+        receiver = receiver.child_by_field_name("function").child_by_field_name("object")
+    anchor = module.text(receiver)
+    for item in walk(function.child_by_field_name("body") or function):
+        if item.type == "call" and item.child_by_field_name("function") is not None and \
+                item.child_by_field_name("function").type == "attribute" and \
+                module.text(item.child_by_field_name("function").child_by_field_name("attribute")) == "execute":
+            text = module.text(item.child_by_field_name("function").child_by_field_name("object"))
+            if text == anchor or text.startswith(anchor + ".") or text.startswith(anchor + "("):
+                return True
+    return False
+
+
+# ---------- HTTP ----------
+
+def _http(ctx: Ctx, frame: Frame, node, verb: str, library: str, client: Client | None) -> None:
+    module = frame.module
+    positional, keywords = arguments(node)
+    base = client.base if client is not None else None
+    query = list(client.params) if client is not None else []
+    reasons = []
+    request_module, request_scope = module, frame.scope
+    if verb in ("request", "stream"):
+        method = _method(frame, module, positional[0] if positional else keywords.get("method"))
+        url_node = positional[1] if len(positional) > 1 else keywords.get("url")
+        query += _query(ctx, frame, module, keywords.get("params"))
+    elif verb in ("urlopen", "open"):
+        method, url_node, reason = _urllib(ctx, frame, positional, keywords)
+        reasons += [reason] if reason else []
+    elif verb == "send":
+        built = _built(ctx, frame, positional[0] if positional else keywords.get("request"))
+        if built is None:
+            method, url_node, base = None, None, None
+            reasons.append("the request object sent is not static")
+        else:
+            method, url_node, base_client, params_node = built
+            base = base_client.base if base_client is not None else None
+            query = (list(base_client.params) if base_client is not None else []) + \
+                _query(ctx, frame, module, params_node)
+    else:
+        method = verb.upper()
+        url_node = positional[0] if positional else keywords.get("url")
+        query += _query(ctx, frame, module, keywords.get("params"))
+    url = ctx.values.fragments(request_module, url_node, request_scope, frame.params) if url_node is not None \
+        else [Unknown("no URL")]
+    if query:
+        joiner = "&" if any(isinstance(part, Literal) and "?" in part.text for part in url) else "?"
+        for position, (key, value) in enumerate(query):
+            url += [Literal(("&" if position else joiner) + key + "="), value]
+    if library == "aiohttp" and base:
+        base, reason = _aiohttp_base(base, url)
+        reasons += [reason] if reason else []
+    _record_call(ctx, frame, node, method, url, library, base, reasons)
+
+
+def _aiohttp_base(base: list, url: list):
+    """aiohttp joins base_url and the request URL by RFC 3986 (H-PY-41, H-PY-42); the calculator appends, so the base
+    is cut here where the literal parts decide it. shortcut: a base read from the environment stays whole, with the
+    reason; ir/links.call_url would need an RFC 3986 join mode to settle it."""
+    head = url[0] if url else None
+    if isinstance(head, Literal) and re.match(r"^[a-z][a-z0-9+.-]*://", head.text):
+        return None, None                                       # an absolute URL replaces the base (3.12+)
+    first = base[0]
+    origin = re.match(r"^[a-z][a-z0-9+.-]*://[^/?#]*", first.text) if isinstance(first, Literal) else None
+    if isinstance(head, Literal) and head.text.startswith("/"):
+        if origin and len(base) == 1:
+            return [Literal(origin.group(0))], None
+        return base, "aiohttp joins a URL starting with / to the base_url's origin only (RFC 3986)"
+    last = base[-1]
+    if isinstance(last, Literal) and len(base) == 1 and origin and not last.text.endswith("/") and \
+            "/" in last.text[len(origin.group(0)):]:
+        return [Literal(last.text[:last.text.rindex("/") + 1])], \
+            "aiohttp base_url with a path but no trailing slash (its last segment is replaced)"
+    return base, None
+
+
+def _method(frame: Frame, module: Module, node) -> str | None:
+    """A method argument: a literal, or a local assigned one literal (H-PY-01); None for a runtime value."""
+    text = string_value(module, node)
+    if text is None and node is not None and node.type == "identifier" and module is frame.module:
+        text = string_value(module, frame.scope.get(module.text(node)))
+    return text.upper() if text else None
+
+
+def _definition(frame: Frame, node, module: Module | None = None, depth: int = 0):
+    """(module, value expression) a name stands for, through locals and module globals."""
+    module = module or frame.module
+    while node is not None and node.type == "identifier" and depth < 8:
+        name = module.text(node)
+        if module is frame.module and frame.scope.get(name) is not None:
+            node = frame.scope[name]
+        elif name in module.assigns:
+            node = module.assigns[name]
+        else:
+            break
+        depth += 1
+    if node is not None and node.type == "await" and node.named_children:
+        node = node.named_children[-1]
+    return module, node
+
+
+def _urllib(ctx: Ctx, frame: Frame, positional, keywords):
+    """urlopen(url | Request, data=) (H-PY-50..52): (method, url node, reason)."""
+    target = positional[0] if positional else keywords.get("url")
+    data = positional[1] if len(positional) > 1 else keywords.get("data")
+    module, value = _definition(frame, target)
+    explicit = None
+    if value is not None and value.type == "call" and \
+            (ctx.values.external(module, value.child_by_field_name("function")) or "") == "urllib.request.Request":
+        request_positional, request_keywords = arguments(value)
+        target = request_positional[0] if request_positional else request_keywords.get("url")
+        data = request_positional[1] if len(request_positional) > 1 else request_keywords.get("data", data)
+        explicit = _method(frame, module, request_keywords.get("method"))
+    if explicit:
+        return explicit, target, None
+    if data is None or data.type == "none":
+        return "GET", target, None
+    if data.type in ("identifier", "attribute"):
+        return None, target, f"method depends on data being None: {safe_text(module.text(data))[:80]}"
+    return "POST", target, None
+
+
+def _built(ctx: Ctx, frame: Frame, node, depth: int = 0):
+    """The request a .send() sends (H-PY-15, H-PY-32): (method, url node, client whose base applies, params node)."""
+    module, value = _definition(frame, node)
+    if value is None or value.type != "call" or depth > 4:
+        return None
+    function = value.child_by_field_name("function")
+    positional, keywords = arguments(value)
+    external = ctx.values.external(module, function) or ""
+    if external in ("httpx.Request", "requests.Request", "requests.models.Request"):
+        return (_method(frame, module, positional[0] if positional else keywords.get("method")),
+                positional[1] if len(positional) > 1 else keywords.get("url"), None, keywords.get("params"))
+    if function is not None and function.type == "attribute":
+        verb = module.text(function.child_by_field_name("attribute"))
+        if verb == "build_request":
+            client = _resolve(ctx, frame, function.child_by_field_name("object"))
+            return (_method(frame, module, positional[0] if positional else keywords.get("method")),
+                    positional[1] if len(positional) > 1 else keywords.get("url"),
+                    client if isinstance(client, Client) else None, keywords.get("params"))
+        if verb == "prepare_request" and positional:
+            return _built(ctx, frame, positional[0], depth + 1)
+        if verb == "prepare":
+            return _built(ctx, frame, function.child_by_field_name("object"), depth + 1)
+    return None
+
+
+def _query(ctx: Ctx, frame: Frame, module: Module, node) -> list:
+    """params={"k": v} -> [(key, fragment)]: a sensitive key's value is never kept (C-03), a request-time value is a
+    template variable, a literal passes through ir/sanitize."""
+    if node is not None and node.type == "identifier":
+        module, node = _definition(frame, node, module)
+    if node is None or node.type != "dictionary":
+        return []
+    found = []
+    for pair in node.named_children:
+        key = string_value(module, pair.child_by_field_name("key")) if pair.type == "pair" else None
+        if not key:
+            continue
+        value = pair.child_by_field_name("value")
+        literal = string_value(module, value) if value is not None else None
+        if value is not None and literal is None and value.type in ("integer", "float"):
+            literal = module.text(value)
+        if SENSITIVE_QUERY.search(key):
+            found.append((key, Literal(REDACTED)))
+        elif literal is not None:
+            found.append((key, Literal(safe_text(literal))))
+        else:
+            found.append((key, Param(key)))
+    return found
+
+
+def _record_call(ctx: Ctx, frame: Frame, node, method, url, library, base, reasons) -> None:
+    module, settings = frame.module, ctx.settings
+    for fragment in [*url, *(base or [])]:
+        if isinstance(fragment, ConfigRef) and fragment.default is not None:
+            # a value read from a configuration file in the repository: a setting of this service
+            if fragment.key not in ctx.ledger.settings(settings.name):
+                ctx.ledger.config(settings.name, fragment.key, fragment.default,
+                                  Location(fragment.key.split(":", 1)[0], None))
+    where = Location(module.path, module.line(node), node.start_byte)
+    label = f"{ctx.entry['method']} {ctx.entry['path']}" if ctx.entry else "-"
+    unknown = next((part for part in url if isinstance(part, Unknown)), None)
+    status = Status(UNRESOLVED, unknown.reason) if unknown else \
+        Status(PARTIAL, "; ".join(reasons)) if reasons else Status()
+    ctx.ledger.call(Call(f"{settings.name}:{module.path}:{node.start_byte}:{label}", settings.name, "fastapi", where,
+                         method, url, library, base=base, status=status, entry_api=ctx.entry, via=list(frame.via)))
+
+
+# ---------- databases ----------
+
+def _engine(ctx: Ctx, client: Client | None) -> tuple[Client | None, str | None]:
+    """The client whose address applies: its own, else the project's only engine / pool / connection."""
+    if client is not None and client.address is not None:
+        return client, None
+    engines = ctx.index.engines
+    if len(engines) == 1:
+        return engines[0], None
+    reason = client.reason if client is not None and client.reason else "no engine or pool was found" \
+        if not engines else "the project creates several engines; the one this connection uses is not known"
+    return None, reason
+
+
+def _database(ctx: Ctx, frame: Frame, node, detail: dict, client: Client | None, reason_issue: str | None = None):
+    module = frame.module
+    key = (module.path, node.start_byte, str(ctx.entry), detail["execution"]["method_name"],
+           str(detail.get("tables")))
+    if key in ctx.recorded:
+        return
+    ctx.recorded.add(key)
+    site = module.site(node)
+    edge = {"from": ctx.service_id, "evidence": [site], **({"via": list(frame.via)} if frame.via else {})}
+    if ctx.entry:
+        edge["entry_api"] = ctx.entry
+    engine, reason = (client, None) if client is not None and client.kind == "redis" else _engine(ctx, client)
+    used, address_reason, ident = db.address(ctx.values, engine, ctx.env) if engine is not None else \
+        (None, reason, None)
+    if used is None:
+        ctx.edges.append({**edge, "to": None, "kind": "database_access", "resolution": "unresolved",
+                          "database": detail})
+        ctx.issues.append({"code": "DATABASE_UNRESOLVED", "at": f"/edges/{len(ctx.edges) - 1}",
+                           "detail": f"Database address of {ctx.settings.name} is not statically known at "
+                                     f"{site['file']}:{site['line']}: {safe_text(address_reason)}"})
+    else:
+        target = "database_" + re.sub(r"[^A-Za-z0-9_]+", "_", f"{ctx.settings.directory}_{used['system']}_"
+                                      f"{used['host'] or ''}_{ident or ''}").strip("_")
+        ctx.nodes.setdefault(target, used)
+        ctx.edges.append({**edge, "to": target, "kind": "database_access", "resolution": "resolved",
+                          "basis": "configured_address", "evidence": [site, used["evidence"][0]],
+                          "database": detail})
+    if reason_issue:
+        ctx.issues.append({"code": "QUERY_UNRESOLVED", "at": f"/edges/{len(ctx.edges) - 1}/database",
+                           "detail": f"{site['file']}:{site['line']}: {safe_text(reason_issue)}"})
+    if ctx.entry is None:
+        ctx.issues.append({"code": "ENTRY_API_UNRESOLVED", "at": f"/edges/{len(ctx.edges) - 1}",
+                           "detail": f"No API path confirmed for call at {site['file']}:{site['line']}"})
+
+
+def _technology(client: Client | None, fallback: str | None) -> str | None:
+    if client is not None:
+        return client.library
+    return fallback
+
+
+def _type_name_of(ctx: Ctx, client: Client | None) -> str:
+    if client is not None:
+        return client.type_name
+    engine, _ = _engine(ctx, None)
+    return engine.type_name if engine is not None else "connection"
+
+
+def _sql(ctx: Ctx, frame: Frame, node, verb: str, client: Client | None, statement_nodes=None) -> None:
+    from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, operation_of_statements, physical_tables
+    module = frame.module
+    positional, _ = arguments(node)
+    statement_nodes = positional[:1] if statement_nodes is None else statement_nodes
+    if not statement_nodes:
+        return
+    sql, technology, reason = db.sql_text(ctx.values, module, statement_nodes[0], frame.scope, frame.params)
+    engine = client if client is not None else _engine(ctx, None)[0]
+    technology = technology or _technology(engine, None)
+    execution = {"type_name": _type_name_of(ctx, client), "method_name": verb}
+    if reason is None and sql is not None and db.SQL_START.match(sql):
+        copy = db.copy_access(sql)
+        if copy is not None:
+            _copy_record(ctx, frame, node, verb, client, copy[0], copy[1], technology)
+            return
+        statements = analyze_sql(sql, "postgres")
+        detail = {"technology": technology, "operation": operation_of_statements(statements),
+                  "tables": physical_tables(statements), "execution": execution,
+                  "query": {"language": "sql", "statement": safe_text(sql)[:4000]}}
+        _database(ctx, frame, node, detail, client)
+        return
+    if reason is None:
+        return                                         # not a SQL statement the scan can read (or not SQL at all)
+    if sql is None and (client is None or client.kind != "db"):
+        return                                         # a run-time statement on an object not known as a database
+    # D-PG-02: a statement built at run time: the operation its leading keyword gives, tables unknown
+    keyword = db.SQL_START.match(sql or "")
+    operation = {"select": "read", "table": "read", "values": "read", "insert": "write", "update": "write",
+                 "delete": "write", "merge": "write", "upsert": "write", "truncate": "write"}.get(
+        keyword.group(1).lower() if keyword else "")
+    detail = {"technology": technology, "operation": operation, "tables": None, "execution": execution}
+    _database(ctx, frame, node, detail, client, reason)
+
+
+def _copy(ctx: Ctx, frame: Frame, node, verb: str, client: Client) -> None:
+    """COPY by method (D-PG-52, D-PG-61): copy_from(f, "events"), copy_to_table("events", schema_name=), copy("COPY
+    ..."), copy_expert("COPY ...", f), copy_from_query("SELECT ...")."""
+    module = frame.module
+    positional, keywords = arguments(node)
+    if verb in ("copy", "copy_expert"):
+        _sql(ctx, frame, node, verb, client)
+        return
+    if verb == "copy_from_query":
+        from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, physical_tables
+        sql = string_value(module, positional[0]) if positional else None
+        tables = physical_tables(analyze_sql(sql, "postgres")) if sql else None
+        detail = {"technology": client.library, "operation": "read", "tables": tables,
+                  "execution": {"type_name": client.type_name, "method_name": verb}}
+        _database(ctx, frame, node, detail, client, None if sql else "COPY query built at run time")
+        return
+    table_node = positional[1] if verb in ("copy_from", "copy_to") and len(positional) > 1 else \
+        (positional[0] if positional and verb not in ("copy_from", "copy_to") else keywords.get("table"))
+    table = string_value(module, table_node)
+    schema = string_value(module, keywords.get("schema_name")) if "schema_name" in keywords else None
+    _copy_record(ctx, frame, node, verb, client, COPY_METHODS[verb], table, client.library, schema)
+
+
+def _copy_record(ctx, frame, node, verb, client, operation, target, technology, schema=None) -> None:
+    from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, physical_tables
+    if target and target.startswith("("):
+        tables = physical_tables(analyze_sql(target[1:-1], "postgres"))
+    elif target:
+        name = target.replace('"', "")
+        tables = [{"name": name.split(".", 1)[1], "schema": name.split(".", 1)[0]} if "." in name and not schema
+                  else {"name": name, **({"schema": schema} if schema else {})}]
+    else:
+        tables = None
+    detail = {"technology": technology, "operation": operation, "tables": tables,
+              "execution": {"type_name": _type_name_of(ctx, client), "method_name": verb}}
+    _database(ctx, frame, node, detail, client, None if target else "COPY table is not static")
+
+
+def _orm(ctx: Ctx, frame: Frame, node, verb: str, client: Client) -> None:
+    """Session methods (D-PG-21..25): get(Model, id), query(Model)...terminal, add / add_all / delete / merge(obj)."""
+    module = frame.module
+    positional, _ = arguments(node)
+    if verb == "get" and positional:
+        found = ctx.index.tables.of(module, positional[0])
+        if found is not None:
+            _orm_record(ctx, frame, node, verb, client, ("read", found[0], found[1], found[2], "get"))
+        return
+    if verb == "query":
+        terminal = db.query_terminal(module, node)
+        if terminal is None:
+            return                                        # the Query is not run here
+        outer, method = terminal
+        if not _sent(module, outer, frame.function, client.is_async):
+            return
+        found = [ctx.index.tables.of(module, item) for item in positional]
+        found = [item for item in found if item is not None]
+        tables = None if not found or any(item[0] is None for item in found) else \
+            [table for item in found for table in item[0]]
+        operation = "read" if method in db.ORM_READ_TERMINALS else "write"
+        _orm_record(ctx, frame, outer, f"query.{method}", client,
+                    (operation, tables, found[0][1] if found else None,
+                     None if tables is not None else "the queried class's table is not known", "query"))
+        return
+    if verb == "add_all":
+        items = positional[0].named_children if positional and positional[0].type in ("list", "tuple") else []
+        kinds = {}
+        for item in items:
+            found = _object_model(ctx, frame, item)
+            kinds.setdefault(found[1] if found else None, found)
+        for found in kinds.values() or [None]:
+            _orm_object(ctx, frame, node, verb, client, found)
+        if not kinds:
+            _orm_object(ctx, frame, node, verb, client, None)
+        return
+    if verb in ("add", "delete", "merge") and positional:
+        _orm_object(ctx, frame, node, verb, client, _object_model(ctx, frame, positional[0]))
+
+
+def _object_model(ctx: Ctx, frame: Frame, node):
+    """(tables, class name, reason) of the mapped object an expression gives: User(...), a local assigned one, a
+    parameter annotated with the class."""
+    module, value = _definition(frame, node)
+    if value is not None and value.type == "call":
+        return ctx.index.tables.of(module, value.child_by_field_name("function"))
+    if node is not None and node.type == "identifier" and module is frame.module:
+        for name, annotation, _ in parameters(module, frame.function):
+            if name == module.text(node):
+                typed = _type_name(module, annotation)
+                return ctx.index.tables.of(module, typed) if typed is not None else None
+    return None
+
+
+def _orm_object(ctx, frame, node, verb, client, found) -> None:
+    tables, entity, reason = found if found is not None else (None, None, "object type unknown")
+    _orm_record(ctx, frame, node, verb, client, ("write", tables, entity, reason, verb))
+
+
+def _orm_record(ctx: Ctx, frame: Frame, node, verb: str, client: Client | None, orm) -> None:
+    operation, tables, entity, reason, _ = orm
+    detail = {"technology": client.library if client is not None else "sqlalchemy", "operation": operation,
+              "tables": tables, "execution": {"type_name": _type_name_of(ctx, client), "method_name": verb}}
+    if entity:
+        detail["entity_type"] = entity
+    _database(ctx, frame, node, detail, client, reason)

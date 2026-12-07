@@ -5,15 +5,20 @@ os.environ or a pydantic BaseSettings field, a function parameter (a request-tim
 A file the parser cannot read in part keeps the rest (tree-sitter marks only the broken part as ERROR).
 """
 
+import configparser
+import json
 import posixpath
 import re
+import tomllib
 from dataclasses import dataclass, field
+from urllib.parse import urljoin
 
 import tree_sitter_python
+import yaml
 from tree_sitter import Language, Node, Parser
 
-from sade_code_worker.scan.ir.facts import EnvRef, Literal, Param, Unknown
-from sade_code_worker.scan.ir.sanitize import safe_text
+from sade_code_worker.scan.ir.facts import ConfigRef, EnvRef, Literal, Param, Unknown
+from sade_code_worker.scan.ir.sanitize import safe_env, safe_text, safe_url
 
 PARSER = Parser(Language(tree_sitter_python.language()))
 MAX_DEPTH = 8
@@ -158,11 +163,19 @@ def parameters(module: Module, function: Node) -> list[tuple[str, Node | None, N
     return [item for item in found if item[0] not in ("self", "cls")]
 
 
-class Values:
-    """Static values of expressions, across the project's modules (by dotted name)."""
+CONFIG_LOADERS = {"yaml.safe_load": "yaml", "yaml.load": "yaml", "yaml.full_load": "yaml", "json.load": "json",
+                  "tomllib.load": "toml", "tomli.load": "toml", "toml.load": "toml"}
+_FORMAT_FIELD = re.compile(r"\{\{|\}\}|\{([^{}]*)\}")
+_PERCENT_FIELD = re.compile(r"%%|%(?:\([^)]*\))?[-+ #0]*\d*(?:\.\d+)?[sdirfxXeEgGc]")
 
-    def __init__(self, modules: dict[str, Module]):
+
+class Values:
+    """Static values of expressions, across the project's modules (by dotted name). files: the scanned files, for the
+    configuration files (YAML / JSON / TOML / INI) the code loads by a literal path."""
+
+    def __init__(self, modules: dict[str, Module], files: dict[str, str] | None = None):
         self.modules = modules
+        self.files = files or {}
 
     def resolve_name(self, module: Module, name: str, depth: int = 0):
         """("assign"|"function"|"class", module, node) for a name defined in the project, ("module", Module) for a
@@ -227,6 +240,12 @@ class Values:
         if kind == "binary_operator" and module.text(node.child_by_field_name("operator")) == "+":
             return _joined(self.fragments(module, node.child_by_field_name("left"), scope, params, depth + 1) +
                            self.fragments(module, node.child_by_field_name("right"), scope, params, depth + 1))
+        if kind == "binary_operator" and module.text(node.child_by_field_name("operator")) == "%":
+            template = string_value(module, node.child_by_field_name("left"))
+            right = node.child_by_field_name("right")
+            if template is not None and right is not None:
+                items = right.named_children if right.type == "tuple" else [right]
+                return self._template(module, template, _PERCENT_FIELD, items, {}, scope, params, depth)
         if kind == "parenthesized_expression" and node.named_children:
             return self.fragments(module, node.named_children[0], scope, params, depth + 1)
         if kind == "await" and node.named_children:
@@ -239,6 +258,9 @@ class Values:
                 positional, _ = arguments(node)
                 return self.fragments(module, positional[0], scope, params, depth + 1) if positional else \
                     [Unknown("no value")]
+            formed = self._call_value(module, node, scope, params, depth)
+            if formed is not None:
+                return formed
             return [Unknown(f"value of a call to {call_name(module, node)[:80]} is not static")]
         if kind == "subscript":
             value = node.child_by_field_name("value")
@@ -246,6 +268,9 @@ class Values:
                 key = string_value(module, node.child_by_field_name("subscript"))
                 if key:
                     return [EnvRef(key)]
+            found = self.config_value(module, node, scope)
+            if found is not None:
+                return [found]
             return [Unknown("value of a subscript is not static")]
         if kind == "identifier":
             name = module.text(node)
@@ -259,7 +284,7 @@ class Values:
                 return self.fragments(found[1], found[2], None, None, depth + 1)
             return [Unknown(f"value of {name} is not known")]
         if kind == "attribute":
-            settings = self.settings_field(module, node)
+            settings = self.settings_field(module, node, scope)
             if settings is not None:
                 return [settings]
             found = self.resolve(module, node)
@@ -280,23 +305,177 @@ class Values:
         default = positional[1] if len(positional) > 1 else keywords.get("default")
         return EnvRef(key, safe_text(string_value(module, default)) if default is not None else None)
 
-    def settings_field(self, module: Module, node: Node) -> EnvRef | None:
-        """`settings.redis_url` where settings is an instance of a pydantic BaseSettings class: the environment
-        variable of that field (case-insensitive by default: written upper-case) with the field's literal default."""
+    def _call_value(self, module: Module, node: Node, scope: dict, params: set, depth: int) -> list | None:
+        """"{}/x".format(a), "/".join([a, "x"]), urljoin(a, b), a configuration file's .get("key"); None otherwise."""
+        function = node.child_by_field_name("function")
+        positional, keywords = arguments(node)
+        if function is not None and function.type == "attribute":
+            verb = module.text(function.child_by_field_name("attribute"))
+            template = string_value(module, function.child_by_field_name("object"))
+            if template is not None and verb == "format":
+                return self._template(module, template, _FORMAT_FIELD, positional, keywords, scope, params, depth)
+            if template is not None and verb == "join" and len(positional) == 1 and \
+                    positional[0].type in ("list", "tuple"):
+                out: list = []
+                for position, item in enumerate(positional[0].named_children):
+                    out += ([Literal(safe_text(template))] if position else []) + \
+                        self.fragments(module, item, scope, params, depth + 1)
+                return _joined(out)
+            if verb == "get":
+                found = self.config_value(module, node, scope)
+                return [found] if found is not None else None
+        if self.external(module, function) in ("urllib.parse.urljoin", "requests.compat.urljoin") and \
+                len(positional) == 2:
+            return _urljoin(self.fragments(module, positional[0], scope, params, depth + 1),
+                            self.fragments(module, positional[1], scope, params, depth + 1))
+        return None
+
+    def _template(self, module, template, pattern, positional, keywords, scope, params, depth) -> list:
+        """str.format / % with the fields replaced by the fragments of their arguments."""
+        out: list = []
+        position, cursor = 0, 0
+        for match in pattern.finditer(template):
+            out.append(Literal(safe_text(template[cursor:match.start()])))
+            cursor = match.end()
+            text = match.group(0)
+            if text in ("{{", "}}", "%%"):
+                out.append(Literal(text[0]))
+                continue
+            field_name = re.split(r"[!:.\[]", match.group(1) or "", maxsplit=1)[0] if pattern is _FORMAT_FIELD else ""
+            if field_name.isdigit():
+                value = positional[int(field_name)] if int(field_name) < len(positional) else None
+            elif field_name:
+                value = keywords.get(field_name)
+            else:
+                value = positional[position] if position < len(positional) else None
+                position += 1
+            out += self.fragments(module, value, scope, params, depth + 1) if value is not None else \
+                [Unknown(f"no argument for {text} in a string template")]
+        out.append(Literal(safe_text(template[cursor:])))
+        return _joined([item for item in out if not (isinstance(item, Literal) and not item.text)])
+
+    def config_value(self, module: Module, node: Node, scope: dict | None = None) -> ConfigRef | Unknown | None:
+        """cfg["a"]["b"] / cfg.get("a") where cfg = yaml.safe_load(open("config.yaml")) (also json, tomllib and
+        configparser with a literal path): ConfigRef("<file>:a.b") carrying the file's value, cleaned (ir/sanitize);
+        None when the expression is not such a read."""
+        keys = []
+        while True:
+            if node.type == "subscript":
+                key = string_value(module, node.child_by_field_name("subscript"))
+                node = node.child_by_field_name("value")
+            elif node.type == "call" and (node.child_by_field_name("function") or node).type == "attribute" and \
+                    module.text(node.child_by_field_name("function").child_by_field_name("attribute")) == "get":
+                positional, _ = arguments(node)
+                key = string_value(module, positional[0]) if positional else None
+                node = node.child_by_field_name("function").child_by_field_name("object")
+            else:
+                break
+            if key is None:
+                return None
+            keys.insert(0, key)
+        if not keys or node.type != "identifier":
+            return None
+        loaded = self._loaded(module, node, scope or {})
+        if loaded is None:
+            return None
+        path, kind = loaded
+        if path is None:
+            return Unknown("config file path is not static")
+        data = _read_config(self.files.get(path), kind)
+        for key in keys:
+            data = data.get(key) if isinstance(data, dict) else None
+        key = f"{path}:{'.'.join(keys)}"
+        if data is None or isinstance(data, (dict, list)):
+            return ConfigRef(key)
+        value = str(data)
+        return ConfigRef(key, safe_url(value) if "://" in value else
+                         next(iter(safe_env({keys[-1]: (value, None)}).values())))
+
+    def _loaded(self, module: Module, name_node: Node, scope: dict):
+        """(file path or None, kind) when a name holds a loaded configuration file."""
+        name = module.text(name_node)
+        value = scope.get(name) if name in scope else module.assigns.get(name)
+        if value is None or value.type != "call":
+            return None
+        loader = self.external(module, value.child_by_field_name("function")) or ""
+        if loader in ("configparser.ConfigParser", "configparser.RawConfigParser"):
+            for node in walk(module.root):          # cfg.read("settings.ini") in the same module
+                if node.type == "call" and call_name(module, node) == f"{name}.read":
+                    positional, _ = arguments(node)
+                    text = string_value(module, positional[0]) if positional else None
+                    return self._config_path(module, text), "ini"
+            return None
+        if loader not in CONFIG_LOADERS:
+            return None
+        positional, _ = arguments(value)
+        source = positional[0] if positional else None
+        if source is not None and source.type == "identifier":          # with open("x") as f: cfg = yaml.safe_load(f)
+            source = scope.get(module.text(source))
+        if source is None or source.type != "call" or call_name(module, source) not in ("open", "io.open"):
+            return None, CONFIG_LOADERS[loader]
+        positional, _ = arguments(source)
+        text = string_value(module, positional[0]) if positional else None
+        return self._config_path(module, text), CONFIG_LOADERS[loader]
+
+    def _config_path(self, module: Module, text: str | None) -> str | None:
+        """The scanned file a literal path names: from the repository root, else from the module's folder up."""
+        if not text or text.startswith("/"):
+            return None
+        folder = posixpath.dirname(module.path)
+        candidates = [posixpath.normpath(text)]
+        while True:
+            candidates.append(posixpath.normpath(posixpath.join(folder, text)))
+            if not folder:
+                break
+            folder = posixpath.dirname(folder)
+        return next((path for path in candidates if path in self.files), None)
+
+    def settings_class(self, module: Module, node: Node | None, scope: dict | None = None, depth: int = 0):
+        """(module, class node) of the pydantic BaseSettings class an expression gives an instance of: Settings(),
+        get_settings() (its return annotation or `return Settings()`), a name assigned one of those."""
+        scope = scope or {}
+        if node is None or depth > MAX_DEPTH:
+            return None
+        if node.type == "identifier" and scope.get(module.text(node)) is not None:
+            name = module.text(node)
+            return self.settings_class(module, scope[name], scope | {name: None}, depth + 1)
+        if node.type == "call":
+            node = node.child_by_field_name("function")
+            if node is None:
+                return None
+        if node.type not in ("identifier", "attribute"):
+            return None
+        found = self.resolve(module, node)
+        if found and found[0] == "assign":
+            return self.settings_class(found[1], found[2], None, depth + 1)
+        if found and found[0] == "function":
+            owner, function = found[1], found[2]
+            annotation = function.child_by_field_name("return_type")
+            if annotation is not None and annotation.named_children:
+                found_class = self.settings_class(owner, annotation.named_children[0], None, depth + 1)
+                if found_class:
+                    return found_class
+            for item in walk(function.child_by_field_name("body") or function):
+                if item.type == "return_statement" and item.named_children:
+                    found_class = self.settings_class(owner, item.named_children[0], None, depth + 1)
+                    if found_class:
+                        return found_class
+            return None
+        if found and found[0] == "class":
+            superclasses = found[2].child_by_field_name("superclasses")
+            if superclasses is not None and "BaseSettings" in found[1].text(superclasses):
+                return found[1], found[2]
+        return None
+
+    def settings_field(self, module: Module, node: Node, scope: dict | None = None) -> EnvRef | None:
+        """`settings.redis_url` where settings is an instance of a pydantic BaseSettings class (also get_settings()
+        and a Depends(get_settings) parameter the caller put in scope): the environment variable of that field
+        (case-insensitive by default: written upper-case) with the field's literal default."""
         base = node.child_by_field_name("object")
-        found = self.resolve(module, base) if base is not None else None
-        target = found[2] if found and found[0] == "assign" else None
-        if target is not None and target.type == "call":
-            target = target.child_by_field_name("function")
-            found = self.resolve(found[1], target) if target is not None else None
-        elif found and found[0] == "function":           # get_settings() -> Settings()
+        found = self.settings_class(module, base, scope) if base is not None else None
+        if found is None:
             return None
-        if not (found and found[0] == "class"):
-            return None
-        owner, cls = found[1], found[2]
-        superclasses = cls.child_by_field_name("superclasses")
-        if superclasses is None or "BaseSettings" not in owner.text(superclasses):
-            return None
+        owner, cls = found
         attribute = module.text(node.child_by_field_name("attribute"))
         prefix = ""
         for statement in walk(cls.child_by_field_name("body")):
@@ -321,6 +500,45 @@ def _joined(fragments: list) -> list:
         else:
             out.append(item)
     return out
+
+
+_ORIGIN = re.compile(r"^[a-z][a-z0-9+.-]*://[^/?#]*")
+
+
+def _urljoin(base: list, url: list) -> list:
+    """urllib.parse.urljoin (RFC 3986) over fragments: exact when both are literal, else as far as the literal parts
+    decide it."""
+    if all(isinstance(item, Literal) for item in base + url):
+        return [Literal(urljoin("".join(item.text for item in base), "".join(item.text for item in url)))]
+    head = url[0] if url else None
+    if isinstance(head, Literal) and _ORIGIN.match(head.text):
+        return url                                              # an absolute URL replaces the base
+    first = base[0] if base else None
+    if isinstance(head, Literal) and head.text.startswith("/"):
+        origin = _ORIGIN.match(first.text) if isinstance(first, Literal) else None
+        return [Literal(origin.group(0)), *url] if origin else \
+            [Unknown("urljoin of an absolute path onto a base whose origin is not static")]
+    last = base[-1] if base else None
+    if isinstance(last, Literal) and "/" in last.text and not (len(base) == 1 and _ORIGIN.fullmatch(last.text)):
+        return _joined([*base[:-1], Literal(last.text[:last.text.rindex("/") + 1]), *url])
+    return [Unknown("urljoin onto a base that may not end with /")]
+
+
+def _read_config(text: str | None, kind: str):
+    if text is None:
+        return None
+    try:
+        if kind == "yaml":
+            return yaml.safe_load(text)
+        if kind == "json":
+            return json.loads(text)
+        if kind == "toml":
+            return tomllib.loads(text)
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(text)
+        return {section: dict(parser[section]) for section in parser.sections()}
+    except (ValueError, yaml.YAMLError, configparser.Error):
+        return None
 
 
 def local_scope(module: Module, function: Node) -> dict:
