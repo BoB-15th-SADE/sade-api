@@ -372,6 +372,44 @@ def test_an_unresolved_base_of_a_client_bean_does_not_name_the_service_by_its_pr
     assert [item["code"] for item in flow["scan"]["issues"]] == [issue]
 
 
+def test_an_edge_the_ir_writes_keeps_nothing_of_its_old_link():
+    """Review of #133: an address the IR writes drops the old target_candidates, a name or API match basis (code_flow:
+    those are candidates) and the issues of the edge's old state, the analyzer's "destination unresolved" included."""
+    from types import SimpleNamespace
+    from sade_code_worker.scan.ir.links import Link
+    from sade_code_worker.scan.ir.output import _rewrite
+
+    call = Call("c1", "shop", "node", Location("a.js", 3, 10), "GET", [ConfigRef("ORDERS_URL")])
+    edge = {"from": "service_shop", "to": "service_orders", "kind": "http_call", "resolution": "candidate",
+            "basis": "service_name", "target_candidates": [{"to": "service_orders"}, {"to": "service_billing"}],
+            "target_api": {"method": "GET", "path": "/x"}, "evidence": [{"file": "a.js", "line": 3}],
+            "http_call": {"method": "GET", "path": "/orders/1"}}
+    issues = [{"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges/0", "detail": "a"},
+              {"code": "SERVICE_TARGET_AMBIGUOUS", "at": "/edges/0", "detail": "b"},
+              {"code": "TARGET_API_UNRESOLVED", "at": "/edges/1/target_api", "detail": "another edge's"}]
+    analysis = SimpleNamespace(nodes={"service_orders": {"kind": "service", "name": "orders"}}, flow_issues=issues)
+    link = Link(call, "http://orders:8080/orders/1", "orders", 8080, "/orders/1",
+                reasons=["the caller has no deployment information (not in Compose)"])
+    assert _rewrite(analysis, 0, edge, link)
+    assert "target_candidates" not in edge and "target_api" not in edge
+    assert (edge["resolution"], edge["basis"]) == ("resolved", "configured_address")
+    assert [issue["code"] for issue in issues] == ["TARGET_API_UNRESOLVED", "SERVICE_TARGET_UNVERIFIED"]
+
+
+def test_a_sink_whose_target_the_ir_changes_does_not_keep_the_old_path():
+    """Review of #133: a filled sink with no path of its own does not keep the old target's path."""
+    from types import SimpleNamespace
+    from sade_code_worker.scan.ir.links import Link
+    from sade_code_worker.scan.ir.output import _sinks
+
+    # the service is known, the request path is not (a path the analyzer could not read)
+    call = Call("c1", "shop", "spring", Location("a.js", 1, 10), "POST", [ConfigRef("billing.url")])
+    links = [Link(call, None, None, None, None, service="billing", basis="api_match")]
+    sink = {"kind": "http", "file": "a.js", "line": 1, "target": "billing-host", "method": "POST", "path": "/old"}
+    _sinks(SimpleNamespace(privacy_flows={"flows": [{"sink": sink}]}, apis=[]), links)
+    assert sink["target"] == "billing" and "path" not in sink
+
+
 def test_a_sink_is_filled_only_from_the_one_call_fact_on_its_line():
     def call(line, start, url):
         return Call(f"c{start}", "shop", "node", Location("a.js", line, start), "GET", [Literal(url)])

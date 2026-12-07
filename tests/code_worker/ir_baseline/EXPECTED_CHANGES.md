@@ -72,3 +72,16 @@
 
 - polyglot_shop: Spring→Node(S2), Node→PHP(변화 없음, sink 1건 그대로). PHP→Node 호출은 테스트로만 있고 변화 없음.
 - 이슈 문구: 매칭 실패 문구(결정 7)는 이미 출력에 반영돼 있다. 전환으로 새 이슈 코드는 만들지 않는다. 연결하지 않은 호출은 기존의 "주소만" 호출과 같은 형태(`http_endpoint` 노드)로 나오고, 모호한 호출은 기존 `SERVICE_TARGET_AMBIGUOUS`를 쓴다.
+
+## PR 리뷰 반영 (2026-12-08)
+
+| # | 변화 | 표본·테스트 | 기존 → 반영 후 | 근거 |
+|---|---|---|---|---|
+| R1 | 다른 언어와 함께 있는 PHP의 API가 새로 나옴 | 표본 devboard, name_clash_shop, polyglot_shop, robot_shop, microshop | PHP 파일을 버림 → PHP API·OpenAPI 문서·서비스 노드가 Spring·Node 결과 뒤에 더해지고, 그에 따른 연결·이슈가 생김. 기존 언어의 결과는 그대로 | 99d40e4(`languages.merge()`), 서비스 이름이 겹치면 폴더 경로(4fa0f17, 결정 8) |
+| R2 | 언어 분석 실패 저장소의 로그 전용 API는 Shadow가 아님 (Mapper) | `test_a_log_only_api_of_a_repository_whose_language_analysis_failed_is_not_shadow`, `test_a_log_only_api_after_a_language_failure_is_not_shadow_in_the_mapping` | status shadow → unknown, `usage.reason`은 `ok` 그대로, `usage.undetermined` = `language_analysis_failed`(새 값) | 리뷰 1. `LANGUAGE_ANALYSIS_FAILED`가 있을 때만. 실패한 분석기의 서비스를 알 수 없어 그 저장소의 서비스 전체와 어느 코드에도 없는 서비스가 대상 |
+| R3 | IR이 고쳐 쓴 연결선에 옛 연결의 흔적이 남지 않음 | `test_an_edge_the_ir_writes_keeps_nothing_of_its_old_link` | 남던 `target_candidates`, 옛 `service_name`·`api_match` basis(주소만 남는 선), 그 선의 `SERVICE_TARGET_UNVERIFIED`·`HTTP_CLIENT_UNRESOLVED`·`EDGE_UNRESOLVED` → 지움(basis는 `configured_address`·`code_reference`) | 리뷰 3 |
+| R4 | IR 연결이 옛 연결과 같을 때 옛 연결기의 모호 이슈 제거 | `test_two_spring_services_sharing_a_name_take_their_own_logs` (host orders) | `SERVICE_TARGET_AMBIGUOUS` 남음 → 지움(IR은 모호하지 않다고 판단, 결정 1). #134(옛 연결기 제거)와 출력이 같아짐 | 리뷰 3 |
+| R5 | 대상이 바뀐 sink에 옛 path가 남지 않음 | `test_a_sink_whose_target_the_ir_changes_does_not_keep_the_old_path` | 새 대상 + 옛 path → 새 대상, path 없음 | 리뷰 4 |
+
+- 리뷰 5(PHP 흐름 이슈를 PHP 자기 Compose 이슈 수로 자름)는 지금 표본에서 두 수가 같아 출력 변화가 없다.
+- R2는 Mapper 출력(`inventory.json`)만 바꾸고 코드 스캔 출력은 그대로다. R3~R5는 표본 22개·공개 저장소 30개에서 수정 전(4e81a0d)과 출력이 같다. 바뀌는 것은 위 테스트뿐이다.

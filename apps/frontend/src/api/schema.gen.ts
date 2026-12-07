@@ -5206,7 +5206,7 @@ export interface components {
         [key: string]: number;
       };
       /** Undetermined */
-      undetermined?: "same_name_repositories" | null;
+      undetermined?: ("same_name_repositories" | "language_analysis_failed") | null;
     };
     /** UsageSummary */
     UsageSummary: {
@@ -5220,7 +5220,7 @@ export interface components {
        */
       reason: "ok" | "no_logs_for_service" | "not_called" | "undetermined";
       /** Undetermined */
-      undetermined?: "same_name_repositories" | null;
+      undetermined?: ("same_name_repositories" | "language_analysis_failed") | null;
     };
     /** ValidationError */
     ValidationError: {

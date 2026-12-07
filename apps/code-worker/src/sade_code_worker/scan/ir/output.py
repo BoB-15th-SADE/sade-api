@@ -57,10 +57,15 @@ def _rewrite(analysis, index: int, edge: dict, link, folder: str = "") -> bool:
     else:
         return False
     at = f"/edges/{index}"
+    # the edge now has a destination: the old link's issues and the analyzer's "destination unresolved" go
     issues[:] = [issue for issue in issues if not (issue.get("at") in (at, at + "/target_api") and issue.get("code") in
-                                                   ("SERVICE_TARGET_AMBIGUOUS", "TARGET_API_UNRESOLVED"))]
+                                                   STALE_ISSUES)]
     edge["to"], edge["resolution"] = to, "resolved"
     edge.pop("target_api", None)
+    edge.pop("target_candidates", None)
+    if not link.service and edge.get("basis") in LINK_BASES:
+        # an address only: the old linker's name or API match basis does not hold (code_flow: those are candidates)
+        edge["basis"] = _address_basis(link.call)
     if link.service:
         edge["basis"] = link.basis or "configured_address"
         if edge["basis"] in ("service_name", "api_match"):
@@ -77,10 +82,19 @@ def _rewrite(analysis, index: int, edge: dict, link, folder: str = "") -> bool:
     return True
 
 
+STALE_ISSUES = ("SERVICE_TARGET_AMBIGUOUS", "SERVICE_TARGET_UNVERIFIED", "TARGET_API_UNRESOLVED",
+                "HTTP_CLIENT_UNRESOLVED", "EDGE_UNRESOLVED")
+LINK_BASES = ("service_name", "api_match")
+
+
+def _address_basis(call) -> str:
+    from .facts import ConfigRef, EnvRef
+    return "configured_address" if any(isinstance(part, (ConfigRef, EnvRef)) for part in call.url) else "code_reference"
+
+
 def _add(analysis, link, folder: str = "") -> bool:
     """A new edge for a call the existing analyzer drops: from the caller's service node, as the analyzer would write
     it (entry_api and via when it knew them), then linked like any rewritten edge."""
-    from .facts import ConfigRef, EnvRef
     call, nodes = link.call, analysis.nodes
     callers = [node_id for node_id, node in nodes.items() if node["kind"] == "service" and node["name"] == call.service]
     if len(callers) != 1:
@@ -96,8 +110,7 @@ def _add(analysis, link, folder: str = "") -> bool:
     index = len(analysis.edges) - 1
     if (link.service or link.host) and _rewrite(analysis, index, edge, link, folder):
         if not link.service:
-            configured = any(isinstance(part, (ConfigRef, EnvRef)) for part in call.url)
-            edge["basis"] = "configured_address" if configured else "code_reference"
+            edge["basis"] = _address_basis(call)
         return True
     analysis.flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{index}",
                                  "detail": f"{call.library or 'HTTP'} request destination unresolved at {where.file}:"
@@ -137,11 +150,18 @@ def apply(analysis, compose, *ledgers) -> dict | None:
             # a dropped call has no existing edge: each one (start byte, entry API) gets its own new edge
             dropped = sorted((link for link in found if link.call.id.endswith(":dropped")), key=lambda link: link.call.id)
             kept = [link for link in found if not link.call.id.endswith(":dropped")]
-            if kept and _link_rows(kept)[key] != legacy.get(key, set()):
-                edges = [(index, edge) for index, edge in enumerate(analysis.edges)
-                         if edge.get("kind") == "http_call" and edge.get("evidence")
-                         and ((nodes.get(edge.get("from")) or {}).get("name"), edge["evidence"][0].get("file"),
-                              edge["evidence"][0].get("line"), edge["http_call"].get("method")) == key]
+            edges = [(index, edge) for index, edge in enumerate(analysis.edges)
+                     if edge.get("kind") == "http_call" and edge.get("evidence")
+                     and ((nodes.get(edge.get("from")) or {}).get("name"), edge["evidence"][0].get("file"),
+                          edge["evidence"][0].get("line"), edge["http_call"].get("method")) == key]
+            if kept and _link_rows(kept)[key] == legacy.get(key, set()):
+                if len(edges) == 1 and len(kept) == 1 and not kept[0].ambiguous:
+                    # the old linker's link, which may still have called the address ambiguous (decision 1: an OTel
+                    # name is no address): the IR's answer holds, that issue goes (in place: the others keep order)
+                    at = f"/edges/{edges[0][0]}"
+                    analysis.flow_issues[:] = [issue for issue in analysis.flow_issues if not (
+                        issue.get("at") == at and issue.get("code") == "SERVICE_TARGET_AMBIGUOUS")]
+            elif kept:
                 if len(edges) == 1 and len(kept) == 1 and _rewrite(analysis, *edges[0], kept[0], folder):
                     report["rewritten"].append(label)
                 else:                                   # existing edges carry only a line: no pairing, left as they are
@@ -188,6 +208,8 @@ def _sinks(analysis, links) -> list[str]:
             continue                                    # not filled: the sink keeps its values
         before = {key: sink.get(key) for key in ("target", "method", "path")}
         sink.update(after)
+        if "path" not in after and after.get("target", before["target"]) != before["target"]:
+            sink.pop("path", None)                      # the old path named the old target's API: unknown now
         if {key: sink.get(key) for key in ("target", "method", "path")} != before:
             changed.add(f"{where[0]}:{where[1]}")
     return sorted(changed)
