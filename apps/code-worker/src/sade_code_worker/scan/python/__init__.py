@@ -21,7 +21,7 @@ import yaml
 
 from sade_code_worker.pyrs_sources import FASTAPI, PYTHON_EXCLUDED, python_manifest, unsupported_dependencies
 from sade_code_worker.scan.ir import paths
-from sade_code_worker.scan.python import access
+from sade_code_worker.scan.python import access, fields
 from sade_code_worker.scan.ir.facts import (EnvRef, Ledger, Literal, Location, Mount, Route, Unknown, Call, Status,
                                             UNRESOLVED)
 from sade_code_worker.scan.ir.sanitize import dsn_parts, safe_env, safe_text
@@ -198,6 +198,7 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
             for key, item in _parse_env(dotenv, files[dotenv]).items():
                 settings.env.setdefault(key, item)
     ledger = Ledger()
+    schemas = fields.Schemas()
     apis: list[dict] = []
     metas, eligible = [], []
     nodes: dict[str, dict] = {}
@@ -219,7 +220,7 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
         index = len(apis)
         try:
             api, required, issues = _row(project, services[project.directory].name, route, computed, module,
-                                         function, index)
+                                         function, index, schemas)
         except Exception as error:                     # noqa: BLE001
             inventory_issues.append(_failed(f"{route.location.file}:{route.location.line}", error))
             continue
@@ -259,8 +260,8 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
         elif settings.name_source is None:
             inventory_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
                                      "detail": f"Using folder name for service in {project.directory}"})
-    analysis = Analysis(apis, {}, nodes, edges, inventory_issues, flow_issues, openapi_meta=metas,
-                        api_history_eligible=eligible)
+    analysis = Analysis(apis, schemas.definitions, nodes, edges, inventory_issues, flow_issues, openapi_meta=metas,
+                        api_history_eligible=eligible, definition_sources=schemas.sources)
     analysis.ir_ledger = ledger
     return analysis
 
@@ -437,37 +438,26 @@ def _include(project, values, objects, module, node, service, ledger) -> None:
                        path, Location(module.path, module.line(node), node.start_byte), syntax="fastapi"))
 
 
-SIMPLE = {"str": "string", "int": "integer", "float": "number", "bool": "boolean", "UUID": "string",
-          "uuid.UUID": "string", "datetime": "string", "date": "string", "Decimal": "number"}
-INJECTED = {"Request", "Response", "BackgroundTasks", "WebSocket", "HTTPConnection", "Session", "AsyncSession"}
-
-
-def _row(project, service, route, computed, module, function, index) -> tuple[dict, list[bool], list[dict]]:
+def _row(project, service, route, computed, module, function, index, schemas) -> tuple[dict, list[bool], list[dict]]:
     issues = []
     path = computed.raw
     method = route.method
-    variables = set(re.findall(r"\{(\w+)\}", path or ""))
-    parameters_, required, body = [], [], {"state": "absent"}
-    for name, annotation, default in parameters(module, function):
-        typ = module.text(annotation).removeprefix("Optional[").removesuffix("]") if annotation is not None else ""
-        default_text = module.text(default) if default is not None else ""
-        if typ in INJECTED or re.match(r"(Depends|Security)\(", default_text) or "Depends(" in typ:
-            continue
-        if name in variables:
-            parameters_.append({"in": "path", "name": name, "schema": {"type": SIMPLE[typ]} if typ in SIMPLE
-                                else {"type": "string", "state": "unresolved"}})
-            required.append(True)
-        elif typ in SIMPLE or typ == "" and not default_text.startswith("Body("):
-            parameters_.append({"in": "query", "name": name, "schema": {"type": SIMPLE[typ]} if typ in SIMPLE
-                                else {"type": "string", "state": "unresolved"}})
-            required.append(default is None)
-        else:
-            body = {"state": "unresolved"}
-    if body["state"] == "unresolved":
-        issues.append({"code": "REQUEST_BODY_UNRESOLVED", "at": f"/apis/{index}/fields/request/body",
-                       "detail": f"Request body model of {module.path}:{module.line(function)} is not read yet"})
-    issues.append({"code": "RESPONSES_UNRESOLVED", "at": f"/apis/{index}/fields/responses",
-                   "detail": f"No response the handler sends could be read at {module.path}:{module.line(function)}"})
+    where = f"{module.path}:{module.line(function)}"
+    dependencies = [project.route_dependencies[route.id]] if route.id in project.route_dependencies else []
+    for key in computed.routers:
+        obj = project.objects.get(key)
+        if obj is not None and obj.dependencies is not None:
+            dependencies.append((obj.module, obj.dependencies))
+        dependencies += project.include_dependencies.get(key, [])
+    reader = fields.Reader(Values(project.modules), schemas)
+    try:
+        parameters_, required, body = reader.request(module, function, re.findall(r"\{(\w+)\}", path or ""),
+                                                     dependencies)
+        responses, evidence = reader.responses(module, function, fields.route_call(project, route, function))
+        issues += fields.issues(reader, index, where, body, responses)
+    except Exception as error:                         # noqa: BLE001 - one route's fields; the route stays
+        parameters_, required, body, responses, evidence = None, [], {"state": "unresolved"}, None, []
+        issues.append({**_failed(f"the fields of {where}", error), "at": f"/apis/{index}/fields"})
     access, declarations, auth_evidence, access_issues = _access(project, route, computed, module, function, index)
     issues += access_issues
     if path is None:
@@ -475,7 +465,8 @@ def _row(project, service, route, computed, module, function, index) -> tuple[di
                        "detail": f"Mapping unresolved at {route.location.file}:{route.location.line}: "
                                  + "; ".join(computed.reasons or ["the path is not static"])})
     api = {"service": {"name": service}, "method": method, "path": path,
-           "fields": {"request": {"parameters": parameters_, "body": body}, "responses": None},
+           "fields": {"request": {"parameters": parameters_, "body": body}, "responses": responses,
+                      **({"response_evidence": evidence} if evidence else {})},
            "code": {"file": module.path, "line": module.line(function),
                     "handler": module.text(function.child_by_field_name("name")), "access": access,
                     "access_declarations": {"schema_version": "code-access-declarations-v1", "items": declarations},
