@@ -954,7 +954,7 @@
   "Fit to screen": "화면에 맞춤",
   "Fit": "맞춤",
   "Call in logs": "로그의 호출",
-  "Gateway route": "Gateway 라우트",
+  "Gateway route": "게이트웨이 라우트",
   "Call in code": "코드의 호출",
   "Show details": "상세 보기",
   "LOG: no log source has data in this scan": "LOG: 이번 스캔에 데이터가 있는 로그 소스가 없습니다",

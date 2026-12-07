@@ -18,7 +18,7 @@ function Body({ api, runId }: { api: ApiDetail; runId: string }) {
   const [tab, setTab] = useState<DetailTab>('overview');
   return (
     <Tabs value={tab} onValueChange={v => setTab(v as DetailTab)} className="gap-0">
-      <PageTabsList className="max-w-full gap-4 overflow-x-auto">
+      <PageTabsList className="max-w-full gap-4 overflow-x-auto overflow-y-hidden">
         {DETAIL_TABS.map(x => (
           <PageTabsTrigger key={x.id} value={x.id} className="text-[14px]">
             {t(x.label)}
@@ -28,7 +28,7 @@ function Body({ api, runId }: { api: ApiDetail; runId: string }) {
       </PageTabsList>
       <div className="px-4 py-4">
         <TabsContent value="overview">
-          <DetailOverview api={api} onTab={setTab} runId={runId} narrow />
+          <DetailOverview api={api} runId={runId} narrow />
         </TabsContent>
         <TabsContent value="manage">
           <DetailManage api={api} runId={runId} />

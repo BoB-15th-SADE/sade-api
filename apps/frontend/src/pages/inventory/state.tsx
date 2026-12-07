@@ -58,7 +58,7 @@ function NoteTip({ note, children }: { note: StateNote; children: ReactElement }
   );
 }
 
-const STATE_LOOK = {
+export const STATE_LOOK = {
   shadow: { text: 'Shadow', tone: 'danger' },
   zombie: { text: 'Zombie', tone: 'caution' },
 } as const;
@@ -98,7 +98,7 @@ export function StateDetail({ api }: { api: Pick<ApiListItem, 'state' | 'sources
   );
 }
 
-type Category = 'personal' | 'financial' | 'credential' | 'other';
+export type Category = 'personal' | 'financial' | 'credential' | 'other';
 const CATEGORIES: { key: Category; label: string; icon: LucideIcon }[] = [
   { key: 'personal', label: 'Personal data', icon: UserRound },
   { key: 'financial', label: 'Financial data', icon: CreditCard },
@@ -119,13 +119,18 @@ export function useLabelCategories(): Map<string, Category> {
   return map;
 }
 
+// The labels by category, in the order above; categories with no label left out.
+export function groupLabels(labels: readonly string[], categories: Map<string, Category>) {
+  return CATEGORIES.map(c => ({ ...c, labels: labels.filter(l => (categories.get(l.toUpperCase()) ?? 'other') === c.key) }))
+    .filter(c => c.labels.length > 0);
+}
+
 export function SensitiveIcons({ a, categories }: { a: ApiListItem; categories: Map<string, Category> }) {
   const t = useInventoryT();
   const look = sensitiveLook(a);
   // No icon: a dash, with why on hover (nothing found, not analysed yet, analysis partial).
   if ('empty' in look) return <LookText look={{ text: DASH, tone: 'quiet', hint: look.empty.hint ?? look.empty.text }} />;
-  const groups = CATEGORIES.map(c => ({ ...c, labels: a.sensitive_labels.filter(l => (categories.get(l.toUpperCase()) ?? 'other') === c.key) }))
-    .filter(c => c.labels.length > 0);
+  const groups = groupLabels(a.sensitive_labels, categories);
   return (
     <span className="inline-flex items-center gap-1.5" data-sensitive="">
       {groups.map(({ key, label, icon: Glyph, labels }) => (

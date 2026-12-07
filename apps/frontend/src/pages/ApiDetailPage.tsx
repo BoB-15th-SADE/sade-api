@@ -5,8 +5,8 @@ import { Icon } from '../components/Icon';
 import { PageTabsList, PageTabsTrigger, TabCount } from '../components/page-tabs';
 import { RunGate } from '../components/RunGate';
 import { Empty, ErrorState, Loading } from '../components/states';
-import { Method, StatusBadge } from '../components/values';
-import { SourceBadges } from './inventory/look';
+import { Method } from '../components/values';
+import { PriorityBadge } from '../components/priority';
 import { useInventoryT } from './inventory/words';
 import { PageHead } from '../layout/Shell';
 import { DETAIL_TABS, DetailFields, DetailManage, DetailOverview, type DetailTab } from './api-detail/tabs';
@@ -74,15 +74,13 @@ function Detail({ runId, apiRef }: { runId: string; apiRef: string }) {
         }
         sub={
           <span className="flex flex-wrap items-center gap-2.5">
-            <span className={mono}>{api.service}</span>
-            {/* Not knowing has no badge here; the Status row shows the dash and why. */}
-            {api.status !== 'unknown' && <StatusBadge status={api.status} />}
-            <SourceBadges sources={api.sources} />
+            {/* Its grade; the service, the sources and the state sit in the summary below. */}
+            {api.priority?.grade && <PriorityBadge priority={api.priority} />}
           </span>
         }
       />
       <Tabs value={tab} onValueChange={setTab} className="gap-4">
-        <PageTabsList className="max-w-full overflow-x-auto">
+        <PageTabsList className="max-w-full overflow-x-auto overflow-y-hidden">
           {DETAIL_TABS.map(x => (
             <PageTabsTrigger key={x.id} value={x.id}>
               {t(x.label)}
@@ -91,7 +89,7 @@ function Detail({ runId, apiRef }: { runId: string; apiRef: string }) {
           ))}
         </PageTabsList>
         <TabsContent value="overview">
-          <DetailOverview api={api} onTab={setTab} runId={runId} />
+          <DetailOverview api={api} runId={runId} />
         </TabsContent>
         <TabsContent value="manage">
           <DetailManage api={api} runId={runId} />
