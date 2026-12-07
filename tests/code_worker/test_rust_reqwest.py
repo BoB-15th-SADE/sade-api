@@ -961,9 +961,15 @@ def test_cargo_lock_and_workspace_root_that_are_not_toml_are_noted():
              "m/Cargo.toml": '[package]\nname = "m"\n[dependencies]\nhttp = { workspace = true }\n',
              "n/Cargo.toml": '[package]\nname = "n"\n[dependencies]\nreqwest = "0.12"\n',
              "n/Cargo.lock": '[[package]\nname = "reqwest"\n'}
+    notes = []
+    crates = {crate.name: crate for crate in reqwest_crates(files, None, notes)}
+    # N5: nothing names reqwest, so m is no service; the note stays
+    assert sorted(crates) == ["n"] and any(note.startswith("m/Cargo.toml: Cargo.toml is not valid TOML") for note in notes)
+    assert any("n/Cargo.lock is not valid TOML" in note for note in crates["n"].notes)
+    # the invalid root names a renamed reqwest: m is read, with the note
+    files["Cargo.toml"] = '[workspace\nmembers = ["m"]\nhttp = { package = "reqwest" }\n'
     crates = {crate.name: crate for crate in reqwest_crates(files, None)}
     assert any("Cargo.toml is not valid TOML" in note for note in crates["m"].notes)
-    assert any("n/Cargo.lock is not valid TOML" in note for note in crates["n"].notes)
 
 
 def test_cargo_lock_entry_of_the_crate_itself_not_a_registry_namesake():
@@ -974,3 +980,116 @@ def test_cargo_lock_entry_of_the_crate_itself_not_a_registry_namesake():
             'dependencies = ["reqwest 0.12.28"]\n')
     crates = reqwest_crates({"svc/Cargo.toml": CARGO, "svc/Cargo.lock": lock}, None)
     assert crates[0].version == "0.12.28"
+
+
+# ---------- independent review, second pass ----------
+
+API = """pub struct Api { http: Client }
+pub trait Fetch { async fn fetch(&self, path: &str); }
+impl Fetch for Api {
+    async fn fetch(&self, path: &str) { self.http.get(format!("http://peer:9000{}", path)).send().await; }
+}
+"""
+
+
+def test_a_generic_or_dyn_receiver_is_a_call_that_may_be_and_an_alias_is_followed():
+    # N1: F: Fetch / &dyn Fetch may be Api: an issue each; type Shared = Arc<Api> is Api
+    code = {"main.rs": "use reqwest::Client;\n" + API + """async fn g1(api: &Api) { api.fetch("/a").await; }
+async fn g2<F: Fetch>(f: &F) { f.fetch("/b").await; }
+async fn g3(f: &dyn Fetch) { f.fetch("/c").await; }
+type Shared = std::sync::Arc<Api>;
+async fn g4(s: Shared) { s.fetch("/d").await; }
+"""}
+    analysis = _analyze(code)
+    assert sorted(url for _, url in _calls(analysis)) == ["http://peer:9000/a", "http://peer:9000/d"]
+    issues = _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
+    assert [line for line in (8, 9) if any(f"may also be called at svc/src/main.rs:{line}," in issue
+                                           for issue in issues)] == [8, 9]
+    only = {"main.rs": "use reqwest::Client;\n" + API + 'async fn g2<F: Fetch>(f: &F) { f.fetch("/b").await; }\n'}
+    facts = _facts(_analyze(only))
+    assert "may be called at svc/src/main.rs:7" in facts[0].url[-1].reason
+
+
+def test_calls_inside_macros_are_proven_like_the_others():
+    # N3: info!(.., m.get(..)) is HashMap's get, join!(api.get(..)) is Api's
+    code = {"main.rs": "use reqwest::Client;\nuse std::collections::HashMap;\n" + """pub struct Api { http: Client }
+impl Api {
+    pub async fn get(&self, path: &str) -> reqwest::Result<reqwest::Response> {
+        self.http.get(format!("http://peer:9000/{}", path)).send().await
+    }
+}
+async fn g(api: &Api, m: HashMap<&str, &str>) {
+    api.get("users").await;
+    tracing::info!("ct={:?}", m.get("content-type"));
+    let _ = tokio::join!(api.get("orders"));
+}
+"""}
+    analysis = _analyze(code)
+    assert sorted(url for _, url in _calls(analysis)) == ["http://peer:9000/orders", "http://peer:9000/users"]
+    assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == []
+
+
+def test_other_sdks_send_is_not_an_issue():
+    # N2: aws-sdk / octocrab .send() in a reqwest file; a renamed reqwest is a path token, not "https://"
+    code = {"main.rs": "use reqwest::Client;\n" + """pub struct S { http: Client, s3: aws_sdk_s3::Client }
+impl S {
+    async fn up(&self) { self.s3.put_object().bucket("b").key("k").send().await; }
+    async fn gh(&self, o: &octocrab::Octocrab) { o.issues("a", "b").list().send().await; }
+}
+"""}
+    assert _analyze(code).flow_issues == []
+    renamed = '[package]\nname = "svc"\n[dependencies]\nhttp = { package = "reqwest", version = "0.12" }\n'
+    code = {"main.rs": "use http::Client;\n", "aws.rs": """// docs: https://docs.aws.amazon.com
+async fn up(c: &aws_sdk_s3::Client) { c.put_object().bucket("b").send().await; }
+"""}
+    assert _issues(_analyze(code, renamed), "HTTP_CLIENT_UNRESOLVED") == []
+
+
+def test_the_owner_of_a_value_a_crate_function_returns():
+    # N4: Config::new() -> Self, Api::new(c) -> Self, a Result<Self, E> through ?
+    code = {"main.rs": "use reqwest::Client;\n" + """pub struct Config { base_url: String }
+impl Config {
+    pub fn new() -> Self { Config { base_url: "http://peer:9000".into() } }
+    pub fn load() -> Result<Self, String> { Ok(Config { base_url: "http://peer:9000".into() }) }
+}
+pub struct Api { http: Client }
+impl Api {
+    pub fn new(http: Client) -> Self { Api { http } }
+    pub async fn fetch(&self, p: &str) { self.http.get(format!("http://peer:9000{}", p)).send().await; }
+}
+async fn f(c: Client) -> Result<(), String> {
+    let cfg = Config::new();
+    c.get(&cfg.base_url).send().await;
+    let loaded = Config::load()?;
+    c.get(format!("{}/l", loaded.base_url)).send().await;
+    let api = Api::new(c);
+    api.fetch("/a").await;
+    let unknown = other::make();
+    c.get(&unknown.base_url).send().await;
+    Ok(())
+}
+"""}
+    analysis = _analyze(code)
+    assert sorted(_calls(analysis), key=str) == sorted(
+        [("GET", "http://peer:9000"), ("GET", "http://peer:9000/l"), ("GET", "http://peer:9000/a"), ("GET", None)],
+        key=str)
+    assert [Unknown("field base_url: owner type not known")] in [call.url for call in _facts(analysis)]
+
+
+def test_a_url_fragment_is_never_recorded(on):
+    # N6: reqwest never sends #fragment: it is dropped from every Call literal and every output
+    flow = {**FLOW, "agent/src/main.rs": """use reqwest::{Client, Url};
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let c = Client::new();
+    let mut u = Url::parse("http://api:8000/cb#access_token=S3CR3T")?;
+    u.path_segments_mut().unwrap().push("x");
+    c.get(u).send().await?;
+    c.get("http://api:8000/items/3#access_token=S3CR3T").send().await?;
+    Ok(())
+}
+"""}
+    out = scan_snapshot(snapshot(flow), "scan-1")
+    assert "S3CR3T" not in dump(out) and "access_token" not in dump(out)
+    edges = [edge for edge in out["code_flow.json"]["edges"] if edge["kind"] == "http_call"]
+    assert sorted(edge["http_call"]["path"] for edge in edges) == ["/cb/x", "/items/3"]

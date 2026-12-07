@@ -102,9 +102,10 @@ def _locked(files: dict[str, str], directory: str, name: str | None) -> tuple[st
     return None, (f"Cargo.lock lists reqwest {', '.join(versions)}; which one {name or directory} uses is not known")
 
 
-def reqwest_crates(files: dict[str, str], scan_root: str | None) -> list[Crate]:
+def reqwest_crates(files: dict[str, str], scan_root: str | None, notes: list | None = None) -> list[Crate]:
     """Crates whose Cargo.toml depends on reqwest at run time (a workspace's own manifest included when it has a
-    [package])."""
+    [package]). `notes` takes what is not known about a crate that is not taken for a reqwest one (a member inheriting
+    from a workspace root that is not TOML, where neither names reqwest)."""
     crates = []
     for path, text in sorted(files.items()):
         named = bool(REQWEST.search(text))
@@ -141,6 +142,11 @@ def reqwest_crates(files: dict[str, str], scan_root: str | None) -> list[Crate]:
                     found.append((key, spec, inherited, target))
         inherits = any(isinstance(spec, dict) and spec.get("workspace") is True
                        for table, _ in _tables(data) for spec in (table.values() if isinstance(table, dict) else ()))
+        if not found and workspace_notes and inherits and not (named or any(
+                REQWEST.search(files.get(_at(folder, "Cargo.toml")) or "") for folder in _up(directory))):
+            if notes is not None:                      # nothing says reqwest: no service is made, the note stays
+                notes += [f"{path}: {note}" for note in workspace_notes]
+            continue
         if not found and not (workspace_notes and inherits):
             continue                                   # only a dev- or build-dependency (R-RQ-05)
         name = package.get("name")

@@ -55,9 +55,11 @@ def _sources(crate: Crate, crates: list[Crate], files: dict[str, str]) -> list[s
 
 def analyze_rust(files: dict[str, str], compose, *, scan_root: str | None = None,
                  taken_names: set[str] | frozenset = frozenset(), compose_issues: bool = True) -> Analysis:
-    crates = reqwest_crates(files, scan_root)
+    notes: list[str] = []
+    crates = reqwest_crates(files, scan_root, notes)
     inventory_issues: list[dict] = []
     flow_issues: list[dict] = list(compose.issues) if compose_issues else []
+    flow_issues += [{"code": "REQWEST_NOTE", "at": "/edges", "detail": note} for note in notes]
     flow_issues += [{"code": "FRAMEWORK_UNSUPPORTED", "at": "/edges",
                      "detail": f"{found['name']} is a dependency of {found['manifest']} "
                                f"({found['manifest']}:{found['line']}); its HTTP calls are not listed"}
