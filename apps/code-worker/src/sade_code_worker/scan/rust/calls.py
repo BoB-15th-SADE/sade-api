@@ -66,8 +66,11 @@ SENSITIVE_PAIR = re.compile(r"[?&][^=&#]*(?:token|key|secret|passw(?:or)?d|pwd|a
 TEST_ATTRIBUTE = re.compile(r"#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|(?:\w+::)*test\b)")
 EXPRESSION_MACROS = {"join", "try_join", "vec", "format", "print", "println", "eprint", "eprintln", "write", "writeln",
                      "dbg", "info", "debug", "warn", "error", "trace", "assert", "assert_eq", "assert_ne", "panic"}
+PRELUDE_TYPES = {"String", "Vec", "Option", "Result", "Box", "str", "bool", "char", "u8", "u16", "u32", "u64", "u128",
+                 "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64"}
 NOT_HELPERS = VERBS | THROUGH | {"send", "execute", "build", "build_split", "request", "new", "default", "join"}
 MAX_DEPTH = 40
+SEND_TEXT = re.compile(rb"\.\s*send\s*\(\s*\)")
 WRAP = b"fn __sade(){__sade("
 
 
@@ -315,6 +318,10 @@ def _literal(parts: list) -> str | None:
 def _scrub(parts: list) -> list:
     """A joined URL as recorded: every literal through ir/sanitize (no literal query value is kept), a query key just
     before a value only known later keeps that value open (`?page=` + Param), unless its name is sensitive (C-03)."""
+    for position, part in enumerate(parts):       # reqwest never sends a #fragment: it and all after it go
+        if isinstance(part, Literal) and "#" in part.text:
+            parts = parts[:position] + [Literal(part.text.split("#", 1)[0])]
+            break
     out, hide = [], False
     for position, part in enumerate(parts):
         if hide:
@@ -827,17 +834,16 @@ class Crate:
         parameters = (function.child_by_field_name("parameters") or function).named_children
         count = sum(1 for item in parameters if item.type == "parameter")
         has_self = any(item.type == "self_parameter" for item in parameters)
-        proven, maybe = [], []
+        proven, maybe, unread = [], [], []
         called = re.compile(rb"\b" + re.escape(name.encode()) + rb"\s*\(")
         for other in self.sources:
-            for node in walk(other.root):
-                if other.in_test(node.start_byte) or \
-                        (other is src and function.start_byte <= node.start_byte < function.end_byte):
-                    continue
-                if node.type == "macro_invocation" and called.search(node.text):
-                    maybe.append(f"{other.path}:{other.line(node.start_byte)}")     # its body is not parsed
-                    continue
-                if node.type != "call_expression":
+            # calls inside join! / format! / info! ... are read like the others; a macro whose body is not read
+            # (select!, a crate's own macro) and that names the function is a call that may be
+            for node, shift, macro in self._call_nodes(other, unread, called):
+                outer = macro if macro is not None else node
+                at = f"{other.path}:{other.line(node.start_byte + shift)}"
+                if other.in_test(outer.start_byte) or \
+                        (other is src and function.start_byte <= outer.start_byte < function.end_byte):
                     continue
                 callee = node.child_by_field_name("function")
                 if callee is not None and callee.type == "generic_function":
@@ -850,12 +856,15 @@ class Crate:
                 if text != name or (method and not has_self) or \
                         len(_args(node)) != (count if method else count + has_self):
                     continue
-                found = self._callee(Scope(other, _function_of(node), node.start_byte, self.module_of(other, node)),
-                                     node)
+                site = Scope(other, _function_of(outer), outer.start_byte, self.module_of(other, outer), depth=1)
+                found = self._callee(site, node)
                 if isinstance(found, tuple) and _same(found[1], function) and found[0] is src:
-                    proven.append((other, node))
+                    proven.append((other, node, site, at, node.start_byte + shift))
                 elif isinstance(found, str):
-                    maybe.append(f"{other.path}:{other.line(node.start_byte)}")
+                    maybe.append(at)
+            maybe += [f"{other.path}:{other.line(start)}" for _, start in unread if not other.in_test(start) and
+                      not (other is src and function.start_byte <= start < function.end_byte)]
+            unread.clear()
         self._sites[key] = proven, maybe
         return proven, maybe
 
@@ -908,10 +917,6 @@ class Crate:
         return {name: (args[item.index + offset], caller) for name, item in params.items()
                 if item.index + offset < len(args)}
 
-    def _caller(self, scope: Scope, src: Source, call: Node) -> Scope:
-        function = _function_of(call)
-        return Scope(src, function, call.start_byte, self.module_of(src, call), None, scope.depth + 1, scope.notes)
-
     def argument(self, scope: Scope, parameter: Parameter):
         """(argument node, caller scope) of a parameter when its function is called from exactly one place, else the
         reason it cannot be told (a str). The sending function's own parameters are expanded per call site instead."""
@@ -928,8 +933,8 @@ class Crate:
         if len(sites) != 1:
             return f"{parameter.name} is a parameter of fn {name}, called from " + \
                 (f"{len(sites)} places" if sites else "no place in this crate")
-        src, call = sites[0]
-        args = self.bind(scope.src, scope.function, src, call, self._caller(scope, src, call))
+        src, call, site, _, _ = sites[0]
+        args = self.bind(scope.src, scope.function, src, call, replace(site, depth=scope.depth + 1, notes=scope.notes))
         return args[parameter.name] if parameter.name in args else f"{parameter.name} is not passed"
 
     def macro_args(self, src: Source, node: Node) -> list[Node]:
@@ -1515,8 +1520,7 @@ class Crate:
                 if segment not in (".", ".."):                   # Url skips them
                     segments.append(quote(segment, safe=SEGMENT_SAFE))
         rebuilt = f"{parts.scheme}://{parts.netloc}/" + "/".join(segments)
-        return [Literal(rebuilt + (f"?{parts.query}" if parts.query else "") +
-                        (f"#{parts.fragment}" if parts.fragment else ""))]
+        return [Literal(rebuilt + (f"?{parts.query}" if parts.query else ""))]      # a #fragment is never sent
 
     def _owner(self, node: Node | None, scope: Scope) -> str | None:
         """The struct (key) of the crate a field or method is read from, when its type is proven."""
@@ -1524,10 +1528,14 @@ class Crate:
         return found if found is not None and not found.startswith("~") else None
 
     def _owner_type(self, node: Node | None, scope: Scope) -> str | None:
-        """The type of a value when it is declared: a struct / enum key of the crate, "~path" for another type
-        (HashMap, reqwest::Client), None when not known. self (the impl), a typed parameter, let, const or closure
-        parameter, a struct literal, a field of a known struct, a call site's argument."""
+        """The type of a value when it is proven: a struct / enum key of the crate, "~path" for a type outside the
+        crate (std, a used crate: HashMap, reqwest::Client), None when not known (a generic parameter, a dyn / impl
+        trait, an unresolved name). self (the impl), a typed parameter, let, const or closure parameter, a struct
+        literal, a field of a known struct, a call site's argument, the declared return type of the crate's function a
+        call calls (`Api::new(c)` -> Self)."""
         node = _strip(node)
+        while node is not None and node.type == "await_expression":
+            node = _strip(node.named_children[0] if node.named_children else None)
         if node is None or scope.depth > MAX_DEPTH:
             return None
         src, type_text, where = scope.src, None, scope
@@ -1536,6 +1544,15 @@ class Crate:
             return self.impl_key(src, scope.function)
         if node.type == "struct_expression":
             type_text = src.text(node.child_by_field_name("name"))
+        elif node.type == "call_expression":
+            found = self._callee(scope, node)
+            if isinstance(found, tuple):
+                function_src, function = found
+                return self._type_owner(Scope(function_src, function, function.start_byte,
+                                              self.module_of(function_src, function), depth=scope.depth + 1),
+                                        function_src.text(function.child_by_field_name("return_type")))
+            kind = self.kind(node, deeper) if found is None else None
+            return f"~reqwest::{kind.what}" if kind is not None else None
         elif node.type == "identifier":
             found = self.lookup(scope, src.text(node))
             if found and found[0] in ("param", "shadow"):
@@ -1544,8 +1561,8 @@ class Crate:
                 value = _strip(found[1].value)
                 if found[1].type:
                     type_text = found[1].type
-                elif value is not None and value.type == "struct_expression" and found[1].index is None:
-                    type_text = src.text(value.child_by_field_name("name"))
+                elif value is not None and found[1].index is None and not found[1].pattern:
+                    return self._owner_type(value, replace(deeper, at=found[1].start))
             elif found and found[0] == "arg":
                 return self._owner_type(found[1][0], replace(found[1][1], depth=scope.depth + 1))
             elif found and found[0] == "const":
@@ -1559,12 +1576,38 @@ class Crate:
                 return None
             item_src, type_text = types.pop()
             where = Scope(item_src, None, 0, struct.rpartition("::")[0])
-        if not type_text:
-            return None
+        return self._type_owner(where, type_text)
+
+    def _type_owner(self, where: Scope, type_text: str | None, depth: int = 0) -> str | None:
+        """A declared type as _owner_type gives it: through &, Arc, Box, Option, Result and the crate's type aliases."""
+        if not type_text or re.search(r"\b(?:dyn|impl)\s", type_text):
+            return None                                # a trait object: any type implementing it
         peeled = re.sub(r"<.*", "", _peel(type_text)).strip()
         if not peeled or peeled == "_":
             return None
-        return self._struct_key(where, peeled) or ("~" + (self.canon(where.src, peeled) or peeled))
+        key = self._struct_key(where, peeled)
+        if key is not None:
+            return key
+        alias = self._alias(where.src, peeled) if "::" not in peeled else None
+        if alias is not None:
+            return self._type_owner(Scope(alias[0], None, 0, alias[0].module), alias[1], depth + 1) \
+                if depth < 4 else None
+        return "~" + (self.canon(where.src, peeled) or peeled) if self._outside(where, peeled) else None
+
+    def _outside(self, scope: Scope, path: str) -> bool:
+        """A type path that names something outside the crate: std's prelude, std / core / alloc, a `use` of another
+        crate, a path starting with another crate's name (not a generic parameter, a crate trait, an unknown name)."""
+        parts = [part for part in path.split("::") if part]
+        if not parts:
+            return False
+        uses, _ = self._use_table(scope)
+        if parts[0] in uses:
+            parts = [part for part in uses[parts[0]].split("::") if part] + parts[1:]
+            if len(parts) == 1:
+                return False
+        elif len(parts) == 1:
+            return parts[0] in PRELUDE_TYPES
+        return parts[0] not in ("crate", "self", "super", "Self", self.name) and parts[0] not in self._modules()
 
     def _field(self, node: Node, scope: Scope) -> list:
         """cfg.payment_url: a request extractor's field (Param), envy (EnvRef), the struct literals that set it, or
@@ -1822,14 +1865,30 @@ class Crate:
             return Kind("builder", GETS[path], self._req("GET", None, args[0] if args else None, scope, GETS[path])), True
         return None, False
 
-    def _shaped(self, node: Node, src: Source) -> str | None:
-        """What an issue names for a `.send()` / `.execute(..)` not read, in a file that uses reqwest: the client of
-        a chain shaped like a reqwest request (x.get(url)... / x.request(m, url)), else the receiver itself (a
-        builder kept in a let, a call's result)."""
-        if b"reqwest" not in src.data and not any(alias.encode() in src.data for alias in self.aliases):
+    def _uses_reqwest(self, src: Source) -> bool:
+        """The file names reqwest (or a rename of it) as a path or a use: `reqwest::`, `http::Client`, `use http`."""
+        if not hasattr(self, "_named"):
+            names = b"|".join(re.escape(alias.encode()) for alias in sorted(self.aliases | {"reqwest"}))
+            self._named = re.compile(rb"\b(?:" + names + rb")\s*::|\b(?:use|extern\s+crate)\s+(?:" + names + rb")\b")
+        return bool(self._named.search(src.data))
+
+    def _shaped(self, node: Node, scope: Scope) -> str | None:
+        """Why a `.send()` / `.execute(..)` not read is still a likely reqwest request (an issue), None when nothing
+        says so (aws-sdk's put_object().send(), octocrab's list().send()): in a file that uses reqwest, a chain from
+        a client through a verb or request(..) (x.get(url).header(..)), directly or in the let the receiver names,
+        or a receiver declared a reqwest RequestBuilder / Request; an execute(..) of a reqwest Request."""
+        src = scope.src
+        if not self._uses_reqwest(src):
             return None
-        receiver = _strip(node.child_by_field_name("function").child_by_field_name("value"))
-        current = receiver
+        function = node.child_by_field_name("function")
+        receiver = _strip(function.child_by_field_name("value"))
+        if src.text(function.child_by_field_name("field")) == "execute":
+            return f"the client {src.text(receiver)[:60]} is not proven to be a reqwest Client (no declared reqwest " \
+                   "type)"
+        return self._shape(receiver, scope, 0)
+
+    def _shape(self, current: Node | None, scope: Scope, depth: int) -> str | None:
+        src = scope.src
         while current is not None and current.type == "call_expression":
             function = current.child_by_field_name("function")
             if function is None or function.type != "field_expression":
@@ -1839,7 +1898,16 @@ class Crate:
                 return f"the client {src.text(function.child_by_field_name('value'))[:60]} is not proven to be a " \
                        "reqwest Client (no declared reqwest type)"
             current = _strip(function.child_by_field_name("value"))
-        return f"its receiver {src.text(receiver)[:60]} is not proven to be a reqwest request or client"
+        if current is None or current.type != "identifier" or depth > 4:
+            return None
+        name = src.text(current)
+        found = self.lookup(scope, name)
+        if found and found[0] in ("let", "param", "shadow") and \
+                (self.type_kind(src, found[1].type) or ("",))[0] in ("builder", "request"):
+            return f"{name} is declared a reqwest request, but its value is not read"
+        if found and found[0] == "let" and found[1].value is not None:
+            return self._shape(_strip(found[1].value), replace(scope, at=found[1].start), depth + 1)
+        return None
 
     def requests(self, src: Source, service: str, ledger: Ledger, issues: list) -> None:
         """Every request the file sends, as a Call fact (sends inside join! / vec! and other macros included)."""
@@ -1855,8 +1923,8 @@ class Crate:
             found, candidate = self._send(node, scope)
             where = f"{src.path}:{src.line(start)}"
             if found is None:
-                shape = self._shaped(node, src) if candidate else None
-                if candidate and (shape is not None or scope.notes):
+                shape = self._shaped(node, scope) if candidate else None
+                if shape is not None:
                     call = src.text(node.child_by_field_name("function").child_by_field_name("field"))
                     reasons = list(dict.fromkeys(scope.notes)) or [shape]
                     issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
@@ -1879,12 +1947,11 @@ class Crate:
             sites, maybe = self.call_sites(function, src)
             name = src.text(function.child_by_field_name("name"))
             runs = [(None, replace(scope, expand=None, notes=[]))] if not sites else [
-                ((site_src, call), replace(scope, args=self.bind(src, function, site_src, call, Scope(
-                    site_src, _function_of(call), call.start_byte, self.module_of(site_src, call), depth=1)),
-                    expand=None, notes=[])) for site_src, call in sites]
+                (site, replace(scope, args=self.bind(src, function, site[0], site[1], site[2]), expand=None, notes=[]))
+                for site in sites]
             for site, again in runs:
                 found, _ = self._send(node, again)
-                at = f"{site[0].path}:{site[0].line(site[1].start_byte)}" if site else None
+                at = site[3] if site else None
                 if found is None:                      # the client or builder this call site gives is not reqwest's
                     issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges", "detail": safe_text(
                         f"a .send() at {where}" + (f" (for the call of fn {name} at {at})" if at else "") +
@@ -1892,7 +1959,7 @@ class Crate:
                                                                  "its client is not proven to be a reqwest Client"))})
                     continue
                 self._record(src, start, found.req, again, service, ledger, issues,
-                             f"@{site[0].path}:{site[1].start_byte}" if site and len(sites) > 1 else "")
+                             f"@{site[0].path}:{site[4]}" if site and len(sites) > 1 else "")
             for at in maybe if sites else []:
                 issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges", "detail": safe_text(
                     f"reqwest request at {where}: fn {name} may also be called at {at}, where this scan cannot tell "
@@ -1903,17 +1970,16 @@ class Crate:
                                "detail": f"{name}! at {src.path}:{src.line(start)} may send requests this scan does "
                                          "not read (its body is not an expression list)"})
 
-    def _call_nodes(self, src: Source, unread: list):
+    def _call_nodes(self, src: Source, unread: list, holds: re.Pattern = SEND_TEXT):
         """(call node, byte shift to the file, macro node) of the file's calls, and of the calls macros carry; a macro
-        whose body is not read (select!, a crate's own macro) and that holds a `.send()` goes to unread."""
+        whose body is not read (select!, a crate's own macro) and whose text matches `holds` goes to unread."""
         def visit(root, shift, macro):
             for node in walk(root):
                 name = src.text(node.child_by_field_name("macro")).rsplit("::", 1)[-1] \
                     if node.type == "macro_invocation" else None
                 if node.type == "call_expression":
                     yield node, shift, macro
-                elif name is not None and name not in EXPRESSION_MACROS and \
-                        re.search(rb"\.\s*send\s*\(\s*\)", node.text):
+                elif name is not None and name not in EXPRESSION_MACROS and holds.search(node.text):
                     unread.append((name, node.start_byte + shift))
                 elif name in EXPRESSION_MACROS:
                     tree = next((child for child in node.children if child.type == "token_tree"), None)
