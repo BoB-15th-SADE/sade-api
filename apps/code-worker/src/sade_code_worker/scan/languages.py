@@ -91,16 +91,21 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
             dependency_data=snapshot.node_dependency_data, compiler_reports=compiler_reports(snapshot)))
     php = None
     if php_snapshot is not None:
-        from sade_code_worker.scan.php import analyze_php
-        php_compose = analyze_compose(php_snapshot.files)
-        php = isolated("PHP", lambda: analyze_php(
-            php_snapshot.files, php_compose, scan_root=php_snapshot.scan_root,
-            requested_profiles=None if profiles_framework == "spring" else profiles,
-            sensitive_rules=sensitive_rules,
-            taken_names=taken | ({settings.name for settings in node.services.values()} if node else set())))
+        php_compose = []
+
+        def run_php():
+            # the PHP view's Compose reading is part of the PHP analysis: a failure there is isolated too
+            from sade_code_worker.scan.php import analyze_php
+            php_compose.append(analyze_compose(php_snapshot.files))
+            return analyze_php(
+                php_snapshot.files, php_compose[0], scan_root=php_snapshot.scan_root,
+                requested_profiles=None if profiles_framework == "spring" else profiles,
+                sensitive_rules=sensitive_rules,
+                taken_names=taken | ({settings.name for settings in node.services.values()} if node else set()))
+        php = isolated("PHP", run_php)
         if php is not None and (spring is not None or node is not None):
             # every analyzer starts its flow issues with its own Compose issues: keep one copy (the other analyzers')
-            php.flow_issues = php.flow_issues[len(php_compose.issues):]
+            php.flow_issues = php.flow_issues[len(php_compose[0].issues):]
     if on_progress:
         on_progress(0.8)
     analysis = merge(merge(spring, node.analysis if node else None), php, "php")
