@@ -209,14 +209,16 @@ describe('Log line upload', { timeout: 20_000 }, () => {
 
     const gateway = await screen.findByRole('radio', { name: 'Gateway log' });
     expect(gateway).toBeChecked();
-    expect(screen.getByRole('textbox', { name: 'Service name for every line' })).toHaveValue('caddy');
+    // no gateway name is made up: it is typed
+    expect(screen.getByRole('textbox', { name: 'Service name for every line' })).toHaveValue('');
     expect(screen.getByRole('combobox', { name: 'Key for client.ip' })).toHaveValue('request.client_ip');
 
-    // the service behind the gateway is needed: the APIs belong to it
+    // the gateway name and the service behind the gateway are needed: the APIs belong to that service
     fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
     expect(await screen.findByText('Pick a key or type a value for the highlighted fields.')).toBeInTheDocument();
     const upstream = screen.getByRole('textbox', { name: 'Service behind the gateway' });
     expect(upstream).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Service name for every line' }), { target: { value: 'caddy' } });
     fireEvent.change(upstream, { target: { value: 'shop-web' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
 

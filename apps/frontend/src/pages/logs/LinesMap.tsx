@@ -115,7 +115,10 @@ export function LinesMap({ fields, files, value, onChange }: {
                   type="radio"
                   name="log-kind"
                   checked={value.gateway === kind.gateway}
-                  onChange={() => onChange(c => ({ ...c, gateway: kind.gateway, service: kind.gateway ? (c.service || 'caddy') : c.service }))}
+                  // No gateway name is made up: it is typed. Back to App log, the service is read from the key again
+                  // when the lines have one.
+                  onChange={() => onChange(c => ({ ...c, gateway: kind.gateway,
+                    service: kind.gateway ? (c.service ?? '') : c.choice['service.name']?.length ? null : c.service }))}
                 />
                 {kind.name}
               </label>
