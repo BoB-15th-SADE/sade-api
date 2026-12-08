@@ -741,7 +741,7 @@ def a(t: str = Depends(tenant("x"))):
 ''')
     assert rows[("GET", "/a")]["fields"]["request"]["parameters"] == []
     partial = [issue["detail"] for issue in analysis.inventory_issues if issue["code"] == "PARAMETERS_PARTIAL"]
-    assert len(partial) == 1 and 'dependency tenant("x") is not read' in partial[0]
+    assert len(partial) == 1 and 'dependency tenant("…") is not read' in partial[0]   # a literal of an issue is masked
 
 
 def test_a_middleware_not_read_or_on_an_app_not_resolved_leaves_the_parameters_partial():

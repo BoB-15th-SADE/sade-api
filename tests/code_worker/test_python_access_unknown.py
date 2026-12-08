@@ -376,3 +376,182 @@ handler = Mangum(app)
 ''')
     assert _mode(rows[("GET", "/a")]) == "anonymous"
     assert not _unresolved(issues)
+
+
+# third review of #165 (02:30Z): a check the scan cannot read as one must not leave a route anonymous. A8 is narrowed
+# (python/access.py touches): any raise that may be a 401 / 403, a 401 / 403, the session / headers / cookies of the
+# request, a Header() / Cookie() parameter, or a dependencies list changed anywhere makes the route unknown with an issue
+SESSION_CASES = {
+    "session-redirect-in-handler": '''from fastapi.responses import RedirectResponse
+app = FastAPI()
+
+@app.get("/a")
+def a(request: Request):
+    if not request.session.get("user_id"):
+        return RedirectResponse("/login")
+    return 1
+''',
+    "custom-exception-super-init": '''class NotLoggedIn(HTTPException):
+    def __init__(self):
+        super().__init__(status_code=401)
+
+app = FastAPI()
+
+@app.get("/a")
+def a(request: Request):
+    if not request.query_params.get("u"):
+        raise NotLoggedIn()
+    return 1
+''',
+    "session-check-in-dependency": '''class NotLoggedIn(HTTPException):
+    def __init__(self):
+        super().__init__(status_code=401)
+
+def current_user(request: Request):
+    user = request.session.get("user_id")
+    if not user:
+        raise NotLoggedIn()
+    return user
+
+app = FastAPI()
+
+@app.get("/a")
+def a(user=Depends(current_user)):
+    return user
+''',
+    "header-local-then-custom-exception": '''class NotLoggedIn(Exception):
+    pass
+
+app = FastAPI()
+
+@app.get("/a")
+def a(request: Request):
+    tok = request.headers.get("x-access")
+    if tok != "expected":
+        raise NotLoggedIn()
+    return 1
+''',
+    "exception-handler-redirects": '''from fastapi.responses import RedirectResponse
+
+class RequiresLogin(Exception):
+    pass
+
+app = FastAPI()
+
+@app.exception_handler(RequiresLogin)
+async def to_login(request, exc):
+    return RedirectResponse("/login")
+
+def gate():
+    raise RequiresLogin()
+
+@app.get("/a")
+def a():
+    gate()
+    return 1
+''',
+    "router-dependencies-append": VERIFY + '''router = APIRouter()
+router.dependencies.append(Depends(verify))
+
+@router.get("/a")
+def a():
+    return 1
+
+app = FastAPI()
+app.include_router(router)
+''',
+    "app-router-dependencies-extended": VERIFY + '''app = FastAPI()
+app.router.dependencies += [Depends(verify)]
+
+@app.get("/a")
+def a():
+    return 1
+''',
+    "status-by-name": '''from http import HTTPStatus
+app = FastAPI()
+
+@app.get("/a")
+def a(request: Request):
+    if request.client.host != "10.0.0.1":
+        return Response(status_code=HTTPStatus.FORBIDDEN)
+    return 1
+''',
+    "middleware-raises-custom": '''class Blocked(Exception):
+    pass
+
+app = FastAPI()
+
+@app.middleware("http")
+async def gate(request: Request, call_next):
+    if request.client.host not in ("10.0.0.1",):
+        raise Blocked()
+    return await call_next(request)
+
+@app.get("/a")
+def a():
+    return 1
+''',
+}
+
+
+@pytest.mark.parametrize("main", list(SESSION_CASES.values()), ids=list(SESSION_CASES))
+def test_a_check_the_scan_cannot_read_leaves_the_route_unknown_with_an_issue(main):
+    rows, issues = _scan(main)
+    assert _mode(rows[("GET", "/a")]) != "anonymous"
+    assert _unresolved(issues)
+
+
+def test_an_exception_whose_init_passes_401_to_its_base_is_a_rejection():
+    # (b): super().__init__(status_code=401) in a project exception, raised by a dependency that reads a header
+    rows, _ = _scan('''class NotLoggedIn(HTTPException):
+    def __init__(self):
+        super().__init__(status_code=401)
+
+def verify(authorization: str = Header(None)):
+    if authorization != "secret-value":
+        raise NotLoggedIn()
+
+app = FastAPI()
+
+@app.get("/a", dependencies=[Depends(verify)])
+def a():
+    return 1
+''')
+    assert _mode(rows[("GET", "/a")]) == "required"
+
+
+def test_a_handler_reading_its_own_data_stays_anonymous():
+    # control: a database session is no HTTP session; a path value, a query page and a plain answer touch no credential
+    rows, issues = _scan('''from sqlalchemy.orm import Session
+
+def get_db():
+    db = object()
+    try:
+        yield db
+    finally:
+        pass
+
+app = FastAPI()
+
+@app.get("/a/{item_id}")
+def a(item_id: int, request: Request, page: int = 1, db: Session = Depends(get_db)):
+    size = int(request.query_params.get("size", "10"))
+    return {"item": item_id, "page": page, "size": size}
+''')
+    assert _mode(rows[("GET", "/a/{item_id}")]) == "anonymous"
+    assert not _unresolved(issues)
+
+
+def test_any_raise_leaves_the_route_unknown():
+    # the narrowed A8: an exception handler can turn any raise into a 401 / 403 or a redirect, so even a 404 is not
+    # read as "no credential check"
+    rows, issues = _scan('''app = FastAPI()
+
+@app.get("/a/{item_id}")
+def a(item_id: int):
+    if item_id > 10:
+        raise HTTPException(status_code=404, detail="missing")
+    return item_id
+''')
+    assert _mode(rows[("GET", "/a/{item_id}")]) != "anonymous"
+    assert _unresolved(issues)

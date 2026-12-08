@@ -53,6 +53,11 @@ def test_a_request_inside_macro_rules_is_reported():
     ("setup.cfg", "[options]\ninstall_requires =\n    fastapi\n\n[options.extras_require]\ndev =\n    flask\n"),
     ("setup.py", 'setup(\n    install_requires=["fastapi"],\n    extras_require={\n        "test": [\n'
                  '            "flask",\n        ],\n    },\n)\n'),
+    # third review of #165: the extras a test or a type-check run installs
+    ("setup.cfg", "[options]\ninstall_requires =\n    fastapi\n\n[options.extras_require]\ntesting =\n    flask\n"
+                  "    pytest\ntyping =\n    django-stubs\n"),
+    ("setup.py", 'setup(\n    install_requires=["fastapi"],\n    extras_require={\n        "testing": [\n'
+                 '            "flask",\n        ],\n    },\n)\n'),
 ])
 def test_a_development_group_over_several_lines_is_not_a_run_time_dependency(path, text):
     assert unsupported_dependencies({path: text}, None, "python") == []

@@ -13,7 +13,7 @@ import re
 
 from sade_code_worker.pyrs_sources import RUST_EXCLUDED, unsupported_dependencies
 from sade_code_worker.scan.ir.facts import Ledger
-from sade_code_worker.scan.ir.sanitize import safe_env, safe_text
+from sade_code_worker.scan.ir.sanitize import clean_analysis, safe_env, safe_text
 from sade_code_worker.scan.model import Analysis
 from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.node.settings import resolve_services
@@ -164,4 +164,5 @@ def analyze_rust(files: dict[str, str], compose, *, scan_root: str | None = None
                                                f"{unit.directory}"})
     analysis = Analysis([], {}, nodes, [], inventory_issues, flow_issues)
     analysis.ir_ledger = ledger
+    clean_analysis(analysis)
     return analysis

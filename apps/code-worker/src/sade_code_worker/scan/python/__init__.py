@@ -28,7 +28,7 @@ from sade_code_worker.scan.python import access, fields
 from sade_code_worker.scan.python.access import project_function
 from sade_code_worker.scan.python.calls import flows, unreached
 from sade_code_worker.scan.ir.facts import Ledger, Literal, Location, Mount, Route, Unknown
-from sade_code_worker.scan.ir.sanitize import safe_env, safe_text
+from sade_code_worker.scan.ir.sanitize import clean_analysis, safe_env, safe_text
 from sade_code_worker.scan.model import Analysis
 from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.node.settings import _parse_env, resolve_services
@@ -58,6 +58,7 @@ class Project:
     starlette: set = field(default_factory=set)                 # route ids of Starlette Route / add_route registrations
     version_dependent: dict = field(default_factory=dict)       # route id / router key -> "file:line" (F-API-07 / 08)
     broken: set = field(default_factory=set)                    # router keys whose prefix FastAPI refuses
+    dependency_changes: list | None = None                      # _dependency_changes, read once
 
 
 def fastapi_projects(files: dict[str, str], scan_root: str | None) -> list[Project]:
@@ -347,6 +348,7 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
     analysis.ir_ledger = ledger
     if apis:
         analysis.privacy_flows = privacy.output()
+    clean_analysis(analysis)
     return analysis
 
 
@@ -578,6 +580,8 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
                 _decorated(project, values, objects, module, node, pending, issues)
             if node.type == "assignment":
                 _assigned(project, values, objects, module, node)
+            if node.type == "call":
+                _wrapper(project, values, objects, module, node)
     for obj in objects.values():
         if obj.kind == "app" and obj.key not in mounted:
             ledger.mount(Mount("root:" + obj.key, service, None, obj.key, [], Location(obj.module.path,
@@ -1052,13 +1056,15 @@ def _middleware(project, values, module, node, cls, keywords, apps) -> None:
 
 
 # callables an app is handed to that are no middleware: serverless adapters and test clients
-NOT_WRAPPERS = {"Mangum", "TestClient", "AsyncClient", "ASGITransport", "LifespanManager"}
+# a call taking the app that does not wrap it (sqladmin Admin(app, engine), clients and runners of tests)
+NOT_WRAPPERS = {"Mangum", "TestClient", "AsyncClient", "ASGITransport", "LifespanManager", "Admin", "FastAPI",
+                "APIRouter", "Starlette", "Mount", "Host", "Config", "Server"}   # uvicorn.Config(app), Server(config)
 
 
 def _assigned(project, values, objects, module, node) -> None:
-    """Two registrations written as assignments (review of #165: neither may leave a route anonymous):
-    `app.router.route_class = C` / `router.route_class = C`, the route class of that app's or router's routes; and
-    `app = Wrapper(app)`, an ASGI middleware wrapping the app by hand (a class not read is an unread middleware)."""
+    """A registration written as an assignment (review of #165: it may not leave a route anonymous):
+    `app.router.route_class = C` / `router.route_class = C`, the route class of that app's or router's routes (an
+    ASGI wrapper, `app = Wrapper(app)`, is read by _wrapper)."""
     left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
     if left is None or right is None:
         return
@@ -1068,19 +1074,31 @@ def _assigned(project, values, objects, module, node) -> None:
             owner = owner.child_by_field_name("object")
         for obj in _objects_of(project, values, objects, module, owner):
             obj.route_class, obj.route_class_module = right, module
+
+
+def _wrapper(project, values, objects, module, node) -> None:
+    """`Wrapper(app)` anywhere (app = Wrapper(app), application = Wrapper(app), uvicorn.run(Wrapper(app))): an ASGI
+    middleware wrapping the app by hand, whatever name the result is served under (review of #165); a class not read
+    is an unread middleware."""
+    if TEST_FILE.search(module.path):
         return
-    if right.type != "call" or re.match(r"(test_.*|.*_test\.py|conftest\.py)$", module.path.rsplit("/", 1)[-1]):
+    callee = node.child_by_field_name("function")
+    if callee is None or callee.type not in ("identifier", "attribute"):
         return
-    callee = right.child_by_field_name("function")
-    positional, keywords = arguments(right)
+    positional, keywords = arguments(node)
     wrapped = positional[0] if positional else keywords.get("app")
-    name = ((values.external(module, callee) if callee is not None else None) or module.text(callee)).rsplit(".", 1)[-1]
-    if wrapped is None or not name[:1].isupper() or name in PLAIN_MIDDLEWARE | NOT_WRAPPERS or \
-            module.text(left) != module.text(wrapped):     # admin = Admin(app, engine) uses the app, wraps nothing
+    name = (values.external(module, callee) or module.text(callee)).rsplit(".", 1)[-1]
+    if wrapped is None or not name[:1].isupper() or name in PLAIN_MIDDLEWARE | NOT_WRAPPERS:
         return
+    if node.parent is not None and node.parent.type == "attribute":
+        return                                         # StandaloneApplication(app, options).run(): a runner
+    found = values.resolve(module, callee)
+    if found and found[0] == "class" and access._method(found[1], found[2], "__call__") is None and \
+            re.search(r"\bBaseApplication\b", found[1].text(found[2].child_by_field_name("superclasses"))):
+        return                                         # a gunicorn application runs the app, it wraps nothing
     for obj in _objects_of(project, values, objects, module, wrapped):
         if obj.kind == "app":
-            project.middleware.append(("class", module, callee, module.site(right), obj.key))
+            project.middleware.append(("class", module, callee, module.site(node), obj.key))
 
 
 def _apps(project, values, objects, module, receiver) -> list:
@@ -1125,6 +1143,7 @@ def _access(project, route, computed, module, function, index):
     for owner, decorator in project.route_decorators.get(route.id, []):
         access.decorator(values, owner, decorator, found)
     access.handler_checks(values, module, function, found)
+    found.touched += _dependency_changes(project)
     if route.id not in project.starlette:
         found.unread += _includes(project, list(computed.routers))[1]
     applied, unplaced = applied_middleware(project, computed)
@@ -1136,6 +1155,88 @@ def _access(project, route, computed, module, function, index):
         [access.Middleware(site, "?", unknown=f"middleware at {site['file']}:{site['line']} is added to an app the "
                                              "scan did not resolve") for _, _, _, site in unplaced]
     return access.judgement(found, middleware, computed.raw, f"{module.path}:{module.line(function)}", index)
+
+
+TEST_FILE = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*\.py$|[^/]*_test\.py$|conftest\.py$)")
+REGISTERING = {"FastAPI", "APIRouter", "Starlette", "include_router", "add_api_route", "api_route", "get", "post", "put",
+               "patch", "delete", "head", "options", "trace", "route", "add_route", "mount"}
+
+
+def _dependency_changes(project) -> list[str]:
+    """Where the project changes what runs for its routes in a way the scan does not follow to a route (review of
+    #165): a dependencies list changed after it is made (router.dependencies.append(Depends(x)), += , = , setattr, a
+    list of Depends() appended to), dependencies passed through **kwargs to a registration, app.dependency_overrides,
+    the app's middleware list or stack changed (user_middleware, middleware_stack, a build_middleware_stack override).
+    None of the project's routes is then anonymous."""
+    if project.dependency_changes is None:
+        project.dependency_changes = []
+        values = Values(project.modules)
+        for module in sorted(set(project.modules.values()), key=lambda item: item.path):
+            if TEST_FILE.search(module.path):
+                continue                               # app.dependency_overrides in a test changes no served route
+            for node in walk(module.root):
+                what = _change(project, values, module, node)
+                if what:
+                    project.dependency_changes.append(f"{module.path}:{module.line(node)}: {what}")
+    return project.dependency_changes[:1]
+
+
+# a receiver that may be an app or a router when the scan does not resolve it to one
+ROUTER_NAME = re.compile(r"(?i)app|application|api|router|\w*_router|router_\w*|bp|blueprint")
+ROUTER_BASE = re.compile(r"\b(?:APIRouter|FastAPI|Starlette|APIRoute|Router)\b")
+
+
+def _routerish(project, values, module, receiver) -> bool:
+    """An app or a router: resolved to one, named like one, or self in a class deriving from one (fourth review of
+    #165: requests.post(url, **kw) and a model's self.dependencies are neither)."""
+    if receiver is None:
+        return False
+    if _objects_of(project, values, project.objects, module, receiver):
+        return True
+    text = module.text(receiver)
+    if text == "self":
+        cls = receiver.parent
+        while cls is not None and cls.type != "class_definition":
+            cls = cls.parent
+        return cls is not None and bool(ROUTER_BASE.search(module.text(cls.child_by_field_name("superclasses"))))
+    return bool(ROUTER_NAME.fullmatch(text.rsplit(".", 1)[-1]))
+
+
+def _change(project, values, module, node) -> str | None:
+    if node.type in ("assignment", "augmented_assignment"):
+        left_node = node.child_by_field_name("left")
+        left, right = module.text(left_node), module.text(node.child_by_field_name("right"))
+        if re.search(r"\.(?:middleware_stack|user_middleware)$|\.dependency_overrides\b", left) or \
+                left_node is not None and left_node.type == "attribute" and left.endswith(".dependencies") and \
+                _routerish(project, values, module, left_node.child_by_field_name("object")):
+            return f"{left[:60]} is changed here"
+        if node.type == "augmented_assignment" and re.search(r"\b(?:Depends|Security)\s*\(", right):
+            return f"a list of dependencies ({left[:40]}) is added to here"
+        return None
+    if node.type == "function_definition":
+        name = module.text(node.child_by_field_name("name"))
+        return "build_middleware_stack is overridden here" if name == "build_middleware_stack" else None
+    if node.type != "call":
+        return None
+    callee_node = node.child_by_field_name("function")
+    callee = module.text(callee_node)
+    receiver = callee_node.child_by_field_name("object") if callee_node is not None and \
+        callee_node.type == "attribute" else None
+    owner = receiver.child_by_field_name("object") if receiver is not None and receiver.type == "attribute" else None
+    if re.search(r"\.(?:user_middleware|dependency_overrides)\.\w+$", callee) or \
+            re.search(r"\.dependencies\.\w+$", callee) and _routerish(project, values, module, owner) or \
+            callee == "setattr" and re.match(r"""setattr\s*\([^,]+,\s*["'](?:dependencies|middleware_stack)["']""",
+                                             module.text(node)):
+        return f"{callee[:60]} changes what runs for the routes"
+    if re.search(r"\.(?:append|extend|insert)$", callee) and re.search(r"\b(?:Depends|Security)\s*\(",
+                                                                         module.text(node)):
+        return f"a list of dependencies is added to here ({callee[:40]})"
+    arguments_node = node.child_by_field_name("arguments")
+    if callee.rsplit(".", 1)[-1] in REGISTERING and arguments_node is not None and \
+            any(item.type == "dictionary_splat" for item in arguments_node.named_children) and \
+            (receiver is None or _routerish(project, values, module, receiver)):
+        return f"{callee[:40]} takes its options through **, which may carry dependencies"
+    return None
 
 
 def _route_dependencies(project, route, computed, values, unread: list | None = None) -> list:

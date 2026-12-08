@@ -265,7 +265,9 @@ RUST_CLIENT_API = {"hyper": re.compile(r"\bhyper::(?:client\b|Client\b|\{[^}]*\b
 _SECTION = re.compile(r"^\s*\[+\s*([^\]]+?)\s*\]+")
 _GROUP_OPENER = re.compile(r"""\s*["']?([\w.-]+)["']?\s*[:=]\s*[\[{(]?\s*$""")
 _KEYED = re.compile(r"""\s*["']?[\w.-]+["']?\s*[:=]""")
-_NOT_RUNTIME = re.compile(r"(?i)\b(dev|test|tests|docs|lint|build)\b|dev-|build-|-dev\b")
+# development groups / files; setup.cfg extras_require `testing =` and `typing =` too (review of #165)
+_NOT_RUNTIME = re.compile(r"(?i)\b(dev|develop|development|test|tests|testing|docs?|lint|linting|typing|build)\b|"
+                          r"dev-|build-|-dev\b")
 
 
 def unsupported_dependencies(files: dict[str, str], scan_root: str | None, language: str) -> list[dict]:

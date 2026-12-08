@@ -280,7 +280,8 @@ def secret(request: Request, auth: AuthService = Depends(get_auth)):
     return 1
 ''')
     rows = _rows(analysis)
-    assert _mode(rows[("GET", "/items")]) == "anonymous"
+    # the handler reads request.session: since the narrowed anonymous rule (third review of #165) that is unknown
+    assert _mode(rows[("GET", "/items")]) is None
     assert _mode(rows[("GET", "/secret")]) is None
 
 
