@@ -624,8 +624,8 @@ class Reader:
                 requests.add(name)
             self._param(module, name, annotation, default, variables, 0)
         for owner, node in dependencies:
-            for call in access.dependency_calls(self.values, owner, node):
-                self._depends(owner, call, None, variables, 1)
+            for holder, call in access.dependency_sites(self.values, owner, node, []):
+                self._depends(holder, call, None, variables, 1)
         for name in variables:                       # in the path template, not declared (F-REQ-01)
             self._add("path", name, {"type": "string"}, True)
         read = self._reads(module, function, requests) if requests else None
@@ -688,9 +688,15 @@ class Reader:
     def _param(self, module, name, annotation, default, variables, depth) -> None:
         owner, kind_node, metadata = self._annotation(module, annotation)
         marker = next(((owner, item) for item in metadata if self._marker(owner, item)), None)
-        required = not self._defaults(module, default)
-        if marker is None and self._marker(module, default):
-            marker = (module, default)
+        written = module, default
+        if default is not None and default.type in ("identifier", "attribute"):
+            # USER = Depends(verify) / LIMIT = Query(10): a default bound to a marker by name is that marker
+            found = self.values.resolve(module, default)
+            if found and found[0] == "assign" and self._marker(found[1], found[2]):
+                written = found[1], found[2]
+        required = not self._defaults(*written)
+        if marker is None and self._marker(*written):
+            marker = written
         kind = self._marker(*marker) if marker else None
         if kind == "depends":
             self._depends(marker[0], marker[1], (owner, kind_node), variables, depth + 1)
@@ -705,7 +711,7 @@ class Reader:
                 variables.remove(name)
             self._add("path", alias or name, schema, True)
         elif kind in ("query", "header", "cookie"):
-            convert = kind == "header" and module.text(keywords.get("convert_underscores")) != "False"
+            convert = kind == "header" and marker[0].text(keywords.get("convert_underscores")) != "False"
             model = self.model_class(owner, kind_node)
             if model is not None:                    # a parameter model (F-REQ-07): each field is a parameter
                 fields, config = self.fields(*model)

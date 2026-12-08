@@ -168,6 +168,7 @@ class _Obj:
     prefix: list = field(default_factory=list)
     root_path: list | None = None          # FastAPI(root_path=)
     dependencies: object = None            # the dependencies= list node
+    route_class: object = None             # APIRouter(route_class=) node
 
 
 def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = None,
@@ -389,7 +390,8 @@ def _objects(project: Project, values: Values) -> dict[str, _Obj]:
                     values.fragments(module, keywords["root_path"], _scope(module, node))
             if overridden:                 # a project subclass with its own __init__: what it passes on is not read
                 prefix = [Unknown(f"{overridden} overrides __init__; the prefix it gives is not read")]
-            found.setdefault(key, _Obj(key, kind, module, right, prefix, root_path, keywords.get("dependencies")))
+            found.setdefault(key, _Obj(key, kind, module, right, prefix, root_path, keywords.get("dependencies"),
+                                       keywords.get("route_class")))
     return found
 
 
@@ -782,6 +784,15 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
             for item in positional:
                 _starlette(project, values, objects, module, item, owner.key, service, ledger, pending, mounted,
                            issues, 0)
+    elif verb == "middleware" and node.parent is not None and node.parent.type == "call" and \
+            node.parent.child_by_field_name("function") is not None and \
+            node.parent.child_by_field_name("function").start_byte == node.start_byte:
+        # app.middleware("http")(auth): the decorator called by hand
+        outer = arguments(node.parent)[0]
+        target = _endpoint(values, module, outer[0] if outer else None)
+        for app in _apps(project, values, objects, module, receiver):
+            project.middleware.append(("function", *target, module.site(node), app) if target else
+                                      ("class", module, outer[0] if outer else None, module.site(node), app))
     elif verb == "add_middleware":
         _middleware(project, values, module, node, positional[0] if positional else None, keywords,
                     _apps(project, values, objects, module, receiver))
@@ -1012,7 +1023,7 @@ def _access(project, route, computed, module, function, index):
     values = Values(project.modules)
     found = access.Found()
     sites = [(owner, call, "handler_method") for owner, call, _ in access.handler_dependencies(values, module, function)]
-    sites += _route_dependencies(project, route, computed, values)
+    sites += _route_dependencies(project, route, computed, values, found.unread)
     for owner, call, scope in sites:
         access.follow(values, owner, call, scope, found)
     for owner, decorator in project.route_decorators.get(route.id, []):
@@ -1021,19 +1032,26 @@ def _access(project, route, computed, module, function, index):
     if route.id not in project.starlette:
         found.unread += _includes(project, list(computed.routers))[1]
     applied, unplaced = applied_middleware(project, computed)
-    middleware = [access.middleware(values, *item) for item in applied] + \
+    declaring = project.objects.get(route.router)
+    wrapped = access.route_class(values, declaring.module, declaring.route_class,
+                                 declaring.module.site(declaring.route_class)) \
+        if declaring is not None and declaring.route_class is not None and route.id not in project.starlette else None
+    middleware = ([wrapped] if wrapped is not None else []) + [access.middleware(values, *item) for item in applied] + \
         [access.Middleware(site, "?", unknown=f"middleware at {site['file']}:{site['line']} is added to an app the "
                                              "scan did not resolve") for _, _, _, site in unplaced]
     return access.judgement(found, middleware, computed.raw, f"{module.path}:{module.line(function)}", index)
 
 
-def _route_dependencies(project, route, computed, values) -> list:
+def _route_dependencies(project, route, computed, values, unread: list | None = None) -> list:
     """(module, Depends call, scope) of the route's dependencies= lists: its decorator ("route_method"), then its
-    routers, includes and application ("route_class"). They run on every request of the API."""
+    routers, includes and application ("route_class"). They run on every request of the API. An item of a list not
+    read is said in unread."""
+    unread = [] if unread is None else unread
     sites = []
     if route.id in project.route_dependencies:
         owner, node = project.route_dependencies[route.id]
-        sites += [(owner, call, "route_method") for call in access.dependency_calls(values, owner, node)]
+        sites += [(holder, call, "route_method")
+                  for holder, call in access.dependency_sites(values, owner, node, unread)]
     routers = list(computed.routers)
     apps = [position for position, key in enumerate(routers) if getattr(project.objects.get(key), "kind", "") == "app"]
     # a mounted sub-application does not inherit the parent's dependencies (F-API-13); Starlette routes take none
@@ -1042,8 +1060,8 @@ def _route_dependencies(project, route, computed, values) -> list:
         obj = project.objects.get(key)
         lists = ([(obj.module, obj.dependencies)] if obj is not None and obj.dependencies is not None else []) \
             + _includes(project, chain[position - 1:position + 1] if position else [])[0]
-        sites += [(owner, call, "route_class") for owner, node in lists
-                  for call in access.dependency_calls(values, owner, node)]
+        sites += [(holder, call, "route_class") for owner, node in lists if node is not None
+                  for holder, call in access.dependency_sites(values, owner, node, unread)]
     return sites
 
 

@@ -20,7 +20,7 @@ from sade_code_worker.scan.ir.facts import PARTIAL, UNRESOLVED, Call, ConfigRef,
     Unknown
 from sade_code_worker.scan.ir.sanitize import REDACTED, safe_env, safe_text
 from sade_code_worker.scan.python import database as db
-from sade_code_worker.scan.python.access import callable_target, dependency_calls, project_function
+from sade_code_worker.scan.python.access import callable_target, dependency_sites, project_function
 from sade_code_worker.scan.python.source import Module, Values, arguments, local_scope, parameters, string_value, walk
 
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "options", "head", "trace")
@@ -203,8 +203,8 @@ def flows(handler, settings, service_id, ledger, nodes, edges, issues, values: V
         for decorator in parent.named_children:
             call = decorator.named_children[0] if decorator.type == "decorator" and decorator.named_children else None
             listed = arguments(call)[1].get("dependencies") if call is not None and call.type == "call" else None
-            for depends in dependency_calls(values, module, listed):
-                _dependency(ctx, frame, module, depends)
+            for owner, depends in dependency_sites(values, module, listed, []):
+                _dependency(ctx, frame, owner, depends)
     for owner, depends in dependencies:
         _dependency(ctx, frame, owner, depends)
     _visit(ctx, frame)
@@ -425,8 +425,7 @@ def _bind_parameters(ctx: Ctx, frame: Frame) -> None:
         if name in frame.bound:
             continue
         owner, value = _annotated(ctx, module, annotation)
-        depends = [(module, call) for call in dependency_calls(ctx.values, module, default)] + \
-            [(owner, call) for call in dependency_calls(ctx.values, owner, value)]
+        depends = [*dependency_sites(ctx.values, module, default), *dependency_sites(ctx.values, owner, value)]
         for depends_module, call in depends[:1]:
             positional, keywords = arguments(call)
             target = positional[0] if positional else keywords.get("dependency")
@@ -506,8 +505,8 @@ def _parameter_depends(ctx: Ctx, module: Module, function):
     for _, annotation, default in parameters(module, function):
         owner, value = _annotated(ctx, module, annotation)
         typed = (owner, _type_name(owner, value))
-        yield from ((module, call, typed) for call in dependency_calls(ctx.values, module, default))
-        yield from ((owner, call, typed) for call in dependency_calls(ctx.values, owner, value))
+        yield from ((holder, call, typed) for holder, call in dependency_sites(ctx.values, module, default))
+        yield from ((holder, call, typed) for holder, call in dependency_sites(ctx.values, owner, value))
 
 
 def _type_name(module: Module, annotation):

@@ -388,10 +388,9 @@ class Trace:
         owner, declared = access._annotated(values, module, annotation)
         written = (module.text(default) if default is not None else "") + " " + \
             (owner.text(declared) if declared is not None else "")
-        dependency = next(access.dependency_calls(values, module, default), None)
-        holder = module
+        holder, dependency = next(access.dependency_sites(values, module, default), (module, None))
         if dependency is None:
-            dependency, holder = next(access.dependency_calls(values, owner, declared), None), owner
+            holder, dependency = next(access.dependency_sites(values, owner, declared), (owner, None))
         if dependency is not None:
             return self.dependency(holder, dependency, owner, declared, depth)
         base = type_name(owner, declared)

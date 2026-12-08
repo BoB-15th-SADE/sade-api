@@ -59,6 +59,7 @@ class Found:
     required: list = field(default_factory=list)      # (name, site, kind, scope) decided outside dependencies
     partial: list = field(default_factory=list)       # sites of a handler rejection on a branch not about a credential
     opaque: list = field(default_factory=list)        # sites where a credential goes to a library call not read
+    handler_reads: list = field(default_factory=list) # sites where the handler itself reads a credential
 
 
 @dataclass
@@ -81,11 +82,35 @@ def _kind(text: str) -> str:
     return "403" if re.search(r"\b403\b|HTTP_403", text) else "401" if REJECT.search(text) else "other"
 
 
-def dependency_calls(values, module, node):
-    """Depends(x) / Security(x) calls inside an expression (a default, an Annotated[...] or a dependencies= list)."""
-    for item in walk(node) if node is not None else ():
+def dependency_sites(values, module, node, unread: list | None = None, depth: int = 0):
+    """(module, Depends(x) / Security(x) call) inside an expression (a default, an Annotated[...] or a dependencies=
+    list), following a name bound to one or to a list of them (USER = Depends(verify); common = [Depends(a)]).
+    unread: given for a dependencies= list, every item of which is a dependency; an item not read is said there."""
+    if node is None:
+        return
+    if node.type in ("identifier", "attribute"):
+        found = values.resolve(module, node) if depth < DEPTH else None
+        if found and found[0] == "assign":
+            yield from dependency_sites(values, found[1], found[2], unread, depth + 1)
+        elif unread is not None:
+            unread.append(f"{module.path}:{module.line(node)}: dependencies {safe_text(module.text(node))[:80]} "
+                          "is not read")
+        return
+    if unread is not None and node.type in ("list", "tuple", "set", "parenthesized_expression", "binary_operator"):
+        for item in node.named_children:
+            if item.type != "comment":
+                yield from dependency_sites(values, module, item, unread, depth)
+        return
+    if node.type == "call" and values.external(module, node.child_by_field_name("function")) in DEPENDS:
+        yield module, node
+        return
+    if unread is not None:
+        unread.append(f"{module.path}:{module.line(node)}: dependencies {safe_text(module.text(node))[:80]} is not "
+                      "read")
+        return
+    for item in walk(node):
         if item.type == "call" and values.external(module, item.child_by_field_name("function")) in DEPENDS:
-            yield item
+            yield module, item
 
 
 def _annotated(values, module, annotation):
@@ -102,11 +127,11 @@ def _annotated(values, module, annotation):
 def handler_dependencies(values, module, function):
     """(module, Depends call, scope) of a handler's parameters."""
     for _, annotation, default in parameters(module, function):
-        for call in dependency_calls(values, module, default):
-            yield module, call, "handler_method"
-        owner, value = _annotated(values, module, annotation)
-        for call in dependency_calls(values, owner, value):
+        for owner, call in dependency_sites(values, module, default):
             yield owner, call, "handler_method"
+        owner, value = _annotated(values, module, annotation)
+        for holder, call in dependency_sites(values, owner, value):
+            yield holder, call, "handler_method"
 
 
 def follow(values, module, call, scope, found: Found, depth=0, declared_at=None) -> None:
@@ -426,9 +451,18 @@ def decorator(values, module, node, found: Found) -> None:
     text = owner.text(function)
     rejects = [item for item in walk(function) if item.type in ("raise_statement", "return_statement")
                and REJECT.search(owner.text(item))]
+    names = {name for item in walk(function) if item.type == "function_definition"
+             for name, *_ in parameters(owner, item)} - {"self", "cls"}
+    handed = None if rejects else _handed(values, owner, function, names, set())
     if rejects:
         found.required.append((safe_text(module.text(callee))[:80],
                                _site(owner, rejects[0]), _kind(owner.text(rejects[0])), "handler_method"))
+    elif handed and handed[0] == "reject":
+        found.required.append((safe_text(module.text(callee))[:80], _site(owner, function), handed[1],
+                               "handler_method"))
+    elif handed:
+        found.unread.append(f"{owner.path}:{owner.line(function)}: decorator {safe_text(module.text(callee))[:80]} "
+                            + handed[1])
     elif CREDENTIAL.search(text):
         found.unread.append(f"{owner.path}:{owner.line(function)}: decorator {safe_text(module.text(callee))[:80]} "
                             "reads a "
@@ -446,16 +480,15 @@ def _credential_parameter(values, module, name, annotation, default) -> bool:
     if CREDENTIAL_NAME.search(name) or re.search(r"\bSecurity\s*\(", text) or \
             re.search(r"\b(?:Header|Cookie)\s*\(", text) and CREDENTIAL_NAME.search(text):
         return True
-    for node in (item for top in (default, annotation) if top is not None for item in walk(top)):
-        if node.type != "call" or not module.text(node.child_by_field_name("function")).endswith("Depends"):
-            continue
+    for owner, node in [*dependency_sites(values, module, default),
+                        *dependency_sites(values, *_annotated(values, module, annotation))]:
         positional, keywords = arguments(node)
         target = positional[0] if positional else keywords.get("dependency")
         if target is None:
             continue
-        if _scheme(values, module, target):
+        if _scheme(values, owner, target):
             return True
-        resolved = values.resolve(module, target) if target.type in ("identifier", "attribute") else None
+        resolved = values.resolve(owner, target) if target.type in ("identifier", "attribute") else None
         if resolved and resolved[0] == "assign" and _scheme(values, resolved[1], resolved[2]):
             return True
     return False
@@ -480,16 +513,28 @@ def handler_checks(values, module, function, found: Found) -> None:
     condition, some branch (partial); in another except clause or with no condition, not a credential check the scan
     can tell (unread: the access is unknown)."""
     body = function.child_by_field_name("body") or function
-    names = {name for name, annotation, default in parameters(module, function)
-             if _credential_parameter(values, module, name, annotation, default)}
+    names = set()
+    for name, annotation, default in parameters(module, function):
+        if _credential_parameter(values, module, name, annotation, default):
+            names.add(name)
+            found.handler_reads.append(_site(module, default if default is not None else annotation
+                                             if annotation is not None else function))
     for node in walk(body):
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         read = module.text(right) if node.type == "assignment" and left is not None and \
             left.type == "identifier" else ""
         if re.search(r"\.(?:headers|cookies)\b", read) and CREDENTIAL_NAME.search(read):
             names.add(module.text(left))
+        # request.headers.get("authorization") / request.cookies["session"] read anywhere in the handler (a response
+        # header the handler sets is no read)
+        if node.type in ("call", "subscript") and re.match(r"\w+\.(?:headers|cookies)\b", module.text(node)) and \
+                CREDENTIAL_NAME.search(module.text(node)) and not (
+                    node.parent is not None and node.parent.type == "assignment" and
+                    node.parent.child_by_field_name("left") is not None and
+                    node.parent.child_by_field_name("left").start_byte == node.start_byte):
+            found.handler_reads.append(_site(module, node))
     for item in walk(body):
-        if item.type != "raise_statement" or not REJECT.search(module.text(item)):
+        if not _handler_rejection(module, item):
             continue
         branch = item.parent
         while branch is not None and branch != function and \
@@ -504,7 +549,8 @@ def handler_checks(values, module, function, found: Found) -> None:
             branch.type in ("if_statement", "elif_clause") else None
         if condition is None:
             where = "in an except clause" if inside else "with no condition"
-            found.unread.append(f"{module.path}:{module.line(item)}: the handler raises {_kind(module.text(item))} "
+            verb = "raises" if item.type == "raise_statement" else "answers"
+            found.unread.append(f"{module.path}:{module.line(item)}: the handler {verb} {_kind(module.text(item))} "
                                 f"{where}; whether that is a credential check is not known")
             continue
         on_credential = CREDENTIAL_NAME.search(module.text(condition)) or any(
@@ -514,20 +560,32 @@ def handler_checks(values, module, function, found: Found) -> None:
             found.required.append(("handler", _site(module, item), _kind(module.text(item)), "handler_method"))
         else:
             found.partial.append(_site(module, item))
-    _handler_uses(values, module, function, found)
+    _handler_uses(values, module, function, found, names)
 
 
-def _handler_uses(values, module, function, found: Found) -> None:
-    """A2: the value a scheme parameter of the handler gives (token = Depends(oauth2)) handed to a call in the
-    handler: a verification call verifies it; another library's function leaves verification unknown (opaque)."""
-    schemed = set()
+def _handler_rejection(module, item) -> bool:
+    """A 401 / 403 the handler gives: raised, returned (return JSONResponse(status_code=401)) or set on the response
+    (response.status_code = 401)."""
+    if item.type in ("raise_statement", "return_statement"):
+        return bool(REJECT.search(module.text(item)))
+    if item.type == "assignment":
+        left, right = item.child_by_field_name("left"), item.child_by_field_name("right")
+        return left is not None and right is not None and module.text(left).endswith(".status_code") and             bool(REJECT.search(module.text(right)))
+    return False
+
+
+def _handler_uses(values, module, function, found: Found, names: set) -> None:
+    """A2: the value a scheme parameter of the handler gives (token = Depends(oauth2)), or another credential the
+    handler reads (names), handed to a call in the handler: a verification call verifies it; another library's
+    function leaves verification unknown (opaque)."""
+    schemed = set(names)
     for name, _, default in parameters(module, function):
-        for call in dependency_calls(values, module, default):
+        for owner, call in dependency_sites(values, module, default):
             positional, keywords = arguments(call)
             target = positional[0] if positional else keywords.get("dependency")
-            resolved = values.resolve(module, target) if target is not None and \
+            resolved = values.resolve(owner, target) if target is not None and \
                 target.type in ("identifier", "attribute") else None
-            if _scheme(values, module, target) or resolved and resolved[0] == "assign" and \
+            if _scheme(values, owner, target) or resolved and resolved[0] == "assign" and \
                     _scheme(values, resolved[1], resolved[2]):
                 schemed.add(name)
     for item in walk(function.child_by_field_name("body") or function) if schemed else ():
@@ -614,8 +672,16 @@ def middleware(values, kind, module, node, site) -> Middleware:
         if node is None:
             return Middleware(site, "?", unknown=f"middleware at {site['file']}:{site['line']} has no dispatch")
     found = Middleware(site, module.text(node.child_by_field_name("name"))[:80])
+    names = [name for name, *_ in parameters(module, node) if name not in ("self", "cls")]
+    requests, nexts = set(names[:1]), {*names[1:2], "self.app"}
     for statement in (node.child_by_field_name("body") or node).named_children:
         text = module.text(statement)
+        handed = _handed(values, module, statement, requests, nexts)
+        if handed and handed[0] == "unknown":
+            found.unknown = found.unknown or f"middleware {found.name} at {site['file']}:{site['line']} {handed[1]}"
+        if handed and handed[0] == "reject":
+            text += f" {handed[1]}"          # the kind it rejects with, read as if written here
+            found.verifies = found.verifies or handed[2]
         if statement.type == "if_statement":
             condition = module.text(statement.child_by_field_name("condition"))
             predicate = path_predicate(condition)
@@ -632,14 +698,95 @@ def middleware(values, kind, module, node, site) -> Middleware:
                 continue
         if REJECT.search(text) and found.everywhere is None:
             found.everywhere = {**_site(module, statement), "kind": _kind(text)}
-    found.verifies = any(item.type == "call" and values.external(module, item.child_by_field_name("function")) in VERIFY
-                         for item in walk(node))
+    found.verifies = found.verifies or any(
+        item.type == "call" and values.external(module, item.child_by_field_name("function")) in VERIFY
+        for item in walk(node))
     # a header the middleware sets on its response (`resp.headers["x-app"] = "1"`) is no credential it reads
     read = RESPONSE_HEADER_WRITE.sub("", module.text(node))
     if found.everywhere is None and not found.when and CREDENTIAL.search(read):
         found.unknown = found.unknown or f"middleware {found.name} at {site['file']}:{site['line']} reads a " \
             "credential and no rejection was read"
     return found
+
+
+def _handed(values, module, node, requests: set, nexts: set, depth: int = 0):
+    """What the calls in node that are handed the request do (a middleware delegating its check, `await
+    check(request)`): ("reject", "401" / "403", verifies) when a project function on the way rejects; ("unknown", why)
+    when the request goes to a function the scan does not read (a library's, a method not resolved, too deep) or one
+    reads a credential and no rejection was read; None when nothing is handed on or what is read rejects nothing and
+    reads no credential."""
+    unknown = None
+    for item in walk(node):
+        if item.type != "call":
+            continue
+        callee = item.child_by_field_name("function")
+        positional, keywords = arguments(item)
+        if callee is None or module.text(callee) in nexts or \
+                not any(module.text(arg) in requests for arg in [*positional, *keywords.values()]):
+            continue
+        text = safe_text(module.text(callee))[:80]
+        external = values.external(module, callee)
+        target = values.resolve(module, callee) if external is None and callee.type in ("identifier", "attribute") \
+            else None
+        if not (target and target[0] == "function") or depth >= DEPTH:
+            unknown = unknown or (f"hands the request to {text} at {module.path}:{module.line(item)}, which is not "
+                                  "read")
+            continue
+        owner, function = target[1], target[2]
+        body = function.child_by_field_name("body") or function
+        rejects = [inner for inner in walk(body) if _handler_rejection(owner, inner) or
+                   inner.type == "raise_statement" and _exception_status(values, owner, inner)]
+        verifies = any(inner.type == "call" and values.external(owner, inner.child_by_field_name("function")) in VERIFY
+                       for inner in walk(body))
+        if rejects:
+            kind = _kind(owner.text(rejects[0])) if REJECT.search(owner.text(rejects[0])) else \
+                _exception_status(values, owner, rejects[0])
+            return "reject", kind, verifies
+        inner_names = {name for name, *_ in parameters(owner, function)} - {"self", "cls"}
+        deeper = _handed(values, owner, body, inner_names, set(), depth + 1)
+        if deeper and deeper[0] == "reject":
+            return deeper
+        if deeper or CREDENTIAL.search(RESPONSE_HEADER_WRITE.sub("", owner.text(body))):
+            unknown = unknown or (deeper[1] if deeper else f"hands the request to {text}, which reads a credential "
+                                                             "and rejects nothing the scan read")
+    return ("unknown", unknown) if unknown else None
+
+
+def route_class(values, module, node, site) -> Middleware | None:
+    """APIRouter(route_class=C): a project APIRoute subclass whose get_route_handler wraps every route of the router
+    (the FastAPI docs' custom route class); it rejects (required), is not read (unknown) or does neither (None)."""
+    name = values.external(module, node) if node is not None else None
+    if name is not None and name.rsplit(".", 1)[-1] == "APIRoute":
+        return None
+    text = safe_text(module.text(node))[:80] if node is not None else "?"
+    target = values.resolve(module, node) if node is not None and node.type in ("identifier", "attribute") else None
+    if not (target and target[0] == "class"):
+        return Middleware(site, text, unknown=f"route class {text} at {site['file']}:{site['line']} is not read")
+    owner, cls = target[1], target[2]
+    method = _method(owner, cls, "get_route_handler")
+    if method is None:
+        return Middleware(site, text, unknown=f"route class {text} at {site['file']}:{site['line']} defines no "
+                                              "get_route_handler the scan read")
+    rejects = [item for item in walk(method) if _handler_rejection(owner, item) or
+               item.type == "raise_statement" and _exception_status(values, owner, item)]
+    requests = {name for item in walk(method) if item.type == "function_definition"
+                for name, *_ in parameters(owner, item)} - {"self", "cls"}
+    # the wrapped handler itself (original = super().get_route_handler()) is the route, not a check
+    nexts = {owner.text(item.child_by_field_name("left")) for item in walk(method) if item.type == "assignment"
+             and "get_route_handler" in owner.text(item.child_by_field_name("right"))}
+    handed = None if rejects else _handed(values, owner, method, requests, nexts)
+    verifies = any(item.type == "call" and values.external(owner, item.child_by_field_name("function")) in VERIFY
+                   for item in walk(method))
+    if rejects or handed and handed[0] == "reject":
+        kind = (_kind(owner.text(rejects[0])) if REJECT.search(owner.text(rejects[0])) else
+                _exception_status(values, owner, rejects[0])) if rejects else handed[1]
+        return Middleware(site, text, everywhere={**_site(owner, rejects[0] if rejects else method), "kind": kind},
+                          verifies=verifies or bool(handed and handed[2]))
+    if handed or CREDENTIAL.search(RESPONSE_HEADER_WRITE.sub("", owner.text(method))):
+        return Middleware(site, text, unknown=f"route class {text} at {site['file']}:{site['line']} "
+                                              + (handed[1] if handed else "reads a credential and rejects nothing the "
+                                                                          "scan read"))
+    return None
 
 
 def path_predicate(condition: str):
@@ -691,9 +838,11 @@ def judgement(found: Found, middleware_: list, path: str | None, where: str, ind
         bool(found.schemes) and any(site.get("verifies") for site in found.rejects)
     if auto or (checked and not found.skipped) or required:
         mode = "required"
+        # A2: the credential goes where the scan cannot read; a rejection decided outside the dependencies (a
+        # middleware, a decorator, the handler) whose check is not a verification the scan saw: not known either
         conditions = ["token_verification"] if verified else \
             ["credential_presence_only"] if (auto or checked and found.schemes) and not found.opaque else \
-            ["unverified_unknown"] if found.opaque else []        # A2: the credential goes where the scan cannot read
+            ["unverified_unknown"]
         if not verified and found.opaque:
             site = found.opaque[0]
             issues.append({"code": "ACCESS_DECLARATION_UNRESOLVED", "at": f"/apis/{index}/code/access",
@@ -701,11 +850,16 @@ def judgement(found: Found, middleware_: list, path: str | None, where: str, ind
                                      f"{site['call']} at {site['file']}:{site['line']}, which is not read"})
     elif found.schemes and (found.verified or found.rejects) and found.skipped:
         mode, conditions = "optional", ["credential_branch_skipped"] + (["token_verification"] if verified else [])
-    elif found.partial and not unknown:
+    elif found.partial and not unknown and not found.handler_reads:
         mode, conditions = "optional", []
-    elif found.schemes or found.reads or found.rejects or unknown:
+    elif found.schemes or found.reads or found.rejects or unknown or found.handler_reads or found.opaque:
+        # anonymous only when everything was read and nothing touches a credential
         mode, conditions = "unknown", []
-        if found.schemes and not unknown:
+        if (found.handler_reads or found.opaque) and not unknown and not found.schemes and not found.reads:
+            site = (found.handler_reads or found.opaque)[0]
+            unknown.append(f"the handler reads a credential at {site['file']}:{site['line']} and no rejection was "
+                           "read")
+        elif found.schemes and not unknown:
             unknown.append("the security scheme lets a request without a credential in (auto_error=False) and no "
                            "rejection was read")
         elif (found.reads or found.rejects) and not unknown:
