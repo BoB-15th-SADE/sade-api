@@ -65,6 +65,22 @@ def test_php_failure_keeps_spring_and_node_results(monkeypatch):
     _failure(artifacts, "PHP")
 
 
+def test_a_php_compose_reading_failure_keeps_spring_and_node_results(monkeypatch):
+    # review of #133: the PHP view's Compose reading runs inside the PHP isolation
+    real, calls = languages.analyze_compose, []
+
+    def compose(files):
+        calls.append(1)
+        if len(calls) > 1:                         # the first reading is the whole scan's, the next one PHP's
+            raise RuntimeError("compose failed on purpose")
+        return real(files)
+    monkeypatch.setattr(languages, "analyze_compose", compose)
+    artifacts = scan("polyglot_shop")
+    keys = _keys(artifacts)
+    assert SPRING in keys and NODE <= keys and not PHP & keys
+    _failure(artifacts, "PHP")
+
+
 def test_a_scan_whose_only_analyzer_fails_still_fails(monkeypatch):
     monkeypatch.setattr(languages, "analyze_node", _raise)
     with pytest.raises(RuntimeError, match="on purpose"):
@@ -74,7 +90,8 @@ def test_a_scan_whose_only_analyzer_fails_still_fails(monkeypatch):
 def test_a_log_only_api_after_a_language_failure_is_not_shadow_in_the_mapping(monkeypatch):
     """Review of #133: the Mapper reads LANGUAGE_ANALYSIS_FAILED. With the PHP analysis failed on purpose, a logged API
     the scanned code does not list is not Shadow: the failed analyzer's services are not known, so this holds for every
-    service of the repository (bff is Node.js) and for one no code declares (billing, the PHP service)."""
+    service of the repository (bff is Node.js). billing (the PHP service) is declared by no code or spec of the run, so
+    it could not be Shadow anyway and keeps no failure mark (second review of #133)."""
     from sade_analysis_worker.mapping import MappingInputs, build_results
 
     def logged(service, path, calls):
@@ -95,4 +112,28 @@ def test_a_log_only_api_after_a_language_failure_is_not_shadow_in_the_mapping(mo
     assert statuses(scan("polyglot_shop"))["bff:GET:/api/hidden"] == ("shadow", 3, None)
     monkeypatch.setattr(php, "analyze_php", _raise)
     assert statuses(scan("polyglot_shop")) == {"bff:GET:/api/hidden": ("unknown", 3, "language_analysis_failed"),
-                                               "billing:GET:/api/invoices/{}": ("unknown", 2, "language_analysis_failed")}
+                                               "billing:GET:/api/invoices/{}": ("unknown", 2, None)}
+
+
+def test_only_an_api_that_could_be_shadow_is_marked_after_a_language_failure(monkeypatch):
+    """Review of #133: usage.undetermined = language_analysis_failed only where the failure stops a Shadow: a log-only
+    API never answered with a 2xx, or an API documentation page, is unknown anyway and keeps no failure mark."""
+    from sade_analysis_worker.mapping import MappingInputs, build_results
+
+    def logged(path, counts):
+        return {"sade.service": "bff", "http.request.method": "GET", "sade.path_template": path,
+                "sade.calls": sum(counts.values()), "sade.status_counts": counts,
+                "sade.first_seen": "2026-12-08T01:00:00Z", "sade.last_seen": "2026-12-08T02:00:00Z"}
+    logs = {"sade.window": {"from": "2026-12-08T00:00:00Z", "to": "2026-12-09T00:00:00Z"},
+            "sade.apis": [logged("/api/hidden", {"200": 3}), logged("/api/gone", {"404": 4}),
+                          logged("/v3/api-docs", {"200": 1})]}
+    monkeypatch.setattr(php, "analyze_php", _raise)
+    artifacts = scan("polyglot_shop")
+    inventory, _ = build_results(MappingInputs("run", code_inventory=artifacts["code_inventory.json"],
+                                               code_flow=artifacts["code_flow.json"], log_inventory=logs))
+    rows = {api["sade.api_key"]: (api["sade.status"], api["sade.usage"].get("undetermined"))
+            for api in inventory["sade.apis"] if api["sade.api_key"].startswith("bff:GET:/")}
+    assert {key: rows[key] for key in ("bff:GET:/api/hidden", "bff:GET:/api/gone", "bff:GET:/v3/api-docs")} == {
+        "bff:GET:/api/hidden": ("unknown", "language_analysis_failed"),
+        "bff:GET:/api/gone": ("unknown", None),
+        "bff:GET:/v3/api-docs": ("unknown", None)}
