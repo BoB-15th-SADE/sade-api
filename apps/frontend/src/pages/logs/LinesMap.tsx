@@ -15,7 +15,32 @@ import {
   type StreamSample,
 } from '../../logs/model';
 import { FillNote, Help, MapTables, Note, inputClass, selectClass } from './parts';
+import { Hint } from '../../components/values';
+import { CircleHelp } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+// The two kinds of log lines: what a key means depends on who wrote them (service.name, destination.address).
+const LOG_KINDS = [
+  { gateway: false, name: 'App log',
+    help: 'Access log the app wrote itself. service.name is the app and the APIs belong to it; destination.address is where the app sent a request. For example FastAPI or Spring apps.' },
+  { gateway: true, name: 'Gateway log',
+    help: 'Log of a gateway (reverse proxy) in front of the app. The APIs belong to the service behind the gateway, and Flow draws clients, the gateway and the service. For example Caddy, nginx or Traefik.' },
+] as const;
+
+// The kind names stay as written in every language (App log, Gateway log), like on the radio buttons.
+const KIND_NAMES = new Set<string>(LOG_KINDS.map(kind => kind.name));
+
+// A ? that shows what a choice or a field means on hover (and on keyboard focus), instead of a paragraph below it.
+function About({ text, name }: { text: string; name: string }) {
+  const t = useT();
+  return (
+    <Hint hint={t(text)}>
+      <button type="button" aria-label={t('About {kind}', { kind: KIND_NAMES.has(name) ? name : t(name) })} className="inline-flex text-muted-foreground hover:text-foreground">
+        <CircleHelp aria-hidden="true" className="size-4" />
+      </button>
+    </Hint>
+  );
+}
 
 export interface LinesChoice {
   choice: StreamChoice;
@@ -80,21 +105,30 @@ export function LinesMap({ fields, files, value, onChange }: {
       {unread > 0 && <Note>{t('Lines that are neither JSON nor an nginx or Apache access log are not stored.')}</Note>}
       <Help>{t('Keys found in the lines. Suggestions come from common key names (Caddy, Traefik, nginx); check each value. Other formats in the same file are read with the suggested keys too.')}</Help>
       <div className="flex flex-col gap-2 border border-line px-4 py-3">
-        <label className="flex items-center gap-2 text-[14.5px] font-semibold">
-          <input
-            type="checkbox"
-            checked={value.gateway}
-            onChange={e => {
-              const on = e.target.checked;
-              onChange(c => ({ ...c, gateway: on, service: on ? (c.service || 'caddy') : c.service }));
-            }}
-          />
-          {t('A gateway (reverse proxy) in front of a service wrote these lines')}
-        </label>
+        {/* Who wrote the lines: the app itself, or a gateway in front of it. Short names; what each means on hover. */}
+        <div role="radiogroup" aria-label={t('Log type')} className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[14.5px]">
+          <span className="font-semibold">{t('Log type')}</span>
+          {LOG_KINDS.map(kind => (
+            <span key={kind.name} className="inline-flex items-center gap-1.5">
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="log-kind"
+                  checked={value.gateway === kind.gateway}
+                  onChange={() => onChange(c => ({ ...c, gateway: kind.gateway, service: kind.gateway ? (c.service || 'caddy') : c.service }))}
+                />
+                {kind.name}
+              </label>
+              <About text={kind.help} name={kind.name} />
+            </span>
+          ))}
+        </div>
         {value.gateway && (
           <>
             <div className="flex flex-wrap items-center gap-2 text-[14px]">
-              <span className="w-56 text-muted-foreground">{t('Service behind the gateway')}</span>
+              <span className="inline-flex w-56 items-center gap-1.5 text-muted-foreground">{t('Service behind the gateway')}
+                <About text="The gateway name goes in service.name and the service behind it in destination.address, so the APIs belong to that service and Flow shows clients, the gateway and the service. Leave it empty when the lines carry the upstream (Caddy log_append upstream)." name="Service behind the gateway" />
+              </span>
               <input
                 className={cn(inputClass, 'flex-1')}
                 value={value.upstream}
@@ -109,7 +143,9 @@ export function LinesMap({ fields, files, value, onChange }: {
               />
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[14px]">
-              <span className="w-56 text-muted-foreground">{t('Environment of the gateway')}</span>
+              <span className="inline-flex w-56 items-center gap-1.5 text-muted-foreground">{t('Environment of the gateway')}
+                <About text="With an environment, each line records which client reached which service through the gateway (the forwarded client only when the peer of the gateway is inside the network). It counts as confirmed access only when the lines carry the upstream status (Caddy log_append upstream_status)." name="Environment of the gateway" />
+              </span>
               <input
                 className={cn(inputClass, 'w-40')}
                 value={value.environment}
@@ -122,8 +158,6 @@ export function LinesMap({ fields, files, value, onChange }: {
                 }}
               />
             </div>
-            <Help>{t('With an environment, each line records which client reached which service through the gateway (the forwarded client only when the peer of the gateway is inside the network). It counts as confirmed access only when the lines carry the upstream status (Caddy log_append upstream_status).')}</Help>
-            <Help>{t('The gateway name goes in service.name and the service behind it in destination.address, so the APIs belong to that service and Flow shows clients, the gateway and the service. Leave it empty when the lines carry the upstream (Caddy log_append upstream).')}</Help>
           </>
         )}
       </div>
