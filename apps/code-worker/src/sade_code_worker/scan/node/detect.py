@@ -38,6 +38,7 @@ class NodePackage:
     manifest: dict
     frameworks: dict[str, dict] = field(default_factory=dict)     # express / nestjs / node-http -> evidence
     unsupported: dict[str, dict] = field(default_factory=dict)    # display name -> evidence
+    compose_key: str | None = None      # the Compose service known to build it (a shared Dockerfile's build args)
 
     @property
     def name(self) -> str | None:
