@@ -205,8 +205,9 @@ export function CsvPage() {
       const environment = savedGateway && !isRule(savedGateway) ? savedGateway.environment : 'prod';
       // A Caddy log is a gateway's: its name is the gateway, and the service behind it is typed (the saved one first).
       const gateway = savedType ? savedType.kind === 'fixed' && savedType.value === 'gateway' : isCaddy(samples);
-      // A key for the service when the lines have one (an app's own JSON log); otherwise a name to type.
-      const service = choice['service.name']?.length && !gateway ? null : saved?.kind === 'fixed' ? saved.value : gateway ? 'caddy' : '';
+      // A key for the service when the lines have one (an app's own JSON log); otherwise a name to type, empty until
+      // typed (the saved one first).
+      const service = choice['service.name']?.length && !gateway ? null : saved?.kind === 'fixed' ? saved.value : '';
       const upstream = savedUpstream?.kind === 'fixed' ? savedUpstream.value : '';
       setKind('lines');
       setLineFiles(readLines);
