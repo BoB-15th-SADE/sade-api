@@ -24,9 +24,12 @@ class Param:
 @dataclass(frozen=True)
 class EnvRef:
     """process.env.NAME / ${NAME}: the value comes from the service's deployment (Config facts); `default` is the
-    fallback the source itself gives (`process.env.X || '/v0'`), used only when the deployment does not set it."""
+    fallback the source itself gives (`process.env.X || '/v0'`), used only when the deployment does not set it.
+    `trims`: what the source cuts off the deployed value, in order: ("end" | "start", text), text "" for whitespace
+    (Rust `.trim_end_matches('/')`); applied to the value the deployment sets."""
     name: str
     default: str | None = None
+    trims: tuple = ()
 
 
 @dataclass(frozen=True)
