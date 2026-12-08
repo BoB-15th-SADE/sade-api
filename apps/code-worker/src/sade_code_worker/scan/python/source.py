@@ -271,7 +271,8 @@ class Values:
             return "module", self.modules[f"{target}.{attribute}"]
         if target in self.modules:
             return self.resolve_name(self.modules[target], attribute, depth + 1)
-        return "external", target, attribute
+        from sade_code_worker.scan.python.library import library_class      # it parses with this module
+        return library_class(target, attribute) or ("external", target, attribute)
 
     def resolve(self, module: Module, node: Node, depth: int = 0):
         """resolve_name for an identifier or a dotted attribute (module.name); an import in an enclosing function body

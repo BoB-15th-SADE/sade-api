@@ -126,8 +126,8 @@ def touches(values, module, function, depth: int = 0, seen: set | None = None) -
     """The first thing in a function, or in a project function, class or method it calls, that a credential check can
     be made of ("file:line: what"); None when there is none (A8 narrowed, above)."""
     seen = set() if seen is None else seen
-    if function is None or (module.path, function.start_byte) in seen:
-        return None
+    if function is None or (module.path, function.start_byte) in seen or module.path.startswith("<"):
+        return None                       # a library class read from its signature (library.py) only stores values
     seen.add((module.path, function.start_byte))
     functions = [function, *(item for item in walk(function) if item.type == "function_definition")]
     requests = {name for item in functions for name, annotation, _ in parameters(module, item)
@@ -664,6 +664,8 @@ IDENTITY = re.compile(r"\w+\.(?:user|auth|state\.\w*(?:user|principal|identity|c
 SCOPE_IDENTITY = re.compile(r"""\w+\.scope\[\s*["'](?:user|auth)["']\s*\]""")
 # a credential by its name (header / cookie key, parameter or local name); a bare .headers / .cookies read is not one
 CREDENTIAL_NAME = re.compile(r"\.user\b|authori[sz]ation|token|credential|api[_-]?key|session", re.IGNORECASE)
+# a login takes the password in its own form or body (OAuth2PasswordRequestForm, password: str, body.password)
+LOGIN_FORM = re.compile(r"\bOAuth2PasswordRequestForm\w*\b")
 
 
 def _credential_parameter(values, module, name, annotation, default) -> bool:
@@ -738,6 +740,12 @@ def handler_checks(values, module, function, found: Found) -> None:
                     node.parent.child_by_field_name("left") is not None and
                     node.parent.child_by_field_name("left").start_byte == node.start_byte):
             found.handler_reads.append(_site(module, node))
+    listed = parameters(module, function)
+    login = any(name in ("password", "passwd") or any(node is not None and LOGIN_FORM.search(module.text(node))
+                                                      for node in (annotation, default))
+                for name, annotation, default in listed) or any(
+        re.search(rf"\b{re.escape(name)}\.password\b", module.text(body)) for name, *_ in listed)
+    answers = set()                                  # "file:line" of a login's answer to a wrong password
     for item in walk(body):
         if not _handler_rejection(module, item):
             continue
@@ -760,6 +768,10 @@ def handler_checks(values, module, function, found: Found) -> None:
             continue
         on_credential = CREDENTIAL_NAME.search(module.text(condition)) or any(
             node.type == "identifier" and module.text(node) in names for node in walk(condition))
+        if login and not any(node.type == "identifier" and module.text(node) in names for node in walk(condition)) \
+                and not re.search(r"\.(?:headers|cookies)\b", module.text(condition)):
+            answers.add(f"{module.path}:{module.line(item)}")
+            continue        # a login answering a wrong password sent in its body: no credential the route requires
         # F-AUTH-13: a 401 (the request is not authenticated) checked on the handler's unconditional path
         if on_credential or _kind(module.text(item)) == "401" and _unconditional(function, branch):
             found.required.append(("handler", _site(module, item), _kind(module.text(item)), "handler_method"))
@@ -774,7 +786,7 @@ def handler_checks(values, module, function, found: Found) -> None:
             handed[1]) + "; when it rejects is not read")
     _handler_uses(values, module, function, found, names)
     touched = touches(values, module, function)
-    if touched:
+    if touched and ":".join(touched.split(":")[:2]) not in answers:
         found.touched.append(touched)
 
 
@@ -890,6 +902,12 @@ def middleware(values, kind, module, node, site) -> Middleware:
     found = Middleware(site, module.text(node.child_by_field_name("name"))[:80])
     names = [name for name, *_ in parameters(module, node) if name not in ("self", "cls")]
     requests, nexts = set(names[:1]), {*names[1:2], "self.app"}
+    # names holding the request path (url_path = get_route_path(scope)), and constants a path is tested against
+    subjects = {"request.url.path"} | {match[1] for match in PATH_ASSIGN.finditer(module.text(node))}
+
+    def constant(name: str) -> str | None:
+        target = values.resolve_name(module, name) if re.fullmatch(r"[A-Za-z_]\w*", name) else None
+        return target[1].text(target[2]) if target and target[0] == "assign" else None
     for statement in (node.child_by_field_name("body") or node).named_children:
         text = module.text(statement)
         handed = _handed(values, module, statement, requests, nexts)
@@ -900,7 +918,7 @@ def middleware(values, kind, module, node, site) -> Middleware:
             found.verifies = found.verifies or handed[2]
         if statement.type == "if_statement":
             condition = module.text(statement.child_by_field_name("condition"))
-            predicate = path_predicate(condition)
+            predicate = path_predicate(condition, subjects, constant)
             block = module.text(statement.child_by_field_name("consequence"))
             if predicate is not None and "call_next" in block and not REJECT.search(block):
                 found.exempt.append(predicate)
@@ -908,7 +926,11 @@ def middleware(values, kind, module, node, site) -> Middleware:
             if predicate is not None and REJECT.search(text):
                 found.when.append(predicate)
                 continue
-            if "url.path" in condition or "scope[" in condition:
+            nested = [module.text(item.child_by_field_name("condition")) for item in walk(statement)
+                      if item.type in ("if_statement", "elif_clause")]
+            if REJECT.search(text) and any(PATH_WORD.search(item) for item in nested) or \
+                    "url.path" in condition or "scope[" in condition:
+                # a rejection only on some paths, which are not read: not a check of every route
                 found.unknown = found.unknown or f"middleware {found.name} at {site['file']}:{site['line']} " \
                     "decides by a path condition that is not a literal"
                 continue
@@ -1055,18 +1077,60 @@ def route_class(values, module, node, site) -> Middleware | None:
     return Middleware(site, text, touched=touched) if touched else None
 
 
-def path_predicate(condition: str):
-    """A test of request.url.path against literals: startswith("x") / ("x", "y"), == "x", in ("x", ...); else None."""
+PATH_ASSIGN = re.compile(r"""\b([A-Za-z_]\w*)\s*=\s*(?:[\w.]*get_route_path\(|\w+\.url\.path\b|"""
+                         r"""\w+\[\s*["'](?:path|raw_path)["']\s*\]|\w+\.get\(\s*["']path["'])""")
+PATH_WORD = re.compile(r"(?i)\w*path\w*")
+
+
+def _conjuncts(condition: str) -> list[str]:
+    """The parts of `a and b and (c or d)` joined by a top-level `and`."""
     condition = condition.strip()
+    while condition.startswith("(") and condition.endswith(")") and _balanced(condition[1:-1]):
+        condition = condition[1:-1].strip()
+    parts, depth, start = [], 0, 0
+    for index, char in enumerate(condition):
+        depth += char in "([{" and 1 or char in ")]}" and -1 or 0
+        if depth == 0 and condition.startswith(" and ", index):
+            parts.append(condition[start:index])
+            start = index + 5
+    return [part.strip() for part in parts + [condition[start:]]]
+
+
+def _balanced(text: str) -> bool:
+    depth = 0
+    for char in text:
+        depth += char in "([{" and 1 or char in ")]}" and -1 or 0
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def path_predicate(condition: str, subjects=("request.url.path",), constant=None):
+    """A test of the request path against literals: startswith("x") / ("x", "y"), == "x", in ("x", ...); else None.
+    subjects: the names holding the path; constant(name): the text a name is assigned (GUARDED = ("/v1", "/v2")).
+    In `path test and other check`, the request is rejected on those paths only, so the path test is the predicate."""
+    parts = _conjuncts(condition)
+    if len(parts) > 1:
+        found = [path_predicate(part, subjects, constant) for part in parts]
+        found = [item for item in found if item is not None]
+        return found[0] if len(found) == 1 else None
+    condition = parts[0]
     negated = condition.startswith("not ")
     condition = condition[4:].strip() if negated else condition
-    match = re.fullmatch(r"request\.url\.path\.startswith\(\s*(.+?)\s*\)", condition)
+    subject = "|".join(re.escape(item) for item in sorted(subjects, key=len, reverse=True))
+
+    def literals_of(text: str) -> list[str]:
+        found = re.findall(r"""["']([^"']*)["']""", text)
+        if not found and constant is not None and constant(text.strip()) is not None:
+            found = re.findall(r"""["']([^"']*)["']""", constant(text.strip()))
+        return found
+    match = re.fullmatch(rf"(?:{subject})\.startswith\(\s*(.+?)\s*\)", condition)
     if match:
-        literals = re.findall(r"""["']([^"']*)["']""", match.group(1))
+        literals = literals_of(match.group(1))
         test = (lambda path: any(path.startswith(item) for item in literals)) if literals else None
     else:
-        match = re.fullmatch(r"""request\.url\.path\s*(==|!=|in|not in)\s*(.+)""", condition)
-        literals = re.findall(r"""["']([^"']*)["']""", match.group(2)) if match else []
+        match = re.fullmatch(rf"""(?:{subject})\s*(==|!=|in|not in)\s*(.+)""", condition)
+        literals = literals_of(match.group(2)) if match else []
         if not literals:
             return None
         inside = match.group(1) in ("==", "in")
