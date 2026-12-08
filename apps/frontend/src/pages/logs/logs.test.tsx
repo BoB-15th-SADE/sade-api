@@ -207,7 +207,7 @@ describe('Log line upload', { timeout: 20_000 }, () => {
     const { container } = renderApp('/csv');
     fireEvent.change(await fileInput(container), { target: { files: [await CADDY()] } });
 
-    const gateway = await screen.findByRole('checkbox', { name: 'A gateway (reverse proxy) in front of a service wrote these lines' });
+    const gateway = await screen.findByRole('radio', { name: 'Gateway log' });
     expect(gateway).toBeChecked();
     expect(screen.getByRole('textbox', { name: 'Service name for every line' })).toHaveValue('caddy');
     expect(screen.getByRole('combobox', { name: 'Key for client.ip' })).toHaveValue('request.client_ip');
@@ -245,7 +245,7 @@ describe('Log line upload', { timeout: 20_000 }, () => {
     expect(container.textContent).toContain('/search?q=x');
 
     // not a gateway's log here: the service itself is named on the screen
-    fireEvent.click(screen.getByRole('checkbox', { name: 'A gateway (reverse proxy) in front of a service wrote these lines' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'App log' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Service name for every line' }), { target: { value: '' } });
     // no service name yet: the field is marked and nothing is sent
     fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
