@@ -48,6 +48,7 @@ class Project:
     directory: str
     manifest: str
     name: str | None = None
+    roots: list[str] = field(default_factory=list)              # folders inside it with their own manifest
     modules: dict[str, Module] = field(default_factory=dict)
     objects: dict = field(default_factory=dict)                 # key -> _Obj (FastAPI() / APIRouter())
     route_dependencies: dict = field(default_factory=dict)      # route id -> (module, decorator dependencies=)
@@ -64,7 +65,7 @@ class Project:
 def fastapi_projects(files: dict[str, str], scan_root: str | None) -> list[Project]:
     """Folders whose run-time manifest (pyproject.toml, requirements*.txt, requirements/*.txt, Pipfile, setup.cfg,
     setup.py; not requirements-dev.txt) names fastapi, or whose Dockerfile installs it; a folder inside another one's is
-    part of it."""
+    part of it, and its files are also imported by names from that folder (backend/requirements.txt: open_webui.main)."""
     found: dict[str, Project] = {}
     for path in fastapi_sources(files, scan_root):
         text = files[path]
@@ -78,11 +79,16 @@ def fastapi_projects(files: dict[str, str], scan_root: str | None) -> list[Proje
                 data = {}
             name = (data.get("project") or {}).get("name") or ((data.get("tool") or {}).get("poetry") or {}).get("name")
             project.name = name if isinstance(name, str) and name.strip() else None
-    ordered = sorted(found.values(), key=lambda project: project.directory.count("/"))
+    ordered = sorted(found.values(), key=lambda project: -1 if project.directory == "." else
+                     project.directory.count("/"))           # "." before "backend": both have no "/"
     kept: list[Project] = []
     for project in ordered:
-        if not any(outer.directory == "." or project.directory.startswith(outer.directory + "/") for outer in kept):
+        outer = next((outer for outer in kept
+                      if outer.directory == "." or project.directory.startswith(outer.directory + "/")), None)
+        if outer is None:
             kept.append(project)
+        else:
+            outer.roots.append(project.directory)
     return kept
 
 
@@ -124,6 +130,8 @@ def _modules(project: Project, files: dict[str, str], issues: list[dict]) -> Non
         # --app-dir, its routes are served
         relative = path if project.directory == "." else path[len(project.directory) + 1:]
         names = module_names(path, project.directory)
+        names += [name for root in project.roots if path.startswith(root + "/")
+                  for name in module_names(path, root) if name not in names]
         if not names and not NOT_SERVICE_FOLDER.search(relative.rsplit("/", 1)[0].lower()):
             names = [relative.removesuffix(".py").replace("/", ".")]
         if not names:
@@ -201,6 +209,7 @@ class _Obj:
     dependencies: object = None            # the dependencies= list node
     route_class: object = None             # APIRouter(route_class=) node, or the value of `x.route_class = C`
     route_class_module: object = None      # the module of an assigned route_class (None: the object's own)
+    dependencies_module: object = None     # the module of dependencies= given in a subclass __init__ (None: own)
 
 
 def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = None,
@@ -426,11 +435,72 @@ def _objects(project: Project, values: Values) -> dict[str, _Obj]:
                 text = string_value(module, keywords["root_path"])
                 root_path = [Literal(text)] if text is not None else \
                     values.fragments(module, keywords["root_path"], _scope(module, node))
-            if overridden:                 # a project subclass with its own __init__: what it passes on is not read
-                prefix = [Unknown(f"{overridden} overrides __init__; the prefix it gives is not read")]
-            found.setdefault(key, _Obj(key, kind, module, right, prefix, root_path, keywords.get("dependencies"),
-                                       keywords.get("route_class")))
+            dependencies, dependencies_module = keywords.get("dependencies"), None
+            if overridden:                 # a project subclass with its own __init__: what it hands to super().__init__
+                passed = _init_passes(values, module, right, overridden, _scope(module, node))
+                if passed is None:
+                    prefix = [Unknown(f"{overridden} overrides __init__; the prefix it gives is not read")]
+                else:
+                    prefix, given = passed
+                    if given is not None:
+                        dependencies_module, dependencies = given
+            found.setdefault(key, _Obj(key, kind, module, right, prefix, root_path, dependencies,
+                                       keywords.get("route_class"), dependencies_module=dependencies_module))
     return found
+
+
+def _init_passes(values: Values, module: Module, call, overridden: str, scope) -> tuple[list, tuple | None] | None:
+    """(prefix, (module, dependencies= node) | None) a router subclass's own __init__ hands to super().__init__
+    (`def __init__(self, prefix="", **kw): super().__init__(prefix=prefix, dependencies=[...], **kw)`); None when
+    the class that overrides __init__ is not the one called, or what it hands on is not read."""
+    found = values.resolve(module, call.child_by_field_name("function"))
+    if not (found and found[0] == "class" and found[1].text(found[2].child_by_field_name("name")) == overridden):
+        return None
+    owner, init = found[1], access._method(found[1], found[2], "__init__")
+    if init is None:
+        return None
+    supers = [item for item in walk(init) if item.type == "call" and re.fullmatch(
+        r"super\(\s*(?:\w+\s*,\s*self\s*)?\)\.__init__", owner.text(item.child_by_field_name("function")))]
+    if len(supers) != 1:
+        return None
+    names, defaults, splat = [], {}, False
+    for item in (init.child_by_field_name("parameters") or init).named_children:
+        name = item.child_by_field_name("name") if item.type in ("default_parameter", "typed_default_parameter") \
+            else item.named_children[0] if item.type == "typed_parameter" else item
+        if item.type == "dictionary_splat_pattern":
+            splat = True
+        elif name is not None and name.type == "identifier":
+            names.append(owner.text(name))
+            if item.child_by_field_name("value") is not None:
+                defaults[owner.text(name)] = item.child_by_field_name("value")
+    positional, keywords = arguments(call)
+    given = {**dict(zip(names[1:], positional)), **keywords}           # names[0] is self
+    passed_positional, passed = arguments(supers[0])
+    if passed_positional:
+        return None
+    forwards = any(child.type == "dictionary_splat"
+                   for child in supers[0].child_by_field_name("arguments").named_children)
+
+    def value(key: str):
+        """(module, node) the keyword `key` of super().__init__ comes from; None: not given."""
+        node = passed.get(key)
+        if node is None:
+            return (module, given[key]) if forwards and splat and key in given and key not in names else None
+        if node.type == "identifier" and owner.text(node) in names:
+            name = owner.text(node)
+            return (module, given[name]) if name in given else (owner, defaults[name]) if name in defaults else None
+        return owner, node
+    source = value("prefix")
+    if source is None:
+        prefix = [Literal("")]
+    else:
+        text = string_value(source[0], source[1])
+        prefix = [Literal(text)] if text is not None else \
+            values.fragments(source[0], source[1], scope if source[0] is module else None)
+    dependencies = value("dependencies")
+    if dependencies is not None and dependencies[1].type == "none":
+        dependencies = None
+    return prefix, dependencies
 
 
 def _app_class(values: Values, module: Module, callee, depth: int = 0) -> tuple[str | None, str | None]:
@@ -708,9 +778,14 @@ def _empty_path(route: Route, owner: _Obj | None, includes: list) -> bool:
                for item in includes)
 
 
-def _record(project, module, call, owner: _Obj, methods, raw, function, location, pending) -> None:
+def _record(project, values, module, call, owner: _Obj, methods, raw, function, location, pending) -> None:
     text = string_value(module, raw)
-    path = [*owner.prefix, Literal(PATH_CONVERTER.sub(r"{\1}", text))] if text is not None else \
+    found = [Literal(text)] if text is not None else \
+        values.fragments(module, raw, _scope(module, call)) if raw is not None else []
+    # a constant or a join of constants (API_V1 + "/users", f"{PREFIX}/{{id}}") is read like a router prefix
+    path = [*owner.prefix, *(Literal(PATH_CONVERTER.sub(r"{\1}", item.text)) if isinstance(item, Literal) else item
+                             for item in found)] \
+        if found and not any(isinstance(item, Unknown) for item in found) else \
         [Unknown(f"route path {safe_text(module.text(raw))[:80]} is not static")]
     for method in methods:
         route = Route(f"{module.path}:{module.line(call)}:{method}:{text}@{owner.key}", "fastapi", owner.key, method,
@@ -719,9 +794,14 @@ def _record(project, module, call, owner: _Obj, methods, raw, function, location
         pending.append((route, function[0], function[1], owner.key))
 
 
-def _methods(module: Module, listed, default: list[str]) -> list[str]:
+def _methods(values, module: Module, listed, default: list[str]) -> list[str]:
     if listed is None:
         return default
+    if listed.type in ("identifier", "attribute"):     # methods=PROXY_METHODS: a constant list
+        found = values.resolve(module, listed)
+        if found and found[0] == "assign" and found[2].type in ("list", "set", "tuple") \
+                and not _changed(found[1], found[2]):
+            module, listed = found[1], found[2]
     if listed.type in ("list", "set", "tuple"):
         found, unread = set(), False
         for item in listed.named_children:
@@ -772,10 +852,10 @@ def _decorated(project, values, objects, module, node, pending, issues) -> None:
             continue
         positional, keywords = arguments(call)
         raw = positional[0] if positional else keywords.get("path")
-        methods = [verb.upper()] if verb in HTTP_METHODS else _methods(module, keywords.get("methods"), ["GET"])
+        methods = [verb.upper()] if verb in HTTP_METHODS else _methods(values, module, keywords.get("methods"), ["GET"])
         before = len(pending)
         for owner in owners:
-            _record(project, module, call, owner, methods, raw, (module, definition),
+            _record(project, values, module, call, owner, methods, raw, (module, definition),
                     Location(module.path, module.line(decorator), decorator.start_byte), pending)
         for route, *_ in pending[before:]:
             if verb == "route":
@@ -815,7 +895,7 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
                                          "the scan read (lambda, functools.partial or outside the project)"})
                 continue
             before = len(pending)
-            _record(project, module, node, owner, _methods(module, keywords.get("methods"), ["GET"]),
+            _record(project, values, module, node, owner, _methods(values, module, keywords.get("methods"), ["GET"]),
                     positional[0] if positional else keywords.get("path"), endpoint,
                     Location(module.path, module.line(node), node.start_byte), pending)
             for route, *_ in pending[before:]:
@@ -919,6 +999,8 @@ def _include(project, values, module, node, parent, child, keywords, service, in
     if _bad_prefix(path):
         issues.append(_prefix_error(module, node, _bad_prefix(path)))
         return
+    if parent.kind == "router":        # APIRouter.include_router adds the routes through add_api_route: under its own
+        path = [*parent.prefix, *path]  # constructor prefix too (APIRouter(prefix="/v1") including a router)
     includes.append((module, node.start_byte, parent.key, Mount(
         f"{parent.key}>{child.key}@{module.path}:{node.start_byte}", service, parent.key, child.key, path,
         Location(module.path, module.line(node), node.start_byte), syntax="fastapi")))
@@ -950,7 +1032,8 @@ def _starlette(project, values, objects, module, node, owner, service, ledger, p
             return
         holder = _Obj(owner, "router", module, node, [Literal("")])
         before = len(pending)
-        _record(project, module, node, holder, _methods(module, keywords.get("methods"), ["GET"]), raw, endpoint,
+        _record(project, values, module, node, holder, _methods(values, module, keywords.get("methods"), ["GET"]), raw,
+                endpoint,
                 Location(module.path, module.line(node), node.start_byte), pending)
         project.starlette.update(route.id for route, *_ in pending[before:])
     elif callee in STARLETTE_MOUNT:
@@ -982,7 +1065,7 @@ def _row(project, service, route, computed, module, function, index, schemas) ->
     for position, key in enumerate(routers):
         obj = project.objects.get(key)
         if obj is not None and obj.dependencies is not None:
-            dependencies.append((obj.module, obj.dependencies))
+            dependencies.append((obj.dependencies_module or obj.module, obj.dependencies))
         dependencies += _includes(project, routers[position - 1:position + 1] if position else [])[0]
     unknown = _includes(project, routers)[1]
     issues += [{"code": "PARAMETERS_PARTIAL", "at": f"/apis/{index}/fields/request/parameters", "detail": reason}
@@ -1096,6 +1179,9 @@ def _wrapper(project, values, objects, module, node) -> None:
     if found and found[0] == "class" and access._method(found[1], found[2], "__call__") is None and \
             re.search(r"\bBaseApplication\b", found[1].text(found[2].child_by_field_name("superclasses"))):
         return                                         # a gunicorn application runs the app, it wraps nothing
+    if found and found[0] == "class" and access._method(found[1], found[2], "__call__") is None and \
+            found[1].text(found[2].child_by_field_name("superclasses")).strip("() ") in ("", "object"):
+        return                                         # OAuthManager(app): no __call__, so no ASGI app; it wraps nothing
     for obj in _objects_of(project, values, objects, module, wrapped):
         if obj.kind == "app":
             project.middleware.append(("class", module, callee, module.site(node), obj.key))
@@ -1255,7 +1341,8 @@ def _route_dependencies(project, route, computed, values, unread: list | None = 
     chain = [] if route.id in project.starlette else routers[apps[-1] if apps else 0:]
     for position, key in enumerate(chain):
         obj = project.objects.get(key)
-        lists = ([(obj.module, obj.dependencies)] if obj is not None and obj.dependencies is not None else []) \
+        lists = ([(obj.dependencies_module or obj.module, obj.dependencies)]
+                 if obj is not None and obj.dependencies is not None else []) \
             + _includes(project, chain[position - 1:position + 1] if position else [])[0]
         sites += [(holder, call, "route_class") for owner, node in lists if node is not None
                   for holder, call in access.dependency_sites(values, owner, node, unread)]

@@ -12,6 +12,7 @@ up to three definitions (request, response by alias, response by field name); id
 
 import re
 from dataclasses import dataclass
+from http import HTTPStatus
 
 from sade_code_worker.scan.ir.sanitize import safe_text
 from sade_code_worker.scan.python import access
@@ -116,6 +117,9 @@ def _status(module: Module, node, default: str | None = "200") -> str | None:
     text = module.text(node)
     found = text if node.type == "integer" else string_value(module, node) if node.type == "string" else \
         (re.search(r"HTTP_(\d{3})(?:_|$)", text) or [None, None])[1]
+    if found is None and node.type == "attribute":            # HTTPStatus.CREATED / http.HTTPStatus.CREATED
+        name = re.fullmatch(r"(?:http\.)?HTTPStatus\.([A-Z_]+)", text)
+        found = str(HTTPStatus[name[1]].value) if name and name[1] in HTTPStatus.__members__ else None
     return found if found and STATUS.fullmatch(found) else None
 
 
