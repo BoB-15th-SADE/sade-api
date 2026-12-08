@@ -93,13 +93,17 @@ def link_targets(ledger, analysis, compose) -> list[Target]:
         if target is None:
             continue
         target.hosts.add(key.lower())
-        target.compose = target.compose or key
-        # main: a Spring caller names a Spring service by the Spring analyzer's own deployment rule, never by the
-        # build folder (two Compose services building one Spring module leave its calls at the address); any other
-        # caller reaches it by the build folder
-        (target.built if target.framework == "spring" else target.composes).add(key)
         if service.ports and not target.ports:
             target.ports = {internal for _, internal in service.ports}
+        # main: a Spring service keeps the Spring analyzer's own deployment (compose, composes): a Spring caller
+        # names it by that rule, never by the build folder (two Compose services building one Spring module leave
+        # its calls at the address, and its own property-key calls unread); any other caller reaches it by the
+        # build folder (built)
+        if target.framework == "spring":
+            target.built.add(key)
+            continue
+        target.compose = target.compose or key
+        target.composes.add(key)
     return targets
 
 
