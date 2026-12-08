@@ -1144,7 +1144,8 @@ def _referenced(ctx: Ctx, frame: Frame, node, ref, positional: list, keywords: d
     if ref.type == "attribute":
         verb = module.text(ref.child_by_field_name("attribute"))
         client = _resolve(ctx, frame, ref.child_by_field_name("object"))
-        if isinstance(client, Client) and client.kind == "http" and not client.internal and verb != "stream" and                 verb in CLIENT_VERBS.get(client.library, ()):
+        if isinstance(client, Client) and client.kind == "http" and not client.internal and verb != "stream" and \
+                verb in CLIENT_VERBS.get(client.library, ()):
             _http(ctx, frame, node, verb, client.library, client, (positional, keywords))
             return True
         if isinstance(client, Client) and client.kind != "http":

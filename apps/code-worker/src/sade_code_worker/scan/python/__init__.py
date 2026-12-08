@@ -108,7 +108,9 @@ def _servers_without_project(files: dict[str, str], scan_root: str | None, proje
 
 
 # a folder no import can name, read only when it is not an example, a test or a tool (examples/basic-app, load-test)
-NOT_SERVICE_FOLDER = re.compile(r"/[^/]*(?:example|sample|demo|test|bench|load|locust|script|doc|tool)")
+# whole words of a folder name (load-test, examples), not parts of one (upload-service, subscription-api)
+NOT_SERVICE_FOLDER = re.compile(r"(?:^|[/_.-])(?:examples?|samples?|demos?|tests?|testing|bench(?:marks?)?|load|"
+                                r"loadtests?|locust|scripts?|docs?|tools?)(?=$|[/_.-])")
 
 
 def _modules(project: Project, files: dict[str, str], issues: list[dict]) -> None:
@@ -121,7 +123,7 @@ def _modules(project: Project, files: dict[str, str], issues: list[dict]) -> Non
         # --app-dir, its routes are served
         relative = path if project.directory == "." else path[len(project.directory) + 1:]
         names = module_names(path, project.directory)
-        if not names and not NOT_SERVICE_FOLDER.search("/" + relative.rsplit("/", 1)[0].lower()):
+        if not names and not NOT_SERVICE_FOLDER.search(relative.rsplit("/", 1)[0].lower()):
             names = [relative.removesuffix(".py").replace("/", ".")]
         if not names:
             continue

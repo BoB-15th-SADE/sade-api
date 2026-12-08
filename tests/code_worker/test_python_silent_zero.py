@@ -242,3 +242,43 @@ app.include_router(make_router("s3cr3tValue"))
 ''')
     found = _codes(analysis, "API_MAPPING_UNRESOLVED")
     assert found and not any("s3cr3tValue" in item for item in found)
+
+
+# third look (re-review of bbe9a8a)
+def test_service_folders_whose_names_only_contain_a_skipped_word_are_read():
+    route = '\n@app.get("/{0}")\ndef {0}():\n    return 1\n'
+    files = {"requirements.txt": "fastapi\n", "main.py": HEAD + route.format("real"),
+             "upload-service/main.py": HEAD + route.format("upload"),
+             "subscription-api/main.py": HEAD + route.format("subscription")}
+    assert {path for _, path in _rows(_scan("", files=files))} == {"/real", "/upload", "/subscription"}
+
+
+def test_an_injected_service_and_the_request_session_are_followed_not_unknown():
+    analysis = _scan('''class ItemService:
+    def list(self, request):
+        return [request.url.path]
+
+class AuthService:
+    def check(self, request):
+        if "authorization" not in request.headers:
+            raise HTTPException(status_code=401)
+
+def get_items():
+    return ItemService()
+
+def get_auth():
+    return AuthService()
+
+@app.get("/items")
+def items(request: Request, svc: ItemService = Depends(get_items)):
+    request.session.setdefault("seen", []).append(1)
+    return svc.list(request)
+
+@app.get("/secret")
+def secret(request: Request, auth: AuthService = Depends(get_auth)):
+    auth.check(request)
+    return 1
+''')
+    rows = _rows(analysis)
+    assert _mode(rows[("GET", "/items")]) == "anonymous"
+    assert _mode(rows[("GET", "/secret")]) is None

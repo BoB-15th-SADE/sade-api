@@ -605,7 +605,8 @@ def _handler_rejection(module, item) -> bool:
         return bool(REJECT.search(module.text(item)))
     if item.type == "assignment":
         left, right = item.child_by_field_name("left"), item.child_by_field_name("right")
-        return left is not None and right is not None and module.text(left).endswith(".status_code") and             bool(REJECT.search(module.text(right)))
+        return left is not None and right is not None and module.text(left).endswith(".status_code") and \
+                bool(REJECT.search(module.text(right)))
     return False
 
 
@@ -748,19 +749,34 @@ BUILTINS = frozenset(dir(builtins))
 
 
 def _instance_method(values, module, callee):
-    """The project method `name.method` calls when name is assigned an instance of a project class ((module,
-    function)), "library" for an external callee or an instance of an external class, None otherwise."""
-    if values.external(module, callee) is not None or callee.type == "identifier" and             module.text(callee) in BUILTINS and values.resolve(module, callee) is None:   # isinstance(request, X)
+    """The project method `name.method` calls when name is an instance of a project class, assigned
+    (`auth = Auth()`) or a parameter annotated with the class (`svc: ItemService = Depends(get_service)`):
+    (module, function); "library" for an external callee, a builtin or an instance of an external class; None
+    otherwise."""
+    if values.external(module, callee) is not None or callee.type == "identifier" and \
+            module.text(callee) in BUILTINS and values.resolve(module, callee) is None:   # isinstance(request, X)
         return "library"
     receiver = callee.child_by_field_name("object") if callee.type == "attribute" else None
-    found = values.resolve(module, receiver) if receiver is not None and receiver.type == "identifier" else None
-    if not (found and found[0] == "assign" and found[2].type == "call"):
+    if receiver is None or receiver.type != "identifier":
         return None
-    owner, value = found[1], found[2]
-    function = value.child_by_field_name("function")
-    if values.external(owner, function) is not None:
+    owner, cls_node = module, None
+    scope = callee.parent
+    while scope is not None and scope.type != "function_definition":
+        scope = scope.parent
+    annotations = {name: annotation for name, annotation, _ in parameters(module, scope)} if scope is not None else {}
+    if annotations.get(module.text(receiver)) is not None:
+        cls_node = annotations[module.text(receiver)]
+        cls_node = cls_node.named_children[0] if cls_node.type == "type" and cls_node.named_children else cls_node
+    else:
+        found = values.resolve(module, receiver)
+        if not (found and found[0] == "assign" and found[2].type == "call"):
+            return None
+        owner, cls_node = found[1], found[2].child_by_field_name("function")
+    if cls_node is None or cls_node.type not in ("identifier", "attribute"):
+        return None
+    if values.external(owner, cls_node) is not None:
         return "library"
-    cls = values.resolve(owner, function) if function.type in ("identifier", "attribute") else None
+    cls = values.resolve(owner, cls_node)
     if not (cls and cls[0] == "class"):
         return None
     method = _method(cls[1], cls[2], module.text(callee.child_by_field_name("attribute")))
@@ -791,7 +807,8 @@ def _handed(values, module, node, requests: set, nexts: set, depth: int = 0, pro
             # library class is skipped; a project class's method (auth.verify(request)) is followed; what is not
             # resolved at all is not read (unknown)
             method = _instance_method(values, module, callee)
-            if method == "library":
+            # request.session.setdefault(...): a method of the request itself (Starlette's), no check
+            if method == "library" or module.text(callee).split(".", 1)[0] in requests:
                 continue
             if method is not None:
                 target = ("function", *method)
