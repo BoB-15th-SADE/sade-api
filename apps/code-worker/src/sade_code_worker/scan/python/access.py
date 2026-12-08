@@ -527,8 +527,9 @@ def _checks(values, module, function, names, found: Found, depth, helper=False) 
             # A3: a rejection after comparing or looking up the credential verifies it; one only on its absence
             # (`if not creds: raise`) enforces presence (A5)
             # (A3 names 401 / 403: another status, `if item_id > 100: raise HTTPException(404)`, verifies nothing)
-            found.rejects.append({**_site(module, item), "kind": kind,
-                                  "verifies": kind != "other" and not _absence(module, item, names)})
+            absent = kind != "other" and _absence(module, item, names)
+            found.rejects.append({**_site(module, item), "kind": kind, "verifies": kind != "other" and not absent,
+                                  "absent": absent})
         elif not helper and item.type == "attribute" and re.fullmatch(r"\w+\.(headers|cookies)", module.text(item)):
             found.reads.append(_site(module, item))
         elif not helper and item.type in ("if_statement", "conditional_expression"):
@@ -600,11 +601,23 @@ def _none_branch(module, node, names, found: Found) -> None:
                 parts[2].type in ("none", "string", "integer", "false", "list", "dictionary", "tuple"):
             found.skipped.append(_site(module, node))
         return
-    match = NONE_TEST.match(module.text(node.child_by_field_name("condition")))
+    condition = module.text(node.child_by_field_name("condition"))
+    match = NONE_TEST.match(condition)
     name = match and (match.group(1) or match.group(2))
     block = node.child_by_field_name("consequence")
     if name in names and block is not None and any(item.type == "return_statement" for item in walk(block)) \
             and not any(item.type == "raise_statement" for item in walk(block)):
+        found.skipped.append(_site(module, node))
+        return
+    # `if creds: return check(creds)` then `return None` / `return ""`: the if-statement form of
+    # `check(creds) if creds else None`, the request goes on without the credential
+    match = PRESENT_TEST.match(condition)
+    after = node.next_named_sibling
+    if match and match.group(1) in names and block is not None and node.child_by_field_name("alternative") is None \
+            and block.named_children and block.named_children[-1].type == "return_statement" \
+            and after is not None and after.type == "return_statement" and \
+            (not after.named_children or after.named_children[0].type in
+             ("none", "string", "integer", "false", "list", "dictionary", "tuple")):
         found.skipped.append(_site(module, node))
 
 
@@ -1172,7 +1185,10 @@ def judgement(found: Found, middleware_: list, path: str | None, where: str, ind
     checked = bool(found.rejects) and bool(found.schemes or found.reads)
     verified = bool(found.verified) or bool(found.reads) and bool(found.rejects) or guarded or \
         bool(found.schemes) and any(site.get("verifies") for site in found.rejects)
-    if auto or (checked and not found.skipped) or required:
+    # a dependency rejecting a request without the credential (`if not token: raise 401`) makes the route
+    # required, whatever branch another dependency has for a missing credential
+    enforced = any(site.get("absent") for site in found.rejects)
+    if auto or (checked and (not found.skipped or enforced)) or required:
         mode = "required"
         # A2: the credential goes where the scan cannot read; a rejection decided outside the dependencies (a
         # middleware, a decorator, the handler) whose check is not a verification the scan saw: not known either
@@ -1184,7 +1200,7 @@ def judgement(found: Found, middleware_: list, path: str | None, where: str, ind
             issues.append({"code": "ACCESS_DECLARATION_UNRESOLVED", "at": f"/apis/{index}/code/access",
                            "detail": f"Whether {where} verifies the credential is not known: it is passed to "
                                      f"{site['call']} at {site['file']}:{site['line']}, which is not read"})
-    elif found.schemes and (found.verified or found.rejects) and found.skipped:
+    elif found.schemes and (found.verified or found.rejects) and found.skipped and not enforced:
         mode, conditions = "optional", ["credential_branch_skipped"] + (["token_verification"] if verified else [])
     elif found.partial and not unknown and not found.handler_reads:
         mode, conditions = "optional", []
