@@ -63,6 +63,10 @@ describe('Inventory display rules (api.md 3장 v1.6 화면 표기)', () => {
     expect(callsLook({ calls: 0, last_seen: null, reason: 'no_logs_for_service' })).toMatchObject({ text: '0' });
     expect(callsLook({ calls: 0, last_seen: null, reason: 'no_logs_for_service' }).hint).toMatch(/No logs/);
     expect(callsLook({ calls: 1234, last_seen: null, reason: 'ok' }).text).toBe('1,234');
+    // a log-only API of a repository whose language analysis failed: counted, the hover says why it is not Shadow
+    const failed = callsLook({ calls: 3, last_seen: null, reason: 'ok', undetermined: 'language_analysis_failed' });
+    expect(failed.text).toBe('3');
+    expect(failed.hint).toMatch(/code analysis of this repository failed/);
   });
 
   it('keeps two Sensitive labels and one Base URL, and counts the rest', () => {

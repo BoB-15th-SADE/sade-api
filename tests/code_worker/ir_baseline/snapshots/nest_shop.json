@@ -1,0 +1,671 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-nest_shop",
+   "status": "completed",
+   "issues": []
+  },
+  "repo": {
+   "name": "fixture/nest_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/nest_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "nest-shop"
+    },
+    "method": "POST",
+    "path": "/api/users",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "content": [
+        {
+         "media_type": "application/json",
+         "schema": {
+          "$ref": "#/$defs/CreateUserDto"
+         }
+        }
+       ]
+      }
+     },
+     "responses": [
+      {
+       "status_code": "201",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "ok": {
+             "type": "boolean"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "src/users/users.controller.ts",
+     "line": 16,
+     "handler": "create",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "typescript",
+     "framework": "nestjs",
+     "registration_chain": [
+      {
+       "kind": "application",
+       "file": "src/main.ts",
+       "line": 5
+      },
+      {
+       "kind": "controller",
+       "file": "src/users/users.controller.ts",
+       "line": 9
+      },
+      {
+       "kind": "declaration",
+       "file": "src/users/users.controller.ts",
+       "line": 16
+      },
+      {
+       "kind": "handler",
+       "file": "src/users/users.controller.ts",
+       "line": 17
+      }
+     ],
+     "privacy_taint": {
+      "status": "complete",
+      "findings": [
+       {
+        "source": {
+         "field": "phone",
+         "file": "src/users/users.controller.ts",
+         "line": 18,
+         "types": [
+          "phone"
+         ]
+        },
+        "sink": {
+         "kind": "http",
+         "method": "POST",
+         "path": "/accounts",
+         "target": "billing",
+         "file": "src/users/users.controller.ts",
+         "line": 18,
+         "function": "UsersController.create"
+        },
+        "via": []
+       }
+      ],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "nest-shop",
+       "exposure": "public",
+       "ports": [
+        "3000"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "nest-shop"
+    },
+    "method": "GET",
+    "path": "/api/users/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "status_code": "401",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "statusCode": {
+             "type": "integer"
+            },
+            "message": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "array",
+               "items": {
+                "type": "string"
+               }
+              }
+             ],
+             "type": [
+              "string",
+              "array"
+             ],
+             "items": {
+              "type": "string"
+             }
+            },
+            "error": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "src/users/users.controller.ts",
+     "line": 11,
+     "handler": "findOne",
+     "access": [
+      {
+       "name": "AuthGuard('jwt')",
+       "arguments": [
+        "jwt"
+       ],
+       "source": {
+        "file": "src/users/users.controller.ts",
+        "line": 10
+       }
+      }
+     ],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "AuthGuard('jwt')",
+        "arguments": [
+         "jwt"
+        ],
+        "source": {
+         "file": "src/users/users.controller.ts",
+         "line": 10
+        },
+        "scope": "handler_method",
+        "declared_at": {
+         "file": "src/users/users.controller.ts",
+         "line": 10
+        }
+       }
+      ]
+     },
+     "language": "typescript",
+     "framework": "nestjs",
+     "registration_chain": [
+      {
+       "kind": "application",
+       "file": "src/main.ts",
+       "line": 5
+      },
+      {
+       "kind": "controller",
+       "file": "src/users/users.controller.ts",
+       "line": 9
+      },
+      {
+       "kind": "declaration",
+       "file": "src/users/users.controller.ts",
+       "line": 11
+      },
+      {
+       "kind": "handler",
+       "file": "src/users/users.controller.ts",
+       "line": 12
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "nest-shop",
+       "exposure": "public",
+       "ports": [
+        "3000"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "$defs": {
+   "CreateUserDto": {
+    "type": "object",
+    "properties": {
+     "email": {
+      "type": "string"
+     },
+     "phone": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "active_profiles": {
+   ".": {
+    "service": "nest-shop",
+    "framework": "node",
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-nest_shop",
+   "status": "completed",
+   "issues": []
+  },
+  "repo": {
+   "name": "fixture/nest_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/nest_shop"
+  },
+  "nodes": {
+   "service_nest_shop": {
+    "kind": "service",
+    "name": "nest-shop",
+    "evidence": [
+     {
+      "file": "docker-compose.yml",
+      "line": 3
+     }
+    ]
+   },
+   "http_http_billing_8080": {
+    "kind": "http_endpoint",
+    "scheme": "http",
+    "host": "billing",
+    "port": 8080,
+    "evidence": [
+     {
+      "file": "src/users/users.controller.ts",
+      "line": 18
+     }
+    ]
+   }
+  },
+  "edges": [
+   {
+    "from": "service_nest_shop",
+    "evidence": [
+     {
+      "file": "src/users/users.controller.ts",
+      "line": 18
+     }
+    ],
+    "via": [
+     {
+      "file": "src/users/users.controller.ts",
+      "line": 17
+     }
+    ],
+    "entry_api": {
+     "method": "POST",
+     "path": "/api/users"
+    },
+    "to": "http_http_billing_8080",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "http_call": {
+     "method": "POST",
+     "path": "/accounts",
+     "library": "axios"
+    },
+    "basis": "code_reference"
+   }
+  ],
+  "routing": {
+   "catalog": [
+    {
+     "kind": "compose",
+     "name": "nest-shop",
+     "service": "nest-shop",
+     "ports": [
+      "3000"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 3,
+     "observation_level": "deploy"
+    }
+   ],
+   "source": "automatic"
+  },
+  "call_graph": {
+   "scope": "Calls declared in source from API handlers, resolved by static evaluation of the JavaScript / TypeScript sources (imports, Nest constructor injection, class methods, callbacks). Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "UsersController.create",
+     "file": "src/users/users.controller.ts",
+     "line": 17,
+     "end_line": 20,
+     "service": "nest-shop",
+     "entry_apis": [
+      {
+       "service": "nest-shop",
+       "method": "POST",
+       "path": "/api/users"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "UsersController.findOne",
+     "file": "src/users/users.controller.ts",
+     "line": 12,
+     "end_line": 14,
+     "service": "nest-shop",
+     "entry_apis": [
+      {
+       "service": "nest-shop",
+       "method": "GET",
+       "path": "/api/users/{id}"
+      }
+     ]
+    }
+   ],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values of Node.js handlers followed through locals, destructuring, spread, object literals, calls the static evaluator resolves and their return values, to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [
+    {
+     "entry_api": {
+      "service": "nest-shop",
+      "method": "POST",
+      "path": "/api/users"
+     },
+     "source": {
+      "field": "phone",
+      "file": "src/users/users.controller.ts",
+      "line": 18,
+      "types": [
+       "phone"
+      ]
+     },
+     "sink": {
+      "kind": "http",
+      "method": "POST",
+      "path": "/accounts",
+      "target": "billing",
+      "file": "src/users/users.controller.ts",
+      "line": 18,
+      "function": "UsersController.create"
+     },
+     "via": []
+    }
+   ],
+   "truncated": false
+  }
+ },
+ "OpenAPI/nest-shop.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "nest-shop",
+   "version": "ir-nest_shop"
+  },
+  "paths": {
+   "/api/users": {
+    "post": {
+     "responses": {
+      "201": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "ok": {
+            "type": "boolean"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "requestBody": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CreateUserDto"
+        }
+       }
+      },
+      "required": true
+     }
+    }
+   },
+   "/api/users/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      },
+      "401": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "statusCode": {
+            "type": "integer"
+           },
+           "message": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             }
+            ],
+            "type": [
+             "string",
+             "array"
+            ],
+            "items": {
+             "type": "string"
+            }
+           },
+           "error": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-nest_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1users/post",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1users~1{id}/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/nest_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/nest_shop"
+   }
+  },
+  "components": {
+   "schemas": {
+    "CreateUserDto": {
+     "type": "object",
+     "properties": {
+      "email": {
+       "type": "string"
+      },
+      "phone": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "email",
+      "phone"
+     ]
+    }
+   }
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/nest_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "1dba0ad13a52c6d4db2d2d4f1a61ae103385a8e86a31cfcc08f0e0fe8b8791a0",
+   "status": "complete",
+   "reasons": [],
+   "definitions": [],
+   "evidence": [],
+   "artifact_id": "40878e6cf7a634eb78664bb28475a3f667ac0ee545b04ede711e1bdf64294f7a",
+   "scan_id": "ir-nest_shop"
+  }
+ }
+}

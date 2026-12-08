@@ -24,8 +24,10 @@ Auth = Literal["declared", "not_declared", "unknown"]
 SensitiveState = Literal["analyzed", "not_analyzed", "value_unavailable"]
 UsageReason = Literal["ok", "no_logs_for_service", "not_called", "undetermined"]
 # undetermined: the logs cannot tell whether this API was called. same_name_repositories: several scanned repositories
-# declare this method and path under the service name the logs carry.
-UsageUndetermined = Literal["same_name_repositories"]
+# declare this method and path under the service name the logs carry (reason undetermined).
+# language_analysis_failed: a language analysis of the repository failed (LANGUAGE_ANALYSIS_FAILED), so whether its code
+# declares this log-only API is unknown; it is not Shadow. The calls are counted (reason ok).
+UsageUndetermined = Literal["same_name_repositories", "language_analysis_failed"]
 # history.last_call: called (a call time is known), not_called (the service has logs, no call of this API was seen),
 # unknown (no logs of the service, so whether it is called cannot be told)
 LastCall = Literal["called", "not_called", "unknown"]

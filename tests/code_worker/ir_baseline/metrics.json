@@ -1,0 +1,233 @@
+{
+ "express_shop": {
+  "routes": 5,
+  "inactive_routes": 0,
+  "http_calls": 2,
+  "linked_calls": 2,
+  "linked_with_target_api": 2,
+  "unresolved_calls": 0,
+  "unresolved_ratio": 0.0,
+  "auth": {
+   "declared": 2,
+   "none_declared": 3
+  },
+  "privacy_flows": 2,
+  "privacy_sinks": [
+   "http orders-api/src/routes/orders.js:17 -> {\"method\": \"POST\", \"path\": \"/api/users\", \"target\": \"users-api\"}",
+   "log users-api/src/routes/users.js:12 -> null"
+  ],
+  "issues": {
+   "TYPE_UNRESOLVED": 6
+  }
+ },
+ "fastify_shop": {
+  "routes": 3,
+  "inactive_routes": 0,
+  "http_calls": 0,
+  "linked_calls": 0,
+  "linked_with_target_api": 0,
+  "unresolved_calls": 0,
+  "unresolved_ratio": 0.0,
+  "auth": {
+   "unknown": 3
+  },
+  "privacy_flows": 0,
+  "privacy_sinks": [],
+  "issues": {
+   "API_MAPPING_UNRESOLVED": 1,
+   "TYPE_UNRESOLVED": 3
+  }
+ },
+ "laravel_shop": {
+  "routes": 3,
+  "inactive_routes": 0,
+  "http_calls": 1,
+  "linked_calls": 0,
+  "linked_with_target_api": 0,
+  "unresolved_calls": 1,
+  "unresolved_ratio": 1.0,
+  "auth": {
+   "declared": 1,
+   "none_declared": 2
+  },
+  "privacy_flows": 2,
+  "privacy_sinks": [
+   "http app/Http/Controllers/OrderController.php:19 -> {\"method\": \"POST\"}",
+   "log app/Http/Controllers/OrderController.php:18 -> null"
+  ],
+  "issues": {
+   "HTTP_CLIENT_UNRESOLVED": 1,
+   "MEDIA_TYPE_UNRESOLVED": 1,
+   "RESPONSES_UNRESOLVED": 1,
+   "TYPE_UNRESOLVED": 3
+  }
+ },
+ "link_rules_shop": {
+  "routes": 11,
+  "inactive_routes": 0,
+  "http_calls": 5,
+  "linked_calls": 1,
+  "linked_with_target_api": 1,
+  "unresolved_calls": 0,
+  "unresolved_ratio": 0.0,
+  "auth": {
+   "none_declared": 11
+  },
+  "privacy_flows": 0,
+  "privacy_sinks": [],
+  "issues": {
+   "MEDIA_TYPE_UNRESOLVED": 4,
+   "RESPONSE_HEADERS_UNRESOLVED": 2,
+   "SERVICE_TARGET_AMBIGUOUS": 1,
+   "SERVICE_TARGET_UNVERIFIED": 1,
+   "TYPE_UNRESOLVED": 7
+  }
+ },
+ "name_clash_shop": {
+  "routes": 5,
+  "inactive_routes": 0,
+  "http_calls": 1,
+  "linked_calls": 1,
+  "linked_with_target_api": 1,
+  "unresolved_calls": 0,
+  "unresolved_ratio": 0.0,
+  "auth": {
+   "none_declared": 5
+  },
+  "privacy_flows": 0,
+  "privacy_sinks": [],
+  "issues": {
+   "MEDIA_TYPE_UNRESOLVED": 1,
+   "RESPONSES_UNRESOLVED": 2,
+   "RESPONSE_HEADERS_UNRESOLVED": 1,
+   "SERVICE_NAME_FALLBACK": 2,
+   "TYPE_UNRESOLVED": 4
+  }
+ },
+ "nest_shop": {
+  "routes": 2,
+  "inactive_routes": 0,
+  "http_calls": 1,
+  "linked_calls": 0,
+  "linked_with_target_api": 0,
+  "unresolved_calls": 0,
+  "unresolved_ratio": 0.0,
+  "auth": {
+   "declared": 1,
+   "none_declared": 1
+  },
+  "privacy_flows": 1,
+  "privacy_sinks": [
+   "http src/users/users.controller.ts:18 -> {\"method\": \"POST\", \"path\": \"/accounts\", \"target\": \"billing\"}"
+  ],
+  "issues": {}
+ },
+ "next_shop": {
+  "routes": 3,
+  "inactive_routes": 0,
+  "http_calls": 1,
+  "linked_calls": 0,
+  "linked_with_target_api": 0,
+  "unresolved_calls": 1,
+  "unresolved_ratio": 1.0,
+  "auth": {
+   "anonymous": 1,
+   "optional": 2
+  },
+  "privacy_flows": 0,
+  "privacy_sinks": [],
+  "issues": {
+   "HTTP_CLIENT_UNRESOLVED": 1,
+   "TYPE_UNRESOLVED": 2
+  }
+ },
+ "polyglot_shop": {
+  "routes": 6,
+  "inactive_routes": 0,
+  "http_calls": 3,
+  "linked_calls": 3,
+  "linked_with_target_api": 3,
+  "unresolved_calls": 0,
+  "unresolved_ratio": 0.0,
+  "auth": {
+   "none_declared": 6
+  },
+  "privacy_flows": 2,
+  "privacy_sinks": [
+   "http bff/src/app.js:15 -> {\"method\": \"POST\", \"path\": \"/api/invoices\", \"target\": \"billing\"}",
+   "response billing/app/Http/Controllers/InvoiceController.php:15 -> null"
+  ],
+  "issues": {
+   "MEDIA_TYPE_UNRESOLVED": 2,
+   "RESPONSE_HEADERS_UNRESOLVED": 1,
+   "TYPE_UNRESOLVED": 7
+  }
+ },
+ "slim_shop": {
+  "routes": 3,
+  "inactive_routes": 0,
+  "http_calls": 0,
+  "linked_calls": 0,
+  "linked_with_target_api": 0,
+  "unresolved_calls": 0,
+  "unresolved_ratio": 0.0,
+  "auth": {
+   "none_declared": 3
+  },
+  "privacy_flows": 1,
+  "privacy_sinks": [
+   "log src/Action/ItemAction.php:9 -> null"
+  ],
+  "issues": {
+   "MEDIA_TYPE_UNRESOLVED": 1,
+   "RESPONSES_UNRESOLVED": 3,
+   "TYPE_UNRESOLVED": 1
+  }
+ },
+ "spring_shop": {
+  "routes": 9,
+  "inactive_routes": 0,
+  "http_calls": 3,
+  "linked_calls": 2,
+  "linked_with_target_api": 2,
+  "unresolved_calls": 0,
+  "unresolved_ratio": 0.0,
+  "auth": {
+   "anonymous": 3,
+   "none_declared": 2,
+   "required": 4
+  },
+  "privacy_flows": 2,
+  "privacy_sinks": [
+   "http order-service/src/main/java/shop/order/OrderController.java:24 -> {\"method\": \"POST\", \"path\": \"/api/members\", \"target\": \"member-service\"}",
+   "log member-service/src/main/java/shop/member/MemberController.java:19 -> null"
+  ],
+  "issues": {
+   "API_CONDITIONAL": 1,
+   "MEDIA_TYPE_UNRESOLVED": 7,
+   "RESPONSE_HEADERS_UNRESOLVED": 4,
+   "RESPONSE_STATUS_UNRESOLVED": 2,
+   "TYPE_UNRESOLVED": 4
+  }
+ },
+ "symfony_shop": {
+  "routes": 2,
+  "inactive_routes": 0,
+  "http_calls": 1,
+  "linked_calls": 0,
+  "linked_with_target_api": 0,
+  "unresolved_calls": 0,
+  "unresolved_ratio": 0.0,
+  "auth": {
+   "declared": 1,
+   "none_declared": 1
+  },
+  "privacy_flows": 1,
+  "privacy_sinks": [
+   "http src/Controller/AccountController.php:26 -> {\"method\": \"POST\", \"path\": \"/contacts\", \"target\": \"crm\"}"
+  ],
+  "issues": {
+   "TYPE_UNRESOLVED": 3
+  }
+ }
+}

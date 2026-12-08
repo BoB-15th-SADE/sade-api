@@ -11,7 +11,7 @@ import pytest
 from sade_code_worker.github_build_artifact import add_build_artifact
 from sade_code_worker.github_source_reader import GitHubSourceReader, SourceSnapshot
 from sade_code_worker.scan.build_reports import import_build_reports
-from sade_code_worker.scan.spring_boot.analyzer import Analysis
+from sade_code_worker.scan.model import Analysis
 
 
 CURRENT, ORIGINAL = "a" * 40, "b" * 40

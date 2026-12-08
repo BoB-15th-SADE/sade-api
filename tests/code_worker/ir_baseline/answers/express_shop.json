@@ -1,0 +1,36 @@
+{
+ "fixture": "express_shop",
+ "written": "원본 코드만 읽고 작성 (스캐너 결과 보기 전)",
+ "sample": "development",
+ "routes": [
+  {"service": "users-api", "method": "GET", "path": "/api/users/{id}", "file": "users-api/src/routes/users.js", "line": 6,
+   "auth": "required", "auth_basis": "passport.authenticate('jwt')",
+   "conditions": ["prefix: API_PREFIX=/api (docker-compose), 코드 기본값 /v0"]},
+  {"service": "users-api", "method": "POST", "path": "/api/users", "file": "users-api/src/routes/users.js", "line": 10,
+   "auth": "anonymous", "auth_basis": "미들웨어 없음",
+   "conditions": ["prefix: API_PREFIX=/api (docker-compose), 코드 기본값 /v0"]},
+  {"service": "users-api", "method": "GET", "path": "/health", "file": "users-api/src/app.js", "line": 8,
+   "auth": "anonymous", "auth_basis": "미들웨어 없음", "conditions": []},
+  {"service": "orders-api", "method": "POST", "path": "/api/v1/orders", "file": "orders-api/src/routes/orders.js", "line": 14,
+   "auth": "required", "auth_basis": "checkToken: Authorization 없으면 401", "conditions": []},
+  {"service": "orders-api", "method": "GET", "path": "/api/v1/orders/{id}", "file": "orders-api/src/routes/orders.js", "line": 21,
+   "auth": "anonymous", "auth_basis": "미들웨어 없음", "conditions": []}
+ ],
+ "calls": [
+  {"from_service": "orders-api", "file": "orders-api/src/routes/orders.js", "line": 16, "call": "axios.get",
+   "method": "GET", "url": "http://users-api:3001/api/users/{userId}",
+   "target": {"service": "users-api", "method": "GET", "path": "/api/users/{id}"},
+   "conditions": ["USERS_URL=http://users-api:3001 (docker-compose), 코드 기본값 http://localhost:3001"]},
+  {"from_service": "orders-api", "file": "orders-api/src/routes/orders.js", "line": 17, "call": "axios.post",
+   "method": "POST", "url": "http://users-api:3001/api/users",
+   "target": {"service": "users-api", "method": "POST", "path": "/api/users"},
+   "conditions": ["USERS_URL=http://users-api:3001 (docker-compose), 코드 기본값 http://localhost:3001"]}
+ ],
+ "privacy_sinks": [
+  {"entry_api": {"service": "users-api", "method": "POST", "path": "/api/users"}, "parameter": "email", "types": ["email"],
+   "sink": {"kind": "log", "call": "console.log", "file": "users-api/src/routes/users.js", "line": 12}, "target": null},
+  {"entry_api": {"service": "orders-api", "method": "POST", "path": "/api/v1/orders"}, "parameter": "email", "types": ["email"],
+   "sink": {"kind": "http", "call": "axios.post", "file": "orders-api/src/routes/orders.js", "line": 17},
+   "target": {"service": "users-api", "method": "POST", "path": "/api/users"}}
+ ]
+}

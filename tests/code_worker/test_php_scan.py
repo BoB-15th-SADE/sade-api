@@ -110,11 +110,19 @@ def test_upload_reader_keeps_php_files_apart(tmp_path):
 
 
 @pytest.mark.parametrize("files", [SPRING, KOTLIN, NODE], ids=["spring", "kotlin", "node"])
-def test_php_files_leave_spring_kotlin_and_node_scans_unchanged(files):
+def test_php_joins_spring_kotlin_and_node_scans_without_changing_them(files):
+    # Before the shared-IR refactor (stage 3) the PHP files of such a repository were dropped; now they are merged
+    # after the other languages, whose rows stay as they were.
     plain = scan_snapshot(snapshot(files), "scan-1")
     mixed = scan_snapshot(snapshot({**files, **SLIM}, php_paths(SLIM)), "scan-1")
-    assert mixed == plain
+    apis = mixed["code_inventory.json"]["apis"]
     assert plain["code_inventory.json"]["apis"]
+    assert [api for api in apis if api["code"].get("framework") != "slim"] == plain["code_inventory.json"]["apis"]
+    assert [(api["method"], api["path"]) for api in apis if api["code"].get("framework") == "slim"] == [("GET", "/ping")]
+    taken = {api["service"]["name"] for api in plain["code_inventory.json"]["apis"]}   # decision 8: as Node.js does
+    assert not {api["service"]["name"] for api in apis if api["code"].get("framework") == "slim"} & taken
+    plain_edges = plain["code_flow.json"]["edges"]
+    assert mixed["code_flow.json"]["edges"][:len(plain_edges)] == plain_edges
 
 
 def test_unsupported_and_missing_frameworks_are_reported():
@@ -219,10 +227,22 @@ def test_http_calls_between_the_scan_s_services_are_linked():
         "kind": "http_endpoint", "scheme": "https", "host": "partner.example.com", "port": None, "evidence": None}
 
 
-def test_a_service_is_also_found_by_its_name_without_compose():
+def test_a_caller_outside_compose_keeps_only_the_address(monkeypatch):
+    """EXPECTED_CHANGES P1 (decision 2): without Compose the caller has no deployment, so a service of the same name
+    is not linked; the old path (SADE_IR_OUTPUT_PHP=0, kept until stage 9) still links it by name."""
     files = {**ORDERS, **INVENTORY}
-    artifacts = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")
-    flow = artifacts["code_flow.json"]
+    flow = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")["code_flow.json"]
+    linked = next(edge for edge in flow["edges"] if edge["http_call"]["path"] == "/items/42")
+    assert flow["nodes"][linked["to"]] | {"evidence": None} == {
+        "kind": "http_endpoint", "scheme": "http", "host": "inventory", "port": 8080, "evidence": None}
+    assert "target_api" not in linked
+    # decision 5 (stage 7 review): why the service of that name is not linked stays in the output
+    at = f"/edges/{flow['edges'].index(linked)}"
+    assert {"code": "SERVICE_TARGET_UNVERIFIED", "at": at, "detail": "the caller has no deployment information "
+            "(not in Compose); services of that name: inventory"} in flow["scan"]["issues"]
+
+    monkeypatch.setenv("SADE_IR_OUTPUT_PHP", "0")
+    flow = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")["code_flow.json"]
     linked = next(edge for edge in flow["edges"] if edge["http_call"]["path"] == "/items/42")
     assert flow["nodes"][linked["to"]]["name"] == "inventory"
     assert linked["target_api"] == {"method": "GET", "path": "/items/{id}"}

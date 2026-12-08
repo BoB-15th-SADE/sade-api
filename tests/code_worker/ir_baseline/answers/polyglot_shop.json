@@ -1,0 +1,41 @@
+{
+ "fixture": "polyglot_shop",
+ "written": "3단계 전에 원본 코드만 읽고 작성 (PHP 편입 뒤의 스캐너 결과를 보기 전)",
+ "sample": "development",
+ "routes": [
+  {"service": "member-service", "method": "GET", "path": "/members/{id}",
+   "file": "member-service/src/main/java/poly/member/MemberController.java", "line": 15, "line_range": [15, 16],
+   "auth": "anonymous", "auth_basis": "spring-boot-starter-security 없음", "conditions": []},
+  {"service": "member-service", "method": "GET", "path": "/error",
+   "file": "member-service/pom.xml", "line": 2,
+   "auth": "anonymous", "auth_basis": "Boot BasicErrorController (spring-boot-starter-web), security 없음", "conditions": []},
+  {"service": "bff", "method": "GET", "path": "/api/carts/{id}", "file": "bff/src/app.js", "line": 8,
+   "auth": "anonymous", "auth_basis": "미들웨어 없음 (express.json만)", "conditions": []},
+  {"service": "bff", "method": "POST", "path": "/api/checkout", "file": "bff/src/app.js", "line": 13,
+   "auth": "anonymous", "auth_basis": "미들웨어 없음 (express.json만)", "conditions": []},
+  {"service": "billing", "method": "GET", "path": "/api/invoices/{id}", "file": "billing/routes/api.php", "line": 5,
+   "auth": "anonymous", "auth_basis": "미들웨어 없음, withRouting(api:)가 /api prefix", "conditions": []},
+  {"service": "billing", "method": "POST", "path": "/api/invoices", "file": "billing/routes/api.php", "line": 6,
+   "auth": "anonymous", "auth_basis": "미들웨어 없음, withRouting(api:)가 /api prefix", "conditions": []}
+ ],
+ "calls": [
+  {"from_service": "member-service", "file": "member-service/src/main/java/poly/member/MemberController.java", "line": 17,
+   "call": "RestTemplate.getForObject", "method": "GET", "url": "http://bff:3000/api/carts/{id}",
+   "target": {"service": "bff", "method": "GET", "path": "/api/carts/{id}"},
+   "conditions": ["@Value(${bff.url}) -> ${BFF_URL:...} -> BFF_URL=http://bff:3000 (docker-compose)"]},
+  {"from_service": "bff", "file": "bff/src/app.js", "line": 9,
+   "call": "axios.get", "method": "GET", "url": "http://billing:8000/api/invoices/{id}",
+   "target": {"service": "billing", "method": "GET", "path": "/api/invoices/{id}"},
+   "conditions": ["BILLING_URL=http://billing:8000 (docker-compose), 기본값 http://localhost:8000"]},
+  {"from_service": "bff", "file": "bff/src/app.js", "line": 15,
+   "call": "axios.post", "method": "POST", "url": "http://billing:8000/api/invoices",
+   "target": {"service": "billing", "method": "POST", "path": "/api/invoices"},
+   "conditions": ["BILLING_URL=http://billing:8000 (docker-compose), 기본값 http://localhost:8000"]}
+ ],
+ "privacy_sinks": [
+  {"entry_api": {"service": "bff", "method": "POST", "path": "/api/checkout"}, "parameter": "email",
+   "types": ["email"],
+   "sink": {"kind": "http", "call": "axios.post", "file": "bff/src/app.js", "line": 15},
+   "target": {"service": "billing", "method": "POST", "path": "/api/invoices"}}
+ ]
+}

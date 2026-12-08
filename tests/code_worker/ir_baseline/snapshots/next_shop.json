@@ -1,0 +1,611 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-next_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/responses/0/body/content/0/schema/properties/id",
+     "detail": "Source type could not be resolved at app/api/users/[id]/route.ts:1"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/request/body/content/0/schema/properties/email",
+     "detail": "Source type could not be resolved at app/api/users/[id]/route.ts:6"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/next_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/next_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "next-shop"
+    },
+    "method": "GET",
+    "path": "/api/health",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "ok": {
+             "type": "boolean"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "app/api/health/route.ts",
+     "line": 1,
+     "handler": "GET",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "typescript",
+     "framework": "nextjs",
+     "next_route": {
+      "automatic_methods": [
+       "HEAD",
+       "OPTIONS"
+      ],
+      "handler_resolved": true
+     },
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "app/api/health/route.ts",
+       "line": 1
+      },
+      {
+       "kind": "handler",
+       "file": "app/api/health/route.ts",
+       "line": 1
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "next-shop"
+    },
+    "method": "GET",
+    "path": "/api/users/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "state": "unresolved"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "app/api/users/[id]/route.ts",
+     "line": 1,
+     "handler": "GET",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "typescript",
+     "framework": "nextjs",
+     "next_route": {
+      "automatic_methods": [
+       "HEAD",
+       "OPTIONS"
+      ],
+      "handler_resolved": true
+     },
+     "auth_evidence": {
+      "mode": "optional",
+      "conditions": [
+       "request_cookie"
+      ],
+      "declarations": [],
+      "checks": [
+       {
+        "file": "middleware.ts",
+        "line": 5,
+        "kind": "credential_read"
+       }
+      ]
+     },
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "app/api/users/[id]/route.ts",
+       "line": 1
+      },
+      {
+       "kind": "handler",
+       "file": "app/api/users/[id]/route.ts",
+       "line": 1
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "next-shop"
+    },
+    "method": "PUT",
+    "path": "/api/users/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "content": [
+        {
+         "media_type": "application/json",
+         "schema": {
+          "type": "object",
+          "properties": {
+           "email": {
+            "state": "unresolved"
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "ok": {
+             "type": "boolean"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "app/api/users/[id]/route.ts",
+     "line": 6,
+     "handler": "PUT",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "typescript",
+     "framework": "nextjs",
+     "next_route": {
+      "automatic_methods": [
+       "HEAD",
+       "OPTIONS"
+      ],
+      "handler_resolved": true
+     },
+     "auth_evidence": {
+      "mode": "optional",
+      "conditions": [
+       "request_cookie"
+      ],
+      "declarations": [],
+      "checks": [
+       {
+        "file": "middleware.ts",
+        "line": 5,
+        "kind": "credential_read"
+       }
+      ]
+     },
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "app/api/users/[id]/route.ts",
+       "line": 6
+      },
+      {
+       "kind": "handler",
+       "file": "app/api/users/[id]/route.ts",
+       "line": 6
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   }
+  ],
+  "active_profiles": {
+   ".": {
+    "service": "next-shop",
+    "framework": "node",
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-next_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "HTTP_CLIENT_UNRESOLVED",
+     "at": "/edges/0",
+     "detail": "fetch request destination unresolved at app/api/users/[id]/route.ts:8: URL `${process.env.PROFILE_URL}/profiles` is not statically known"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/next_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/next_shop"
+  },
+  "nodes": {
+   "service_next_shop": {
+    "kind": "service",
+    "name": "next-shop",
+    "evidence": [
+     {
+      "file": "package.json",
+      "line": 1
+     }
+    ]
+   }
+  },
+  "edges": [
+   {
+    "from": "service_next_shop",
+    "evidence": [
+     {
+      "file": "app/api/users/[id]/route.ts",
+      "line": 8
+     }
+    ],
+    "via": [
+     {
+      "file": "app/api/users/[id]/route.ts",
+      "line": 6
+     }
+    ],
+    "entry_api": {
+     "method": "PUT",
+     "path": "/api/users/{id}"
+    },
+    "to": null,
+    "kind": "http_call",
+    "resolution": "unresolved",
+    "http_call": {
+     "method": "POST",
+     "path": null,
+     "library": "fetch"
+    }
+   }
+  ],
+  "routing": {
+   "source": "automatic"
+  },
+  "call_graph": {
+   "scope": "Calls declared in source from API handlers, resolved by static evaluation of the JavaScript / TypeScript sources (imports, Nest constructor injection, class methods, callbacks). Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "GET",
+     "file": "app/api/health/route.ts",
+     "line": 1,
+     "end_line": 3,
+     "service": "next-shop",
+     "entry_apis": [
+      {
+       "service": "next-shop",
+       "method": "GET",
+       "path": "/api/health"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "GET",
+     "file": "app/api/users/[id]/route.ts",
+     "line": 1,
+     "end_line": 4,
+     "service": "next-shop",
+     "entry_apis": [
+      {
+       "service": "next-shop",
+       "method": "GET",
+       "path": "/api/users/{id}"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "function": "PUT",
+     "file": "app/api/users/[id]/route.ts",
+     "line": 6,
+     "end_line": 10,
+     "service": "next-shop",
+     "entry_apis": [
+      {
+       "service": "next-shop",
+       "method": "PUT",
+       "path": "/api/users/{id}"
+      }
+     ]
+    }
+   ],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values of Node.js handlers followed through locals, destructuring, spread, object literals, calls the static evaluator resolves and their return values, to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [],
+   "truncated": false
+  }
+ },
+ "OpenAPI/next-shop.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "next-shop",
+   "version": "ir-next_shop"
+  },
+  "paths": {
+   "/api/health": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "ok": {
+            "type": "boolean"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "/api/users/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "x-sade-unknown": "unresolved"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    },
+    "put": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "ok": {
+            "type": "boolean"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "string"
+       },
+       "required": true
+      }
+     ],
+     "requestBody": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "email": {
+           "x-sade-unknown": "unresolved"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-next_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "REQUIRED_UNRESOLVED",
+      "at": "/paths/~1api~1users~1{id}/put/requestBody",
+      "detail": "Request body requiredness is not declared in source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1health/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1users~1{id}/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1users~1{id}/put",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/next_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/next_shop"
+   }
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/next_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "375edbdc670a4c1d4f56aeca582a30065f0a26721ea4528400ec23e1a668ff1b",
+   "status": "complete",
+   "reasons": [],
+   "definitions": [],
+   "evidence": [],
+   "artifact_id": "fff75dff1a191db5662dff6f706740dd50711ff901fb114f19d6d119410e691e",
+   "scan_id": "ir-next_shop"
+  }
+ }
+}

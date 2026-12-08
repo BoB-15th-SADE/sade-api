@@ -129,14 +129,16 @@ def _entry_edges(route_map: dict, nodes: dict, edges: list, written: dict) -> No
 
 def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, nodes: dict[str, dict],
                     edges: list[dict], issues: list[dict], declaration: str | None = None,
-                    extra: dict | None = None) -> dict:
+                    extra: dict | None = None, code_routes=None) -> dict:
     """Add route edges for gateways the analyzer does not read, set apis[i]["exposure"], and return the routing facts
-    for code_flow.json (gateways, skipped rules, reachability, catalog, declaration)."""
+    for code_flow.json (gateways, skipped rules, reachability, catalog, declaration). code_routes: the language
+    adapter's reader of gateway route declarations in code (see extract_route_map)."""
     operations = [{"id": str(index), "service": api["service"]["name"], "method": api["method"], "path": api["path"],
                    "source": {"file": api["code"]["file"], "line": api["code"]["line"]}}
                   for index, api in enumerate(apis) if api["method"] and api["path"]]
     route_map = extract_route_map(files, {"operations": operations}, repo_label,
-                                  {"routing_declaration_text": declaration} if declaration is not None else None)
+                                  {"routing_declaration_text": declaration} if declaration is not None else None,
+                                  code_routes=code_routes)
     if extra:      # rules a language analyzer read from code (Express proxy middleware): same shape, same handling
         route_map["rules"] = [*route_map["rules"], *extra.get("rules", [])]
         route_map["skipped"] = [*(route_map.get("skipped") or []), *extra.get("skipped", [])]

@@ -1,0 +1,13 @@
+services:
+  users-api:
+    build: ./users-api
+    ports:
+      - "3001:3001"
+    environment:
+      API_PREFIX: /api
+  orders-api:
+    build: ./orders-api
+    ports:
+      - "3002:3002"
+    environment:
+      USERS_URL: http://users-api:3001

@@ -5,7 +5,7 @@ import json
 from struct import pack
 from hashlib import sha1, sha256
 from io import BytesIO
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 from sade_common.ci_capture import package_compiler_capture
 from sade_common.spring_path_resolution import canonical_sha256
@@ -51,7 +51,11 @@ def _jar(entries):
     data = BytesIO()
     with ZipFile(data, "w") as archive:
         for name, content in entries.items():
-            archive.writestr(name, content)
+            # a fixed entry time and creator OS (zipfile writes the running one): the jar's sha256 reaches the scan
+            # result, which SADE_GOLDEN compares across runs and between Windows and Linux
+            info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            archive.writestr(info, content)
     return data.getvalue()
 
 

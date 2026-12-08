@@ -9,7 +9,7 @@ For Node.js:
            HTTP method, the path literal), route = that HTTP method and path
 The fingerprint is the declaration's own text, so a change of the handler body counts as a change of the API, like
 a change of a Java method body.
-Returns (identity, fingerprint, routes) like api_provenance._method_identity, or None when the file does not parse or
+Returns (identity, fingerprint, routes) like spring_boot.history.method_identity, or None when the file does not parse or
 the declaration is not unique.
 """
 

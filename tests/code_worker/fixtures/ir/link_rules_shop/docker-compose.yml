@@ -1,0 +1,42 @@
+services:
+  orders:
+    build: ./orders
+    ports:
+      - "8080:8080"
+    environment:
+      OTEL_SERVICE_NAME: order-svc
+    networks:
+      backend:
+        aliases:
+          - order-api
+  members:
+    build: ./members
+    ports:
+      - "8081:8081"
+    networks:
+      - backend
+  catalog:
+    build: ./catalog
+    ports:
+      - "3001:3000"
+    networks:
+      backend:
+        aliases:
+          - shop-api
+  storefront:
+    build: ./storefront
+    ports:
+      - "3002:3000"
+    networks:
+      backend:
+        aliases:
+          - shop-api
+  reports:
+    build: ./reports
+    ports:
+      - "3003:3000"
+    networks:
+      - reporting
+networks:
+  backend: {}
+  reporting: {}

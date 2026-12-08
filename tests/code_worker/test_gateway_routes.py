@@ -3,8 +3,14 @@ import json
 import re
 import textwrap
 import unittest
+from functools import partial
 
-from sade_code_worker.scan.routing.gateway_routes import extract_route_map, ant_matcher, nginx_parse
+from sade_code_worker.scan.routing import gateway_routes
+from sade_code_worker.scan.routing.gateway_routes import ant_matcher, nginx_parse
+from sade_code_worker.scan.spring_boot.gateway_dsl import read_gateway_routes
+
+# the scan hands the Spring adapter's RouteLocatorBuilder reader to the route map; so do these tests
+extract_route_map = partial(gateway_routes.extract_route_map, code_routes=read_gateway_routes)
 def write(base, files):
     """The scan reads a source snapshot (path -> text), not a folder."""
     for rel, text in files.items():

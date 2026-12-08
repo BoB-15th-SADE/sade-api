@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from sade_common.paths import make_path_key
 
 if TYPE_CHECKING:
-    from sade_code_worker.scan.spring_boot.analyzer import Analysis
+    from sade_code_worker.scan.model import Analysis
 
 
 LIBRARY_HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"})

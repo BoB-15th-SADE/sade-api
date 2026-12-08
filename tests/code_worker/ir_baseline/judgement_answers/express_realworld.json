@@ -1,0 +1,39 @@
+{
+ "fixture": "express_realworld",
+ "written": "판정용 표본. 스캐너를 실행하거나 그 결과를 보기 전에 원본 코드만 보고 작성 (2026-12-06). 개인정보 흐름은 HTTP sink만 적는다(로그 sink는 범위 밖)",
+ "sample": "judgement",
+ "notes": [
+  "서비스 이름은 package.json name(@api/source)을 그대로 적었다. Compose 없음. project.json(Nx)의 name은 api. 스캐너가 범위(@api/)를 떼거나 다른 이름을 쓰면 이름 규칙의 차이다",
+  "줄은 router.get 등의 호출이 시작하는 줄. 여러 줄로 나뉜 호출(45, 87행 등)은 경로 문자열이 다음 줄에 있다",
+  "auth 값 optional: express-jwt credentialsRequired: false(auth.ts 20~25행). 토큰 없이도 응답하므로 익명 접근이 가능하다. 개발용 정답에는 이 값이 나온 적이 없다",
+  "express.static(main.ts 19행)은 정적 파일이라 API로 적지 않았다",
+  "라우터 순서: tags → articles → profile → auth(routes.ts 8~11행). 같은 경로가 겹치는 라우트는 없다"
+ ],
+ "routes": [
+  {"service": "@api/source", "method": "GET", "path": "/api/articles", "file": "src/app/routes/article/article.controller.ts", "line": 30, "auth": "optional", "auth_basis": "auth.optional: express-jwt credentialsRequired: false. 토큰이 없어도 통과하고 있으면 사용자를 붙인다(익명 접근 가능)", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "GET", "path": "/api/articles/feed", "file": "src/app/routes/article/article.controller.ts", "line": 45, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "POST", "path": "/api/articles", "file": "src/app/routes/article/article.controller.ts", "line": 71, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "GET", "path": "/api/articles/{slug}", "file": "src/app/routes/article/article.controller.ts", "line": 87, "auth": "optional", "auth_basis": "auth.optional: express-jwt credentialsRequired: false. 토큰이 없어도 통과하고 있으면 사용자를 붙인다(익명 접근 가능)", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "PUT", "path": "/api/articles/{slug}", "file": "src/app/routes/article/article.controller.ts", "line": 110, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "DELETE", "path": "/api/articles/{slug}", "file": "src/app/routes/article/article.controller.ts", "line": 129, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "GET", "path": "/api/articles/{slug}/comments", "file": "src/app/routes/article/article.controller.ts", "line": 149, "auth": "optional", "auth_basis": "auth.optional: express-jwt credentialsRequired: false. 토큰이 없어도 통과하고 있으면 사용자를 붙인다(익명 접근 가능)", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "POST", "path": "/api/articles/{slug}/comments", "file": "src/app/routes/article/article.controller.ts", "line": 170, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "DELETE", "path": "/api/articles/{slug}/comments/{id}", "file": "src/app/routes/article/article.controller.ts", "line": 190, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "POST", "path": "/api/articles/{slug}/favorite", "file": "src/app/routes/article/article.controller.ts", "line": 210, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "DELETE", "path": "/api/articles/{slug}/favorite", "file": "src/app/routes/article/article.controller.ts", "line": 230, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "POST", "path": "/api/users", "file": "src/app/routes/auth/auth.controller.ts", "line": 14, "auth": "anonymous", "auth_basis": "인증 미들웨어 없음", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "POST", "path": "/api/users/login", "file": "src/app/routes/auth/auth.controller.ts", "line": 30, "auth": "anonymous", "auth_basis": "인증 미들웨어 없음", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "GET", "path": "/api/user", "file": "src/app/routes/auth/auth.controller.ts", "line": 45, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "PUT", "path": "/api/user", "file": "src/app/routes/auth/auth.controller.ts", "line": 61, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "GET", "path": "/api/profiles/{username}", "file": "src/app/routes/profile/profile.controller.ts", "line": 14, "auth": "optional", "auth_basis": "auth.optional: express-jwt credentialsRequired: false. 토큰이 없어도 통과하고 있으면 사용자를 붙인다(익명 접근 가능)", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "POST", "path": "/api/profiles/{username}/follow", "file": "src/app/routes/profile/profile.controller.ts", "line": 34, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "DELETE", "path": "/api/profiles/{username}/follow", "file": "src/app/routes/profile/profile.controller.ts", "line": 54, "auth": "required", "auth_basis": "auth.required: express-jwt(credentialsRequired 기본 true). Authorization: Token/Bearer 없으면 401", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "GET", "path": "/api/tags", "file": "src/app/routes/tag/tag.controller.ts", "line": 13, "auth": "optional", "auth_basis": "auth.optional: express-jwt credentialsRequired: false. 토큰이 없어도 통과하고 있으면 사용자를 붙인다(익명 접근 가능)", "conditions": ["prefix: routes.ts 13행 Router().use('/api', api)"]},
+  {"service": "@api/source", "method": "GET", "path": "/", "file": "src/main.ts", "line": 21, "auth": "anonymous", "auth_basis": "인증 미들웨어 없음 (cors, body-parser만)", "conditions": []}
+ ],
+ "calls": [],
+ "privacy_sinks": [],
+ "privacy_notes": [
+  "HTTP 호출이 없다(axios가 의존성에 있지만 남긴 파일과 원본 src 어디서도 쓰지 않는다)"
+ ]
+}

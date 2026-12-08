@@ -10,7 +10,7 @@ from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan.contract_validation import validate_artifacts
 from sade_code_worker.scan.request_versions import distinct_versions
-from sade_code_worker.scan.spring_boot.analyzer import Analysis
+from sade_code_worker.scan.model import Analysis
 
 
 def _versioned_operation(variants):

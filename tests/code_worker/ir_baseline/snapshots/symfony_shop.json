@@ -1,0 +1,493 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-symfony_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/responses/0/body/content/0/schema/properties/id",
+     "detail": "Source type could not be resolved at src/Controller/AccountController.php:15"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/request/body/content/0/schema/properties/email",
+     "detail": "Source type could not be resolved at src/Controller/AccountController.php:22"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/request/body/content/0/schema/additionalProperties",
+     "detail": "Source type could not be resolved at src/Controller/AccountController.php:22"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/symfony_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/symfony_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "symfony-shop"
+    },
+    "method": "GET",
+    "path": "/api/accounts/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "integer"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "state": "unresolved"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "src/Controller/AccountController.php",
+     "line": 15,
+     "handler": "show",
+     "access": [
+      {
+       "name": "IsGranted",
+       "arguments": [
+        "ROLE_USER"
+       ],
+       "source": {
+        "file": "src/Controller/AccountController.php",
+        "line": 16
+       }
+      }
+     ],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "IsGranted",
+        "arguments": [
+         "ROLE_USER"
+        ],
+        "source": {
+         "file": "src/Controller/AccountController.php",
+         "line": 16
+        },
+        "scope": "handler_method",
+        "declared_at": {
+         "file": "src/Controller/AccountController.php",
+         "line": 16
+        }
+       }
+      ]
+     },
+     "language": "php",
+     "framework": "symfony",
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "symfony-shop"
+    },
+    "method": "POST",
+    "path": "/api/accounts",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "content": [
+        {
+         "media_type": "application/json",
+         "schema": {
+          "type": "object",
+          "properties": {
+           "email": {
+            "state": "unresolved"
+           }
+          },
+          "additionalProperties": {
+           "state": "unresolved"
+          }
+         }
+        }
+       ]
+      }
+     },
+     "responses": [
+      {
+       "status_code": "201",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "ok": {
+             "type": "boolean"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "src/Controller/AccountController.php",
+     "line": 22,
+     "handler": "create",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "php",
+     "framework": "symfony",
+     "privacy_taint": {
+      "status": "partial",
+      "findings": [
+       {
+        "source": {
+         "field": "email",
+         "file": "src/Controller/AccountController.php",
+         "line": 26,
+         "types": [
+          "email"
+         ]
+        },
+        "sink": {
+         "kind": "http",
+         "method": "POST",
+         "path": "/contacts",
+         "target": "crm",
+         "file": "src/Controller/AccountController.php",
+         "line": 26,
+         "function": "AccountController.create"
+        },
+        "via": []
+       }
+      ],
+      "unresolved": [
+       "request_map_unresolved"
+      ]
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   }
+  ],
+  "active_profiles": {
+   ".": {
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-symfony_shop",
+   "status": "completed",
+   "issues": []
+  },
+  "repo": {
+   "name": "fixture/symfony_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/symfony_shop"
+  },
+  "nodes": {
+   "service_symfony_shop": {
+    "kind": "service",
+    "name": "symfony-shop",
+    "evidence": [
+     {
+      "file": "composer.json",
+      "line": 1
+     }
+    ]
+   },
+   "http_http_crm_8000": {
+    "kind": "http_endpoint",
+    "scheme": "http",
+    "host": "crm",
+    "port": 8000,
+    "evidence": [
+     {
+      "file": "src/Controller/AccountController.php",
+      "line": 26
+     }
+    ]
+   }
+  },
+  "edges": [
+   {
+    "from": "service_symfony_shop",
+    "evidence": [
+     {
+      "file": "src/Controller/AccountController.php",
+      "line": 26
+     }
+    ],
+    "entry_api": {
+     "method": "POST",
+     "path": "/api/accounts"
+    },
+    "to": "http_http_crm_8000",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "http_call": {
+     "method": "POST",
+     "path": "/contacts",
+     "library": "symfony-http-client"
+    },
+    "basis": "code_reference"
+   }
+  ],
+  "routing": {
+   "source": "automatic"
+  },
+  "call_graph": {
+   "scope": "Calls declared in source from PHP API handlers to application methods ($this->m(), typed properties and parameters, new X(), static calls, app(X::class)); an interface is followed to its single implementation. Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "AccountController.show",
+     "file": "src/Controller/AccountController.php",
+     "line": 15,
+     "end_line": 20,
+     "service": "symfony-shop",
+     "entry_apis": [
+      {
+       "service": "symfony-shop",
+       "method": "GET",
+       "path": "/api/accounts/{id}"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "AccountController.create",
+     "file": "src/Controller/AccountController.php",
+     "line": 22,
+     "end_line": 28,
+     "service": "symfony-shop",
+     "entry_apis": [
+      {
+       "service": "symfony-shop",
+       "method": "POST",
+       "path": "/api/accounts"
+      }
+     ]
+    }
+   ],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values of PHP handlers (Laravel, Symfony, Slim) followed through locals, arrays and object properties, string concatenation, PHP's own string functions and calls into application methods, to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [
+    {
+     "entry_api": {
+      "service": "symfony-shop",
+      "method": "POST",
+      "path": "/api/accounts"
+     },
+     "source": {
+      "field": "email",
+      "file": "src/Controller/AccountController.php",
+      "line": 26,
+      "types": [
+       "email"
+      ]
+     },
+     "sink": {
+      "kind": "http",
+      "method": "POST",
+      "path": "/contacts",
+      "target": "crm",
+      "file": "src/Controller/AccountController.php",
+      "line": 26,
+      "function": "AccountController.create"
+     },
+     "via": []
+    }
+   ],
+   "truncated": false
+  }
+ },
+ "OpenAPI/symfony-shop.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "symfony-shop",
+   "version": "ir-symfony_shop"
+  },
+  "paths": {
+   "/api/accounts/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "x-sade-unknown": "unresolved"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "integer"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/api/accounts": {
+    "post": {
+     "responses": {
+      "201": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "ok": {
+            "type": "boolean"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "requestBody": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "email": {
+           "x-sade-unknown": "unresolved"
+          }
+         },
+         "additionalProperties": {
+          "x-sade-unknown": "unresolved"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-symfony_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "REQUIRED_UNRESOLVED",
+      "at": "/paths/~1api~1accounts/post/requestBody",
+      "detail": "Request body requiredness is not declared in source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1accounts~1{id}/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1accounts/post",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/symfony_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/symfony_shop"
+   }
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/symfony_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "3fbe9785879b6be7a7a662dba8fba406abe4c613f81bcd1f9171b6c7e8d122d8",
+   "status": "complete",
+   "reasons": [],
+   "definitions": [],
+   "evidence": [],
+   "artifact_id": "07b3f26d7b7b18aaffe418b99a7bacdbd99c0d4ce78c5bdc513212356017d061",
+   "scan_id": "ir-symfony_shop"
+  }
+ }
+}

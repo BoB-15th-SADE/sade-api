@@ -1,0 +1,28 @@
+{
+ "fixture": "spring_security_jwt_login",
+ "written": "판정용 표본. 스캐너를 실행하거나 그 결과를 보기 전에 원본 코드만 보고 작성 (2026-12-06). 개인정보 흐름은 HTTP sink만 적는다(로그 sink는 범위 밖)",
+ "sample": "judgement",
+ "notes": [
+  "서비스 이름: spring.application.name도 Compose도 없고 settings.gradle에 rootProject.name이 없다. Gradle 기본값인 프로젝트 폴더 이름 login으로 적었다. 스캐너가 다른 규칙(빌드 파일 위치 경로 등)을 쓰면 이름 규칙의 차이다",
+  "Spring Security는 spring-boot-starter-security가 아니라 spring-boot-starter-oauth2-resource-server(build.gradle 21행)로 들어온다",
+  "RestConfig.java 64~66행: authorizeHttpRequests(anyRequest().authenticated()). 인증 수단은 HTTP Basic(68행)과 Bearer JWT 리소스 서버(69행). CSRF는 /token만 제외(67행)"
+ ],
+ "routes": [
+  {"service": "login", "method": "GET", "path": "/",
+   "file": "servlet/spring-boot/java/jwt/login/src/main/java/example/web/HelloController.java", "line": 31,
+   "auth": "required", "auth_basis": "RestConfig anyRequest().authenticated() (HTTP Basic 또는 Bearer JWT)", "conditions": []},
+  {"service": "login", "method": "POST", "path": "/token",
+   "file": "servlet/spring-boot/java/jwt/login/src/main/java/example/web/TokenController.java", "line": 42,
+   "auth": "required", "auth_basis": "RestConfig anyRequest().authenticated(). HTTP Basic으로 인증한 사용자에게 JWT를 발급한다(토큰 발급 API지만 익명이 아니다)", "conditions": []},
+  {"service": "login", "method": "GET", "path": "/error",
+   "file": "servlet/spring-boot/java/jwt/login/build.gradle", "line": 22,
+   "auth": "required", "auth_basis": "Boot BasicErrorController (spring-boot-starter-web), RestConfig anyRequest().authenticated()", "conditions": []},
+  {"service": "login", "method": "POST", "path": "/logout",
+   "file": "servlet/spring-boot/java/jwt/login/build.gradle", "line": 21,
+   "auth": "anonymous", "auth_basis": "Security LogoutFilter(HttpSecurity 기본 logout, oauth2-resource-server 스타터가 spring-security를 들여온다)가 인가 필터보다 먼저 처리. CSRF가 켜져 있어 POST만",
+   "conditions": []}
+ ],
+ "calls": [],
+ "privacy_sinks": [],
+ "privacy_notes": ["HTTP 호출이 없다"]
+}

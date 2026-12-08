@@ -1,0 +1,20 @@
+{
+ "fixture": "nest_auth_jwt",
+ "written": "판정용 표본. 스캐너를 실행하거나 그 결과를 보기 전에 원본 코드만 보고 작성 (2026-12-06). 개인정보 흐름은 HTTP sink만 적는다(로그 sink는 범위 밖)",
+ "sample": "judgement",
+ "notes": [
+  "서비스 이름은 package.json name(auth-jwt). Compose 없음",
+  "줄은 HTTP 메서드 데코레이터(@Post, @Get) 줄. @Public()·@HttpCode는 그 위 줄에 있다",
+  "인증은 미들웨어가 아니라 전역 가드다: auth.module.ts 21~24행 { provide: APP_GUARD, useClass: AuthGuard }. AuthGuard(auth.guard.ts)는 @Public() 메타데이터가 있으면 통과시키고, 없으면 Authorization: Bearer JWT를 검증해 없거나 틀리면 401",
+  "main.ts에 전역 prefix가 없다"
+ ],
+ "routes": [
+  {"service": "auth-jwt", "method": "POST", "path": "/auth/login", "file": "sample/19-auth-jwt/src/auth/auth.controller.ts", "line": 19,
+   "auth": "anonymous", "auth_basis": "@Public()(17행)이 전역 AuthGuard(APP_GUARD)를 건너뛴다", "conditions": ["@Controller('auth') 13행"]},
+  {"service": "auth-jwt", "method": "GET", "path": "/auth/profile", "file": "sample/19-auth-jwt/src/auth/auth.controller.ts", "line": 24,
+   "auth": "required", "auth_basis": "전역 AuthGuard(APP_GUARD, auth.module.ts 22~23행): Bearer JWT 없으면 401", "conditions": ["@Controller('auth') 13행"]}
+ ],
+ "calls": [],
+ "privacy_sinks": [],
+ "privacy_notes": ["HTTP 호출이 없다"]
+}

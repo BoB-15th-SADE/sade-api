@@ -1292,6 +1292,7 @@
   "No call in the last 30 days of this service's logs (counted back from the service's last call).": "이 서비스 로그의 마지막 30일 동안 호출이 없습니다(서비스의 마지막 호출부터 거꾸로 셉니다).",
   "Cannot Tell": "판단 불가",
   "Several repositories declare this API under the service name the logs carry, so which one was called is unknown.": "로그의 서비스 이름을 쓰는 저장소 여러 곳이 이 API를 선언해 어느 쪽이 호출됐는지 알 수 없습니다.",
+  "A code analysis of this repository failed, so whether the code declares this API is unknown.": "이 저장소의 코드 분석 하나가 실패해 코드가 이 API를 선언하는지 알 수 없습니다.",
   "Unknown: several repositories declare this API under the logged service name": "모름: 로그의 서비스 이름을 쓰는 저장소 여러 곳이 이 API를 선언함",
   "No Service Logs": "서비스 로그 없음",
   "No logs for this service, so calls cannot be counted.": "이 서비스의 로그가 없어 호출 수를 셀 수 없습니다.",
