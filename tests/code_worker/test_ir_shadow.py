@@ -241,10 +241,15 @@ def test_the_caller_rule_links_an_openfeign_name_without_an_api_and_a_property_k
                     property_key=key)
     apis = [{"service": {"name": "member-service"}, "method": "GET", "path": "/api/members/{id}", "code": {}}]
     target = Target("member-service", {"member-service"}, {8081}, framework="spring", compose="member")
-    feign, by_key, no_api = link_calls(
-        [spring([ConfigRef("feign.url")], hint="member-service"),
-         spring([ConfigRef("member.url")], suffix="/api/members/1", key="member.url"),
-         spring([ConfigRef("member.url")], suffix="/nowhere", key="member.url")], [target], apis, lambda _: {})
+    shop = Target("shop", {"shop"}, framework="spring", compose="shop")     # the caller Compose runs
+    calls = [spring([ConfigRef("feign.url")], hint="member-service"),
+             spring([ConfigRef("member.url")], suffix="/api/members/1", key="member.url"),
+             spring([ConfigRef("member.url")], suffix="/nowhere", key="member.url")]
+    # a caller Compose does not run reads no property key (the old Spring linker's _compose_for_module); the
+    # OpenFeign name still links
+    feign, by_key, _ = link_calls(calls, [target, Target("shop", {"shop"}, framework="spring")], apis, lambda _: {})
+    assert feign.service == "member-service" and by_key.service is None
+    feign, by_key, no_api = link_calls(calls, [target, shop], apis, lambda _: {})
     assert (feign.service, feign.basis, feign.target_api) == ("member-service", "service_name", None)
     assert (by_key.service, by_key.basis, by_key.target_api) == \
         ("member-service", "api_match", {"method": "GET", "path": "/api/members/{id}"})
