@@ -1295,3 +1295,22 @@ def test_a_value_right_after_a_literal_host_is_not_taken_for_the_origin():
     from sade_code_worker.scan.ir.links import _path_after_origin
     assert _path_after_origin([Literal("http://svc"), P("prefix"), Literal("/items")]) is None
     assert _path_after_origin([Literal("http://"), P("host"), Literal(":8080/items/"), P("id")]) == "/items/{id}"
+
+
+def test_a_request_function_named_as_a_value_is_listed_and_a_picked_one_says_so():
+    # before the re-review: Client::get called by its path, kept in a let or picked by an if / match (no silent loss)
+    code = {"main.rs": HEAD + '''async fn f(c: Client, flag: bool) {
+    Client::get(&c, "http://x/a").send().await;
+    let g = if flag { Client::get } else { Client::post };
+    g(&c, "http://x/b").send().await;
+    (match flag { true => Client::get, false => Client::delete })(&c, "http://x/c").send().await;
+    let h = Client::put;
+    h(&c, "http://x/d").send().await;
+}
+'''}
+    analysis = _analyze(code)
+    assert _calls(analysis) == [("GET", "http://x/a"), (None, "http://x/b"), (None, "http://x/c"), ("PUT", "http://x/d")]
+    found = _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
+    assert [item.split(": ")[0] for item in found] == ["reqwest request at svc/src/main.rs:6",
+                                                       "reqwest request at svc/src/main.rs:7"]
+    assert all("the method differs by branch" in item for item in found)

@@ -985,6 +985,8 @@ def _call(ctx: Ctx, frame: Frame, node, callee) -> None:
         if _sent(module, node, frame.function, is_async, verb == "stream"):
             _http(ctx, frame, node, verb, "urllib" if library == "urllib.request" else library, None)
         return
+    if callee.type in ("identifier", "parenthesized_expression") and _picked_request(ctx, frame, node, callee):
+        return
     if direct in ("psycopg2.extras.execute_values", "psycopg2.extras.execute_batch"):
         positional, _ = arguments(node)
         cursor = _resolve(ctx, frame, positional[0]) if positional else None
@@ -1276,8 +1278,10 @@ def _executed(module: Module, node, function) -> bool:
 
 # ---------- HTTP ----------
 
-def _http(ctx: Ctx, frame: Frame, node, verb: str, library: str, client: Client | None, args=None) -> None:
-    """args: (positional, keywords) of a request passed by reference (add_task(client.post, url)), else the call's."""
+def _http(ctx: Ctx, frame: Frame, node, verb: str, library: str, client: Client | None, args=None,
+          picked: str | None = None) -> None:
+    """args: (positional, keywords) of a request passed by reference (add_task(client.post, url)), else the call's.
+    picked: why the request function, so its method, is chosen at run time (fn = c.get if x else c.post)."""
     module = frame.module
     positional, keywords = args if args is not None else arguments(node)
     base = client.base if client is not None else None
@@ -1305,6 +1309,18 @@ def _http(ctx: Ctx, frame: Frame, node, verb: str, library: str, client: Client 
         method = verb.upper()
         url_node = positional[0] if positional else keywords.get("url")
         query += _query(ctx, frame, module, keywords.get("params"))
+    if picked:
+        method = None
+        reasons.append(picked)
+    if method is None:
+        # the call stays listed without its method (nothing guessed); the scan says so and the call is partial
+        if not reasons:
+            reasons.append("the HTTP method is a run-time value")
+        issue = {"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
+                 "detail": safe_text(f"{module.path}:{module.line(node)}: the HTTP method of this request is not "
+                                     f"known ({reasons[-1]}); the call is listed without it")}
+        if issue not in ctx.issues:
+            ctx.issues.append(issue)
     url = ctx.values.fragments(request_module, url_node, request_scope, frame.params) if url_node is not None \
         else [Unknown("no URL")]
     reasons += [value for key, value in query if key is None]
@@ -1315,6 +1331,56 @@ def _http(ctx: Ctx, frame: Frame, node, verb: str, library: str, client: Client 
             url += [Literal(("&" if position else joiner) + key + "="), value]
     _record_call(ctx, frame, node, method, url, library, base, reasons,
                  "rfc3986" if library == "aiohttp" else "append")
+
+
+def _request_function(ctx: Ctx, frame: Frame, module: Module, node):
+    """(library, verb, client) a request function named as a value stands for: requests.post, client.get."""
+    if node is None or node.type not in ("identifier", "attribute"):
+        return None
+    library, _, verb = (_external(ctx.values, module, node) or "").rpartition(".")
+    if library in HTTP_FUNCTIONS and verb in HTTP_FUNCTIONS[library] and verb != "stream":
+        return "urllib" if library == "urllib.request" else library, verb, None
+    if node.type == "attribute" and module is frame.module:
+        verb = module.text(node.child_by_field_name("attribute"))
+        client = _resolve(ctx, frame, node.child_by_field_name("object"))
+        if isinstance(client, Client) and client.kind == "http" and not client.internal and verb != "stream" and \
+                verb in CLIENT_VERBS.get(client.library, ()):
+            return client.library, verb, client
+    return None
+
+
+def _picked_request(ctx: Ctx, frame: Frame, node, callee) -> bool:
+    """fn(url) where fn is a request function kept in a name (fn = client.get) or picked by a conditional expression
+    (client.get if x else client.post): one function is read as that request; several leave the call listed with
+    its method unknown and the reason (never one of them guessed)."""
+    module, value = _definition(frame, callee)
+    branches, pending = [], [value]
+    while pending and len(branches) < 16:
+        item = pending.pop()
+        while item is not None and item.type == "parenthesized_expression" and item.named_children:
+            item = item.named_children[0]
+        if item is not None and item.type == "conditional_expression" and len(item.named_children) == 3:
+            pending += [item.named_children[2], item.named_children[0]]
+        else:
+            branches.append(item)
+    if value is None or (value is callee and callee.type == "identifier"):
+        return False
+    found = [_request_function(ctx, frame, module, item) for item in branches]
+    requests_ = [item for item in found if item]
+    if not requests_:
+        return False
+    library, verb, client = requests_[0]
+    picked = None
+    if len(requests_) < len(found) or any(item != requests_[0] for item in requests_):
+        picked = f"{module.path}:{module.line(value)} picks the request function at run time"
+        if any(item[2] != client for item in requests_):
+            client = None                              # one branch's base address is no address of the others
+        if len({item[1] in HTTP_METHODS for item in requests_}) > 1:
+            picked += "; its URL argument differs by function"
+    is_async = any(item[0] == "aiohttp" or (item[2] is not None and item[2].is_async) for item in requests_)
+    if _sent(frame.module, node, frame.function, is_async):
+        _http(ctx, frame, node, verb, library, client, picked=picked)
+    return True
 
 
 def _method(frame: Frame, module: Module, node) -> str | None:

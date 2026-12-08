@@ -282,3 +282,30 @@ def secret(request: Request, auth: AuthService = Depends(get_auth)):
     rows = _rows(analysis)
     assert _mode(rows[("GET", "/items")]) == "anonymous"
     assert _mode(rows[("GET", "/secret")]) is None
+
+
+# before the re-review: a request whose HTTP method is picked at run time keeps its call site, says so and is partial
+def test_a_request_whose_method_is_picked_at_run_time_is_listed_with_an_issue():
+    from sade_code_worker.scan.ir.links import call_url
+    analysis = _scan('''import httpx
+import requests
+http = httpx.Client(base_url="http://orders:8000")
+
+@app.get("/a")
+def a(x: bool = False, m: str = "GET"):
+    fn = http.get if x else http.post
+    fn("/orders")
+    (http.get if x else requests.post)("http://orders:8000/b")
+    http.request(m, "/c")
+    same = http.get if x else http.get
+    same("/d")
+    return 1
+''', requirements="fastapi\nhttpx\nrequests\n")
+    ledger = analysis.ir_ledger
+    calls = sorted(ledger.calls.values(), key=lambda call: call.location.start_byte)
+    assert [(call.location.line, call.method, call.status.state) for call in calls] == [
+        (10, None, "partial"), (11, None, "partial"), (12, None, "partial"), (14, "GET", "resolved")]
+    assert call_url(calls[0], ledger.settings(calls[0].service))[0] == "http://orders:8000/orders"
+    found = _codes(analysis, "HTTP_CLIENT_UNRESOLVED")
+    assert [item.split(": ")[0] for item in found] == ["main.py:10", "main.py:11", "main.py:12"]
+    assert all("HTTP method" in item for item in found)

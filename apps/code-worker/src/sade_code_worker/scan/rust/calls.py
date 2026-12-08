@@ -1157,6 +1157,11 @@ class Crate:
                     return Kind("request" if method == "build" else "split", found.blocking, found.req)
                 return None
             return found if method in THROUGH else None
+        picked = self._request_functions(function, scope)
+        if picked:                                  # Client::get(&c, u), g(&c, u) with g = if x { Client::get } ..
+            label = f"the request function {src.text(function)}" if function.type == "identifier" else \
+                f"the request function at line {src.line(function.start_byte)}"
+            return _merge([self._function_request(blocking, verb, args, scope) for blocking, verb in picked], label)
         path = self.canon(src, src.text(function))
         head, _, last = path.rpartition("::")
         if head in CLIENTS and last in ("new", "default"):
@@ -1171,6 +1176,37 @@ class Crate:
         if args and (path in WRAPPERS or head.rsplit("::", 1)[-1] in WRAPPERS | {"Lazy", "LazyLock", "OnceCell"}):
             return self.kind(args[0], scope)                        # Arc::new(c), Some(c), Lazy::new(|| ..)
         return self._helper(last or path, node, args, scope, False) if (last or path) not in NOT_HELPERS else None
+
+    def _request_functions(self, node: Node | None, scope: Scope, depth: int = 0) -> list | None:
+        """[(blocking, verb)] a request function named as a value stands for: Client::get, a let holding one, an if /
+        match picking one per branch; None when it is anything else."""
+        node, src = _strip(node), scope.src
+        if node is None or depth > 4:
+            return None
+        if node.type == "scoped_identifier":
+            head, _, last = self.canon(src, src.text(node)).rpartition("::")
+            return [(CLIENTS[head], last)] if head in CLIENTS and (last in VERBS or last == "request") else None
+        if node.type == "identifier":
+            found = self.lookup(scope, src.text(node))
+            if found and found[0] == "let" and found[1].value is not None and not self._assignments(found[1], scope):
+                return self._request_functions(found[1].value, replace(scope, at=found[1].start), depth + 1)
+            return None
+        if node.type == "block":
+            return self._request_functions(_tail(node), scope, depth + 1)
+        if node.type in ("if_expression", "match_expression"):
+            found = [self._request_functions(branch, scope, depth + 1) for branch in _branches(node)
+                     if branch is None or not _diverges(src, branch)]
+            return None if not found or any(item is None for item in found) else [one for item in found for one in item]
+        return None
+
+    def _function_request(self, blocking: bool, verb: str, args: list, scope: Scope) -> Kind | None:
+        """The builder Client::verb(&client, url) / Client::request(&client, method, url) gives."""
+        if verb in VERBS and len(args) == 2:
+            return Kind("builder", blocking, self._req(verb.upper(), None, args[1], scope, blocking))
+        if verb == "request" and len(args) == 3:
+            method, reason = self.method(args[1], scope)
+            return Kind("builder", blocking, self._req(method, reason, args[2], scope, blocking))
+        return None
 
     def _helper(self, name: str, node: Node, args: list, scope: Scope, method_call: bool) -> Kind | None:
         """A function of the crate returning a client, a builder or a request (R-RQ-17); its parameters take this
