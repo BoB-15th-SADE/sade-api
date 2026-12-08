@@ -34,10 +34,11 @@ export function Stepper({ steps, current }: { steps: string[]; current: number }
   );
 }
 
-// Progress bar with named phases. pct null = still working without a known share.
+// Progress bar with named phases. current is the phase under way; phases.length when every phase is done (a phase
+// under way is never shown done, even the last one). pct null = still working without a known share.
 export function Progress({ phases, current, pct = null }: { phases: string[]; current: number; pct?: number | null }) {
   const t = useT();
-  const done = current >= phases.length - 1;
+  const done = current >= phases.length;
   const width = done ? 100 : pct;
   return (
     <div role="status" aria-live="polite" className="flex flex-col gap-3 rounded-md border border-line bg-sunk px-4 py-3">
