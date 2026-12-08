@@ -240,7 +240,12 @@ PYTHON_DB_IMPORTS = {"pymongo": "pymongo", "motor": "motor", "beanie": "Beanie",
                      "tortoise": "Tortoise ORM", "peewee": "peewee", "pony": "Pony ORM", "piccolo": "Piccolo",
                      "ormar": "ormar", "cassandra": "cassandra-driver", "elasticsearch": "elasticsearch",
                      "aioredis": "aioredis", "aiopg": "aiopg", "oracledb": "oracledb", "cx_Oracle": "cx_Oracle",
-                     "pyodbc": "pyodbc", "pymssql": "pymssql", "neo4j": "neo4j", "prisma": "Prisma Client Python"}
+                     "pyodbc": "pyodbc", "pymssql": "pymssql", "neo4j": "neo4j", "prisma": "Prisma Client Python",
+                     "supabase": "supabase", "fastapi_sqlalchemy": "fastapi-sqlalchemy",
+                     "google.cloud.firestore": "google-cloud-firestore",
+                     "google.cloud import firestore": "google-cloud-firestore",   # the documented import form
+                     "clickhouse_connect": "clickhouse-connect", "clickhouse_driver": "clickhouse-driver",
+                     "aiochclient": "aiochclient"}
 # Rust database crates: the Rust scan reads no database access at all
 RUST_DB = {"sqlx": "sqlx", "diesel": "Diesel", "diesel-async": "diesel-async", "sea-orm": "SeaORM",
            "tokio-postgres": "tokio-postgres", "postgres": "postgres", "deadpool-postgres": "deadpool-postgres",

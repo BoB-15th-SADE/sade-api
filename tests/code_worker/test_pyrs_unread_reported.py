@@ -71,3 +71,12 @@ def test_a_fastapi_project_without_a_route_read_is_reported():
     analysis = analyze_fastapi(files, analyze_compose(files))
     assert [issue["detail"] for issue in analysis.inventory_issues if issue["code"] == "FASTAPI_NO_ROUTES"] == [
         "api/requirements.txt names fastapi, but no route of api was read; its APIs and calls are not listed"]
+
+
+def test_a_request_whose_method_is_picked_at_run_time_is_reported():
+    files = {"api/requirements.txt": "fastapi\nrequests\n",
+             "api/main.py": APP + "import requests\n" + ROUTE.replace(
+                 "return 1", 'return getattr(requests, "get")("http://orders:8000/orders")')}
+    analysis = analyze_fastapi(files, analyze_compose(files))
+    assert [issue["detail"] for issue in analysis.flow_issues if issue["code"] == "HTTP_CLIENT_UNRESOLVED"] == [
+        "api/main.py:8 picks the HTTP method of requests at run time (getattr); that request is not read"]

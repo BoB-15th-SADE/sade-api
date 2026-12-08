@@ -125,8 +125,19 @@ def _annotated(values, module, annotation):
 
 
 def handler_dependencies(values, module, function):
-    """(module, Depends call, scope) of a handler's parameters."""
-    for _, annotation, default in parameters(module, function):
+    """(module, Depends call, scope) of a handler's parameters, and of its class's attributes (a class-based view,
+    @cbv: `user: User = Depends(get_user)` in the class body runs for every route of the class)."""
+    pairs = [(annotation, default) for _, annotation, default in parameters(module, function)]
+    holder = function.parent.parent if function.parent is not None and \
+        function.parent.type == "decorated_definition" else function.parent
+    if holder is not None and holder.type == "block" and holder.parent is not None and \
+            holder.parent.type == "class_definition":
+        for item in holder.named_children:
+            assignment = item.named_children[0] if item.type == "expression_statement" and item.named_children \
+                else None
+            if assignment is not None and assignment.type == "assignment":
+                pairs.append((assignment.child_by_field_name("type"), assignment.child_by_field_name("right")))
+    for annotation, default in pairs:
         for owner, call in dependency_sites(values, module, default):
             yield owner, call, "handler_method"
         owner, value = _annotated(values, module, annotation)
@@ -469,6 +480,9 @@ def decorator(values, module, node, found: Found) -> None:
                             "credential and its rejection was not read")
 
 
+# who the caller is, as a middleware leaves it on the request: request.user / .auth, request.state.user
+IDENTITY = re.compile(r"\w+\.(?:user|auth|state\.\w*(?:user|principal|identity|claims|auth|token|jwt|"
+                      r"account|subject|scope|permission|role)\w*)", re.IGNORECASE)
 # a credential by its name (header / cookie key, parameter or local name); a bare .headers / .cookies read is not one
 CREDENTIAL_NAME = re.compile(r"\.user\b|authori[sz]ation|token|credential|api[_-]?key|session", re.IGNORECASE)
 
@@ -514,6 +528,9 @@ def handler_checks(values, module, function, found: Found) -> None:
     can tell (unread: the access is unknown)."""
     body = function.child_by_field_name("body") or function
     names = set()
+    requests = {name for name, annotation, _ in parameters(module, function)
+                if name in ("request", "req") or annotation is not None and
+                re.search(r"\b(?:Request|HTTPConnection|WebSocket)$", module.text(annotation))}
     for name, annotation, default in parameters(module, function):
         if _credential_parameter(values, module, name, annotation, default):
             names.add(name)
@@ -527,6 +544,11 @@ def handler_checks(values, module, function, found: Found) -> None:
             names.add(module.text(left))
         # request.headers.get("authorization") / request.cookies["session"] read anywhere in the handler (a response
         # header the handler sets is no read)
+        # request.user / request.auth (Starlette AuthenticationMiddleware) and request.state.user (a middleware's
+        # result): who the caller is, read by the handler (review of #165)
+        if node.type == "attribute" and IDENTITY.fullmatch(module.text(node)) and \
+                module.text(node).split(".", 1)[0] in requests:
+            found.handler_reads.append(_site(module, node))
         if node.type in ("call", "subscript") and re.match(r"\w+\.(?:headers|cookies)\b", module.text(node)) and \
                 CREDENTIAL_NAME.search(module.text(node)) and not (
                     node.parent is not None and node.parent.type == "assignment" and
@@ -560,6 +582,13 @@ def handler_checks(values, module, function, found: Found) -> None:
             found.required.append(("handler", _site(module, item), _kind(module.text(item)), "handler_method"))
         else:
             found.partial.append(_site(module, item))
+    # a project function the handler hands the request (or a credential) to, rejecting or reading a credential:
+    # `user = get_current_user(request)` raising 401 is a check whose condition is not read, not a public route
+    handed = _handed(values, module, body, requests | names, set(), project_only=True)
+    if handed:
+        found.unread.append(f"{module.path}:{module.line(function)}: the handler " + (
+            f"hands the request to a project function that answers {handed[1]}" if handed[0] == "reject" else
+            handed[1]) + "; when it rejects is not read")
     _handler_uses(values, module, function, found, names)
 
 
@@ -709,7 +738,7 @@ def middleware(values, kind, module, node, site) -> Middleware:
     return found
 
 
-def _handed(values, module, node, requests: set, nexts: set, depth: int = 0):
+def _handed(values, module, node, requests: set, nexts: set, depth: int = 0, project_only: bool = False):
     """What the calls in node that are handed the request do (a middleware delegating its check, `await
     check(request)`): ("reject", "401" / "403", verifies) when a project function on the way rejects; ("unknown", why)
     when the request goes to a function the scan does not read (a library's, a method not resolved, too deep) or one
@@ -728,6 +757,8 @@ def _handed(values, module, node, requests: set, nexts: set, depth: int = 0):
         external = values.external(module, callee)
         target = values.resolve(module, callee) if external is None and callee.type in ("identifier", "attribute") \
             else None
+        if project_only and not (target and target[0] == "function") and depth < DEPTH:
+            continue                     # a handler hands the request to libraries all the time (templates, limits)
         if not (target and target[0] == "function") or depth >= DEPTH:
             unknown = unknown or (f"hands the request to {text} at {module.path}:{module.line(item)}, which is not "
                                   "read")
@@ -743,7 +774,7 @@ def _handed(values, module, node, requests: set, nexts: set, depth: int = 0):
                 _exception_status(values, owner, rejects[0])
             return "reject", kind, verifies
         inner_names = {name for name, *_ in parameters(owner, function)} - {"self", "cls"}
-        deeper = _handed(values, owner, body, inner_names, set(), depth + 1)
+        deeper = _handed(values, owner, body, inner_names, set(), depth + 1, project_only)
         if deeper and deeper[0] == "reject":
             return deeper
         if deeper or CREDENTIAL.search(RESPONSE_HEADER_WRITE.sub("", owner.text(body))):

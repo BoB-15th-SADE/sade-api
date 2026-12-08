@@ -296,3 +296,83 @@ def a():
 ''')
     evidence = rows[("GET", "/a")]["code"]["auth_evidence"]
     assert evidence["mode"] == "required" and evidence["conditions"]
+
+
+@pytest.mark.parametrize("main", [
+    # a route class assigned to the app's router, not read
+    '''from somewhere import SignedRoute
+app = FastAPI()
+app.router.route_class = SignedRoute
+
+@app.get("/a")
+def a():
+    return 1
+''',
+    # an ASGI middleware wrapping the app by hand
+    '''from myauth import AuthASGI
+app = FastAPI()
+
+@app.get("/a")
+def a():
+    return 1
+
+app = AuthASGI(app)
+''',
+    # the handler reads who the caller is, as a middleware left it
+    '''app = FastAPI()
+
+@app.get("/a")
+def a(request: Request):
+    return request.state.user.id
+''',
+    '''app = FastAPI()
+
+@app.get("/a")
+def a(request: Request):
+    return request.user.display_name
+''',
+])
+def test_what_a_route_relies_on_without_being_read_is_not_anonymous(main):
+    # silent-zero audit (review of #165)
+    rows, issues = _scan(main)
+    assert _mode(rows[("GET", "/a")]) != "anonymous"
+    assert _unresolved(issues)
+
+
+def test_a_route_class_assigned_to_the_router_is_read():
+    rows, _ = _scan('''from fastapi.routing import APIRoute
+
+class AuthRoute(APIRoute):
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handler(request: Request):
+            if "authorization" not in request.headers:
+                raise HTTPException(status_code=401)
+            return await original(request)
+        return handler
+
+app = FastAPI()
+app.router.route_class = AuthRoute
+
+@app.get("/a")
+def a():
+    return 1
+''')
+    assert _mode(rows[("GET", "/a")]) == "required"
+
+
+def test_request_state_that_names_no_caller_and_known_wrappers_stay_anonymous():
+    rows, issues = _scan('''from mangum import Mangum
+from fastapi.middleware.cors import CORSMiddleware
+app = FastAPI()
+app.add_middleware(CORSMiddleware, allow_origins=["*"])
+
+@app.get("/a")
+def a(request: Request):
+    return request.state.request_id, request.state.db_session
+
+handler = Mangum(app)
+''')
+    assert _mode(rows[("GET", "/a")]) == "anonymous"
+    assert not _unresolved(issues)

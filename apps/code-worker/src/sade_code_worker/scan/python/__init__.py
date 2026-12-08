@@ -113,9 +113,10 @@ def _modules(project: Project, files: dict[str, str], issues: list[dict]) -> Non
             continue
         if any(part in PYTHON_EXCLUDED for part in path.split("/")[:-1]):
             continue
-        names = module_names(path, project.directory)
-        if not names:
-            continue
+        # a file under a folder no import can name (user-service/main.py) is still read: run as a script or with
+        # --app-dir, its routes are served
+        relative = path if project.directory == "." else path[len(project.directory) + 1:]
+        names = module_names(path, project.directory) or [relative.removesuffix(".py").replace("/", ".")]
         module = parse(path, text, names[0])
         if module.root.has_error:
             issues.append({"code": "PYTHON_PARSE", "at": "/apis",
@@ -187,7 +188,8 @@ class _Obj:
     prefix: list = field(default_factory=list)
     root_path: list | None = None          # FastAPI(root_path=)
     dependencies: object = None            # the dependencies= list node
-    route_class: object = None             # APIRouter(route_class=) node
+    route_class: object = None             # APIRouter(route_class=) node, or the value of `x.route_class = C`
+    route_class_module: object = None      # the module of an assigned route_class (None: the object's own)
 
 
 def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = None,
@@ -564,6 +566,8 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
                               issues)
             if node.type == "decorated_definition":
                 _decorated(project, values, objects, module, node, pending, issues)
+            if node.type == "assignment":
+                _assigned(project, values, objects, module, node)
     for obj in objects.values():
         if obj.kind == "app" and obj.key not in mounted:
             ledger.mount(Mount("root:" + obj.key, service, None, obj.key, [], Location(obj.module.path,
@@ -705,7 +709,18 @@ def _methods(module: Module, listed, default: list[str]) -> list[str]:
     if listed is None:
         return default
     if listed.type in ("list", "set", "tuple"):
-        return sorted({(string_value(module, item) or "").upper() for item in listed.named_children} - {""})
+        found, unread = set(), False
+        for item in listed.named_children:
+            text = string_value(module, item)
+            if text is None and item.type == "attribute":            # HTTPMethod.GET
+                text = module.text(item.child_by_field_name("attribute"))
+                text = text if text.lower() in HTTP_METHODS else None
+            if text is None:
+                unread = unread or item.type != "comment"
+            elif text:
+                found.add(text.upper())
+        # a method the scan cannot read is a route of an unknown method, not no route
+        return sorted(found) + ([None] if unread else [])
     return [None]
 
 
@@ -730,12 +745,16 @@ def _decorated(project, values, objects, module, node, pending, issues) -> None:
             continue
         owners = _objects_of(project, values, objects, module, receiver)
         if not owners:
-            if not values.external(module, receiver):
+            positional, keywords = arguments(call)
+            first = positional[0] if positional else keywords.get("path")
+            # an app or router imported from outside the project (`from shared_pkg import app`) is said too; a
+            # library decorator of the same name (@mock.patch("pkg.x")) takes no "/..." path
+            if not values.external(module, receiver) or (string_value(module, first) or "").startswith("/"):
                 issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
                                "detail": f"{module.path}:{module.line(decorator)}: the router "
                                          f"{safe_text(module.text(receiver))[:80]} of this route is not a FastAPI() / "
-                                         "APIRouter() object the scan resolved (a factory's result, for one); the "
-                                         "route is not listed"})
+                                         "APIRouter() object the scan resolved (a factory's result or one from "
+                                         "outside the project, for one); the route is not listed"})
             continue
         positional, keywords = arguments(call)
         raw = positional[0] if positional else keywords.get("path")
@@ -837,7 +856,7 @@ def _runtime_router(project, values, objects, module, node, receiver, child_node
     say so, so the scan is partial rather than silently short of those routes. Its routes are not looked for."""
     if child_node is None or not _objects_of(project, values, objects, module, receiver):
         return
-    if child_node.type == "call":        # StaticFiles(directory=d) in a folder loop: a library app, not a router found
+    if child_node.type == "call" and verb != "include_router":   # StaticFiles(directory=d): a library app mounted
         callee = values.external(module, child_node.child_by_field_name("function"))
         # importlib / pkgutil (import_module, resolve_name, ...) is the run-time lookup itself, not a library app
         if callee is not None and callee.split(".", 1)[0] not in ("importlib", "pkgutil"):
@@ -865,6 +884,11 @@ def _runtime_router(project, values, objects, module, node, receiver, child_node
                        "detail": f"{module.path}:{module.line(node)}: unsupported router registration: {verb} takes "
                                  "a router found at run time (module imported by a name string, or a file or package "
                                  "walk); the routes of that router are not listed"})
+    elif verb == "include_router":       # a library's router (fastapi_users.get_auth_router()), another package's
+        issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
+                       "detail": f"{module.path}:{module.line(node)}: include_router takes "
+                                 f"{safe_text(module.text(child_node))[:80]}, a router the scan did not read (from a "
+                                 "library or outside the project, or a factory's result); its routes are not listed"})
 
 
 def _include(project, values, module, node, parent, child, keywords, service, includes, issues) -> None:
@@ -1011,6 +1035,37 @@ def _middleware(project, values, module, node, cls, keywords, apps) -> None:
             project.middleware.append(("backend", module, keywords["backend"], module.site(node), app))
 
 
+# callables an app is handed to that are no middleware: serverless adapters and test clients
+NOT_WRAPPERS = {"Mangum", "TestClient", "AsyncClient", "ASGITransport", "LifespanManager"}
+
+
+def _assigned(project, values, objects, module, node) -> None:
+    """Two registrations written as assignments (review of #165: neither may leave a route anonymous):
+    `app.router.route_class = C` / `router.route_class = C`, the route class of that app's or router's routes; and
+    `app = Wrapper(app)`, an ASGI middleware wrapping the app by hand (a class not read is an unread middleware)."""
+    left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+    if left is None or right is None:
+        return
+    if left.type == "attribute" and module.text(left.child_by_field_name("attribute")) == "route_class":
+        owner = left.child_by_field_name("object")
+        if owner.type == "attribute" and module.text(owner.child_by_field_name("attribute")) == "router":
+            owner = owner.child_by_field_name("object")
+        for obj in _objects_of(project, values, objects, module, owner):
+            obj.route_class, obj.route_class_module = right, module
+        return
+    if right.type != "call" or re.match(r"(test_.*|.*_test\.py|conftest\.py)$", module.path.rsplit("/", 1)[-1]):
+        return
+    callee = right.child_by_field_name("function")
+    positional, keywords = arguments(right)
+    wrapped = positional[0] if positional else keywords.get("app")
+    name = ((values.external(module, callee) if callee is not None else None) or module.text(callee)).rsplit(".", 1)[-1]
+    if wrapped is None or not name[:1].isupper() or name in PLAIN_MIDDLEWARE | NOT_WRAPPERS:
+        return
+    for obj in _objects_of(project, values, objects, module, wrapped):
+        if obj.kind == "app":
+            project.middleware.append(("class", module, callee, module.site(right), obj.key))
+
+
 def _apps(project, values, objects, module, receiver) -> list:
     """Keys of the app objects a middleware is registered on; [None] when none is resolved."""
     return [obj.key for obj in _objects_of(project, values, objects, module, receiver)] or [None]
@@ -1057,8 +1112,8 @@ def _access(project, route, computed, module, function, index):
         found.unread += _includes(project, list(computed.routers))[1]
     applied, unplaced = applied_middleware(project, computed)
     declaring = project.objects.get(route.router)
-    wrapped = access.route_class(values, declaring.module, declaring.route_class,
-                                 declaring.module.site(declaring.route_class)) \
+    holder = (declaring.route_class_module or declaring.module) if declaring is not None else None
+    wrapped = access.route_class(values, holder, declaring.route_class, holder.site(declaring.route_class)) \
         if declaring is not None and declaring.route_class is not None and route.id not in project.starlette else None
     middleware = ([wrapped] if wrapped is not None else []) + [access.middleware(values, *item) for item in applied] + \
         [access.Middleware(site, "?", unknown=f"middleware at {site['file']}:{site['line']} is added to an app the "

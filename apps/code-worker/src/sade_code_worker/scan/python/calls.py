@@ -39,6 +39,9 @@ SQL_CONTROL = {"BEGIN", "START", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOIN
                "LISTEN", "UNLISTEN", "NOTIFY", "LOCK", "VACUUM", "ANALYZE", "DISCARD"}
 SQL_DDL = {"CREATE", "ALTER", "DROP", "COMMENT"}
 SENSITIVE_QUERY = re.compile(r"(?i)token|key|secret|passw(or)?d|pwd|auth|signature|sig|session|credential")
+# getattr(requests, verb)(url) / getattr(client, method)(...): the request is sent, its method is not known
+DYNAMIC_VERB = re.compile(r"\bgetattr\(\s*(httpx|requests|aiohttp|[\w.]*(?:client|session))\s*,", re.IGNORECASE)
+TEST_FILE = re.compile(r"(test_.*|.*_test\.py|conftest\.py)$")
 
 REDIS_FACTORIES = {"redis.Redis", "redis.StrictRedis", "redis.from_url", "redis.Redis.from_url",
                    "redis.StrictRedis.from_url", "redis.client.Redis", "redis.asyncio.Redis",
@@ -281,6 +284,13 @@ def _unsupported(project, values: Values) -> list[dict]:
                 line = text.count("\n", 0, match.start()) + 1
                 issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/edges",
                                "detail": f"{name} is imported at {module.path}:{line}; its HTTP calls are not listed"})
+    for module in sorted(set(project.modules.values()), key=lambda item: item.path):
+        text = module.source.decode("utf-8", "replace")
+        for match in DYNAMIC_VERB.finditer(text) if not TEST_FILE.match(module.path.rsplit("/", 1)[-1]) else ():
+            line = text.count("\n", 0, match.start()) + 1
+            issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
+                           "detail": f"{module.path}:{line} picks the HTTP method of {match.group(1)} at run time "
+                                     "(getattr); that request is not read"})
     databases = re.compile(r"^\s*(?:from|import)\s+(" + "|".join(map(re.escape, PYTHON_DB_IMPORTS)) + r")(?!\w)",
                            re.M)
     for module in sorted(set(project.modules.values()), key=lambda item: item.path):
@@ -943,6 +953,18 @@ def _visit(ctx: Ctx, frame: Frame) -> None:
 
 def _call(ctx: Ctx, frame: Frame, node, callee) -> None:
     module, values = frame.module, ctx.values
+    if callee.type == "call" and module.text(callee.child_by_field_name("function")) == "getattr" and \
+            not DYNAMIC_VERB.search(module.text(callee)):          # getattr(c, verb)(url) on a client variable
+        positional, _ = arguments(callee)
+        client = _resolve(ctx, frame, positional[0]) if positional else None
+        if isinstance(client, Client) and client.kind == "http":
+            issue = {"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
+                     "detail": f"{module.path}:{module.line(node)} picks the HTTP method of "
+                               f"{safe_text(module.text(positional[0]))[:80]} at run time (getattr); that request is "
+                               "not read"}
+            if issue not in ctx.issues:
+                ctx.issues.append(issue)
+        return
     direct = _external(values, module, callee) if callee.type in ("identifier", "attribute") else None
     library, _, verb = (direct or "").rpartition(".")
     if library in HTTP_FUNCTIONS and verb in HTTP_FUNCTIONS[library]:
@@ -1141,7 +1163,8 @@ def _sent(module: Module, node, function, is_async: bool, context_manager: bool 
         parent = parent.parent
     if parent.type == "argument_list":
         name = module.text(parent.parent.child_by_field_name("function")) if parent.parent is not None else ""
-        return name.rsplit(".", 1)[-1] in GATHER
+        # tasks.append(client.get(u)) ... gather(*tasks): collected to be run, like a list of them
+        return name.rsplit(".", 1)[-1] in GATHER or name.rsplit(".", 1)[-1] in ("append", "extend", "insert", "add")
     if parent.type == "assignment" and parent.child_by_field_name("left") is not None and \
             parent.child_by_field_name("left").type == "identifier":
         name = module.text(parent.child_by_field_name("left"))
