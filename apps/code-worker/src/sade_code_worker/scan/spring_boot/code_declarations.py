@@ -238,8 +238,9 @@ def build_code_artifact(snapshot, scan_id, analysis, build=None):
     if build is not None and identity["module"] != "." and not any(
             path.startswith(identity["module"] + "/") for path in hashes):
         reasons.add("module_source_missing")
+    # API_INVALID: an API the contract rejects was left out of the Inventory (artifact_builder, a switch on)
     if snapshot.issues or any(issue["code"] in {"JAVA_PARSE", "DUPLICATE_TYPE", "API_MAPPING_AMBIGUOUS",
-                                               "APPLICATION_SCAN_UNRESOLVED"}
+                                               "APPLICATION_SCAN_UNRESOLVED", "API_INVALID"}
                               for issue in analysis.inventory_issues):
         reasons.add("source_partial")
 

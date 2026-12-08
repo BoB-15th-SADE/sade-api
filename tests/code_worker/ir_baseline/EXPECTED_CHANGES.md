@@ -82,7 +82,9 @@
 | R3 | IR이 고쳐 쓴 연결선에 옛 연결의 흔적이 남지 않음 | `test_an_edge_the_ir_writes_keeps_nothing_of_its_old_link` | 남던 `target_candidates`, 옛 `service_name`·`api_match` basis(주소만 남는 선), 그 선의 `SERVICE_TARGET_UNVERIFIED`·`HTTP_CLIENT_UNRESOLVED`·`EDGE_UNRESOLVED` → 지움(basis는 `configured_address`·`code_reference`) | 리뷰 3 |
 | R4 | IR 연결이 옛 연결과 같을 때 옛 연결기의 모호 이슈 제거 | `test_two_spring_services_sharing_a_name_take_their_own_logs` (host orders) | `SERVICE_TARGET_AMBIGUOUS` 남음 → 지움(IR은 모호하지 않다고 판단, 결정 1). #134(옛 연결기 제거)와 출력이 같아짐 | 리뷰 3 |
 | R5 | 대상이 바뀐 sink에 옛 path가 남지 않음 | `test_a_sink_whose_target_the_ir_changes_does_not_keep_the_old_path` | 새 대상 + 옛 path → 새 대상, path 없음 | 리뷰 4 |
+| R6 | 결정 1로 연결하지 않은 호출이 이유를 남김: 호스트가 스캔 안의 서비스 이름(spring.application.name 등)이거나, 호출자가 닿지 않는 네트워크의 Compose 키일 때 (Spring·Node·PHP 호출자 모두) | 표본 link_rules_shop `MemberController.java:23`(S4, host order-svc), `reports/src/app.js:7`(N2, host orders). `test_ir_unreached_host_reason.py` 13개(수정 전 9개 실패), `test_a_spring_call_in_a_mixed_scan_reaches_a_spring_service_by_its_build_folder`(back-service), `test_two_spring/node_services_sharing_a_name_take_their_own_logs` | 이슈 없음 → `SERVICE_TARGET_UNVERIFIED` "order-svc is a service name, not a Compose service on the caller's networks; services of that name: order-svc", "the Compose service orders is not on the caller's networks; services of that name: order-svc". 형식은 Compose 밖 호출자 이유와 같음. 연결(to, resolution, basis)은 그대로 | 4차 리뷰. 결정 1은 그대로, 이유만 더함. 기존 이슈 코드라 새 코드 없음 |
 
 - 리뷰 5(PHP 흐름 이슈를 PHP 자기 Compose 이슈 수로 자름)는 지금 표본에서 두 수가 같아 출력 변화가 없다.
 - R2는 Mapper 출력(`inventory.json`)만 바꾸고 코드 스캔 출력은 그대로다. R3~R5는 표본 22개·공개 저장소 30개에서 수정 전(4e81a0d)과 출력이 같다. 바뀌는 것은 위 테스트뿐이다.
+- 4차 리뷰(2026-12-08, R6): 연결 규칙(결정 1)은 바꾸지 않고 이슈만 더한다. 표본 22개 중 link_rules_shop만 이슈 2개가 늘고, 공개 저장소 30개는 수정 전(bf1bb13)과 출력이 같다(0개 변화).
 - 2차 리뷰(2026-12-08): PHP 보기의 Compose 읽기도 PHP 실패 격리 안에서 한다. 읽기가 실패하면 PHP만 `LANGUAGE_ANALYSIS_FAILED`로 빠지고 Spring·Node 결과는 그대로다. 실패가 없으면 출력 변화 없음.

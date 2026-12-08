@@ -507,6 +507,8 @@ class Extractor:
             service = info.get('name') if any(o['service'] == info.get('name') for o in self.report.get('operations', [])) \
                 else self.service_for_dir('' if module == '.' else module)
             if service and info.get('port'): self.port_services.setdefault(info['port'], service)
+        for port, service in (self.report.get('local_ports') or {}).items():   # after Spring and Compose: least sure
+            self.port_services.setdefault(port, service)
 
     def access_objects(self, rel):
         """KongPlugin and Traefik Middleware objects: an Ingress names them in an annotation, in any file."""

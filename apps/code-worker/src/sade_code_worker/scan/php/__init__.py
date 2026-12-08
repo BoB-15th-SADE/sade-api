@@ -4,13 +4,12 @@ Pipeline per scan: Composer projects and their frameworks -> service names and e
 the project's .env) -> route registrations (scan/php/routes.py) -> API rows with the fields the handler declares
 (scan/php/handlers.py) -> database and HTTP calls from the handler and the application methods it calls, as
 code_flow edges.
-Then calls between the scan's services are linked (scan.linking) and personal request values are followed to
+The shared IR links the calls (scan/ir/output.py) once the scan's languages are in. Personal request values are followed to
 logs, responses, databases and HTTP calls (scan/php/privacy.py). Not read (reported, never guessed): responses of a
 shape the scan does not know.
 """
 
 import json
-from types import SimpleNamespace
 import posixpath
 import re
 from dataclasses import dataclass, field
@@ -349,21 +348,21 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
                                      "detail": f"Using folder name for service in {directory}"})
     from sade_code_worker.scan.ir import PHP, enabled
     ledger = None
-    if enabled(*PHP):                            # shadow mode: the rows and calls as read, transcribed (stage 6)
+    if enabled(*PHP):                            # the rows and calls as read, transcribed (stage 6); always true since stage 9
         from sade_code_worker.scan.ir.facts import Ledger
         from sade_code_worker.scan.ir.listed import record_listed_route, record_services
         ledger = Ledger()
         for api in apis:
             record_listed_route(ledger, api, "listed")
         record_services(ledger, services, "php")
+        # a site without a framework that Compose builds is named by that Compose service through the build-folder
+        # rule the shared linker applies with every language's services counted (ir/shadow.py link_targets)
     edges = _flows(apis, starts, services, calls, nodes, flow_issues, ledger)
     flow_issues.extend(calls.issues)
     analysis = Analysis(apis, {}, nodes, edges, inventory_issues, flow_issues, openapi_meta=metas,
                         api_history_eligible=eligible, call_graph=calls.call_graph())
     if ledger is not None:
         analysis.ir_ledger = ledger              # not a dataclass field: the analysis and its digest stay the same
-    from sade_code_worker.scan.linking import link_services
-    link_services(analysis, SimpleNamespace(services=services), compose)    # calls between the scan's services
     from sade_code_worker.scan.php.privacy import PhpPrivacy, request_path
     privacy = PhpPrivacy(index, calls, analysis.edges, analysis.nodes, sensitive_rules)
     for position, directory, owner, file, function, route in starts:
@@ -386,7 +385,6 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
 
 
 def _flows(apis, starts, services, calls, nodes, issues, ledger=None) -> list[dict]:
-    from sade_code_worker.scan.ir import enabled
     edges: list[dict] = []
     unresolved: dict[str, list] = {}
     for position, directory, owner, file, function, route in starts:
@@ -405,7 +403,8 @@ def _flows(apis, starts, services, calls, nodes, issues, ledger=None) -> list[di
             if api["method"] and api["path"]:
                 base["entry_api"] = {"method": api["method"], "path": api["path"]}
             if sink.kind == "http":
-                if ledger is not None and enabled(route.framework):
+                # every PHP call, a file without a framework (route.framework "php") as well: the IR links them all
+                if ledger is not None:
                     from sade_code_worker.scan.php.ir_facts import record_call
                     record_call(ledger, sink, settings.name)
                 parsed = urlparse(sink.url) if sink.url and re.match(r"https?://", sink.url) else None

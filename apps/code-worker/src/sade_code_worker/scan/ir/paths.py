@@ -41,6 +41,7 @@ class ComputedRoute:
     conditions: list = field(default_factory=list)
     filters: list[dict] = field(default_factory=list)
     prefix: str | None = ""                # the service path of the route's router (None: not known)
+    shown: str | None = None               # raw None: the path with `{?NAME}` prefix holes (policy.SHOWS_PREFIX_HOLES)
 
     @property
     def auth(self):
@@ -59,6 +60,8 @@ def compute(ledger: Ledger) -> list[ComputedRoute]:
     for mount in ledger.mounts:
         if mount.kind == "context-path":
             context[(mount.service, mount.child)].append(mount)
+        elif mount.kind == "root-path":         # no part of either path (ir/links.py reads it)
+            continue
         elif mount.parent is None:
             roots.append(mount)
         else:
@@ -81,17 +84,20 @@ def compute(ledger: Ledger) -> list[ComputedRoute]:
 
 
 def _walk(ledger, below, on_router, root, router, prefix, context_path, routers, conditions, filters, state, reasons,
-          found) -> None:
+          found, shown_prefix="") -> None:
+    """shown_prefix: the prefix with `{?NAME}` holes, None when even that is not known (it equals prefix when known)."""
     settings = ledger.settings(root.service)
     for route in on_router.get(router, []):
         relative = resolve(route.path, settings)
         raw = (policy.join(route.syntax, prefix, relative.text) if relative.text is not None and prefix is not None
                else None)
+        shown = (policy.join(route.syntax, shown_prefix, relative.text)
+                 if raw is None and relative.text is not None and shown_prefix is not None else None)
         full = join(context_path, raw) if raw is not None and context_path is not None else None
         worst = UNRESOLVED if raw is None else state if state != RESOLVED else relative.state
         found.append(ComputedRoute(route, root.service, routers, raw, full, root.kind != "orphan", worst,
                                    reasons + relative.reasons, conditions + list(route.conditions), filters,
-                                   prefix=prefix))
+                                   prefix=prefix, shown=shown))
     for mount in below.get(router, []):
         if mount.child in routers or len(routers) > MAX_CHAIN - 1:
             continue
@@ -100,13 +106,17 @@ def _walk(ledger, below, on_router, root, router, prefix, context_path, routers,
             pattern = dict(mount.pattern or {}, path=join(prefix, (mount.pattern or {}).get("path")) if prefix is not None
                            else None)
             _walk(ledger, below, on_router, root, mount.child, prefix, context_path, routers + (mount.child,),
-                  conditions + list(mount.conditions), filters + [pattern], state, reasons, found)
+                  conditions + list(mount.conditions), filters + [pattern], state, reasons, found, shown_prefix)
             continue
         # an unknown mount path leaves the paths below it unknown (None): the policy says whether they are listed
         value = resolve(mount.path, settings)
         below_prefix = (policy.join(mount.syntax, prefix, value.text) if value.text is not None and prefix is not None
                         else None)
+        holed = value if value.text is not None or mount.syntax not in policy.SHOWS_PREFIX_HOLES else \
+            resolve(mount.path, settings, hole=True)
+        below_shown = (policy.join(mount.syntax, shown_prefix, holed.text)
+                       if holed.text is not None and shown_prefix is not None else None)
         _walk(ledger, below, on_router, root, mount.child, below_prefix, context_path, routers + (mount.child,),
               conditions + list(mount.conditions), filters,
               UNRESOLVED if below_prefix is None else state if value.state == RESOLVED else value.state,
-              reasons + value.reasons, found)
+              reasons + value.reasons, found, below_shown)

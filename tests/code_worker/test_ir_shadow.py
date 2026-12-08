@@ -1,15 +1,16 @@
-"""Stage 4 of the shared-IR refactor: the fact ledger, the shared calculators and the shadow comparison.
+"""The shared IR: the fact ledger, the shared calculators, the shadow comparison of routes and the output step.
 
-The new path runs in shadow mode only: with SADE_IR_SHADOW on, every IR fixture's output stays byte for byte the
-recorded snapshot and the comparison finds no difference; off, no adapter records anything.
+Since stage 9 the IR is the only linker of HTTP calls: every adapter records on every scan. With SADE_IR_SHADOW on, every
+IR fixture's output stays byte for byte the recorded snapshot and the route comparison finds no difference.
 """
+
+import json
 
 import pytest
 
-from sade_code_worker.scan.ir import enabled, enabled_adapters, policy
+from sade_code_worker.scan.ir import enabled_adapters, policy
 from sade_code_worker.scan.ir.facts import (PARTIAL, RESOLVED, UNRESOLVED, Call, ConfigRef, EnvRef, Ledger, Literal,
                                             Location, Mount, Param, Route, Unknown)
-from sade_code_worker.scan.ir.sinks import post_process
 from sade_code_worker.scan.ir.links import Target, link_calls
 from sade_code_worker.scan.ir.shadow import REPORTS, computed_apis
 from sade_code_worker.scan.ir.values import resolve
@@ -19,34 +20,17 @@ from .ir_baseline_harness import BASELINE, files, scan
 HERE = Location("app.js", 1)
 
 
-# ---------- flag ----------
+# ---------- flags ----------
 
-@pytest.mark.parametrize("value, expected", [
-    ("", set()), ("express", {"express"}), ("node", {"express", "koa", "nestjs", "fastify", "nextjs"}),
-    ("php", {"laravel", "symfony", "slim"}),
-    ("all", {"express", "koa", "nestjs", "fastify", "nextjs", "spring", "laravel", "symfony", "slim"}),
-    (" Spring , express ", {"spring", "express"}), ("python", set()),
-])
-def test_the_flag_turns_adapters_on_one_by_one(monkeypatch, value, expected):
-    _outputs_off(monkeypatch)
-    monkeypatch.setenv("SADE_IR_SHADOW", value)
-    assert enabled_adapters() == expected
-    assert enabled("spring") == ("spring" in expected)
-
-
-def _outputs_off(monkeypatch) -> None:
-    for language in ("node", "spring", "php"):
-        monkeypatch.setenv(f"SADE_IR_OUTPUT_{language.upper()}", "0")
-
-
-def test_an_output_flag_records_its_language_without_the_shadow_flag(monkeypatch):
-    # stage 7: a switched language's adapters must record, or there is nothing to write
-    from sade_code_worker.scan.ir import switched
-    _outputs_off(monkeypatch)
+def test_every_adapter_records_and_the_old_output_flags_are_ignored(monkeypatch):
+    # stage 9: the IR is the only linker; SADE_IR_OUTPUT_<LANG>=0 no longer brings back an old path
     monkeypatch.delenv("SADE_IR_SHADOW", raising=False)
-    monkeypatch.setenv("SADE_IR_OUTPUT_PHP", "on")
-    assert enabled_adapters() == {"laravel", "symfony", "slim"}
-    assert switched("php") and not switched("node")
+    for language in ("NODE", "SPRING", "PHP"):
+        monkeypatch.setenv(f"SADE_IR_OUTPUT_{language}", "0")
+    assert enabled_adapters() == {"express", "koa", "nestjs", "fastify", "nextjs", "spring", "laravel", "symfony",
+                                  "slim", "fastapi", "rust"}
+    text = json.dumps(scan("link_rules_shop"), ensure_ascii=False, indent=1) + "\n"
+    assert text == (BASELINE / "snapshots" / "link_rules_shop.json").read_text(encoding="utf-8")
 
 
 # ---------- value calculator ----------
@@ -208,7 +192,7 @@ def test_a_call_the_existing_path_drops_is_kept_as_a_partial_fact(monkeypatch):
     assert report["unresolved_calls"] >= len(report["kept_calls_the_existing_path_drops"])
 
 
-def test_without_the_flag_no_adapter_records_anything(monkeypatch):
+def test_without_the_flag_no_shadow_report_is_made(monkeypatch):
     monkeypatch.delenv("SADE_IR_SHADOW", raising=False)
     REPORTS.clear()
     scan("polyglot_shop")
@@ -269,44 +253,32 @@ FEIGN_CONFIG_MISSING = ("  cloud:\n    openfeign:\n      client:\n        config
     ('@FeignClient(name="target-service", url="${MISSING_URL}")', {}, None),
     ('@FeignClient(name="target-service")', {"caller_config": FEIGN_CONFIG_MISSING}, None),
 ])
-def test_an_openfeign_declared_url_links_as_the_existing_output(monkeypatch, annotation, options, expected):
+def test_an_openfeign_declared_url_links_as_the_existing_output(annotation, options, expected):
     from .test_scan_pipeline import _feign_url_flow
-    monkeypatch.setenv("SADE_IR_SHADOW", "all")
-    REPORTS.clear()
     flow = _feign_url_flow(annotation, **options)
     edge = next(edge for edge in flow["edges"] if edge["kind"] == "http_call")
     assert (flow["nodes"][edge["to"]]["name"] if edge["to"] else None) == expected
-    report, = REPORTS
-    assert report["diffs"] == [] and report["stage5"]["links"] == []     # the new path links the same
 
 
-def test_the_common_rule_reaches_only_names_of_the_callers_compose_networks(monkeypatch):
-    # decision 6: the Spring rule for every framework. Existing output (linking.py, the Node rule) in the comments
-    monkeypatch.setenv("SADE_IR_SHADOW", "all")
-    REPORTS.clear()
-    scan("link_rules_shop")
-    report, = REPORTS
-    assert report["stage5"]["common"] == policy.COMMON_RULE == "spring"
-    links = {row["call"]: (row["new"], row["reasons"]) for row in report["stage5"]["links"]}
-    member = "members members/src/main/java/rules/members/MemberController.java"
-    assert links == {
-        # case 1 (alias order-api) links as the existing output does: not listed
-        f"{member} 23 GET": ([("host", "order-svc", None)], []),           # OTel name, no address (existing: linked)
-        "catalog catalog/src/app.js 9 GET": ([("ambiguous", "shop-api", None)], []),   # shared alias (existing: host)
-        "reports reports/src/app.js 7 GET": ([("host", "orders", None)], []),           # other network (existing: linked)
-        "batch batch/src/app.js 7 GET": ([("host", "members", None)], [                 # outside Compose (existing: linked)
-            "the caller has no deployment information (not in Compose); services of that name: members"]),
-    }
-
-
-def test_stage5_links_a_call_the_existing_path_drops(monkeypatch):
-    monkeypatch.setenv("SADE_IR_SHADOW", "all")
-    REPORTS.clear()
-    scan("polyglot_shop")
-    report, = REPORTS
-    assert report["stage5"]["links"] == [{
-        "call": "member-service member-service/src/main/java/poly/member/MemberController.java 17 GET",
-        "existing": [], "new": [("service", "bff", "/api/carts/{id}")], "reasons": []}]
+def test_the_common_rule_reaches_only_names_of_the_callers_compose_networks():
+    # decision 6 (EXPECTED_CHANGES N1-N3, S4): the Spring rule for every framework; the old name rule (linking.py)
+    # linked line 23 and both line 7 calls
+    # R6 (fourth review): the OTel name (line 23) and the other network (reports line 7) say why with UNVERIFIED
+    rows, issues = _http_rows("link_rules_shop")
+    assert rows == {("members", 18, "service", "/orders/{id}"),        # case 1: alias order-api
+                    ("members", 23, "http_endpoint", None),            # OTel name, no address
+                    ("catalog", 9, "http_endpoint", None),             # shared alias: ambiguous
+                    ("reports", 7, "http_endpoint", None),             # other network
+                    ("batch", 7, "http_endpoint", None)}               # outside Compose
+    assert sorted((issue["code"], issue["detail"]) for issue in issues) == [
+        ("SERVICE_TARGET_AMBIGUOUS", "Multiple services match the HTTP address host shop-api"),
+        # decision 5 (stage 7 review): the Compose-less caller keeps why the service of that name is not linked
+        ("SERVICE_TARGET_UNVERIFIED",
+         "order-svc is a service name, not a Compose service on the caller's networks; services of that name: order-svc"),
+        ("SERVICE_TARGET_UNVERIFIED",
+         "the Compose service orders is not on the caller's networks; services of that name: order-svc"),
+        ("SERVICE_TARGET_UNVERIFIED",
+         "the caller has no deployment information (not in Compose); services of that name: members")]
 
 
 # ---------- stage 5: privacy sink post-processing ----------
@@ -379,26 +351,26 @@ def test_an_unresolved_base_of_a_client_bean_does_not_name_the_service_by_its_pr
 
 def test_an_edge_the_ir_writes_keeps_nothing_of_its_old_link():
     """Review of #133: an address the IR writes drops the old target_candidates, a name or API match basis (code_flow:
-    those are candidates) and the issues of the edge's old state, the analyzer's "destination unresolved" included."""
+    those are candidates) and the issues of the edge's old state, the analyzer's "destination unresolved" included.
+    Here (no old linker) the edge's issues are written anew: only the IR's own reason is left."""
     from types import SimpleNamespace
     from sade_code_worker.scan.ir.links import Link
-    from sade_code_worker.scan.ir.output import _rewrite
+    from sade_code_worker.scan.ir.output import _Context, _write
 
     call = Call("c1", "shop", "node", Location("a.js", 3, 10), "GET", [ConfigRef("ORDERS_URL")])
     edge = {"from": "service_shop", "to": "service_orders", "kind": "http_call", "resolution": "candidate",
             "basis": "service_name", "target_candidates": [{"to": "service_orders"}, {"to": "service_billing"}],
             "target_api": {"method": "GET", "path": "/x"}, "evidence": [{"file": "a.js", "line": 3}],
             "http_call": {"method": "GET", "path": "/orders/1"}}
-    issues = [{"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges/0", "detail": "a"},
-              {"code": "SERVICE_TARGET_AMBIGUOUS", "at": "/edges/0", "detail": "b"},
-              {"code": "TARGET_API_UNRESOLVED", "at": "/edges/1/target_api", "detail": "another edge's"}]
-    analysis = SimpleNamespace(nodes={"service_orders": {"kind": "service", "name": "orders"}}, flow_issues=issues)
+    issues: list = []
+    analysis = SimpleNamespace(nodes={"service_orders": {"kind": "service", "name": "orders"}}, flow_issues=[])
     link = Link(call, "http://orders:8080/orders/1", "orders", 8080, "/orders/1",
                 reasons=["the caller has no deployment information (not in Compose)"])
-    assert _rewrite(analysis, 0, edge, link)
+    context = _Context(folders={}, replay={"c1": "orders"}, other=set(), compose_of={}, compose=None)
+    assert _write(analysis, 0, edge, link, context, issues)
     assert "target_candidates" not in edge and "target_api" not in edge
     assert (edge["resolution"], edge["basis"]) == ("resolved", "configured_address")
-    assert [issue["code"] for issue in issues] == ["TARGET_API_UNRESOLVED", "SERVICE_TARGET_UNVERIFIED"]
+    assert [issue["code"] for issue in issues] == ["SERVICE_TARGET_UNVERIFIED"]
 
 
 def test_a_sink_whose_target_the_ir_changes_does_not_keep_the_old_path():
@@ -416,45 +388,48 @@ def test_a_sink_whose_target_the_ir_changes_does_not_keep_the_old_path():
 
 
 def test_a_sink_is_filled_only_from_the_one_call_fact_on_its_line():
+    from types import SimpleNamespace
+    from sade_code_worker.scan.ir.output import _sinks
+
     def call(line, start, url):
         return Call(f"c{start}", "shop", "node", Location("a.js", line, start), "GET", [Literal(url)])
     targets = [Target("orders", {"orders"}), Target("one", {"api"}), Target("two", {"api"})]
     links = link_calls([call(1, 10, "http://orders/p"), call(2, 20, "http://orders/p"), call(2, 30, "http://orders/q"),
                         call(3, 40, "http://api/p")], targets, [], lambda _: {})
-    sink = lambda line: {"sink": {"kind": "http", "file": "a.js", "line": line, "target": "orders-host",
-                                  "method": "GET", "path": "/p"}}
-    report = post_process([sink(1), sink(1), sink(2), sink(3), sink(4)], links)
-    assert report.filled == [{"sink": "http a.js:1", "before": {"target": "orders-host", "method": "GET", "path": "/p"},
-                              "after": {"target": "orders", "method": "GET", "path": "/p"}}]
-    assert report.not_filled == [{"sink": "http a.js:3", "before": {"target": "orders-host", "method": "GET",
-                                                                    "path": "/p"},
-                                  "reason": "several services match the address"}]
-    assert (report.kept_several_calls, report.kept_no_call, report.unchanged) == (1, 1, 0)
+    flows = [{"sink": {"kind": "http", "file": "a.js", "line": line, "target": "orders-host", "method": "GET",
+                       "path": "/p"}} for line in (1, 2, 3, 4)]
+    assert _sinks(SimpleNamespace(privacy_flows={"flows": flows}, apis=[]), links) == ["a.js:1"]
+    # line 2: two calls; line 3: several services match the address; line 4: no call
+    assert [flow["sink"]["target"] for flow in flows] == ["orders", "orders-host", "orders-host", "orders-host"]
+    # a sink the analyzer left without a target gets it right after the path, where the analyzers write it
+    sink = {"kind": "http", "method": "GET", "path": "/p", "call": "get", "file": "a.js", "line": 1}
+    _sinks(SimpleNamespace(privacy_flows={"flows": [{"sink": sink}]}, apis=[]), links)
+    assert list(sink) == ["kind", "method", "path", "target", "call", "file", "line"]
 
 
-def test_a_node_sink_to_a_php_service_takes_the_linked_service_name(monkeypatch):
-    # the PHP service is named by OTEL_SERVICE_NAME, the Node.js code calls its Compose key: the existing sink keeps the
-    # host, the edge and the post-processed sink name the service
+def _http_sink(flow, file, line):
+    sink, = {json.dumps(item["sink"], sort_keys=True) for item in flow["privacy_flows"]["flows"]
+             if item["sink"].get("kind") == "http" and (item["sink"]["file"], item["sink"]["line"]) == (file, line)}
+    return {key: value for key, value in json.loads(sink).items() if key in ("target", "method", "path")}
+
+
+def test_a_node_sink_to_a_php_service_takes_the_linked_service_name():
+    # EXPECTED_CHANGES N4: the PHP service is named by OTEL_SERVICE_NAME, the Node.js code calls its Compose key; the
+    # edge and the sink name the service
     from sade_code_worker.github_source_reader import SourceSnapshot
     from sade_code_worker.scan import scan_snapshot
     found = files("polyglot_shop")
     found["docker-compose.yml"] = found["docker-compose.yml"].replace(
         "  billing:\n    build: ./billing\n",
         "  billing:\n    build: ./billing\n    environment:\n      OTEL_SERVICE_NAME: billing-api\n")
-    monkeypatch.setenv("SADE_IR_SHADOW", "all")
-    REPORTS.clear()
-    scan_snapshot(SourceSnapshot("fixture/poly", "https://github.com/fixture/poly", "f" * 40, None, found,
-                                 php_paths=frozenset(p for p in found if p.endswith((".php", "composer.json")))), "x")
-    report, = REPORTS
-    assert report["stage5"]["sinks"]["filled"] == [{
-        "sink": "http bff/src/app.js:15", "before": {"target": "billing", "method": "POST", "path": "/api/invoices"},
-        "after": {"target": "billing-api", "method": "POST", "path": "/api/invoices"}}]
+    flow = scan_snapshot(SourceSnapshot("fixture/poly", "https://github.com/fixture/poly", "f" * 40, None, found,
+                                        php_paths=frozenset(p for p in found if p.endswith((".php", "composer.json")))),
+                         "x")["code_flow.json"]
+    assert _http_sink(flow, "bff/src/app.js", 15) == {"target": "billing-api", "method": "POST", "path": "/api/invoices"}
 
 
-@pytest.mark.parametrize("adapters, processed, no_call", [("all", 2, 0), ("express,koa,nestjs,spring", 1, 1)])
-def test_a_php_sink_in_a_mixed_scan_is_post_processed_once_the_php_adapter_records_its_call(monkeypatch, adapters,
-                                                                                              processed, no_call):
-    # stage 6: the Laravel billing service calls the Node.js bff; without the PHP adapter its sink has no Call fact
+def test_a_php_sink_in_a_mixed_scan_takes_the_linked_service():
+    # stage 6: the Laravel billing service calls the Node.js bff
     from sade_code_worker.github_source_reader import SourceSnapshot
     from sade_code_worker.scan import scan_snapshot
     found = files("polyglot_shop")
@@ -464,19 +439,12 @@ def test_a_php_sink_in_a_mixed_scan_is_post_processed_once_the_php_adapter_recor
         "        return ['email' => $request->input('email')];",
         "        $email = $request->input('email');\n"
         "        Http::post('http://bff:3000/api/checkout', ['email' => $email]);\n        return ['ok' => true];")
-    monkeypatch.setenv("SADE_IR_SHADOW", adapters)
-    _outputs_off(monkeypatch)
-    REPORTS.clear()
     output = scan_snapshot(SourceSnapshot("fixture/poly", "https://github.com/fixture/poly", "f" * 40, None, found,
                                           php_paths=frozenset(p for p in found if p.endswith((".php", "composer.json")))),
                            "x")
     sinks = [flow["sink"] for flow in output["code_flow.json"]["privacy_flows"]["flows"]
              if flow["sink"].get("kind") == "http"]
     assert {"target": "bff", "method": "POST", "path": "/api/checkout", "file": key, "line": 17}.items() <= sinks[-1].items()
-    report, = REPORTS
-    assert report["diffs"] == []
-    assert report["stage5"]["sinks"] == {"filled": [], "not_filled": [], "unchanged": processed,
-                                         "kept_no_call": no_call, "kept_several_calls": 0}
 
 
 def test_a_transcribed_row_without_a_path_is_listed_with_a_null_path(monkeypatch):
@@ -492,38 +460,15 @@ def test_a_transcribed_row_without_a_path_is_listed_with_a_null_path(monkeypatch
         ("/orders/{id}", {"access": [], "auth_evidence": None}), (None, {"access": [], "auth_evidence": None})]
 
 
-def test_a_sink_to_a_spring_service_names_its_inventory_row_not_the_full_request_path(monkeypatch):
-    # decision 6: matched by the full request path (context-path /member), shown as the service and its own path; the
-    # existing sink shows the full request path, so this changes when the output switches (stage 7)
-    monkeypatch.setenv("SADE_IR_SHADOW", "all")
-    REPORTS.clear()
-    scan("spring_shop")
-    report, = REPORTS
-    assert report["stage5"]["sinks"]["filled"] == [{
-        "sink": "register order-service/src/main/java/shop/order/OrderController.java:24",
-        "before": {"target": "member-service", "method": "POST", "path": "/member/api/members"},
-        "after": {"target": "member-service", "method": "POST", "path": "/api/members"}}]
+def test_a_sink_to_a_spring_service_names_its_inventory_row_not_the_full_request_path():
+    # decision 6 (EXPECTED_CHANGES S5): matched by the full request path (context-path /member), shown as the service and
+    # its own path
+    flow = scan("spring_shop")["code_flow.json"]
+    assert _http_sink(flow, "order-service/src/main/java/shop/order/OrderController.java", 24) == {
+        "target": "member-service", "method": "POST", "path": "/api/members"}
 
 
-def test_shadow_mode_off_imports_no_ir_module(monkeypatch):
-    # off, a scan pays nothing for the IR: only the flag reader and the wording policy (used by the output) load
-    import subprocess
-    import sys
-    monkeypatch.delenv("SADE_IR_SHADOW", raising=False)
-    code = ("import sys\nfrom code_worker.ir_baseline_harness import scan\n"
-            "for name in ('spring_shop', 'express_shop', 'polyglot_shop'):\n    scan(name)\n"
-            "print(sorted(m for m in sys.modules if m.startswith('sade_code_worker.scan.ir') or m.endswith('ir_facts')))")
-    from pathlib import Path
-    tests = Path(__file__).resolve().parents[1]
-    import os
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(tests), *sys.path]),
-           **{f"SADE_IR_OUTPUT_{language}": "0" for language in ("NODE", "SPRING", "PHP")}}
-    out = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, env=env,
-                         cwd=tests.parent).stdout
-    assert out.strip() == "['sade_code_worker.scan.ir', 'sade_code_worker.scan.ir.policy']"
-
-
-# ---------- stage 7: the output switch ----------
+# ---------- the output step (stage 7; the only linker since stage 9) ----------
 
 def _http_rows(name):
     flow = scan(name)["code_flow.json"]
@@ -533,45 +478,18 @@ def _http_rows(name):
             for edge in flow["edges"] if edge["kind"] == "http_call"}, flow["scan"]["issues"]
 
 
-def test_the_node_switch_rewrites_only_the_listed_links(monkeypatch):
-    # EXPECTED_CHANGES N1-N3 (link_rules_shop): Compose-less caller and OTel name lose the service link, the shared name
-    # stays an address with SERVICE_TARGET_AMBIGUOUS; every other edge stays as it was
-    from sade_code_worker.scan.ir.output import OUTPUT_REPORTS
-    _outputs_off(monkeypatch)
-    monkeypatch.delenv("SADE_IR_SHADOW", raising=False)
-    before, old_issues = _http_rows("link_rules_shop")
-    monkeypatch.setenv("SADE_IR_OUTPUT_NODE", "1")
-    OUTPUT_REPORTS.clear()
-    after, new_issues = _http_rows("link_rules_shop")
-    assert before - after == {("batch", 7, "service", "/members/{id}"), ("reports", 7, "service", "/orders/{id}")}
-    assert after - before == {("batch", 7, "http_endpoint", None), ("reports", 7, "http_endpoint", None)}
-    added = [issue for issue in new_issues if issue not in old_issues]
-    assert sorted((issue["code"], issue["detail"]) for issue in added) == [
-        ("SERVICE_TARGET_AMBIGUOUS", "Multiple services match the HTTP address host shop-api"),
-        # decision 5 (stage 7 review): the Compose-less caller keeps why the service of that name is not linked
-        ("SERVICE_TARGET_UNVERIFIED",
-         "the caller has no deployment information (not in Compose); services of that name: members")]
-    report, = OUTPUT_REPORTS
-    assert report["not_applied"] == [] and report["added"] == [] and len(report["rewritten"]) == 3
-
-
-def test_a_rewritten_address_keeps_the_analyzers_node_id(monkeypatch):
+def test_a_rewritten_address_keeps_the_analyzers_node_id():
     # http_<caller folder>_<scheme>_<host>_<port>, as node/edges.py, php and the Spring analyzer name it: one node per
     # caller folder and address, never merged across folders
-    _outputs_off(monkeypatch)
-    monkeypatch.setenv("SADE_IR_OUTPUT_NODE", "1")
-    monkeypatch.setenv("SADE_IR_OUTPUT_SPRING", "1")
     flow = scan("link_rules_shop")["code_flow.json"]
     assert sorted(key for key, node in flow["nodes"].items() if node["kind"] == "http_endpoint") == [
         "http_batch_http_members_8081", "http_catalog_http_shop_api_3000", "http_members_http_order_svc_8080",
         "http_reports_http_orders_8080"]
 
 
-def test_a_call_the_existing_spring_path_drops_gets_its_edge(monkeypatch):
+def test_a_call_the_existing_spring_path_drops_gets_its_edge():
     # EXPECTED_CHANGES S1/S2: a RestTemplate URL built from an @Value field; the edge starts at the caller's service
     # node and keeps the entry API the analyzer saw
-    _outputs_off(monkeypatch)
-    monkeypatch.setenv("SADE_IR_OUTPUT_SPRING", "1")
     flow = scan("polyglot_shop")["code_flow.json"]
     edge, = [edge for edge in flow["edges"] if edge["evidence"][0]["file"].endswith("MemberController.java")
              and edge["evidence"][0]["line"] == 17]
@@ -588,15 +506,13 @@ MEMBER = "member-service/src/main/java/poly/member/MemberController.java"
 
 
 def _member_variant(monkeypatch, body: str):
-    """polyglot_shop with MemberController's handlers replaced; the Spring output switched, shadow on for the IR count."""
+    """polyglot_shop with MemberController's handlers replaced; shadow on for the IR count."""
     from sade_code_worker.github_source_reader import SourceSnapshot
     from sade_code_worker.scan import scan_snapshot
     from sade_code_worker.scan.ir.output import OUTPUT_REPORTS
     found = files("polyglot_shop")
     source = found[MEMBER]
     found[MEMBER] = source[:source.index("    @GetMapping")] + body + "}\n"
-    _outputs_off(monkeypatch)
-    monkeypatch.setenv("SADE_IR_OUTPUT_SPRING", "1")
     monkeypatch.setenv("SADE_IR_SHADOW", "spring")
     REPORTS.clear()
     OUTPUT_REPORTS.clear()
@@ -643,13 +559,34 @@ def test_two_dropped_calls_on_one_line_are_each_written(monkeypatch):
     assert all(edge["entry_api"] == {"method": "GET", "path": "/members/{id}"} for edge in edges)
 
 
-def test_a_failing_switch_keeps_the_existing_output(monkeypatch):
+def test_a_failing_output_step_leaves_the_calls_as_the_analyzers_wrote_them(monkeypatch):
     from sade_code_worker.scan.ir import output
-    _outputs_off(monkeypatch)
+    monkeypatch.setattr(output, "_write", lambda *args: False)
     expected, _ = _http_rows("link_rules_shop")
-    monkeypatch.setenv("SADE_IR_OUTPUT_NODE", "1")
-    monkeypatch.setattr(output, "_rewrite", lambda *args: 1 / 0)
+    assert {row[2] for row in expected} == {"http_endpoint"}               # unlinked
+    monkeypatch.setattr(output, "_write", lambda *args: 1 / 0)
     assert _http_rows("link_rules_shop")[0] == expected
+
+
+def test_a_failing_linking_step_is_reported_and_marks_the_scan_partial(monkeypatch):
+    # the IR is the only linker: a failure must not leave the edges unlinked silently
+    from sade_code_worker.scan.ir import output
+    monkeypatch.delenv("SADE_IR_SHADOW", raising=False)
+    linked = scan("spring_shop")["code_flow.json"]
+    assert linked["scan"] == {"id": "ir-spring_shop", "status": "completed", "issues": []}
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("injected")
+    monkeypatch.setattr("sade_code_worker.scan.ir.shadow.stage5_links", fail)
+    flow = scan("spring_shop")["code_flow.json"]
+    assert flow["scan"]["status"] == "partial"
+    assert flow["scan"]["issues"] == [{"code": "SERVICE_LINKING_FAILED", "at": "/edges",
+                                       "detail": "Service linking failed (RuntimeError); HTTP call edges are left "
+                                                 "unlinked as the analyzers wrote them"}]
+    assert output.OUTPUT_REPORTS[-1]["failed"] is True
+    calls = [edge for edge in flow["edges"] if edge["kind"] == "http_call"]
+    assert calls and not any("target_api" in edge for edge in calls)
+    assert any("target_api" in edge for edge in linked["edges"] if edge["kind"] == "http_call")
 
 
 def test_a_link_by_service_name_is_written_as_a_candidate():
@@ -657,7 +594,8 @@ def test_a_link_by_service_name_is_written_as_a_candidate():
     # Spring analyzer writes it)
     from types import SimpleNamespace
     from sade_code_worker.scan.ir.links import Link
-    from sade_code_worker.scan.ir.output import _rewrite
+    from sade_code_worker.scan.ir.output import _Context, _write
+    context = _Context(folders={}, replay={}, other=set(), compose_of={}, compose=None)
     analysis = SimpleNamespace(nodes={"service_a": {"kind": "service", "name": "a"},
                                       "service_b": {"kind": "service", "name": "b"}}, flow_issues=[])
     edge = {"from": "service_a", "to": None, "kind": "http_call", "resolution": "unresolved",
@@ -665,6 +603,6 @@ def test_a_link_by_service_name_is_written_as_a_candidate():
     call = Call("a:A.java:3", "a", "spring", Location("A.java", 3), "GET", [Literal("/x")])
     for basis in ("service_name", "api_match", "configured_address"):
         link = Link(call, None, None, None, "/x", service="b", target_api={"method": "GET", "path": "/x"}, basis=basis)
-        assert _rewrite(analysis, 0, edge, link)
+        assert _write(analysis, 0, edge, link, context, [])
         assert (edge["to"], edge["basis"], edge["resolution"]) == (
             "service_b", basis, "resolved" if basis == "configured_address" else "candidate")

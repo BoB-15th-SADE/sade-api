@@ -206,6 +206,38 @@ function PeerTable({ title, rows, nodes, labelOf, onPick, onConnection }: { titl
 }
 
 const OPERATION_LABEL: Record<'read' | 'write' | 'read_write', string> = { read: 'Read', write: 'Write', read_write: 'Read and Write' };
+const FLOW_ISSUE_LABEL: Record<string, string> = {
+  SERVICE_TARGET_UNVERIFIED: 'Target service unverified',
+  SERVICE_TARGET_AMBIGUOUS: 'Several services match the target',
+  TARGET_API_UNRESOLVED: 'Target API not identified',
+};
+
+// FastAPI / Rust calls behind a line: where each is made, and why its target is not confirmed.
+function CallSites({ edge }: { edge: FlowEdge }) {
+  const t = useT();
+  const sites = edge.sites ?? [];
+  const issues = edge.issues ?? [];
+  if (!sites.length && !issues.length) return null;
+  return <div className="mb-3 flex flex-col gap-2 text-[13.5px]" data-call-sites>
+    {sites.length > 0 && <>
+      <strong className="font-semibold">{t('Call sites')}</strong>
+      <ul className="m-0 grid list-none gap-1 p-0">{sites.map((site, index) => <li key={index} className="flex flex-wrap items-baseline gap-1.5">
+        {site.command ? <span className="font-mono">{site.command.toUpperCase()}</span>
+          : site.method ? <span className="font-mono [overflow-wrap:anywhere]">{site.method} {site.path ?? ''}</span> : null}
+        {site.operation && <span className="text-muted-foreground">{t(OPERATION_LABEL[site.operation])}</span>}
+        <code className="[overflow-wrap:anywhere] text-xs text-muted-foreground">{site.file ?? t('Not recorded')}{site.line != null ? `:${site.line}` : ''}</code>
+        {site.after_response && <span className="text-muted-foreground">{t('Runs after the response')}</span>}
+      </li>)}</ul>
+    </>}
+    {issues.length > 0 && <>
+      <strong className="font-semibold">{t('Why the target is unconfirmed')}</strong>
+      <ul className="m-0 grid list-none gap-1 p-0">{issues.map((issue, index) => <li key={index}>
+        {issue.detail ? <Hint hint={issue.detail}><span>{t(FLOW_ISSUE_LABEL[issue.code] ?? issue.code)}</span></Hint>
+          : <span>{t(FLOW_ISSUE_LABEL[issue.code] ?? issue.code)}</span>}
+      </li>)}</ul>
+    </>}
+  </div>;
+}
 
 export function NodePanel({ view, nodes, edges, runId, apiTotal, labelOf, onPick, onConnection, onRelations, onExplore, onClose, back, requests, traceNotice, initialRequests = false }: {
   view: PlainNode;
@@ -474,6 +506,7 @@ export function EdgePanel({ parts, title, flow, external = false, labelOf, onClo
               )}</PanelList>
           ) : null}
           {p.apis.some(a => a.estimated) && <Hint hint={t('Caller input estimate; external fields and receipt unverified.')}><span className="my-2 block text-[13px] text-muted-foreground">{t('Estimated inputs')}</span></Hint>}
+          <CallSites edge={p} />
           {p.kind === 'database' && (
             <div className="mb-3 flex flex-col gap-2 text-[13.5px]">
               {p.tables.length ? <PanelList title="Tables" items={p.tables.map((table, index) => ({ table, index }))} keyOf={t => String(t.index)} searchText={({ table }) => `${table.schema ?? ''}.${table.name}`}>
@@ -481,7 +514,7 @@ export function EdgePanel({ parts, title, flow, external = false, labelOf, onClo
                   <span className="font-mono">{tb.schema ? `${tb.schema}.${tb.name}` : tb.name}</span>
                   <span className="text-muted-foreground">{t(tb.operation ? OPERATION_LABEL[tb.operation] : 'Operation unknown')}</span>
                 </span>}
-              </PanelList> : <span className="text-muted-foreground">{t('Table and operation information unavailable.')}</span>}
+              </PanelList> : <span className="text-muted-foreground">{t(p.sites?.some(site => site.technology === 'redis') ? 'Not applicable (key-value)' : 'Table and operation information unavailable.')}</span>}
               <Hint hint={t('API-field estimate: Read = DB → service (response); Write = service → DB (request); mixed/unknown = both. Values and SQL execution unverified.')}><strong className="font-semibold">{t('Labels')}</strong></Hint>
               {p.labels.length ? <LineLabels labels={p.labels} estimated={p.labels_estimated} /> : <span className="text-muted-foreground">{t('No classification labels provided.')}</span>}
             </div>

@@ -5,6 +5,7 @@ from typing import Any, Iterable, Mapping
 from sade_common.paths import make_path_key
 
 from .model import Json
+from .paths import code_path_key
 
 
 class ApiIndex:
@@ -28,7 +29,7 @@ class ApiIndex:
                             self._unknown_methods.add(entry.key)
                         for path in (ref.api["path"], ref.full_path):
                             self._next_paths.setdefault((entry.group, entry.method, path), set()).add(entry.key)
-                    keys |= {make_path_key(ref.api["path"], "declared"), make_path_key(ref.full_path, "declared")}
+                    keys |= {code_path_key(ref.api["path"], ref.api), code_path_key(ref.full_path, ref.api)}
             if entry.spec:
                 keys |= {make_path_key(entry.spec.path, "declared"), make_path_key(entry.spec.full_path, "declared")}
             self._paths.setdefault((entry.group, entry.method), []).append((entry.key, keys))

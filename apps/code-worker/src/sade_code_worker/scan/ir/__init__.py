@@ -1,46 +1,29 @@
-"""Shared IR (stage 4 of the code-worker refactor): framework adapters record facts, shared calculators join paths,
-resolve values and link services. It runs in shadow mode only: the new path is computed and compared with the
-existing output, which it never changes.
+"""Shared IR: framework adapters record facts, shared calculators join paths, resolve values and link services.
+Since stage 9 the IR is the only linker of HTTP calls (ir/output.py): every adapter always records, and the old per-language
+output flags (SADE_IR_OUTPUT_<LANG>) are ignored.
 
-SADE_IR_SHADOW turns it on per adapter: a comma list of express, koa, nestjs, fastify, nextjs, spring, laravel, symfony,
-slim, or node (= the five Node.js ones), php (= laravel, symfony, slim) or all. Unset or empty: off, and no adapter records anything.
+SADE_IR_SHADOW (any non-empty value) adds the shadow comparison of the IR routes with the analyzers' routes (ir/shadow.py).
 """
 
 import os
 from contextvars import ContextVar
 
-# The Spring analyzer's recorder (spring_boot/ir_facts.py) while one scan runs in shadow mode. Kept here so the analyzer
-# can ask for it without importing the IR modules when shadow mode is off.
+# The Spring analyzer's recorder (spring_boot/ir_facts.py) while one scan runs.
 SPRING_RECORDER: ContextVar = ContextVar("spring_ir_recorder", default=None)
 
 NODE = ("express", "koa", "nestjs", "fastify", "nextjs")
 PHP = ("laravel", "symfony", "slim")
-ADAPTERS = (*NODE, "spring", *PHP)
-_GROUPS = {"node": NODE, "php": PHP, "all": ADAPTERS}
-
-# stage 7: the output flag of each language (ir/output.py); a switched language's adapters record without the shadow flag
-LANGUAGES = {"node": NODE, "spring": ("spring",), "php": PHP}
-DEFAULTS = {"node": True, "spring": True, "php": True}
-_ON, _OFF = {"1", "true", "on", "yes"}, {"0", "false", "off", "no"}
+ADAPTERS = (*NODE, "spring", *PHP, "fastapi", "rust")
+# Calls the IR alone turns into edges (FastAPI, Rust: decision G6): no analyzer edge, no replay of the old linker
+IR_EMITTED = ("fastapi", "rust")
 
 
 def shadow_requested() -> bool:
     return bool(os.environ.get("SADE_IR_SHADOW", "").strip())
 
 
-def switched(language: str) -> bool:
-    value = os.environ.get(f"SADE_IR_OUTPUT_{language.upper()}", "").strip().lower()
-    return True if value in _ON else False if value in _OFF else DEFAULTS[language]
-
-
 def enabled_adapters() -> set[str]:
-    found: set[str] = set()
-    for item in os.environ.get("SADE_IR_SHADOW", "").replace(" ", "").lower().split(","):
-        found.update(_GROUPS.get(item, (item,) if item in ADAPTERS else ()))
-    for language, adapters in LANGUAGES.items():
-        if switched(language):
-            found.update(adapters)
-    return found
+    return set(ADAPTERS)
 
 
 def enabled(*adapters: str) -> bool:

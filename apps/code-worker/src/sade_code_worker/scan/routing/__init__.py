@@ -129,14 +129,16 @@ def _entry_edges(route_map: dict, nodes: dict, edges: list, written: dict) -> No
 
 def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, nodes: dict[str, dict],
                     edges: list[dict], issues: list[dict], declaration: str | None = None,
-                    extra: dict | None = None, code_routes=None) -> dict:
+                    extra: dict | None = None, code_routes=None, local_ports: dict | None = None) -> dict:
     """Add route edges for gateways the analyzer does not read, set apis[i]["exposure"], and return the routing facts
     for code_flow.json (gateways, skipped rules, reachability, catalog, declaration). code_routes: the language
-    adapter's reader of gateway route declarations in code (see extract_route_map)."""
+    adapter's reader of gateway route declarations in code (see extract_route_map). local_ports: port -> service of
+    servers a language adapter read the listening port of (the uvicorn --port), for a gateway target on localhost."""
     operations = [{"id": str(index), "service": api["service"]["name"], "method": api["method"], "path": api["path"],
                    "source": {"file": api["code"]["file"], "line": api["code"]["line"]}}
                   for index, api in enumerate(apis) if api["method"] and api["path"]]
-    route_map = extract_route_map(files, {"operations": operations}, repo_label,
+    route_map = extract_route_map(files, {"operations": operations, **({"local_ports": local_ports} if local_ports
+                                                                     else {})}, repo_label,
                                   {"routing_declaration_text": declaration} if declaration is not None else None,
                                   code_routes=code_routes)
     if extra:      # rules a language analyzer read from code (Express proxy middleware): same shape, same handling

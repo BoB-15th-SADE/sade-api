@@ -503,6 +503,20 @@ describe('API details', () => {
     ]);
   });
 
+  it('shows a Redis command in the SQL column and no table, never the key', async () => {
+    const api = API_DETAILS.find(a => a.path_template === '/api/orders')!;
+    server.use(http.get(`/api/v1/apis/${api.api_ref}`, () => HttpResponse.json({
+      ...api, code: { ...api.code!, db_access: [{
+        ...api.code!.db_access[0]!, statements: undefined, tables: [], operation: 'read', technology: 'redis',
+        execution: { type_name: 'redis.asyncio.Redis', method_name: 'get' },
+      }] },
+    })));
+    renderApp(`/apis/${api.api_ref}`);
+    expect(await screen.findByText('GET')).toBeInTheDocument();
+    const cells = within(screen.getByText('GET').closest('tr')!).getAllByRole('cell');
+    expect(cells.map(cell => cell.textContent).slice(0, 3)).toEqual(['Read', 'GET', 'Not applicable (key-value)']);
+  });
+
   it('shows one plus after the last confirmed table with the incomplete reason on focus', async () => {
     const api = API_DETAILS.find(a => a.path_template === '/api/orders')!;
     server.use(http.get(`/api/v1/apis/${api.api_ref}`, () => HttpResponse.json({

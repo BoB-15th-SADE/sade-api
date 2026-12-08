@@ -2048,6 +2048,8 @@ export interface components {
     };
     /** DbAccess */
     DbAccess: {
+      /** After Response */
+      after_response?: boolean | null;
       /** Conditional Call */
       conditional_call?: boolean | null;
       /** Database */
@@ -2056,6 +2058,7 @@ export interface components {
       entity_type: string | null;
       /** Evidence */
       evidence: components["schemas"]["Evidence"][];
+      execution?: components["schemas"]["RepositoryCall"] | null;
       /** Operation */
       operation: ("read" | "write" | "read_write") | null;
       repository_call: components["schemas"]["RepositoryCall"] | null;
@@ -2070,6 +2073,8 @@ export interface components {
       system: string | null;
       /** Tables */
       tables: components["schemas"]["DbTable"][] | null;
+      /** Technology */
+      technology?: string | null;
     };
     /** DbEntryOrigin */
     DbEntryOrigin: {
@@ -2472,6 +2477,8 @@ export interface components {
       count: number;
       /** Id */
       id: string;
+      /** Issues */
+      issues?: components["schemas"]["FlowIssue"][] | null;
       /**
        * Kind
        * @enum {string}
@@ -2483,12 +2490,24 @@ export interface components {
       labels_estimated: boolean;
       /** Observed */
       observed: boolean;
+      /** Sites */
+      sites?: components["schemas"]["FlowSite"][] | null;
       /** Source */
       source: string;
       /** Tables */
       tables: components["schemas"]["EdgeTable"][];
       /** Target */
       target: string;
+    };
+    /**
+     * FlowIssue
+     * @description A code scan issue pointing at a call behind the line: why the target is not confirmed.
+     */
+    FlowIssue: {
+      /** Code */
+      code: string;
+      /** Detail */
+      detail?: string | null;
     };
     /** FlowLayers */
     FlowLayers: {
@@ -2540,6 +2559,30 @@ export interface components {
       truncated: boolean;
       /** Unresolved */
       unresolved: components["schemas"]["Unresolved"][];
+    };
+    /**
+     * FlowSite
+     * @description A FastAPI / Rust call behind a line: where it is made and what it does. A Redis key is never kept.
+     */
+    FlowSite: {
+      /** After Response */
+      after_response?: boolean | null;
+      /** Command */
+      command?: string | null;
+      /** File */
+      file: string | null;
+      /** Line */
+      line: number | null;
+      /** Method */
+      method?: string | null;
+      /** Operation */
+      operation?: ("read" | "write" | "read_write") | null;
+      /** Path */
+      path?: string | null;
+      /** Resolution */
+      resolution?: ("resolved" | "candidate" | "unresolved") | null;
+      /** Technology */
+      technology?: string | null;
     };
     /** FrameworkCheck */
     FrameworkCheck: {
@@ -5132,6 +5175,8 @@ export interface components {
     };
     /** UnresolvedDbEvidence */
     UnresolvedDbEvidence: {
+      /** After Response */
+      after_response?: boolean | null;
       /** Api Key */
       api_key?: string | null;
       /** Conditional Call */
@@ -5158,6 +5203,8 @@ export interface components {
     };
     /** UnresolvedHttpEvidence */
     UnresolvedHttpEvidence: {
+      /** After Response */
+      after_response?: boolean | null;
       /** Api Key */
       api_key?: string | null;
       /**

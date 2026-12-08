@@ -58,11 +58,13 @@ function DatabaseAccessTable({ code }: { code: ApiCode }) {
       const site = d.evidence[0];
       const place = site?.file ? `${site.file.split('/').at(-1)}${site.line != null ? `:${site.line}` : ''}` : t('Not recorded');
       const sourceUrl = site?.file && site.line != null ? codeFileUrl({ ...code, file: site.file, line: site.line }) : null;
+      // Redis (FastAPI adapter): the command stands in the SQL column and no table applies; the key is never shown
+      const redis = d.technology === 'redis';
       return (d.statements?.length ? d.statements : [null]).map((statement, index) => <TableRow key={`${accessIndex}-${index}`}>
           <TableCell className="whitespace-nowrap">{t(OPERATION_WORD[statementOperation(statement, d.operation) ?? ''] ?? 'Unverified')}</TableCell>
-          <TableCell className={mono}>{statement?.command ?? t('SQL command unresolved')}</TableCell>
+          <TableCell className={mono}>{redis && d.execution ? d.execution.method_name.toUpperCase() : statement?.command ?? t('SQL command unresolved')}</TableCell>
           <TableCell>
-            {statement?.tables?.length ? <span className="flex flex-wrap gap-x-2">{statement.tables.map((table, tableIndex) => <span key={tableIndex}>
+            {redis ? t('Not applicable (key-value)') : statement?.tables?.length ? <span className="flex flex-wrap gap-x-2">{statement.tables.map((table, tableIndex) => <span key={tableIndex}>
               <span className={mono}>{table.schema ? `${table.schema}.${table.name}` : table.name}</span>
               {!statement.tables_complete && tableIndex === statement.tables!.length - 1 && <>{' '}<InfoHint hint={t(TABLE_REASON[statement.tables_incomplete_reason ?? ''] ?? 'SQL or entity mappings could not be fully checked, so additional tables cannot be confirmed.')}>
                 <span className="cursor-help font-semibold text-foreground" aria-label={t('Additional tables may be accessed')}>+</span>
@@ -77,6 +79,7 @@ function DatabaseAccessTable({ code }: { code: ApiCode }) {
           <TableCell className="max-w-[260px] [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">
             {d.database ?? t('Database not identified')}
             {d.conditional_call && <div className="font-sans">{t('Conditional call candidate')}</div>}
+            {d.after_response && <div className="font-sans">{t('Runs after the response')}</div>}
           </TableCell>
         </TableRow>);
     })}</TableBody>

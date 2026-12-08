@@ -31,7 +31,7 @@ class NodeScan:
     services: dict[str, ServiceSettings]           # package / project directory -> settings
     report: dict = field(default_factory=dict, repr=False)
     gateway: dict = field(default_factory=dict)    # Express proxy middleware as routing rules {rules, skipped}
-    ledger: object = field(default=None, repr=False)   # shared-IR facts (shadow mode only, scan/ir)
+    ledger: object = field(default=None, repr=False)   # shared-IR facts (scan/ir)
 
 
 def _slug(value: str) -> str:

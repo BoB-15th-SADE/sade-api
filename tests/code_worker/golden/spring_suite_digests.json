@@ -418,6 +418,35 @@
   "scan:daacd6801debdecdbbe947e0c1135ec8d36aa679b34592cc4877b84e8090fd07",
   "scan:0a3b705f055c72b7a88d4829f1049d2de74e1942c256ecb94a14f664d5416a52"
  ],
+ "tests/code_worker/test_ir_legacy_removal_parity.py::test_a_host_two_services_answer_to_stays_at_its_address_in_every_language[no-compose]": [
+  "scan:60274096d3232dc0de2a6dbde5401d59ee5748326c94a9f6b11cccc0b3db2415"
+ ],
+ "tests/code_worker/test_ir_legacy_removal_parity.py::test_a_host_two_services_answer_to_stays_at_its_address_in_every_language[node-php]": [
+  "scan:9ba0a8139a7e33ea698c2528c7d22afa028fcbb85e12f3762d8bd7fdf7b665fa"
+ ],
+ "tests/code_worker/test_ir_legacy_removal_parity.py::test_a_host_two_services_answer_to_stays_at_its_address_in_every_language[spring-node-php]": [
+  "analyze:04c89d1af6807e7200588c01ed133c331d845b84b61fd68460844171526f05a1",
+  "scan:5ebe2391e6bb3a58815e47b7660b5bd525f360bcbd453bb32614238d5104dd73"
+ ],
+ "tests/code_worker/test_ir_legacy_removal_parity.py::test_a_spring_only_scan_links_every_call_as_the_old_spring_linker_did": [
+  "scan:9f98ddcf4813a559afc1c1a354b13a2f549d9212d5a66336f50441ebaf299fe5"
+ ],
+ "tests/code_worker/test_ir_legacy_removal_parity.py::test_an_ambiguous_name_keeps_its_candidates_and_issue[openfeign-name]": [
+  "scan:c667dce614ef47af05c545a250b6c2f7fe00aaeb1eb641a8e79a2b3205c3f9f2"
+ ],
+ "tests/code_worker/test_ir_legacy_removal_parity.py::test_an_ambiguous_name_keeps_its_candidates_and_issue[property-key]": [
+  "scan:92657e951f98a283000b4ef5b67e257e00744275ecbd6fdaea47f83d541f3901"
+ ],
+ "tests/code_worker/test_ir_legacy_removal_parity.py::test_php_without_a_framework_links_its_calls_to_other_services_as_the_old_linker_did[built]": [
+  "scan:84c2ec7b73fb65fbbb7fabf7f69d639ddd666ba80f5c584bc04babc5ee4fb1a9"
+ ],
+ "tests/code_worker/test_ir_legacy_removal_parity.py::test_php_without_a_framework_links_its_calls_to_other_services_as_the_old_linker_did[mounted]": [
+  "scan:8a92960901bb79e15e9f75f0dd2d508fd78453d690eac8ebce665b55c8ed425c"
+ ],
+ "tests/code_worker/test_ir_legacy_removal_parity.py::test_target_api_unresolved_keeps_its_place_among_the_issues": [
+  "analyze:9889f1f3d096c3ae6ca9cea81c47c3a10dec61abe5bbfb193897d0359676cf25",
+  "scan:3e89d1d89ea7d4ad4690ff62d14291ec9994c5ac1a31fe60e4e483e8ca4b26c0"
+ ],
  "tests/code_worker/test_java_call_evidence.py::test_declared_field_injection_uses_literal_qualifier_and_primary": [
   "scan:a3b85ce2eb67b3dc3feeb5f418dfc29d4b4ec428a38b9e5747c7e3f3e4569693"
  ],
@@ -3543,8 +3572,7 @@
   "scan:d740bb8e5847a3cb4456557c4fd0cca0e27da79674ffb6dddb8345d24096f843"
  ],
  "tests/code_worker/test_php_scan.py::test_a_caller_outside_compose_keeps_only_the_address": [
-  "scan:1513c6fa40233fab6ad3c48f38624a6d1877e47415126edf46d51ccc321fed77",
-  "scan:a6a9fddc1b593a6c6173fb50e67a1c676ea6cbc6ba1dbddeb480f16068130799"
+  "scan:1513c6fa40233fab6ad3c48f38624a6d1877e47415126edf46d51ccc321fed77"
  ],
  "tests/code_worker/test_php_scan.py::test_archive_reader_keeps_php_files_apart": [
   "scan:cafd2d39fbe3c8752b0d4c44bffcaf0a3912f4a3aa8d6418c995de15db0aeb69"
@@ -4572,12 +4600,12 @@
   "scan:2a61ef77099aa9e51ab5dd2de5514798ee697e4f362ed49a79762fce242ccb58"
  ],
  "tests/code_worker/test_service_rename_mapping.py::test_two_node_services_sharing_a_name_take_their_own_logs": [
-  "analyze:de92dd16dbe6b5c986e2e00bad1695460ccbccc2d287482c801d7f583a1201e0",
-  "scan:47c739435c7b91b65fccec33e80aadfa08d482938cdbe07e60af0ef8dd255dd9"
+  "analyze:98353eb604bcb4a31a76bfb847ff628c3967c1ddd4d3b0aea0cb947d1654bd89",
+  "scan:35a7a229ac01bce64f2c83d2bab72b52b9f575f24eb560ce17d16fbab223b0b0"
  ],
  "tests/code_worker/test_service_rename_mapping.py::test_two_spring_services_sharing_a_name_take_their_own_logs": [
-  "analyze:dc073f7604ebb40dd5ea3c81820a3e76c0a2030585e5535e6f092bd9564fd238",
-  "scan:e60c6446e31c6daf6b9b91588c0d9918c5a033c01213251305c8f9f4db34d2ff"
+  "analyze:22df9edaa79d1042e6b70ea6c9cd982908149176b8fa3c099c6be64e81fbc955",
+  "scan:92cc4321ac168b83fa51c48a4e14345e7a3f9af845e0e11b84fc5e2cb42b7793"
  ],
  "tests/code_worker/test_spring_forms.py::test_add_path_prefix_applies_to_controllers_its_predicate_matches": [
   "scan:ea306ae5195300fe6ca6c9e86a9b410caa646788c72b027151234aba62361729"

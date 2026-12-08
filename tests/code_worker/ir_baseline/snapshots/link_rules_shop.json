@@ -990,6 +990,16 @@
      "code": "SERVICE_TARGET_AMBIGUOUS",
      "at": "/edges/3",
      "detail": "Multiple services match the HTTP address host shop-api"
+    },
+    {
+     "code": "SERVICE_TARGET_UNVERIFIED",
+     "at": "/edges/1",
+     "detail": "order-svc is a service name, not a Compose service on the caller's networks; services of that name: order-svc"
+    },
+    {
+     "code": "SERVICE_TARGET_UNVERIFIED",
+     "at": "/edges/4",
+     "detail": "the Compose service orders is not on the caller's networks; services of that name: order-svc"
     }
    ]
   },

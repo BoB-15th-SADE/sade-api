@@ -2,6 +2,8 @@
 
 import base64
 import ipaddress
+import json
+import re
 
 from .exposure import DEFAULT_INTERNAL, code_way_in
 from .links import ApiIndex
@@ -15,7 +17,36 @@ OBSERVE_FALLBACK = ("http", "route", "database")  # order for a log call on a co
 IP_PREVIEW = 100
 ORIGIN_FIELDS = {"ip_counts", "ip_counts_complete", "unattributed_count"}
 # code_flow `database.technology` values that name the database kind itself (jpa or mybatis do not).
-ADDRESS_UNKNOWN_SYSTEMS = {"mongodb": "MongoDB"}
+ADDRESS_UNKNOWN_SYSTEMS = {"mongodb": "MongoDB", "redis": "Redis"}
+# database technologies of the FastAPI / Rust adapters: their technology and execution reach the API rows
+PASSED_TECHNOLOGIES = {"sqlalchemy", "sqlmodel", "psycopg", "asyncpg", "redis"}
+# HTTP clients of the FastAPI / Rust adapters: a call of theirs without a basis names an address, not a service
+NEW_HTTP_LIBRARIES = {"httpx", "requests", "aiohttp", "urllib", "reqwest"}
+EDGE_ISSUE_AT = re.compile(r"/edges/(\d+)(?:/|$)")
+
+
+def new_language(edge: Json) -> bool:
+    """A code_flow edge of the FastAPI / Rust adapters: only these carry call sites and issues to result_flow, so
+    the Spring, Node.js and PHP results stay as they were."""
+    return ((edge.get("http_call") or {}).get("library") in NEW_HTTP_LIBRARIES
+            or (edge.get("database") or {}).get("technology") in PASSED_TECHNOLOGIES)
+
+
+def _site(edge: Json) -> Json:
+    """Where the call is made and what it does. A Redis key is never kept: only the command."""
+    place = next(iter(edge.get("evidence") or []), {})
+    site = {"file": place.get("file"), "line": place.get("line"), "resolution": edge.get("resolution"), **({"after_response": True} if edge.get("after_response") else {})}
+    if edge.get("kind") == "http_call":
+        call = edge.get("http_call") or {}
+        return {**site, "method": call.get("method"), "path": call.get("path")}
+    database = edge.get("database") or {}
+    site |= {"technology": database.get("technology"), "operation": database.get("operation")}
+    if database.get("technology") == "redis":
+        # a Redis command is what the screen shows in place of a table; an SQL driver method is not a command
+        site["command"] = (database.get("execution") or {}).get("method_name")
+    return site
+
+
 DEFAULT_DB_PORTS = {"mongodb": 27017, "mysql": 3306, "mariadb": 3306, "postgresql": 5432, "redis": 6379,
                     "sqlserver": 1433, "cockroachdb": 26257}
 
@@ -51,6 +82,9 @@ class FlowBuilder:
         self.nodes: dict[str, Json] = {}
         self.edges: dict[tuple, Json] = {}
         self.code_edges: dict[tuple, list[Json]] = {}  # code_flow edges behind each result edge
+        # FastAPI / Rust edges only: call sites and the scan issues pointing at them, per result edge
+        self.edge_sites: dict[tuple, dict[str, Json]] = {}
+        self.edge_issues: dict[tuple, dict[tuple, Json]] = {}
         self.unresolved: dict[tuple, int] = {}
         self.unresolved_db_details: dict[str, dict[tuple, Json]] = {}
         self.unresolved_http_details: dict[str, dict[tuple, Json]] = {}
@@ -92,7 +126,7 @@ class FlowBuilder:
             node["system"] = system
         return node_id
 
-    def _code_node(self, node_id: str) -> str | None:
+    def _code_node(self, node_id: str, *, by_name: bool = True) -> str | None:
         node = self.code_nodes.get(node_id)
         if not node:
             return None
@@ -107,7 +141,7 @@ class FlowBuilder:
             service = self.address_services.get(address) or self.address_services.get(host)
             if service:
                 return self._service(service)
-            if self.names.known(host):
+            if by_name and self.names.known(host):
                 return self._service(host)
             return self._other(f"ext:{address}", "external", address, "code")
         return None
@@ -127,7 +161,12 @@ class FlowBuilder:
         for node_id in sorted(self.code_nodes):
             self._code_node(node_id)
         db_access = []
-        for edge in self.code_flow.get("edges") or []:
+        issues_at: dict[int, list[Json]] = {}
+        for issue in (self.code_flow.get("scan") or {}).get("issues") or []:
+            found = EDGE_ISSUE_AT.match(issue.get("at") or "")
+            if found:
+                issues_at.setdefault(int(found[1]), []).append({"code": issue["code"], "detail": issue.get("detail")})
+        for position, edge in enumerate(self.code_flow.get("edges") or []):
             kind = CODE_EDGE_KINDS.get(edge.get("kind"))
             source_node = self.code_nodes.get(edge.get("from")) or {}
             if kind is None or source_node.get("kind") != "service":
@@ -143,17 +182,24 @@ class FlowBuilder:
                 self.unresolved[(source, kind)] = self.unresolved.get((source, kind), 0) + 1
                 if kind == "database":
                     self._record_unresolved_db(source, edge)
-                elif kind == "http" and edge.get("entry_api"):
+                elif kind == "http" and (edge.get("entry_api") or new_language(edge)):
+                    # a FastAPI / Rust call outside any API (a Rust client, a startup call) keeps its file and line
                     self._record_unresolved_http(source, edge)
                 continue
             else:
-                target = self._code_node(edge["to"])
+                target = self._code_node(edge["to"], by_name="basis" in edge or not new_language(edge))
             if target is None:
                 continue
             line = self.edges.setdefault((source, target, kind), {"code": None, "observed": False, "count": 0})
             if line["code"] != "resolved":
                 line["code"] = "candidate" if system is not None else edge.get("resolution")
             self.code_edges.setdefault((source, target, kind), []).append(edge)
+            if new_language(edge):
+                site = _site(edge)
+                key = (site["file"] or "", site["line"] or 0, json.dumps(site, sort_keys=True))
+                self.edge_sites.setdefault((source, target, kind), {})[key] = site
+                for issue in issues_at.get(position, []):
+                    self.edge_issues.setdefault((source, target, kind), {})[(issue["code"], issue["detail"])] = issue
             if kind == "database" and system is None:
                 db = self.code_nodes[edge["to"]]
                 db_access.append((self.names.group(source_node["name"]), target, db))
@@ -170,7 +216,7 @@ class FlowBuilder:
         conditional = edge.get("conditional_call")
         key = (scan_id, entry.get("method"), entry.get("path"), database.get("operation"),
                tuple(tables), location.get("file"), location.get("line"), origin.get("kind"),
-               origin_source.get("file"), origin_source.get("line"), conditional)
+               origin_source.get("file"), origin_source.get("line"), conditional, edge.get("after_response"))
         records = self.unresolved_db_details.setdefault(source, {})
         if key not in records:
             records[key] = {
@@ -182,17 +228,19 @@ class FlowBuilder:
                 records[key]["entry_origin"] = origin
             if conditional is not None:
                 records[key]["conditional_call"] = conditional
+            if edge.get("after_response"):
+                records[key]["after_response"] = True
         records[key]["count"] += 1
 
     def _record_unresolved_http(self, source: str, edge: Json) -> None:
-        entry, call = edge["entry_api"], edge.get("http_call") or {}
+        entry, call = edge.get("entry_api") or {}, edge.get("http_call") or {}
         site = next(iter(edge.get("evidence") or []), {})
         record = {
             "scan_id": (self.code_flow.get("scan") or {}).get("id"),
             "method": entry.get("method"), "path": entry.get("path"),
             "library": call.get("library"), "http_method": call.get("method"), "http_path": call.get("path"),
             "file": site.get("file"), "line": site.get("line"),
-            "conditional_call": bool(edge.get("conditional_call")),
+            "conditional_call": bool(edge.get("conditional_call")), **({"after_response": True} if edge.get("after_response") else {}),
         }
         key = tuple(record.values())
         records = self.unresolved_http_details.setdefault(source, {})
@@ -618,6 +666,10 @@ class FlowBuilder:
                     "tables": tables,
                     "labels": labels,
                     "labels_estimated": kind == "database",
+                    **({"sites": [sites[key] for key in sorted(sites)]}
+                       if (sites := self.edge_sites.get((source, target, kind))) else {}),
+                    **({"issues": [issues[key] for key in sorted(issues, key=str)]}
+                       if (issues := self.edge_issues.get((source, target, kind))) else {}),
                 }
             )
 

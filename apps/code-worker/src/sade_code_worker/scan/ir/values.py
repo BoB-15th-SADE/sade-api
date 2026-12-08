@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from .facts import PARTIAL, RESOLVED, UNRESOLVED, ConfigRef, EnvRef, Literal, Param, Unknown
 
 _ORIGIN = re.compile(r"^[a-z]+://[^/]+/")
+_SEGMENT = re.compile(r"^[^:/?#]+/")          # a relative path's first segment (RFC 3986 4.2: no ":" in it)
 
 
 @dataclass
@@ -21,7 +22,11 @@ class Value:
     reasons: list[str] = field(default_factory=list)
 
 
-def resolve(fragments, settings: dict | None = None, *, url: bool = False) -> Value:
+def resolve(fragments, settings: dict | None = None, *, url: bool = False, relative: bool = False,
+            hole: bool = False) -> Value:
+    """relative: the URL is joined to a client's base (H-PY-41, H-PY-82), so "rel/{id}" is already in the path.
+    hole: an environment or configuration value with no value is written `{?NAME}` (fastapi.md F-API-18), and the
+    result stays unresolved; anything else unknown still gives no text."""
     settings = settings or {}
     out: list[str] = []
     state, reasons = RESOLVED, []
@@ -31,17 +36,26 @@ def resolve(fragments, settings: dict | None = None, *, url: bool = False) -> Va
         elif isinstance(fragment, (EnvRef, ConfigRef)):
             key = "env:" + fragment.name if isinstance(fragment, EnvRef) else fragment.key
             value = settings.get(key)
+            missing = None
             if value is None and key in settings:      # declared, but no single value applies (profiles, conflicts)
-                return Value(None, UNRESOLVED, reasons + [f"{key} has no single value"])
-            if value is None and fragment.default is not None:
-                value, state = fragment.default, PARTIAL
+                missing = f"{key} has no single value"
+            elif value is None and fragment.default is not None:
+                value, state = fragment.default, state if state == UNRESOLVED else PARTIAL
                 reasons.append(f"{key} is not set by the deployment; the source default is used")
-            if value is None:
-                return Value(None, UNRESOLVED, reasons + [f"{key} is not set"])
+            elif value is None:
+                missing = f"{key} is not set"
+            if missing and not hole:
+                return Value(None, UNRESOLVED, reasons + [missing])
+            if missing:
+                name = fragment.name if isinstance(fragment, EnvRef) else fragment.key.rpartition(":")[2]
+                out.append("{?" + name + "}")
+                state = UNRESOLVED
+                reasons.append(missing)
+                continue
             out.append(str(value))
         elif isinstance(fragment, Param):
             so_far = "".join(out)
-            if url and not (so_far.startswith("/") or _ORIGIN.match(so_far)):
+            if url and not (so_far.startswith("/") or _ORIGIN.match(so_far) or relative and _SEGMENT.match(so_far)):
                 return Value(None, UNRESOLVED, reasons + [f"{{{fragment.name}}} comes before the URL path"])
             out.append("{" + fragment.name + "}")
         elif isinstance(fragment, Unknown):

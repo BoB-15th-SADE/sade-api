@@ -8,6 +8,8 @@ artifacts) run once over the merged result. PHP joins that merge whenever anothe
 Node.js or both); a snapshot with PHP alone takes the PHP path (languages.scan_with_php). Each analyzer reads the files
 it read when it ran alone: the files only the PHP phase read are left out of the Spring and Node.js analyses, and the
 Node.js files out of the PHP one.
+Python (FastAPI) and Rust (reqwest), each behind its switch (languages_enabled), join the same merge; their files are
+left out of every other analysis.
 """
 
 import dataclasses
@@ -44,7 +46,8 @@ def scan_snapshot(snapshot: SourceSnapshot, scan_id: str,
         raise ValueError("Unsupported profile framework")
     packages = node_packages(snapshot.files, snapshot.scan_root)
     has_php = bool(snapshot.php_paths or snapshot.php_issues)
-    if not packages:
+    from sade_code_worker.scan.languages import python_rust_present
+    if not packages and not python_rust_present(snapshot):
         spring = spring_view(snapshot)
         from sade_code_worker.scan.languages import SPRING_SOURCE
         has_spring = any(SPRING_SOURCE.search(path) for path in spring.files)
@@ -64,8 +67,19 @@ def scan_snapshot(snapshot: SourceSnapshot, scan_id: str,
                           routing_declaration=routing_declaration)
 
 
+def without_pyrs(snapshot: SourceSnapshot) -> SourceSnapshot:
+    """The snapshot without the files only the Python / Rust phase added (none while both languages are off)."""
+    if not snapshot.pyrs_paths and not snapshot.pyrs_issues:
+        return snapshot
+    return dataclasses.replace(
+        snapshot, files={path: text for path, text in snapshot.files.items() if path not in snapshot.pyrs_paths},
+        blob_shas={path: sha for path, sha in snapshot.blob_shas.items() if path not in snapshot.pyrs_paths},
+        pyrs_paths=frozenset(), pyrs_issues=[])
+
+
 def without_php(snapshot: SourceSnapshot) -> SourceSnapshot:
-    """The snapshot without the files only the PHP phase added."""
+    """The snapshot without the files only the PHP (or the Python / Rust) phase added."""
+    snapshot = without_pyrs(snapshot)
     if not snapshot.php_paths and not snapshot.php_issues:
         return snapshot
     return dataclasses.replace(
@@ -105,7 +119,7 @@ def _scan_spring(snapshot: SourceSnapshot, scan_id: str,
                        requested_profiles=profiles, routing_declaration=routing_declaration)
     if getattr(analysis, "ir_ledger", None) is not None:
         from sade_code_worker.scan.languages import _shared_ir
-        _shared_ir(analysis, compose, [analysis.ir_ledger])
+        _shared_ir(analysis, compose, [analysis.ir_ledger], replay=False)
     from sade_code_worker.scan.languages import route_identity_for
     enrich_api_provenance(snapshot, analysis, history_reader, route_identity_for)
     build_evidence = import_build_reports(snapshot, analysis)
