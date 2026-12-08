@@ -15,7 +15,7 @@ only creates clients and engines (C-04), and is not walked.
 import re
 from dataclasses import dataclass, field, replace
 
-from sade_code_worker.pyrs_sources import PYTHON_HTTP_IMPORTS, unsupported_dependencies
+from sade_code_worker.pyrs_sources import PYTHON_DB_IMPORTS, PYTHON_HTTP_IMPORTS, unsupported_dependencies
 from sade_code_worker.scan.ir.facts import PARTIAL, UNRESOLVED, Call, ConfigRef, Literal, Location, Param, Status, \
     Unknown
 from sade_code_worker.scan.ir.sanitize import REDACTED, safe_env, safe_text
@@ -189,12 +189,7 @@ def flows(handler, settings, service_id, ledger, nodes, edges, issues, values: V
     api, project, module, function = handler
     index = _index(project, values)
     env = safe_env(settings.env)
-    if not index.walked:
-        index.walked = True
-        issues.extend(_unsupported(project, values))
-        for owner, middleware in index.middleware:
-            ctx = Ctx(values, project, settings, ledger, nodes, edges, issues, env, service_id, None, index)
-            _visit(ctx, _frame(ctx, owner, middleware))
+    _first_walk(project, settings, service_id, ledger, nodes, edges, issues, values, index)
     entry = {"method": api["method"], "path": api["path"]} if api["method"] and api["path"] else None
     ctx = Ctx(values, project, settings, ledger, nodes, edges, issues, env, service_id, entry, index)
     frame = _frame(ctx, module, function)
@@ -210,6 +205,18 @@ def flows(handler, settings, service_id, ledger, nodes, edges, issues, values: V
     _visit(ctx, frame)
 
 
+def _first_walk(project, settings, service_id, ledger, nodes, edges, issues, values: Values, index) -> None:
+    """Once per project: the libraries it uses that are not read, and its middleware's calls."""
+    if index.walked:
+        return
+    index.walked = True
+    issues.extend(_unsupported(project, values))
+    for owner, middleware in index.middleware:
+        ctx = Ctx(values, project, settings, ledger, nodes, edges, issues, safe_env(settings.env), service_id, None,
+                  index)
+        _visit(ctx, _frame(ctx, owner, middleware))
+
+
 def unreached(project, settings, service_id, ledger, nodes, edges, issues, values: Values, failed) -> None:
     """C-02: the calls of project functions no route, dependency or middleware walk reached are recorded without an
     API (ENTRY_API_UNRESOLVED, as a middleware's). Startup code (lifespan, on_startup / on_event functions) is
@@ -218,6 +225,8 @@ def unreached(project, settings, service_id, ledger, nodes, edges, issues, value
     are not walked. Run after every route of the scan was walked. failed(where, error) is the issue of one function
     that fails."""
     index = _index(project, values)
+    # a project none of whose routes was walked (none listed) still says what it does not read (review of #165)
+    _first_walk(project, settings, service_id, ledger, nodes, edges, issues, values, index)
     ctx = Ctx(values, project, settings, ledger, nodes, edges, issues, safe_env(settings.env), service_id, None, index)
     startup = set(index.startup) | {(module.path, function.start_byte) for entries in
                                     [*index.state.values(), *index.globals.values()]
@@ -272,6 +281,19 @@ def _unsupported(project, values: Values) -> list[dict]:
                 line = text.count("\n", 0, match.start()) + 1
                 issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/edges",
                                "detail": f"{name} is imported at {module.path}:{line}; its HTTP calls are not listed"})
+    databases = re.compile(r"^\s*(?:from|import)\s+(" + "|".join(map(re.escape, PYTHON_DB_IMPORTS)) + r")(?!\w)",
+                           re.M)
+    for module in sorted(set(project.modules.values()), key=lambda item: item.path):
+        text = module.source.decode("utf-8", "replace")
+        for match in databases.finditer(text):
+            name = PYTHON_DB_IMPORTS[match.group(1)]
+            if match.group(1).split(".")[0] in project.modules:
+                continue                              # the project's own module of that name
+            if name not in found:
+                found.add(name)
+                line = text.count("\n", 0, match.start()) + 1
+                issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/edges", "detail":
+                               f"{name} is imported at {module.path}:{line}; its database calls are not listed"})
     return issues
 
 

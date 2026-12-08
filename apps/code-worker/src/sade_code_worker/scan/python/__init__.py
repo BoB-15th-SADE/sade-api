@@ -21,7 +21,8 @@ from dataclasses import dataclass, field
 
 import yaml
 
-from sade_code_worker.pyrs_sources import FASTAPI, PYTHON_EXCLUDED, python_manifest, unsupported_dependencies
+from sade_code_worker.pyrs_sources import (FASTAPI, PYTHON_EXCLUDED, development_manifest, fastapi_servers,
+                                           fastapi_sources, python_folder, python_manifest, unsupported_dependencies)
 from sade_code_worker.scan.ir import paths
 from sade_code_worker.scan.python import access, fields
 from sade_code_worker.scan.python.access import project_function
@@ -60,17 +61,13 @@ class Project:
 
 
 def fastapi_projects(files: dict[str, str], scan_root: str | None) -> list[Project]:
-    """Folders whose manifest (pyproject.toml, requirements*.txt, Pipfile, setup.cfg, setup.py) names fastapi; a folder
-    inside another one's is part of it."""
+    """Folders whose run-time manifest (pyproject.toml, requirements*.txt, requirements/*.txt, Pipfile, setup.cfg,
+    setup.py; not requirements-dev.txt) names fastapi, or whose Dockerfile installs it; a folder inside another one's is
+    part of it."""
     found: dict[str, Project] = {}
-    for path, text in sorted(files.items()):
-        if not python_manifest(path) or not FASTAPI.search(text):
-            continue
-        if scan_root and not path.startswith(scan_root.rstrip("/") + "/"):
-            continue
-        if any(part in PYTHON_EXCLUDED for part in path.split("/")[:-1]):
-            continue
-        directory = posixpath.dirname(path) or "."
+    for path in fastapi_sources(files, scan_root):
+        text = files[path]
+        directory = python_folder(path) if python_manifest(path) else posixpath.dirname(path) or "."
         project = found.setdefault(directory, Project(directory, path))
         if path.endswith("pyproject.toml"):
             project.manifest = path
@@ -86,6 +83,28 @@ def fastapi_projects(files: dict[str, str], scan_root: str | None) -> list[Proje
         if not any(outer.directory == "." or project.directory.startswith(outer.directory + "/") for outer in kept):
             kept.append(project)
     return kept
+
+
+def _servers_without_project(files: dict[str, str], scan_root: str | None, projects: list[Project]) -> list[dict]:
+    """A Dockerfile starting a FastAPI server in a folder no FastAPI project covers: why its APIs are missing."""
+    def covered(folder: str) -> bool:
+        return any(folder == "." or project.directory == "." or folder == project.directory
+                   or folder.startswith(project.directory + "/") or project.directory.startswith(folder + "/")
+                   for project in projects)
+    issues = []
+    for server in fastapi_servers(files, scan_root):
+        if covered(server["folder"]):
+            continue
+        base = "" if server["folder"] == "." else server["folder"] + "/"
+        dev = [path for path, text in sorted(files.items()) if path.startswith(base) and development_manifest(path)
+               and python_manifest(path) and FASTAPI.search(text)]
+        issues.append({"code": "FASTAPI_MANIFEST_MISSING", "at": "/apis", "detail": (
+            f"{server['file']}:{server['line']} starts a FastAPI server, but no run-time manifest of "
+            f"{server['folder']} names fastapi (pyproject.toml, requirements*.txt, requirements/*.txt, Pipfile, "
+            f"setup.cfg, setup.py) and its Dockerfile does not install it"
+            + (f"; {', '.join(dev)} names it only for development" if dev else "")
+            + "; its APIs are not listed")})
+    return issues
 
 
 def _modules(project: Project, files: dict[str, str], issues: list[dict]) -> None:
@@ -182,6 +201,7 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
         {"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
          "detail": f"{found['name']} is a dependency of {found['manifest']} ({found['manifest']}:{found['line']}); "
                    f"its APIs are not listed"} for found in unsupported_dependencies(files, scan_root, "python")]
+    inventory_issues += _servers_without_project(files, scan_root, projects)
     flow_issues: list[dict] = list(compose.issues) if compose_issues else []
     for project in projects:
         _modules(project, files, inventory_issues)
@@ -286,6 +306,10 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
         settings = services[project.directory]
         rows = [api for api in apis if api["service"]["name"] == settings.name]
         if not rows:
+            # a FastAPI project of which no route was read: no service and no calls, said so (review of #165)
+            inventory_issues.append({"code": "FASTAPI_NO_ROUTES", "at": "/apis",
+                                     "detail": f"{project.manifest} names fastapi, but no route of {project.directory} "
+                                               "was read; its APIs and calls are not listed"})
             continue
         evidence = [settings.name_source] if settings.name_source and settings.name_source.get("file") else \
             [{"file": rows[0]["code"]["file"], "line": rows[0]["code"]["line"]}]
@@ -490,7 +514,7 @@ def fastapi_version(project: Project, files: dict[str, str]) -> tuple[int, ...] 
         if match:
             return tuple(int(part) for part in match.group(1).split(".")[:3])
     for path, text in sorted(files.items()):
-        if path.startswith(base) and "/" not in path[len(base):] and python_manifest(path):
+        if python_manifest(path) and python_folder(path) == project.directory:
             match = PINNED.search(text) or POETRY_PINNED.search(text)
             if match:
                 return tuple(int(part) for part in match.group(1).split(".")[:3])

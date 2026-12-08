@@ -278,3 +278,21 @@ async def stamp(request: Request, call_next):
 ''')
     assert _mode(rows[("GET", "/a")]) == "anonymous"
     assert not _unresolved(issues)
+
+
+def test_a_route_a_middleware_makes_required_says_on_what_condition():
+    rows, _ = _scan('''from fastapi.responses import JSONResponse
+api = FastAPI()
+
+@api.middleware("http")
+async def auth(request: Request, call_next):
+    if "authorization" not in request.headers:
+        return JSONResponse(status_code=401, content={})
+    return await call_next(request)
+
+@api.get("/a")
+def a():
+    return 1
+''')
+    evidence = rows[("GET", "/a")]["code"]["auth_evidence"]
+    assert evidence["mode"] == "required" and evidence["conditions"]

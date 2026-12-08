@@ -21,6 +21,8 @@ PYTHON_EXCLUDED = {"venv", ".venv", "env", ".env", "site-packages", "__pycache__
                    "alembic", "node_modules", ".git", "build", "dist", ".tox", ".mypy_cache", "docs"}
 RUST_EXCLUDED = {"target", "tests", "benches", "examples", ".git", "node_modules", "fuzz"}
 FASTAPI = re.compile(r"(?im)^[^#\n]*\bfastapi\b")
+DOCKER_INSTALL = re.compile(r"(?im)^\s*RUN\b[^\n]*\b(?:pip3?|uv|pipx|poetry|pdm)\b[^\n]*\bfastapi\b")
+DOCKER_SERVER = re.compile(r"(?i)\s*(?:CMD|ENTRYPOINT)\b.*\b(?:uvicorn|fastapi[\"',\s]+(?:run|dev)|hypercorn)\b")
 REQWEST = re.compile(r"(?m)^\s*reqwest\b|\[(?:[\w.-]*\.)?dependencies\.reqwest\]|\bpackage\s*=\s*[\"']reqwest[\"']")
 # the crates whose code the Rust phase reads: reqwest ones, and hyper ones (is hyper used as a client? R-RQ-50); this
 # line filter only for a Cargo.toml that is not TOML, the others by _rust_wanted
@@ -37,8 +39,56 @@ def _excluded(path: str, names: set[str]) -> bool:
 
 
 def python_manifest(path: str) -> bool:
+    """pyproject.toml, Pipfile, setup.cfg, setup.py, requirements*.txt and requirements/*.txt."""
+    path = PurePosixPath(path)
+    return path.name in PYTHON_MANIFESTS or path.name.endswith(".txt") and (
+        path.name.startswith("requirements") or path.parent.name == "requirements")
+
+
+def python_folder(path: str) -> str:
+    """The project folder of a manifest: the folder holding requirements/ for requirements/base.txt."""
+    folder = PurePosixPath(path).parent
+    folder = folder.parent if folder.name == "requirements" else folder
+    return str(folder) if str(folder) not in ("", ".") else "."
+
+
+def dockerfile(path: str) -> bool:
+    return bool(re.fullmatch(r"(?i)Dockerfile(?:\..+)?|.+\.Dockerfile", PurePosixPath(path).name))
+
+
+def development_manifest(path: str) -> bool:
+    """requirements-dev.txt, requirements/test.txt: what a development or test run installs, not the service."""
     name = PurePosixPath(path).name
-    return name in PYTHON_MANIFESTS or (name.startswith("requirements") and name.endswith(".txt"))
+    return name.endswith(".txt") and bool(_NOT_RUNTIME.search(name.removesuffix(".txt").removeprefix("requirements")))
+
+
+def _joined(text: str) -> str:
+    return re.sub(r"\\\r?\n", " ", text)                  # a Dockerfile instruction continued with \
+
+
+def names_fastapi(path: str, text: str) -> bool:
+    """A run-time manifest naming fastapi, or a Dockerfile installing it (RUN pip install fastapi ...)."""
+    if dockerfile(path):
+        return bool(DOCKER_INSTALL.search(_joined(text)))
+    return python_manifest(path) and not development_manifest(path) and bool(FASTAPI.search(text))
+
+
+def fastapi_sources(files: dict[str, str], scan_root: str | None) -> list[str]:
+    """The manifests / Dockerfiles inside the scan root that make a FastAPI project (names_fastapi)."""
+    return [path for path, text in sorted(files.items())
+            if _within(path, scan_root) and not _excluded(path, PYTHON_EXCLUDED) and names_fastapi(path, text)]
+
+
+def fastapi_servers(files: dict[str, str], scan_root: str | None) -> list[dict]:
+    """[{file, line, folder}] of the Dockerfile CMD / ENTRYPOINT lines starting a FastAPI server."""
+    found = []
+    for path, text in sorted(files.items()):
+        if not dockerfile(path) or not _within(path, scan_root) or _excluded(path, PYTHON_EXCLUDED):
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            if DOCKER_SERVER.match(line):
+                found.append({"file": path, "line": number, "folder": posixpath.dirname(path) or "."})
+    return found
 
 
 def _under(path: str, folders: list[str]) -> bool:
@@ -65,6 +115,46 @@ def _workspace_dependencies(manifests: dict[str, str], path: str) -> dict:
         folder = posixpath.dirname(folder) or "."
 
 
+def rust_path_dependencies(manifests: dict[str, str], path: str) -> set[str]:
+    """The folders of the crates the Cargo.toml at `path` depends on at run time by path (`{ path = ".." }`, also
+    through a `{ workspace = true }` entry, whose path is the workspace root's)."""
+    data = _toml(manifests.get(path)) or {}
+    folder = posixpath.dirname(path) or "."
+    root = folder
+    while not isinstance((_toml(manifests.get("Cargo.toml" if root == "." else f"{root}/Cargo.toml")) or {})
+                         .get("workspace"), dict) and root != ".":
+        root = posixpath.dirname(root) or "."
+    workspace = _workspace_dependencies(manifests, path)
+    targets = data.get("target") if isinstance(data.get("target"), dict) else {}
+    found = set()
+    for table in [data.get("dependencies")] + [spec.get("dependencies") for spec in targets.values()
+                                               if isinstance(spec, dict)]:
+        for key, spec in (table.items() if isinstance(table, dict) else ()):
+            base, spec = (root, workspace.get(key)) if isinstance(spec, dict) and spec.get("workspace") is True \
+                else (folder, spec)
+            if isinstance(spec, dict) and isinstance(spec.get("path"), str):
+                found.add(posixpath.normpath(posixpath.join(base, spec["path"])))
+    return found
+
+
+def rust_users(manifests: dict[str, str], folders: set[str]) -> dict[str, set[str]]:
+    """{crate folder: the folders of `folders` it reaches} for each crate ([package]) depending by path on one of
+    `folders`, directly or through other crates."""
+    depends = {posixpath.dirname(path) or ".": rust_path_dependencies(manifests, path) for path in sorted(manifests)
+               if PurePosixPath(path).name == "Cargo.toml" and isinstance((_toml(manifests[path]) or {}).get("package"),
+                                                                          dict)}
+    users: dict[str, set[str]] = {}
+    changed = True
+    while changed:
+        changed = False
+        for crate, used in depends.items():
+            reached = (used & folders) | set().union(*(users.get(other, set()) for other in used))
+            if reached - users.get(crate, set()):
+                users[crate] = users.get(crate, set()) | reached
+                changed = True
+    return users
+
+
 def _rust_dependencies(data: dict, workspace: dict):
     """(key, package) of the run-time dependencies of a parsed Cargo.toml: [dependencies] and
     [target.'cfg(..)'.dependencies], a `package = ".."` rename and a `workspace = true` entry's rename followed."""
@@ -89,13 +179,21 @@ def _rust_wanted(manifests: dict[str, str], path: str) -> bool:
         for _, package in _rust_dependencies(data, _workspace_dependencies(manifests, path)))
 
 
+def _target_root(path: str, crates: set[str]) -> bool:
+    folder, _, name = ("", "", path.removeprefix("src/")) if path.startswith("src/") else path.rpartition("/src/")
+    folder = folder or ("." if path.startswith("src/") else None)
+    return folder in crates and (name in ("main.rs", "lib.rs") or name.startswith("bin/") and name.count("/") == 1)
+
+
 def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bool | None]) -> list[dict]:
-    """Read the files of `paths` through `read` (same protocol as node_sources.plan); returns read issues."""
-    for enabled, is_manifest, wanted, suffix, excluded, extra in (
-            (python_enabled(), python_manifest, lambda manifests, path: FASTAPI.search(manifests[path]), ".py",
-             PYTHON_EXCLUDED, ()),
+    """Read the files of `paths` through `read` (same protocol as node_sources.plan); returns read issues. For Rust
+    also the target roots (src/main.rs, src/lib.rs, src/bin/*.rs) of the crates using a read crate by path: whether a
+    crate is a library the services using it run, or a binary, is told by them (rust/cargo.py library_crate)."""
+    for enabled, is_manifest, wanted, suffix, excluded, extra, folder in (
+            (python_enabled(), lambda path: python_manifest(path) or dockerfile(path),
+             lambda manifests, path: names_fastapi(path, manifests[path]), ".py", PYTHON_EXCLUDED, (), python_folder),
             (rust_enabled(), lambda path: PurePosixPath(path).name == "Cargo.toml", _rust_wanted, ".rs", RUST_EXCLUDED,
-             ("Cargo.lock",))):
+             ("Cargo.lock",), lambda path: posixpath.dirname(path) or ".")):
         if not enabled:
             continue
         manifests = {}
@@ -107,10 +205,12 @@ def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bo
                     return []
                 if is_manifest(path) and isinstance(text, str):
                     manifests[path] = text
-        folders = [posixpath.dirname(path) or "." for path in manifests if wanted(manifests, path)]
+        folders = [folder(path) for path in manifests if wanted(manifests, path)]
+        # the crates using a wanted one by path: their target roots tell a library from a binary (rust/cargo.py)
+        roots = set(rust_users(manifests, set(folders))) if suffix == ".rs" else set()
         for path in sorted(paths):
             if (path.endswith(suffix) and _within(path, scan_root) and not _excluded(path, excluded)
-                    and _under(path, folders) and read(path) is None):
+                    and (_under(path, folders) or _target_root(path, roots)) and read(path) is None):
                 return []
     return []
 
@@ -131,32 +231,55 @@ PYTHON_HTTP_IMPORTS = {"urllib3": "urllib3", "pycurl": "pycurl", "httplib2": "ht
                        "curl_cffi": "curl_cffi", "httpcore": "httpcore", "aiohttp_retry": "aiohttp-retry",
                        "requests_toolbelt": "requests-toolbelt", "uplink": "uplink", "zeep": "zeep", "gql": "gql",
                        "http.client": "http.client", "tornado.httpclient": "tornado.httpclient"}
+# Python database libraries CodeScan does not read (review of #165), by the module the code imports: by import only,
+# since several are also SQLAlchemy drivers (mysql+pymysql://) whose statements are read through SQLAlchemy
+PYTHON_DB_IMPORTS = {"pymongo": "pymongo", "motor": "motor", "beanie": "Beanie", "odmantic": "ODMantic",
+                     "mongoengine": "MongoEngine", "pymysql": "PyMySQL", "aiomysql": "aiomysql",
+                     "MySQLdb": "mysqlclient", "mysql.connector": "mysql-connector-python", "asyncmy": "asyncmy",
+                     "sqlite3": "sqlite3", "aiosqlite": "aiosqlite", "databases": "databases",
+                     "tortoise": "Tortoise ORM", "peewee": "peewee", "pony": "Pony ORM", "piccolo": "Piccolo",
+                     "ormar": "ormar", "cassandra": "cassandra-driver", "elasticsearch": "elasticsearch",
+                     "aioredis": "aioredis", "aiopg": "aiopg", "oracledb": "oracledb", "cx_Oracle": "cx_Oracle",
+                     "pyodbc": "pyodbc", "pymssql": "pymssql", "neo4j": "neo4j", "prisma": "Prisma Client Python"}
+# Rust database crates: the Rust scan reads no database access at all
+RUST_DB = {"sqlx": "sqlx", "diesel": "Diesel", "diesel-async": "diesel-async", "sea-orm": "SeaORM",
+           "tokio-postgres": "tokio-postgres", "postgres": "postgres", "deadpool-postgres": "deadpool-postgres",
+           "bb8-postgres": "bb8-postgres", "mysql": "mysql", "mysql_async": "mysql_async", "rusqlite": "rusqlite",
+           "mongodb": "mongodb", "redis": "redis", "deadpool-redis": "deadpool-redis", "bb8-redis": "bb8-redis",
+           "fred": "fred", "scylla": "scylla", "tiberius": "tiberius", "rbatis": "rbatis"}
 RUST_UNSUPPORTED = {"awc": "awc", "ureq": "ureq", "surf": "surf", "isahc": "isahc", "attohttpc": "attohttpc",
                     "curl": "curl (libcurl)", "minreq": "minreq", "ehttp": "ehttp", "http-client": "http-client",
                     "reqwest-middleware": "reqwest-middleware", "reqwest-eventsource": "reqwest-eventsource",
                     "reqwest-retry": "reqwest-retry", "hyper": "hyper (client)", "hyper-util": "hyper-util (client)"}
+# Rust web servers CodeScan does not read: their APIs are not listed (review of #165; Flask's way for Python)
+RUST_SERVERS = {"axum": "axum", "actix-web": "actix-web", "rocket": "Rocket", "warp": "warp", "poem": "poem",
+                "tide": "tide", "salvo": "salvo", "gotham": "gotham", "tower-web": "tower-web", "loco-rs": "Loco"}
 # reqwest itself depends on hyper: a direct hyper dependency counts only where the crate's code uses its client API
 RUST_CLIENT_API = {"hyper": re.compile(r"\bhyper::(?:client\b|Client\b|\{[^}]*\b(?:client|Client)\b)"),
                    "hyper-util": re.compile(r"\bhyper_util::(?:client\b|\{[^}]*\bclient\b)")}
 _SECTION = re.compile(r"^\s*\[+\s*([^\]]+?)\s*\]+")
+_GROUP_OPENER = re.compile(r"""\s*["']?([\w.-]+)["']?\s*[:=]\s*[\[{(]?\s*$""")
+_KEYED = re.compile(r"""\s*["']?[\w.-]+["']?\s*[:=]""")
 _NOT_RUNTIME = re.compile(r"(?i)\b(dev|test|tests|docs|lint|build)\b|dev-|build-|-dev\b")
 
 
 def unsupported_dependencies(files: dict[str, str], scan_root: str | None, language: str) -> list[dict]:
-    """[{name, manifest, line}] of the unsupported frameworks (python), HTTP clients (python-http) or HTTP clients
-    (rust) a manifest declares as a runtime dependency. A Cargo.toml is read as TOML (line by line only when it is
+    """[{name, manifest, line}] of the unsupported frameworks (python), HTTP clients (python-http), HTTP clients
+    (rust), web servers (rust-server) or database crates (rust-db) a manifest declares as a runtime dependency. A Cargo.toml is read as TOML (line by line only when it is
     not valid TOML); Python manifests line by line, a list on one line included."""
     names, is_manifest, excluded = (
         (PYTHON_UNSUPPORTED, python_manifest, PYTHON_EXCLUDED) if language == "python" else
         (PYTHON_HTTP_UNSUPPORTED, python_manifest, PYTHON_EXCLUDED) if language == "python-http" else
-        (RUST_UNSUPPORTED, lambda path: PurePosixPath(path).name == "Cargo.toml", RUST_EXCLUDED))
+        ({"rust-server": RUST_SERVERS, "rust-db": RUST_DB}.get(language, RUST_UNSUPPORTED),
+         lambda path: PurePosixPath(path).name == "Cargo.toml", RUST_EXCLUDED))
+    clients = language == "rust"
     # PEP 503: case, "-", "_" and "." spell one name
     pattern = re.compile(r"(?i)^\s*[\"']?(" + "|".join(re.escape(name).replace(r"\-", "[-_.]") for name in names)
                          + r")(?![\w.-])")
     # a whole quoted requirement ("django>=4", 'flask[async]'), not a name inside other text
     quoted = re.compile(r"(?i)[\"']\s*(" + "|".join(re.escape(name).replace(r"\-", "[-_.]") for name in names)
                         + r")\s*(?:\[[^\]\"']*\])?\s*(?:[<>=!~;@][^\"']*)?[\"']")
-    language = "python" if language == "python-http" else language
+    language = {"python-http": "python", "rust-server": "rust", "rust-db": "rust"}.get(language, language)
     found = []
     for path, text in sorted(files.items()):
         if not is_manifest(path) or not _within(path, scan_root) or _excluded(path, excluded):
@@ -165,14 +288,14 @@ def unsupported_dependencies(files: dict[str, str], scan_root: str | None, langu
             continue                                       # requirements-dev.txt, requirements-test.txt
         data = _toml(text) if language == "rust" else None
         if data is not None:
-            found += [item for item in _rust_unsupported(files, path, text, data) if item not in found]
+            found += [item for item in _rust_unsupported(files, path, text, data, names) if item not in found]
             continue
         toml = path.endswith((".toml", "Pipfile"))
-        section = ""
+        section, group = "", None
         for number, line in enumerate(text.splitlines(), 1):
             header = _SECTION.match(line) if toml or path.endswith(".cfg") else None
             if header:
-                section = header[1]
+                section, group = header[1], None
                 tail = section.rsplit(".", 1)[-1].lower()   # [dependencies.awc]
                 if language == "rust" and tail in names and not _NOT_RUNTIME.search(section.rsplit(".", 1)[0]):
                     found.append({"name": names[tail], "manifest": path, "line": number})
@@ -181,6 +304,17 @@ def unsupported_dependencies(files: dict[str, str], scan_root: str | None, langu
                 continue
             if _NOT_RUNTIME.search(section):
                 continue
+            if language == "python":
+                # a list continued on the next lines: `dev = [` (optional-dependencies), `"dev": [` (extras_require),
+                # `dev =` (setup.cfg); its items are that group's, a development one's are not run-time
+                opener = _GROUP_OPENER.match(line)
+                if opener:
+                    group = opener[1]
+                    continue
+                if _KEYED.match(line):
+                    group = None
+                if group and _NOT_RUNTIME.search(group):
+                    continue
             renamed = re.search(r"\bpackage\s*=\s*[\"']([^\"']+)[\"']", line) if language == "rust" else None
             if renamed:                                    # http_client = { package = "reqwest" } is reqwest (R-RQ-03)
                 if renamed[1].lower() in names:
@@ -194,13 +328,13 @@ def unsupported_dependencies(files: dict[str, str], scan_root: str | None, langu
                 # a list on one line: install_requires=["django", ...] (not extras_require={"dev": [...]})
                 found += [{"name": names[re.sub(r"[-_.]+", "-", item[1]).lower()], "manifest": path, "line": number}
                           for item in quoted.finditer(line)]
-    return [item for item in found if _client_api_used(files, item)] if language == "rust" else found
+    return [item for item in found if _client_api_used(files, item)] if clients else found
 
 
-def _rust_unsupported(files: dict[str, str], path: str, text: str, data: dict) -> list[dict]:
+def _rust_unsupported(files: dict[str, str], path: str, text: str, data: dict, names: dict[str, str]) -> list[dict]:
     found = []
     for key, package in _rust_dependencies(data, _workspace_dependencies(files, path)):
-        item = {"name": RUST_UNSUPPORTED.get(package.lower()), "manifest": path, "line": _key_line(text, key)}
+        item = {"name": names.get(package.lower()), "manifest": path, "line": _key_line(text, key)}
         if item["name"] and item not in found:
             found.append(item)
     return found

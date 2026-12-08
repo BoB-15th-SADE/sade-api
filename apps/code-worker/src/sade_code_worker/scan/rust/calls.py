@@ -2055,6 +2055,10 @@ class Crate:
                     if node.type == "macro_invocation" else None
                 if node.type == "call_expression":
                     yield node, shift, macro
+                elif node.type == "macro_definition" and (holds.search(node.text) or holds is SEND_TEXT and (
+                        self._uses_reqwest(src) and self._named.search(node.text))):
+                    # macro_rules! bodies are tokens: a request written in one is not read (review of #165)
+                    unread.append(("macro_rules", node.start_byte + shift))
                 elif name is not None and name not in EXPRESSION_MACROS and holds.search(node.text):
                     unread.append((name, node.start_byte + shift))
                 elif name in EXPRESSION_MACROS:

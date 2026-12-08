@@ -14,7 +14,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 
-from sade_code_worker.pyrs_sources import REQWEST, RUST_EXCLUDED
+from sade_code_worker.pyrs_sources import REQWEST, RUST_EXCLUDED, rust_users
 from sade_code_worker.scan.ir.sanitize import safe_text
 
 SPEC = (0, 12)
@@ -68,6 +68,34 @@ def _workspace(files: dict[str, str], directory: str, notes: list) -> dict:
             dependencies = data["workspace"].get("dependencies")
             return dependencies if isinstance(dependencies, dict) else {}
     return {}
+
+
+def library_crate(files: dict[str, str], crate: Crate) -> bool:
+    """A crate that builds no binary (src/lib.rs or [lib]; no src/main.rs, src/bin/*.rs or [[bin]]): a library the
+    services using it run, not a service."""
+    data = _toml(files.get(crate.manifest))
+    base = "" if crate.directory == "." else crate.directory + "/"
+    if data.get("bin") or base + "src/main.rs" in files or any(
+            path.startswith(base + "src/bin/") and path.endswith(".rs") for path in files):
+        return False
+    return isinstance(data.get("lib"), dict) or base + "src/lib.rs" in files
+
+
+def binary_users(files: dict[str, str], scan_root: str | None, library: Crate) -> list[Crate]:
+    """The binary crates of the scan that depend by path on `library`, directly or through other crates."""
+    manifests = {path: text for path, text in files.items() if posixpath.basename(path) == "Cargo.toml"
+                 and not (scan_root and not path.startswith(scan_root.rstrip("/") + "/"))
+                 and not any(part in RUST_EXCLUDED for part in path.split("/")[:-1])}
+    found = []
+    for directory in sorted(rust_users(manifests, {library.directory})):
+        path = _at(directory, "Cargo.toml")
+        name = _toml(manifests[path]).get("package", {}).get("name")
+        crate = Crate(directory, path, name if isinstance(name, str) and name.strip() else None)
+        match = re.search(r"(?m)^\s*name\s*=", manifests[path])
+        crate.name_line = manifests[path].count("\n", 0, match.start()) + 1 if match else 1
+        if not library_crate(files, crate):
+            found.append(crate)
+    return found
 
 
 def _tables(data: dict):

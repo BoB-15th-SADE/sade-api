@@ -229,14 +229,44 @@ def test_the_reason_a_line_is_unconfirmed_reaches_the_flow_edge(on):
     assert {site.resolution for site in line.sites} == {"candidate"}
 
 
-def test_a_new_language_address_is_not_promoted_to_a_service_by_its_host_name(on):
+@pytest.mark.parametrize("client", [
+    None,
+    # every Python client the adapter lists (review of #165: aiohttp and urllib were missing in mapping/flow.py)
+    """import aiohttp
+
+
+async def notify(order_id: int):
+    async with aiohttp.ClientSession() as session:
+        await session.post("http://api-b:7777/notifications", json={"order": order_id})
+""",
+    """import requests
+
+
+def notify(order_id: int):
+    requests.post("http://api-b:7777/notifications", json={"order": order_id})
+""",
+    """import urllib.request
+
+
+def notify(order_id: int):
+    urllib.request.urlopen("http://api-b:7777/notifications")
+""",
+])
+def test_a_new_language_address_is_not_promoted_to_a_service_by_its_host_name(on, client):
     # option A: api-b listens on 9000, so api-b:7777 is an address the code names, not a verified call to api-b
     files = copy.deepcopy(FLOWS)
-    files["api-a/app/clients.py"] = files["api-a/app/clients.py"].replace(
+    files["api-a/app/clients.py"] = client or files["api-a/app/clients.py"].replace(
         'f"{API_B}/notifications"', '"http://api-b:7777/notifications"')
     _, flow = _mapped(scan_snapshot(snapshot(files), "scan-1"))
     line = next(edge for edge in flow["edges"] if (edge["source"], edge["target"]) == ("svc:api-a", "ext:api-b:7777"))
     assert line["issues"] == [{"code": "SERVICE_TARGET_UNVERIFIED", "detail": "no service of this scan answers at api-b:7777"}]
+
+
+def test_the_flow_mapping_knows_every_http_library_the_adapters_emit():
+    from sade_analysis_worker.mapping.flow import NEW_HTTP_LIBRARIES
+    from sade_code_worker.scan.python.calls import HTTP_CLIENTS, HTTP_FUNCTIONS
+    python = {library for library, _ in HTTP_CLIENTS.values()} | {name.split(".")[0] for name in HTTP_FUNCTIONS}
+    assert NEW_HTTP_LIBRARIES == python | {"reqwest"}
 
 
 def _agent_calls(files):
@@ -268,6 +298,9 @@ UNSUPPORTED = {
     "shipping/Cargo.toml": '[package]\nname = "shipping"\n\n[dependencies]\nawc = { version = "3" }\n'
                            'actix-web = "4"\n\n[dev-dependencies]\nureq = "2"\n',
     "shipping/src/main.rs": "fn main() {}\n",
+    # a server crate alone (no HTTP client): its APIs are not listed either (review of #165)
+    "gateway/Cargo.toml": '[package]\nname = "gateway"\n\n[dependencies]\naxum = "0.7"\ntokio = "1"\n',
+    "gateway/src/main.rs": "fn main() {}\n",
 }
 
 
@@ -282,6 +315,10 @@ def test_unsupported_python_frameworks_and_rust_clients_are_reported(on):
         ("code_inventory.json", "/apis", "Django is a dependency of admin/pyproject.toml (admin/pyproject.toml:4); "
                                          "its APIs are not listed"),
         ("code_inventory.json", "/apis", "Flask is a dependency of vote/requirements.txt (vote/requirements.txt:1); "
+                                         "its APIs are not listed"),
+        ("code_inventory.json", "/apis", "actix-web is a dependency of shipping/Cargo.toml (shipping/Cargo.toml:6); "
+                                         "its APIs are not listed"),
+        ("code_inventory.json", "/apis", "axum is a dependency of gateway/Cargo.toml (gateway/Cargo.toml:5); "
                                          "its APIs are not listed")]
     assert out["code_inventory.json"]["scan"]["status"] == "partial"
 

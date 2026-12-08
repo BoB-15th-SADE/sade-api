@@ -227,23 +227,26 @@ def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
 
 def python_rust_present(snapshot: SourceSnapshot, language: str | None = None) -> bool:
     """A FastAPI project (Python switched on) or a reqwest crate (Rust switched on) in the snapshot, or a framework /
-    HTTP client of theirs CodeScan does not read; always False while both are off, so the scan takes the path it
+    HTTP client / web server of theirs CodeScan does not read; always False while both are off, so the scan takes the path it
     took before."""
     from sade_code_worker.languages_enabled import python_enabled, rust_enabled
-    from sade_code_worker.pyrs_sources import python_manifest
+    from sade_code_worker.pyrs_sources import dockerfile, python_manifest
     # both answers need a manifest: without one the analyzers are not imported (their import is most of the cost)
-    if language in (None, "python") and python_enabled() and any(map(python_manifest, snapshot.files)):
-        from sade_code_worker.pyrs_sources import unsupported_dependencies
-        from sade_code_worker.scan.python import fastapi_projects
-        if (fastapi_projects(snapshot.files, snapshot.scan_root)
-                or unsupported_dependencies(snapshot.files, snapshot.scan_root, "python")):
+    if language in (None, "python") and python_enabled() and any(
+            python_manifest(path) or dockerfile(path) for path in snapshot.files):
+        from sade_code_worker.pyrs_sources import fastapi_servers, fastapi_sources, unsupported_dependencies
+        if (fastapi_sources(snapshot.files, snapshot.scan_root)
+                or unsupported_dependencies(snapshot.files, snapshot.scan_root, "python")
+                or fastapi_servers(snapshot.files, snapshot.scan_root)):
             return True
     if language in (None, "rust") and rust_enabled() and any(
             path.rsplit("/", 1)[-1] == "Cargo.toml" for path in snapshot.files):
         from sade_code_worker.pyrs_sources import unsupported_dependencies
         from sade_code_worker.scan.rust import reqwest_crates
         if (reqwest_crates(snapshot.files, snapshot.scan_root)
-                or unsupported_dependencies(snapshot.files, snapshot.scan_root, "rust")):
+                or unsupported_dependencies(snapshot.files, snapshot.scan_root, "rust")
+                or unsupported_dependencies(snapshot.files, snapshot.scan_root, "rust-server")
+                or unsupported_dependencies(snapshot.files, snapshot.scan_root, "rust-db")):
             return True
     return False
 

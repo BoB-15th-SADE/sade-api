@@ -21,7 +21,7 @@ ADDRESS_UNKNOWN_SYSTEMS = {"mongodb": "MongoDB", "redis": "Redis"}
 # database technologies of the FastAPI / Rust adapters: their technology and execution reach the API rows
 PASSED_TECHNOLOGIES = {"sqlalchemy", "sqlmodel", "psycopg", "asyncpg", "redis"}
 # HTTP clients of the FastAPI / Rust adapters: a call of theirs without a basis names an address, not a service
-NEW_HTTP_LIBRARIES = {"httpx", "requests", "reqwest"}
+NEW_HTTP_LIBRARIES = {"httpx", "requests", "aiohttp", "urllib", "reqwest"}
 EDGE_ISSUE_AT = re.compile(r"/edges/(\d+)(?:/|$)")
 
 
