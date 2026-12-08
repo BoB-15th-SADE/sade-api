@@ -17,6 +17,7 @@ import json
 import posixpath
 import re
 import tomllib
+from collections import Counter
 from dataclasses import dataclass, field
 
 import yaml
@@ -49,6 +50,8 @@ class Project:
     manifest: str
     name: str | None = None
     roots: list[str] = field(default_factory=list)              # folders inside it with their own manifest
+    image: dict[str, str] = field(default_factory=dict)         # repository .py path -> its path in the image (WORKDIR)
+    compose_key: str | None = None                              # the Compose service that builds the image
     modules: dict[str, Module] = field(default_factory=dict)
     objects: dict = field(default_factory=dict)                 # key -> _Obj (FastAPI() / APIRouter())
     route_dependencies: dict = field(default_factory=dict)      # route id -> (module, decorator dependencies=)
@@ -92,6 +95,75 @@ def fastapi_projects(files: dict[str, str], scan_root: str | None) -> list[Proje
     return kept
 
 
+DOCKER_VARIABLE = re.compile(r"\$\{(\w+)(?::?-([^}]*))?\}|\$(\w+)")
+
+
+def image_projects(files: dict[str, str], compose, scan_root: str | None) -> list[Project]:
+    """FastAPI services built from one shared Dockerfile by Compose build args (`args: {APP: fleet-api}` with
+    `COPY services/${APP}/app ./app`): the files COPY puts in the image, named by their path from the WORKDIR the
+    server starts in. Only a Dockerfile with ARG values given by Compose, whose COPY brings a manifest naming fastapi."""
+    manifests = set(fastapi_sources(files, scan_root))
+    found = []
+    for service in sorted(compose.services.values(), key=lambda item: item.key):
+        context = posixpath.normpath(service.build_context or ".")
+        dockerfile = posixpath.normpath(service.dockerfile_path or posixpath.join(context, "Dockerfile"))
+        if not service.build_args or dockerfile not in files:
+            continue
+        values, workdir, copies = {}, "/", []
+        for line in re.sub(r"\\\r?\n", " ", files[dockerfile]).splitlines():
+            words = line.split()
+            if not words:
+                continue
+            instruction = words[0].upper()
+            if instruction == "ARG" and len(words) > 1:
+                name, _, default = words[1].partition("=")
+                values[name] = service.build_args.get(name, default.strip("\"'"))
+            elif instruction == "WORKDIR" and len(words) > 1:
+                workdir = posixpath.normpath(posixpath.join(workdir, _substitute(words[1], values) or "."))
+            elif instruction in ("COPY", "ADD") and not any(word.startswith("--from") for word in words[1:]):
+                parts = [word for word in words[1:] if not word.startswith("--")]
+                parts = [_substitute(word.strip("[],\"'"), values) for word in parts]
+                if len(parts) >= 2 and None not in parts:
+                    copies.append((parts[:-1], parts[-1], workdir))
+        image: dict[str, str] = {}
+        manifest = None
+        for sources, target, at in copies:
+            target = target if target.startswith("/") else posixpath.join(at, target)
+            for source in sources:
+                source = posixpath.normpath(posixpath.join(context, source))
+                inside = [path for path in files if path == source or path.startswith(source + "/")]
+                for path in inside:
+                    if path == source:
+                        placed = posixpath.join(target, posixpath.basename(path)) if target.endswith("/") or \
+                            len(sources) > 1 else target
+                    else:
+                        placed = posixpath.join(target, path[len(source) + 1:])
+                    if path in manifests:
+                        manifest = manifest or path
+                    if path.endswith(".py") and (placed + "/").startswith(workdir.rstrip("/") + "/"):
+                        image[path] = posixpath.relpath(posixpath.normpath(placed), workdir)
+        if manifest is None or not image:
+            continue
+        folders = Counter(posixpath.dirname(path) for path in image)
+        directory = posixpath.dirname(max(folders, key=lambda folder: (folders[folder], folder))) or "."
+        found.append(Project(directory, manifest, image=image, compose_key=service.key))
+    return found
+
+
+def _substitute(text: str, values: dict) -> str | None:
+    """$NAME / ${NAME} / ${NAME:-default} from the Dockerfile ARG values; None when one is not known."""
+    missing = []
+
+    def one(match):
+        name = match.group(1) or match.group(3)
+        value = values.get(name) or match.group(2)
+        if value is None:
+            missing.append(name)
+        return value or ""
+    result = DOCKER_VARIABLE.sub(one, text)
+    return None if missing else result
+
+
 def _servers_without_project(files: dict[str, str], scan_root: str | None, projects: list[Project]) -> list[dict]:
     """A Dockerfile starting a FastAPI server in a folder no FastAPI project covers: why its APIs are missing."""
     def covered(folder: str) -> bool:
@@ -121,7 +193,17 @@ NOT_SERVICE_FOLDER = re.compile(r"(?:^|[/_.-])(?:examples?|samples?|demos?|tests
 
 
 def _modules(project: Project, files: dict[str, str], issues: list[dict]) -> None:
-    for path, text in sorted(files.items()):
+    for path, placed in sorted(project.image.items()):            # a shared Dockerfile's image: names from WORKDIR
+        names = module_names(placed, ".")
+        if names:
+            module = parse(path, files[path], names[0])
+            if module.root.has_error:
+                issues.append({"code": "PYTHON_PARSE", "at": "/apis",
+                               "detail": f"{path} has syntax the parser could not read in part; routes in it may be "
+                                         "missing"})
+            for name in names:
+                project.modules.setdefault(name, module)
+    for path, text in sorted(files.items()) if not project.image else ():
         if not path.endswith(".py") or not (project.directory == "." or path.startswith(project.directory + "/")):
             continue
         if any(part in PYTHON_EXCLUDED for part in path.split("/")[:-1]):
@@ -218,17 +300,23 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
     from sade_code_worker.scan.python.privacy import PythonPrivacy
     files = dict(sorted(files.items()))                # the same repository gives the same output, whatever reader
     privacy = PythonPrivacy(sensitive_rules)
-    projects = fastapi_projects(files, scan_root)
+    projects = manifest_projects = fastapi_projects(files, scan_root)
+    images = image_projects(files, compose, scan_root)
+    if images:                         # a manifest folder whose files only a shared Dockerfile's images use
+        used = {project.manifest for project in images}
+        projects = [project for project in projects if not (project.manifest in used and not any(
+            path.endswith(".py") and (project.directory == "." or path.startswith(project.directory + "/")) and
+            path not in {item for image in images for item in image.image} for path in files))] + images
     inventory_issues: list[dict] = [
         {"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
          "detail": f"{found['name']} is a dependency of {found['manifest']} ({found['manifest']}:{found['line']}); "
                    f"its APIs are not listed"} for found in unsupported_dependencies(files, scan_root, "python")]
-    inventory_issues += _servers_without_project(files, scan_root, projects)
+    inventory_issues += _servers_without_project(files, scan_root, manifest_projects)
     flow_issues: list[dict] = list(compose.issues) if compose_issues else []
     for project in projects:
         _modules(project, files, inventory_issues)
-    packages = [NodePackage(project.directory, project.manifest, {"name": project.name} if project.name else {})
-                for project in projects]
+    packages = [NodePackage(project.directory, project.manifest, {"name": project.name} if project.name else {},
+                            compose_key=project.compose_key) for project in projects]
     services = resolve_services(packages, files, compose, None, scan_root, taken_names, suffix="-python")
     for project in projects:
         settings = services[project.directory]
@@ -598,7 +686,7 @@ def fastapi_version(project: Project, files: dict[str, str]) -> tuple[int, ...] 
         if match:
             return tuple(int(part) for part in match.group(1).split(".")[:3])
     for path, text in sorted(files.items()):
-        if python_manifest(path) and python_folder(path) == project.directory:
+        if python_manifest(path) and (python_folder(path) == project.directory or path == project.manifest):
             match = PINNED.search(text) or POETRY_PINNED.search(text)
             if match:
                 return tuple(int(part) for part in match.group(1).split(".")[:3])

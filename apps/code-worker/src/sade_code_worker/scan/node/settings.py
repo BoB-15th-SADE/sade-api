@@ -128,7 +128,8 @@ def resolve_services(packages: list[NodePackage], files: dict[str, str], compose
         else:
             roots.append((package.directory, package, None, None))
     for directory, package, project, project_source in roots:
-        services = _compose_service(directory, compose)
+        services = [compose.services[package.compose_key]] if package.compose_key in compose.services else \
+            _compose_service(directory, compose)
         service = services[0] if len(services) == 1 else None
         candidates = deployment_candidates(service)
         if project is not None:
