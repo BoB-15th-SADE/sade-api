@@ -13,7 +13,9 @@ SPRING_RECORDER: ContextVar = ContextVar("spring_ir_recorder", default=None)
 
 NODE = ("express", "koa", "nestjs", "fastify", "nextjs")
 PHP = ("laravel", "symfony", "slim")
-ADAPTERS = (*NODE, "spring", *PHP)
+ADAPTERS = (*NODE, "spring", *PHP, "fastapi", "rust")
+# Calls the IR alone turns into edges (FastAPI, Rust: decision G6): no analyzer edge, no replay of the old linker
+IR_EMITTED = ("fastapi", "rust")
 
 
 def shadow_requested() -> bool:

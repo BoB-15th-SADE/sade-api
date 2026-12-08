@@ -87,6 +87,9 @@
         "path": "<string>"                  // 필수: Inventory 원본 경로
       },
 
+      "after_response": true,               // 선택(G5): entry_api의 응답 뒤에 실행됨(FastAPI BackgroundTasks)
+      // http_call·database_access에 씀. entry_api가 있을 때만 씀. 응답 전 실행이면 생략
+
       "target_api": {                       // 선택: 추가 대응 정보가 필요할 때
         "method": "<string>",               // 필수: 목적지 서비스 Inventory의 Method
         "path": "<string>"                  // 필수: Inventory 원본 경로
@@ -197,7 +200,7 @@
       },
 
       "database": {                         // kind=database_access일 때 필수
-        "technology": "<jdbc|jdbc_template|mybatis|jpa|hibernate|mongodb|null>", // 선택: 확인된 접근 기술. 미확인이면 null
+        "technology": "<jdbc|jdbc_template|mybatis|jpa|hibernate|mongodb|sqlalchemy|sqlmodel|psycopg|asyncpg|redis|null>", // 선택: 확인된 접근 기술. 미확인이면 null. redis는 tables=[](테이블 미사용 확인)와 execution{type_name, method_name}(명령)을 함께 쓴다
         "execution": {                     // 선택: 실제 DB 접근 호출
           "type_name": "<string>",         // 필수: 클래스·인터페이스명
           "method_name": "<string>"        // 필수: 실행 메서드명

@@ -1,6 +1,8 @@
 """Translate one analysis into the three CodeScan output contracts."""
 
+import copy
 from copy import deepcopy
+import json
 import re
 from typing import Any
 
@@ -8,7 +10,9 @@ from openapi_spec_validator import validate as validate_openapi
 from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
 
 from sade_code_worker.github_source_reader import SourceSnapshot
-from sade_code_worker.scan.contract_validation import validate_artifacts
+from sade_code_worker.languages_enabled import python_enabled, rust_enabled
+from sade_code_worker.scan.contract_validation import (check_api, check_edge, check_node, repair_type_node,
+                                                       validate_artifacts)
 from sade_code_worker.scan.request_versions import distinct_versions
 from sade_code_worker.scan.model import Analysis
 
@@ -372,9 +376,283 @@ def _openapi_security(document: dict, operation_security: dict, issues: list[dic
         document.setdefault("components", {})["securitySchemes"] = schemes
 
 
+def _repair_api_types(api, base: str, defs: dict, issues: list[dict]) -> None:
+    """Replace the invalid TypeNodes in one API's fields (the parts validate_inventory reads) by unresolved ones."""
+    fields = api.get("fields") if isinstance(api, dict) else None
+    if not isinstance(fields, dict):
+        return
+
+    def body(value, where):
+        for index, item in enumerate(value.get("content") or [] if isinstance(value, dict) else []):
+            if isinstance(item, dict) and "schema" in item:
+                item["schema"] = repair_type_node(item["schema"], f"{where}/content/{index}/schema", defs, issues)
+
+    request = fields.get("request") if isinstance(fields.get("request"), dict) else {}
+    for index, param in enumerate(request.get("parameters") or []):
+        if isinstance(param, dict) and "schema" in param:
+            param["schema"] = repair_type_node(param["schema"], f"{base}/fields/request/parameters/{index}/schema",
+                                               defs, issues)
+    body(request.get("body"), base + "/fields/request/body")
+    for r_index, response in enumerate(fields.get("responses") or []):
+        if not isinstance(response, dict):
+            continue
+        where = f"{base}/fields/responses/{r_index}"
+        for h_index, header in enumerate(response.get("headers") or []):
+            if isinstance(header, dict) and "schema" in header:
+                header["schema"] = repair_type_node(header["schema"], f"{where}/headers/{h_index}/schema", defs, issues)
+        body(response.get("body"), where + "/body")
+
+
+def _renumber(issues: list[dict], prefix: str, kept: list[int]) -> None:
+    """Point issues at /<prefix>/<old index> to the item's new index; issues of a dropped item point at /<prefix>."""
+    new = {old: position for position, old in enumerate(kept)}
+    pattern = re.compile(rf"^/{prefix}/(\d+)(?=/|$)")
+    for issue in issues:
+        found = pattern.match(issue.get("at") or "")
+        if found:
+            old = int(found.group(1))
+            issue["at"] = (f"/{prefix}/{new[old]}" + issue["at"][found.end():]) if old in new else f"/{prefix}"
+
+
+def _drop_invalid(analysis: Analysis) -> None:
+    """One Python / Rust part the contract rejects must not lose the whole scan.
+
+    Only rows of those languages are touched, row by row: a TypeNode a .py / .rs file defines becomes unresolved when
+    invalid; a Python / Rust API, an edge whose evidence is all .py / .rs, and a flow node only such edges use are
+    left out when they still break the contract; such an edge's entry_api / target_api naming no Inventory API is
+    removed. Each leaves an issue, so the scan is partial. A Spring / Node.js / PHP row is never repaired or left out:
+    its contract error fails the scan as before. A valid analysis is not touched, so its output stays byte for byte
+    the same."""
+    inv, flow = analysis.inventory_issues, analysis.flow_issues
+    defs = analysis.definitions or {}
+    for name in list(defs):
+        if not str((analysis.definition_sources.get(name) or {}).get("file", "")).endswith(NEW_SOURCES):
+            continue
+        escaped = name.replace("~", "~0").replace("/", "~1")
+        defs[name] = repair_type_node(defs[name], f"/$defs/{escaped}", defs, inv)
+    kept = []
+    for index, api in enumerate(analysis.apis):
+        if not _new_api(api):
+            kept.append(index)
+            continue
+        _repair_api_types(api, f"/apis/{index}", defs, inv)
+        try:
+            check_api(api, f"/apis/{index}", defs)
+            kept.append(index)
+        except ValueError as exc:
+            code = api.get("code") if isinstance(api, dict) and isinstance(api.get("code"), dict) else {}
+            inv.append({"code": "API_INVALID", "at": "/apis",
+                        "detail": f"An API at {code.get('file')}:{code.get('line')} was left out: {exc}"})
+    if len(kept) < len(analysis.apis):
+        _unlink(analysis, set(range(len(analysis.apis))) - set(kept))
+        _renumber(inv, "apis", kept)
+        analysis.apis[:] = [analysis.apis[index] for index in kept]
+        for parallel in (analysis.openapi_meta, analysis.api_history_eligible):   # lists kept index for index
+            parallel[:] = [parallel[index] for index in kept if index < len(parallel)]
+    nodes = analysis.nodes
+    users: dict[str, list[bool]] = {}
+    for edge in analysis.edges:
+        for end in ("from", "to") if isinstance(edge, dict) else ():
+            users.setdefault(edge.get(end), []).append(_new_edge(edge))
+    for node_id in list(nodes):
+        if not (users.get(node_id) and all(users[node_id])):        # a node an older language's edge uses stays
+            continue
+        try:
+            check_node(node_id, nodes[node_id])
+        except ValueError as exc:
+            del nodes[node_id]
+            flow.append({"code": "NODE_INVALID", "at": "/nodes", "detail": f"A flow node was left out: {exc}"})
+    api_keys = {(api["service"]["name"], api["method"], api["path"])
+                for api in analysis.apis if api["method"] is not None and api["path"] is not None}
+    kept = []
+    for index, edge in enumerate(analysis.edges):
+        if not _new_edge(edge):
+            kept.append(index)
+            continue
+        try:
+            check_edge(f"/edges/{index}", edge, nodes)
+        except ValueError as exc:
+            evidence = (edge.get("evidence") or [{}])[0] if isinstance(edge, dict) else {}
+            where = f"{evidence.get('file')}:{evidence.get('line')}" if isinstance(evidence, dict) else "?"
+            flow.append({"code": "EDGE_INVALID", "at": "/edges",
+                         "detail": f"A flow edge at {where} was left out: {exc}"})
+            continue
+        kept.append(index)
+        for key, node_id in (("entry_api", edge["from"]), ("target_api", edge["to"])):
+            node = nodes.get(node_id)
+            if key in edge and not (node is not None and node["kind"] == "service" and
+                                    (node["name"], edge[key]["method"], edge[key]["path"]) in api_keys):
+                del edge[key]
+                flow.append({"code": "API_REFERENCE_INVALID", "at": f"/edges/{index}",
+                             "detail": f"The edge's {key} names no Inventory API; it was removed"})
+    if len(kept) < len(analysis.edges):
+        _renumber(flow, "edges", kept)
+        analysis.edges[:] = [analysis.edges[index] for index in kept]
+
+
+NEW_LANGUAGES = ("python", "rust")
+NEW_SOURCES = (".py", ".pyi", ".rs")
+
+
+def _new_api(api) -> bool:
+    return isinstance(api, dict) and isinstance(api.get("code"), dict) and api["code"].get("language") in NEW_LANGUAGES
+
+
+def _new_edge(edge) -> bool:
+    evidence = edge.get("evidence") if isinstance(edge, dict) else None
+    return bool(evidence) and all(isinstance(item, dict) and str(item.get("file", "")).endswith(NEW_SOURCES)
+                                  for item in evidence)
+
+
+def _new_output(analysis: Analysis) -> bool:
+    return any(map(_new_api, analysis.apis)) or any(map(_new_edge, analysis.edges)) or any(
+        str((source or {}).get("file", "")).endswith(NEW_SOURCES) for source in analysis.definition_sources.values())
+
+
+def _bundle(result: dict) -> dict:
+    stored = json.loads(json.dumps(result))            # what the classifier reads back from storage
+    return {"inventory": stored["code_inventory.json"], "flow": stored["code_flow.json"],
+            "openapi": {name.removeprefix("OpenAPI/").removesuffix(".json"): document
+                        for name, document in stored.items() if name.startswith("OpenAPI/")}}
+
+
+def _classifier_error(result: dict) -> Exception | None:
+    """The classifier's own input checks (contracts and semantics) on what is about to be stored; None: accepted."""
+    from sade_code_worker.analysis.sensitive.validation import validate_bundle
+    try:
+        validate_bundle(_bundle(result), diagnostics=[])
+    except Exception as error:                         # noqa: BLE001 - any refusal stops the classifier
+        return error
+    return None
+
+
+def _unlink(analysis: Analysis, indexes: set[int]) -> None:
+    """Edges of any language naming a Python / Rust API about to be left out lose that entry_api / target_api, with an
+    issue (the reference points into the dropped part; the edge itself stays)."""
+    keys = {(api["service"]["name"], api["method"], api["path"]) for index, api in enumerate(analysis.apis)
+            if index in indexes and api.get("method") is not None and api.get("path") is not None}
+    for index, edge in enumerate(analysis.edges):
+        for key, end in (("entry_api", "from"), ("target_api", "to")):
+            node = analysis.nodes.get(edge.get(end)) if isinstance(edge, dict) and key in edge else None
+            if node is not None and (node.get("name"), edge[key].get("method"), edge[key].get("path")) in keys:
+                del edge[key]
+                analysis.flow_issues.append({"code": "API_REFERENCE_INVALID", "at": f"/edges/{index}",
+                                             "detail": f"The edge's {key} names an API that was left out; it was "
+                                                       "removed"})
+
+
+def _leave_out_apis(analysis: Analysis, indexes: set[int], reason: str) -> None:
+    for index in sorted(indexes):
+        code = analysis.apis[index]["code"]
+        analysis.inventory_issues.append({"code": "API_INVALID", "at": "/apis",
+                                          "detail": f"An API at {code.get('file')}:{code.get('line')} was left out: "
+                                                    f"{reason}"})
+    _unlink(analysis, indexes)
+    kept = [index for index in range(len(analysis.apis)) if index not in indexes]
+    _renumber(analysis.inventory_issues, "apis", kept)
+    analysis.apis[:] = [analysis.apis[index] for index in kept]
+    for parallel in (analysis.openapi_meta, analysis.api_history_eligible):
+        parallel[:] = [parallel[index] for index in kept if index < len(parallel)]
+
+
+def _guard_new_languages(snapshot, scan_id, analysis: Analysis, build_evidence, requested_profiles,
+                         result: dict) -> None:
+    """The classifier refuses this output: leave out or unresolve only the Python / Rust parts it refuses, each with
+    an issue, so one part never stops the classification of the rest (the scan is partial). Other languages' parts
+    are not touched; if the refusal is not theirs to fix, the output stays as it was."""
+    from sade_code_worker.analysis.sensitive.validation import validator
+    bundle = _bundle(result)
+    bad_apis: set[int] = set()
+    for error in validator("inventory").iter_errors(bundle["inventory"]):
+        path = list(error.absolute_path)
+        if len(path) > 1 and path[0] == "apis" and isinstance(path[1], int) and path[1] < len(analysis.apis) \
+                and _new_api(analysis.apis[path[1]]):
+            bad_apis.add(path[1])
+        elif len(path) > 1 and path[0] == "$defs" and path[1] in (analysis.definitions or {}) and str(
+                (analysis.definition_sources.get(path[1]) or {}).get("file", "")).endswith(NEW_SOURCES):
+            if analysis.definitions[path[1]] != {"state": "unresolved"}:
+                escaped = str(path[1]).replace("~", "~0").replace("/", "~1")
+                analysis.definitions[path[1]] = {"state": "unresolved"}
+                analysis.inventory_issues.append({"code": "SCHEMA_INVALID", "at": f"/$defs/{escaped}",
+                                                  "detail": "A type the scan built is refused by the classifier's "
+                                                            "input contract; it is left unresolved"})
+    seen = set()
+    for index, api in enumerate(analysis.apis):        # the classifier refuses two identical declarations
+        if api["method"] is None or api["path"] is None:
+            continue
+        key = json.dumps(api, sort_keys=True)
+        if key in seen and _new_api(api):
+            bad_apis.add(index)
+        seen.add(key)
+    if bad_apis:
+        _leave_out_apis(analysis, bad_apis, "the classifier's input checks refuse it")
+    bad_edges = set()
+    for error in validator("flow").iter_errors(bundle["flow"]):
+        path = list(error.absolute_path)
+        if len(path) > 1 and path[0] == "edges" and isinstance(path[1], int) and path[1] < len(analysis.edges) \
+                and _new_edge(analysis.edges[path[1]]):
+            bad_edges.add(path[1])
+    if bad_edges:
+        for index in sorted(bad_edges):
+            evidence = analysis.edges[index]["evidence"][0]
+            analysis.flow_issues.append({"code": "EDGE_INVALID", "at": "/edges",
+                                         "detail": f"A flow edge at {evidence.get('file')}:{evidence.get('line')} was "
+                                                   "left out: the classifier's input checks refuse it"})
+        kept = [index for index in range(len(analysis.edges)) if index not in bad_edges]
+        _renumber(analysis.flow_issues, "edges", kept)
+        analysis.edges[:] = [analysis.edges[index] for index in kept]
+    _drop_invalid(analysis)                            # edges naming an API left out lose that reference
+    # anything still refused: find the Python / Rust API that brings it, keeping a growing prefix of them
+    while _classifier_error(_assemble(snapshot, scan_id, analysis, build_evidence, requested_profiles)) is not None:
+        candidates = [index for index, api in enumerate(analysis.apis) if _new_api(api)]
+
+        def refused(keep: int) -> bool:
+            return _classifier_error(_without(snapshot, scan_id, analysis, build_evidence, requested_profiles,
+                                              set(candidates[keep:]))) is not None
+
+        if not candidates or refused(0):
+            return                                     # not a Python / Rust API's doing: the output stays as it is
+        low, high = 0, len(candidates)                 # keeping candidates[:low] is accepted, [:high] refused
+        while high - low > 1:
+            middle = (low + high) // 2
+            low, high = (low, middle) if refused(middle) else (middle, high)
+        _leave_out_apis(analysis, {candidates[high - 1]}, "the classifier's input checks refuse it")
+        _drop_invalid(analysis)
+
+
+def _without(snapshot, scan_id, analysis: Analysis, build_evidence, requested_profiles, indexes: set[int]) -> dict:
+    """The artifacts of this analysis without some APIs (a trial: the analysis itself is not changed)."""
+    trial = copy.copy(analysis)
+    trial.apis, trial.openapi_meta = list(analysis.apis), list(analysis.openapi_meta)
+    trial.api_history_eligible = list(analysis.api_history_eligible)
+    trial.inventory_issues, trial.flow_issues = deepcopy(analysis.inventory_issues), deepcopy(analysis.flow_issues)
+    trial.edges = deepcopy(analysis.edges)
+    trial.nodes = dict(analysis.nodes)
+    _leave_out_apis(trial, indexes, "trial")
+    _drop_invalid(trial)
+    return _assemble(snapshot, scan_id, trial, build_evidence, requested_profiles)
+
+
 def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, *,
                     build_evidence: list[dict] | None = None,
                     requested_profiles: dict[str, list[str]] | None = None) -> dict[str, dict]:
+    # only a scan with Python / Rust output is guarded: without one (or with both switches off) a contract error still
+    # fails the scan as before, so Spring / Node.js / PHP results stay as they were; when guarded, a dropped API leaves
+    # API_INVALID, which also makes code_evidence partial (code_declarations)
+    guarded = (python_enabled() or rust_enabled()) and _new_output(analysis)
+    if guarded:
+        _drop_invalid(analysis)
+    result = _assemble(snapshot, scan_id, analysis, build_evidence, requested_profiles)
+    # the guard only ever touches Python / Rust parts: with none left, skip the classifier check (its cost) altogether
+    if guarded and _new_output(analysis) and _classifier_error(result) is not None:
+        _guard_new_languages(snapshot, scan_id, analysis, build_evidence, requested_profiles, result)
+        result = _assemble(snapshot, scan_id, analysis, build_evidence, requested_profiles)
+    validate_artifacts(result)
+    return result
+
+
+def _assemble(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, build_evidence, requested_profiles):
+    """The artifacts of one analysis, not yet checked."""
     inv_issues = deepcopy(snapshot.issues) + deepcopy(analysis.inventory_issues)
     if not build_evidence:
         for issue in inv_issues:
@@ -554,7 +832,6 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
             inventory["scan"] = _scan(scan_id, inv_issues)
             continue
         result[f"OpenAPI/{service}.json"] = doc
-    validate_artifacts(result)
     return result
 
 

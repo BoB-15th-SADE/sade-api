@@ -13,12 +13,12 @@ Several candidates link nothing. The API is chosen by the injected match policy 
 
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 from sade_code_worker.scan.api_matching import match_target_api
 
-from . import policy
-from .facts import RESOLVED, UNRESOLVED, Call, Literal
+from . import IR_EMITTED, policy
+from .facts import RESOLVED, UNRESOLVED, Call, Literal, Param
 from .values import join_url, resolve
 
 
@@ -56,6 +56,7 @@ class Link:
     basis: str | None = None                              # configured_address | service_name | api_match
     ambiguous_by: str | None = None                       # without an address: service_name | property_key
     candidates: list[str] = field(default_factory=list)   # the services a property key names (ambiguous_by)
+    weak: bool = False                                    # reached only by the target's assumed default port
     unverified: bool = False                              # the host names a service the common rule does not reach
 
 
@@ -77,9 +78,11 @@ def endpoint(url: str | None):
 
 def call_url(call, settings: dict):
     """(url, value) of a Call: base address joined, then the client's own path suffix appended."""
-    value = resolve(call.url, settings, url=True)
+    # the new languages' relative URL joined to a client's base (the other scanners keep their reading)
+    value = resolve(call.url, settings, url=True, relative=bool(call.base) and call.framework in IR_EMITTED)
     base = resolve(call.base, settings).text if call.base else None
-    url = join_url(base, value.text)
+    url = urljoin(base, value.text) if call.join == "rfc3986" and base and value.text is not None else \
+        join_url(base, value.text)
     if url and call.suffix:
         try:
             parsed = urlparse(url)
@@ -96,11 +99,46 @@ def request_path(call, url: str | None) -> str | None:
     _, host, _, path = endpoint(url)
     if host is not None or path is not None:
         return path
+    if url is None and not call.base and call.framework in IR_EMITTED:
+        return _path_after_origin(call.url)
     relative = "".join(part.text for part in call.url if isinstance(part, Literal)) if all(
         isinstance(part, Literal) for part in call.url) else None
     if relative is not None and not re.match(r"^[a-z][a-z0-9+.-]*:", relative):
         return "/" + (relative.rstrip("/") + call.suffix).lstrip("/")
     return call.suffix if call.suffix.startswith("/") else None
+
+
+def _path_after_origin(fragments) -> str | None:
+    """The path of an absolute URL whose origin is not known (clients_db.md R-RQ-31, H-PY-63: [E(FOO_URL), L"/items"]
+    sends /items): the path starts at the first "/" after the origin, which is a leading value or scheme://host (the
+    host may be a value); a runtime value in the path is {name}, any other unknown piece leaves the path unknown."""
+    text, values = "", []
+    for fragment in fragments:
+        if isinstance(fragment, Literal):
+            if HOLE in fragment.text:
+                return None
+            text += fragment.text
+        else:
+            values.append(fragment)
+            text += HOLE
+    # a value right after a literal host ("http://svc{prefix}/items") may carry a path: not an origin
+    origin = re.match(r"^(?:\x00|[a-z][a-z0-9+.-]*://(?:\x00|[^/?#\x00]*)(?::[0-9]*)?)", text)
+    if origin is None or not text[origin.end():].startswith("/"):
+        return None                                   # "{base}items", or no origin: not a path of its own
+    later = iter(values[text[:origin.end()].count(HOLE):])
+    path = ""
+    for char in re.split(r"[?#]", text[origin.end():], maxsplit=1)[0]:
+        if char != HOLE:
+            path += char
+            continue
+        value = next(later)
+        if not isinstance(value, Param):
+            return None
+        path += "{" + value.name + "}"
+    return path
+
+
+HOLE = "\x00"                                         # a value's place in _path_after_origin's text
 
 
 def targets_from(ledger) -> list[Target]:
@@ -165,6 +203,8 @@ def _port_ok(target: Target, scheme: str | None, port: int | None) -> bool:
     if port is None and rule.default_port:
         port = 443 if scheme == "https" else 80
     declared = target.ports or (target.config_ports if rule.port_key else set())
+    if not declared and rule.assumed_port:     # E-8 (다): no port evidence, any port is a candidate (link_calls: weak)
+        return True
     if rule.ports_required:
         return port in declared
     return port is None or not declared or port in declared
@@ -199,7 +239,9 @@ def _choose_api(match, method, path, apis: list[dict], target: Target, bare: boo
     rule = policy.TARGET_RULES.get(target.framework, policy.NO_TARGET_RULE)
     own = [api for api in apis if api["service"]["name"] == target.name]
     if not rule.full_path or not any(api.get("full_path") for api in own):
-        return match(method, path, apis, target.name)
+        found, reason = match(method, path, apis, target.name)
+        return (found, reason) if found is not None or not path else _under_root_path(match, method, path, apis, own,
+                                                                                      target, reason)
     listed = [{**api, "path": (api.get("full_path") or [None])[0] or api["path"], "service_path": api["path"]}
               for api in own]
     found, reason = match(method, path, listed, target.name, [api.get("request_conditions") or {} for api in listed])
@@ -209,6 +251,25 @@ def _choose_api(match, method, path, apis: list[dict], target: Target, bare: boo
         return None, reason
     declared = next(api for api in listed if api["method"] == found["method"] and api["path"] == found["path"])
     return {"method": found["method"], "path": declared["service_path"]}, None
+
+
+ROOT_PATH_UNCONFIRMED = "root_path "
+
+
+def _under_root_path(match, method, path, apis, own, target, reason):
+    """FastAPI root_path (runtime_checks.md): a request path carrying it reaches the API the app lists without it.
+    FastAPI(root_path=) serves that path itself; `--root-path` of the server command only behind a proxy that strips
+    the prefix, so a direct call by it is a candidate with the reason (link_calls marks it weak)."""
+    roots = {(root["path"].rstrip("/"), root["source"]) for api in own for root in api.get("root_path") or []}
+    for prefix, source in sorted(roots, key=lambda root: (-len(root[0]), root[1] != "code")):
+        if path.startswith(prefix + "/"):
+            found, _ = match(method, path[len(prefix):], apis, target.name)
+            if found is not None:
+                return found, None if source == "code" else (
+                    f"{ROOT_PATH_UNCONFIRMED}{prefix} is set by the server command (--root-path): {target.name} serves "
+                    f"{path[len(prefix):]} itself, and {path} only through a proxy that strips {prefix}, "
+                    f"which no route of this scan confirms")
+    return None, reason
 
 
 def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, match=match_target_api, *,
@@ -242,13 +303,20 @@ def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, matc
             candidates.discard(call.service)
         if len(candidates) != 1:
             link.ambiguous = len(candidates) > 1
+            link.candidates = sorted(candidates) if link.ambiguous else []
             continue
         target = by_name[next(iter(candidates))]
         link.service, link.basis = target.name, "configured_address"
+        rule = policy.TARGET_RULES.get(target.framework, policy.NO_TARGET_RULE)
+        if rule.assumed_port and not (target.ports or target.config_ports):
+            link.weak = True
+            link.reasons.append(f"no port of {target.name} is declared (Compose ports or the server command); "
+                                f"the server default {rule.assumed_port} is no evidence")
         link.target_api, reason = _choose_api(match, call.method, path if value.text is not None else None, apis,
                                               target)
         if reason:
             link.reasons.append(reason)
+            link.weak = link.weak or bool(link.target_api) and reason.startswith(ROOT_PATH_UNCONFIRMED)
     return links
 
 

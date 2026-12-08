@@ -20,6 +20,7 @@ DECLARATION_NOUN = {
     "laravel": "Laravel route",
     "symfony": "Symfony route",
     "slim": "Slim route",
+    "fastapi": "FastAPI route",
 }
 GENERIC_NOUN = "API declaration"
 
@@ -72,10 +73,13 @@ class TargetRule:
     port_key: str | None = None       # the setting read when Compose declares no container port
     ports_required: bool = False      # no known port: the address cannot be checked, so nothing links by it
     full_path: bool = False           # APIs are matched by the full request path (context-path included)
+    assumed_port: int | None = None   # no known port: the server default, a link by it is only a candidate
 
 
 CALLER_RULES = {"spring": CallerRule(service_name=True, property_key=True)}
-TARGET_RULES = {"spring": TargetRule(default_port=True, port_key="server.port", ports_required=True, full_path=True)}
+TARGET_RULES = {"spring": TargetRule(default_port=True, port_key="server.port", ports_required=True, full_path=True),
+                # FastAPI (decision G6-1): the uvicorn / gunicorn port of the command, else 8000 as a candidate only
+                "python": TargetRule(default_port=True, port_key="uvicorn.port", assumed_port=8000)}
 NO_CALLER_RULE, NO_TARGET_RULE = CallerRule(), TargetRule()
 
 # the common rule: which services a host names, and the call to its own service. Decision 6: the Spring rule for every
@@ -116,12 +120,18 @@ def _spring_join(parent, child):
 
 
 def join(syntax: str, base: str | None, tail: str | None) -> str | None:
+    if syntax == "fastapi":             # include_router and APIRouter(prefix=) concatenate, a trailing slash kept
+        return None if base is None or tail is None else base + tail
     return _spring_join(base, tail) if syntax.startswith("spring") else _join(base, tail)
 
 
 # a framework that lists a route whose path it cannot compute, with a null path and an issue; "listed": a row an analyzer
 # hands over as it lists it (ir/listed.py, stage 6)
 LISTS_UNRESOLVED_PATHS = {"spring", "spring-raw", "listed"}
+
+# a framework whose listed path shows a router prefix from an environment / configuration value with no value as
+# `{?NAME}` (fastapi.md F-API-18); the route stays unresolved, and is no link target (it keeps raw None)
+SHOWS_PREFIX_HOLES = {"fastapi"}
 
 
 def _express_templates(raw: str, syntax: str) -> list[str]:

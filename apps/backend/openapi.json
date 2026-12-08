@@ -4466,6 +4466,17 @@
       },
       "DbAccess": {
         "properties": {
+          "after_response": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Response"
+          },
           "conditional_call": {
             "anyOf": [
               {
@@ -4505,6 +4516,16 @@
             },
             "title": "Evidence",
             "type": "array"
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RepositoryCall"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "operation": {
             "anyOf": [
@@ -4579,6 +4600,17 @@
               }
             ],
             "title": "Tables"
+          },
+          "technology": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Technology"
           }
         },
         "required": [
@@ -5884,6 +5916,20 @@
             "title": "Id",
             "type": "string"
           },
+          "issues": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FlowIssue"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issues"
+          },
           "kind": {
             "enum": [
               "http",
@@ -5907,6 +5953,20 @@
           "observed": {
             "title": "Observed",
             "type": "boolean"
+          },
+          "sites": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FlowSite"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sites"
           },
           "source": {
             "title": "Source",
@@ -5938,6 +5998,31 @@
           "labels_estimated"
         ],
         "title": "FlowEdge",
+        "type": "object"
+      },
+      "FlowIssue": {
+        "description": "A code scan issue pointing at a call behind the line: why the target is not confirmed.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "FlowIssue",
         "type": "object"
       },
       "FlowLayers": {
@@ -6098,6 +6183,126 @@
           "truncated"
         ],
         "title": "FlowResponse",
+        "type": "object"
+      },
+      "FlowSite": {
+        "description": "A FastAPI / Rust call behind a line: where it is made and what it does. A Redis key is never kept.",
+        "properties": {
+          "after_response": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Response"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "read",
+                  "write",
+                  "read_write"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "enum": [
+                  "resolved",
+                  "candidate",
+                  "unresolved"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "technology": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Technology"
+          }
+        },
+        "required": [
+          "file",
+          "line"
+        ],
+        "title": "FlowSite",
         "type": "object"
       },
       "FrameworkCheck": {
@@ -14666,6 +14871,17 @@
       },
       "UnresolvedDbEvidence": {
         "properties": {
+          "after_response": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Response"
+          },
           "api_key": {
             "anyOf": [
               {
@@ -14790,6 +15006,17 @@
       },
       "UnresolvedHttpEvidence": {
         "properties": {
+          "after_response": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Response"
+          },
           "api_key": {
             "anyOf": [
               {

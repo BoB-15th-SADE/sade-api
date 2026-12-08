@@ -14,6 +14,7 @@ from collections import deque
 
 from . import paths, policy
 from .links import Target, link_calls, targets_from
+from .values import resolve
 
 LOG = logging.getLogger(__name__)
 REPORTS: deque = deque(maxlen=20)
@@ -26,6 +27,11 @@ def _slug(value: str) -> str:
 def computed_apis(ledger) -> list[dict]:
     """The listed APIs of the ledger's routes, in the inventory's shape (service, method, path, code)."""
     found, seen = [], set()
+    root_paths: dict[tuple, list] = {}          # (service, app key; "": every app) -> FastAPI root_path values
+    for mount in ledger.mounts:
+        text = resolve(mount.path, ledger.settings(mount.service)).text if mount.kind == "root-path" else None
+        if text and text.strip("/"):
+            root_paths.setdefault((mount.service, mount.child), []).append({"path": text, "source": mount.source})
     for item in paths.compute(ledger):
         route = item.route
         if not item.listed or item.raw is None and route.syntax not in policy.LISTS_UNRESOLVED_PATHS:
@@ -39,7 +45,8 @@ def computed_apis(ledger) -> list[dict]:
                 continue
             seen.add(key)
             auth = item.auth
-            found.append({"service": {"name": item.service}, "method": route.method, "path": template,
+            root_path = root_paths.get((item.service, item.routers[0]), []) + root_paths.get((item.service, ""), [])
+            found.append({**({"root_path": root_path} if root_path else {}),"service": {"name": item.service}, "method": route.method, "path": template,
                           "full_path": policy.templates(route.syntax, item.full)[:1] or [None] if item.full else [None],
                           "request_conditions": route.request_conditions,
                           "code": {"file": route.location.file, "line": route.location.line,

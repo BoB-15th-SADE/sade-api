@@ -16,6 +16,8 @@ dependencies = [
     "tree-sitter-kotlin==1.1.0",
     "sqlglot>=30.32,<31",
     "tree-sitter-php==0.25.2",
+    "tree-sitter-python==0.25.0",
+    "tree-sitter-rust==0.24.2",
 ]
 
 [project.scripts]

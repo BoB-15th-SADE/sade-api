@@ -25,7 +25,7 @@ export function UnresolvedDatabasePanel({ source, service, runId, count, evidenc
       keyOf={({ i }) => String(i)} searchText={({ row }) => [
         row.method, row.path, row.operation, ...row.tables, row.file, row.reason, reasonLabel(row.reason),
         row.entry_origin && t(ENTRY_LABEL[row.entry_origin.kind]), row.entry_origin?.source.file,
-        row.conditional_call && t('Conditional call candidate'),
+        row.conditional_call && t('Conditional call candidate'), row.after_response && t('Runs after the response'),
       ].filter(Boolean).join(' ')}>
       {({ row }) => {
         const endpoint = [row.method, row.path].filter(Boolean).join(' ');
@@ -39,6 +39,7 @@ export function UnresolvedDatabasePanel({ source, service, runId, count, evidenc
             {origin.source.file && <> <code>{origin.source.file}{origin.source.line != null ? ':' + origin.source.line : ''}</code></>}
           </p>}
           {row.conditional_call && <p className="text-muted-foreground">{t('Conditional call candidate')}</p>}
+          {row.after_response && <p className="text-muted-foreground">{t('Runs after the response')}</p>}
           <p>{t(row.operation ? OPERATION[row.operation] ?? row.operation : 'Operation unknown')}</p>
           {row.tables.length > 0 && <p>{t('Tables')}: <code>{row.tables.join(', ')}</code></p>}
           {row.file && <p><code>{row.file}{row.line != null ? ':' + row.line : ''}</code></p>}

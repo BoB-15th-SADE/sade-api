@@ -35,6 +35,9 @@ import logging
 import re
 from collections import deque
 
+from . import IR_EMITTED
+from .links import ROOT_PATH_UNCONFIRMED
+
 LOG = logging.getLogger(__name__)
 OUTPUT_REPORTS: deque = deque(maxlen=20)
 
@@ -75,6 +78,9 @@ def _write(analysis, index: int, edge: dict, link, context, issues: list) -> boo
         source = context.compose_line(link)
         if source and source not in edge["evidence"]:
             edge["evidence"].append(source)
+        if context.strict(link):
+            _strict(edge, link, at, issues)
+            return True
         if link.target_api:
             edge["target_api"] = link.target_api
         elif link.reasons and link.basis != "service_name":     # a name the load balancer resolves: no API chosen
@@ -82,6 +88,16 @@ def _write(analysis, index: int, edge: dict, link, context, issues: list) -> boo
         return True
     if not link.host:
         return _ambiguous(nodes, at, edge, link, context, issues)
+    if link.ambiguous and (link.call.framework in IR_EMITTED or context.python & set(link.candidates)):
+        # decision G6-1: two services the host names are no address; the edge lists them and reaches neither
+        edge["to"], edge["resolution"] = None, "unresolved"
+        edge.pop("target_api", None)
+        edge["target_candidates"] = [{"to": node_id} for node_id in sorted(
+            node_id for node_id, node in nodes.items() if node["kind"] == "service" and node["name"] in link.candidates)]
+        issues.append({"code": "SERVICE_TARGET_AMBIGUOUS", "at": at,
+                       "detail": f"Multiple services match the HTTP address host {link.host}: "
+                                 + ", ".join(link.candidates)})
+        return True
     current = nodes.get(edge.get("to")) or {}
     named = context.replay.get(link.call.id)
     if named or not (current.get("kind") == "http_endpoint" and current.get("host") == link.host
@@ -100,6 +116,25 @@ def _write(analysis, index: int, edge: dict, link, context, issues: list) -> boo
     elif (named or link.unverified) and link.reasons:
         issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": at, "detail": "; ".join(link.reasons)})
     return True
+
+
+def _strict(edge: dict, link, at: str, issues: list) -> None:
+    """Decision G6-1: a link is resolved only when the service, its port and one API all match. An address that names
+    the service but no API (or only by its default port) is a candidate for the service, never for another API.
+    A path that matches an API only with a --root-path prefix no proxy is shown to strip is no evidence for that API
+    (fastapi.md F-API-19): the edge is a candidate for the service, without target_api."""
+    root = next((reason for reason in link.reasons if reason.startswith(ROOT_PATH_UNCONFIRMED)), None)
+    if link.target_api and root is None:
+        edge["target_api"] = link.target_api
+    else:
+        edge["resolution"] = "candidate"
+        reasons = [reason for reason in link.reasons if not reason.startswith("no port of ")]
+        issues.append({"code": "TARGET_API_UNRESOLVED", "at": at,
+                       "detail": root or (reasons[-1] if reasons else "No API of the service matches the request")})
+    port = next((reason for reason in link.reasons if reason.startswith("no port of ")), None)
+    if port:
+        edge["resolution"] = "candidate"
+        issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": at, "detail": port})
 
 
 def _ambiguous(nodes: dict, at: str, edge: dict, link, context, issues: list) -> bool:
@@ -121,6 +156,13 @@ def _ambiguous(nodes: dict, at: str, edge: dict, link, context, issues: list) ->
     return True
 
 
+def _port_said(link) -> str:
+    """The port the address reaches: written, or the scheme's default the linker compared (links._port_ok)."""
+    if link.port:
+        return f":{link.port}"
+    return f" (port not given, default {443 if (link.url or '').startswith('https:') else 80})"
+
+
 def _address_basis(call) -> str:
     from .facts import ConfigRef, EnvRef
     return "configured_address" if any(isinstance(part, (ConfigRef, EnvRef)) for part in call.url) else "code_reference"
@@ -140,10 +182,21 @@ def _add(analysis, link, context, issues: list) -> bool:
                           **({"library": call.library} if call.library else {})}}
     if call.entry_api:
         edge["entry_api"] = call.entry_api
+        if call.after_response:
+            edge["after_response"] = True
+    if call.framework in IR_EMITTED and not edge["via"]:
+        del edge["via"]                                  # the classifier's contract: via has at least one item
     analysis.edges.append(edge)
     index = len(analysis.edges) - 1
     if (link.service or link.host) and _write(analysis, index, edge, link, context, issues):
-        if not link.service:
+        if not link.service and call.framework in IR_EMITTED:
+            # decision G2 option A: an address alone is no service link; the Mapper draws it as that address
+            edge.pop("basis", None)
+            if not link.ambiguous:                      # an ambiguous target has its own issue
+                issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": f"/edges/{index}",
+                               "detail": "; ".join(link.reasons)
+                               or f"no service of this scan answers at {link.host}" + _port_said(link)})
+        elif not link.service:
             edge["basis"] = _address_basis(call)
         return True
     issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{index}",
@@ -156,9 +209,14 @@ def _add(analysis, link, context, issues: list) -> bool:
 class _Context:
     folders: dict          # service -> source folder (the http_endpoint node id)
     replay: dict           # Call id -> the service the old name rule links it to (None: none)
-    other: set             # Node.js and PHP services (the rest are the Spring analyzer's)
+    other: set             # Node.js, PHP, Python and Rust services (the rest are the Spring analyzer's)
     compose_of: dict       # service -> the Compose service key that runs it
     compose: object
+    python: set = dataclasses.field(default_factory=set)       # FastAPI services
+
+    def strict(self, link) -> bool:
+        """The FastAPI target rule (G6-1) applies: a FastAPI or Rust call, or a call reaching a FastAPI service."""
+        return link.call.framework in IR_EMITTED or link.service in self.python
 
     def compose_line(self, link) -> dict | None:
         """The Spring linker's evidence: a Spring call reaching a Spring service by its address or property names the
@@ -178,7 +236,8 @@ def _replay(merged, analysis, compose) -> dict:
     frameworks = sorted(merged.frameworks)
     targets = [dataclasses.replace(target, framework=None) for target in link_targets(merged, analysis, compose)]
     apis = [api for api in analysis.apis if policy.framework_of(api) not in frameworks] + computed_apis(merged)
-    calls = sorted(merged.calls.values(), key=lambda call: call.id)
+    calls = sorted((call for call in merged.calls.values() if call.framework not in IR_EMITTED),
+                   key=lambda call: call.id)
     return {link.call.id: link.service for link in link_calls(calls, targets, apis, merged.settings)}
 
 
@@ -250,10 +309,12 @@ def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
             folders={item.service: str(item.value) for item in merged.configs
                      if item.key in ("directory", "module") and item.value is not None},
             replay=_replay(merged, analysis, compose) if replay else {},
-            other={item.service for item in merged.configs if item.key == "language" and item.value in ("node", "php")},
+            other={item.service for item in merged.configs
+                   if item.key == "language" and item.value in ("node", "php", "python", "rust")},
             compose_of={target.name: target.compose for target in link_targets(merged, analysis, compose)
                         if target.compose},
-            compose=compose)
+            compose=compose,
+            python={item.service for item in merged.configs if item.key == "language" and item.value == "python"})
         by_key: dict[tuple, list] = {}
         for link in links:
             where = link.call.location
@@ -267,8 +328,11 @@ def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
         sites = []
         for key, found in sorted(by_key.items(), key=lambda item: str(item[0])):
             # a dropped call has no edge of its own: each one (start byte, entry API) gets a new edge, in Call id order
-            dropped = sorted((link for link in found if link.call.id.endswith(":dropped")), key=lambda link: link.call.id)
-            kept = [link for link in found if not link.call.id.endswith(":dropped")]
+            # so does a FastAPI or Rust call: the IR writes its edge (decision G6)
+            dropped = sorted((link for link in found if link.call.id.endswith(":dropped")
+                              or link.call.framework in IR_EMITTED), key=lambda link: link.call.id)
+            kept = [link for link in found if not (link.call.id.endswith(":dropped")
+                                                   or link.call.framework in IR_EMITTED)]
             sites.append((key, kept, dropped, [] if not kept else [
                 (index, edge, kept[0] if len(kept) == 1 else _same_request(edge, kept, nodes))
                 for index, edge in by_site.get(key, [])]))
@@ -341,9 +405,11 @@ def _sinks(analysis, links) -> list[str]:
     changed = set()
     for sink in sinks:
         where = (sink.get("file"), sink.get("line"))
-        if sink.get("kind") != "http" or len(by_line.get(where, ())) != 1:
+        # a sink naming its call's start byte (the Python engine) needs no line: several calls on one line stay apart
+        start = sink.get("start_byte") if (where[0], sink.get("start_byte")) in by_site else             next(iter(by_line[where])) if len(by_line.get(where, ())) == 1 else None
+        if sink.get("kind") != "http" or start is None:
             continue
-        after, _ = proposed(by_site[(where[0], next(iter(by_line[where])))])
+        after, _ = proposed(by_site[(where[0], start)])
         if after is None:
             continue                                    # not filled: the sink keeps its values
         before = {key: sink.get(key) for key in ("target", "method", "path")}

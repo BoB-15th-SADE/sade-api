@@ -137,3 +137,19 @@ it('shows binary response formats in the handler evidence even without body fiel
   expect(within(handler).getByText('image/jpeg, image/png')).toBeVisible();
   expect(within(handler).getByText('!(missing)')).toBeVisible();
 });
+
+// The API detail summary (bfeec69) shows where the code declares and checks authentication, not the condition texts.
+it('shows where a FastAPI route declares and reads its credential', async () => {
+  const result: ApiDetail = { ...api, auth_evidence: {
+    mode: 'required', conditions: ['credential_presence_only', 'token_verification'],
+    declarations: [{ name: 'OAuth2PasswordBearer', values: ['oauth2_scheme'], source: { file: 'app/deps.py', line: 5 } }],
+    checks: [{ kind: 'credential_read', file: 'app/routers/orders.py', line: 16 }] } };
+  server.use(http.get('/api/v1/apis/:ref', () => HttpResponse.json(result, { headers: { 'SADE-Run-Id': RUN } })));
+  renderApp('/apis/' + api.api_ref + '?run_id=' + RUN);
+  expect(await screen.findByText('OAuth2PasswordBearer oauth2_scheme')).toBeVisible();
+  expect(screen.getByText('app/deps.py:5')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '한국어' }));
+  expect(screen.getByText('인증 정보 읽기')).toBeVisible();
+  expect(screen.getByText('app/routers/orders.py:16')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'EN' }));
+});

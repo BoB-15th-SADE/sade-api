@@ -758,6 +758,11 @@
             "jpa",
             "hibernate",
             "mongodb",
+            "sqlalchemy",
+            "sqlmodel",
+            "psycopg",
+            "asyncpg",
+            "redis",
             null
           ]
         },
@@ -943,6 +948,7 @@
           "$ref": "#/$defs/api"
         },
         "conditional_call": {"type": "boolean"},
+        "after_response": {"const": true},
         "package_implementation": {"const": true},
         "entry_origin": {
           "type": "object",
