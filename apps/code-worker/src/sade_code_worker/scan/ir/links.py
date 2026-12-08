@@ -30,6 +30,7 @@ class Target:
     framework: str | None = None                          # the key of the target policy
     compose: str | None = None                            # the Compose service key that runs it (the first)
     composes: set[str] = field(default_factory=set)       # every Compose service key that runs it (same build folder)
+    built: set[str] = field(default_factory=set)          # a Spring module's build-folder keys: not for Spring callers
     config_ports: set[int] = field(default_factory=set)   # values of the target policy's port_key (server.port)
     module: str | None = None                             # the source folder (a Spring module)
 
@@ -167,7 +168,8 @@ def _named(host: str, caller: Target | None, targets: list[Target], common: str,
         if compose is None or caller is None or not caller.composes:
             return set()
         keys = set().union(*(compose.host_candidates(key, host) for key in sorted(caller.composes)))
-        return {target.name for target in targets if target.composes & keys}
+        spring = caller.framework == "spring"
+        return {target.name for target in targets if (target.composes | (set() if spring else target.built)) & keys}
     return {target.name for target in targets if host.lower() in target.hosts}
 
 
