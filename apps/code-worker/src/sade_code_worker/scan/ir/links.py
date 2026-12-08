@@ -28,9 +28,14 @@ class Target:
     hosts: set[str] = field(default_factory=set)
     ports: set[int] = field(default_factory=set)          # container ports Compose declares; empty: none declared
     framework: str | None = None                          # the key of the target policy
-    compose: str | None = None                            # the Compose service key that runs it
+    compose: str | None = None                            # the Compose service key that runs it (the first)
+    composes: set[str] = field(default_factory=set)       # every Compose service key that runs it (same build folder)
     config_ports: set[int] = field(default_factory=set)   # values of the target policy's port_key (server.port)
     module: str | None = None                             # the source folder (a Spring module)
+
+    def __post_init__(self):
+        if self.compose:
+            self.composes.add(self.compose)
 
 
 @dataclass
@@ -139,8 +144,10 @@ def targets_from(ledger) -> list[Target]:
         if item.key == "host" and item.value:
             target.hosts.add(str(item.value).lower())
             target.compose = target.compose or str(item.value)
+            target.composes.add(str(item.value))
         elif item.key == "compose" and item.value:
             target.compose = str(item.value)
+            target.composes.add(str(item.value))
         elif item.key == "port" and isinstance(item.value, int):
             target.ports.add(item.value)
         elif item.key == "language" and item.value:
@@ -157,10 +164,10 @@ def targets_from(ledger) -> list[Target]:
 def _named(host: str, caller: Target | None, targets: list[Target], common: str, compose) -> set[str]:
     """The common rule: the services a host names for this caller."""
     if common == "spring":
-        if compose is None or caller is None or caller.compose is None:
+        if compose is None or caller is None or not caller.composes:
             return set()
-        keys = compose.host_candidates(caller.compose, host)
-        return {target.name for target in targets if target.compose in keys}
+        keys = set().union(*(compose.host_candidates(key, host) for key in sorted(caller.composes)))
+        return {target.name for target in targets if target.composes & keys}
     return {target.name for target in targets if host.lower() in target.hosts}
 
 
@@ -188,9 +195,10 @@ def _by_property(key: str, targets: list[Target]) -> list[Target]:
     words = {part.lower() for part in re.split(r"[._-]+", key) if part} - policy.GENERIC_KEY_PARTS
     found = []
     for target in targets:
-        if target.compose is None:
+        if not target.composes:
             continue
-        names = {target.compose.lower(), target.name.lower(), target.name.lower().removesuffix("-service")}
+        names = {key.lower() for key in target.composes} | {target.name.lower(),
+                                                             target.name.lower().removesuffix("-service")}
         if target.module:
             names.add(target.module.rstrip("/").rsplit("/", 1)[-1].lower())
         if words & names:
@@ -255,7 +263,7 @@ def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, matc
         caller = by_name.get(call.service)
         candidates = {name for name in _named(host, caller, targets, common, compose)
                       if _port_ok(by_name[name], scheme, port)}
-        if common == "spring" and (compose is None or caller is None or caller.compose is None):
+        if common == "spring" and (compose is None or caller is None or not caller.composes):
             # decision 6, case 5: without the caller's deployment no name resolves; say which services carry it
             same = sorted(target.name for target in targets if host.lower() in target.hosts)
             link.reasons.append("the caller has no deployment information (not in Compose)"
