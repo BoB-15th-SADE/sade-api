@@ -646,7 +646,7 @@ async fn f(c: Client) { send_to(&c, "/a").await; send_to(&c, "/b").await; }
 
 
 def test_trim_of_a_deployment_value_is_unknown():
-    # R-RQ-37: trimming a literal is done; trimming a value known only at deployment is not guessed
+    # R-RQ-37: trimming a literal is done; an environment variable keeps the trim for the value the deployment sets
     code = {"main.rs": HEAD + '''async fn f(c: Client) {
     let b = std::env::var("B").unwrap();
     c.get(format!("{}/x", b.trim_end_matches('/'))).send().await;
@@ -655,8 +655,7 @@ def test_trim_of_a_deployment_value_is_unknown():
 '''}
     analysis = _analyze(code)
     assert _calls(analysis) == [("GET", None), ("GET", "http://lit/y")]
-    assert _facts(analysis)[0].url == [Unknown(".trim_end_matches() of a value known only at deployment"),
-                                       Literal("/x")]
+    assert _facts(analysis)[0].url == [EnvRef("B", trims=(("end", "/"),)), Literal("/x")]
 
 
 def test_a_method_defined_in_several_impls_is_chosen_by_its_receiver_type():
