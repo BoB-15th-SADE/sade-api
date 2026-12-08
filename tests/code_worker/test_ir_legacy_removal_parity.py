@@ -291,3 +291,54 @@ def test_php_without_a_framework_links_its_calls_to_other_services_as_the_old_li
         ("index.php:5", "GET", "/api.php", name, "resolved", "configured_address", api, None),
     ]
     assert issues == [("TARGET_API_UNRESOLVED", "/edges/1/target_api", "No API declaration matches the call")]
+
+
+# review of PR 2 (a70bc16): two Compose services building one folder both name its service (the old linker's
+# build-folder rule, every language's services counted); PR 1 linked both calls, PR 2 left them at their address
+SHARED_BUILD = {
+    "compose.yaml": 'services:\n  app:\n    build: ./back\n  worker:\n    build: ./back\n'
+                    '  front:\n    build: ./front\n',
+    "front/package.json": '{"name": "front", "dependencies": {"express": "^4.18.0", "axios": "^1.6.0"}}',
+    "front/index.js": "\n".join([
+        "const express = require('express');", "const axios = require('axios');", "const app = express();",
+        "app.get('/x', async (req, res) => { await axios.get('http://worker/api'); "
+        "res.json(await axios.get('http://app/api')); });", "app.listen(3000);", ""]),
+}
+SHARED_BUILD_NODE = {**SHARED_BUILD,
+                     "back/package.json": '{"name": "back", "dependencies": {"express": "^4.18.0"}}',
+                     "back/index.js": "const express = require('express');\nconst app = express();\n"
+                                      "app.get('/api', (req, res) => res.json({}));\napp.listen(3000);\n"}
+SHARED_BUILD_PHP = {**SHARED_BUILD,
+                    "back/www/api.php": "<?php\necho json_encode(['ok' => true]);\n"}
+SHARED_BUILD_PHP["front/index.js"] = SHARED_BUILD_PHP["front/index.js"].replace("/api'", "/api.php'")
+
+
+@pytest.mark.parametrize("files, path", [(SHARED_BUILD_NODE, "/api"), (SHARED_BUILD_PHP, "/api.php")],
+                         ids=["node", "php-without-framework"])
+def test_two_compose_services_building_one_folder_both_name_its_service(files, path):
+    edges, _ = _rows(_scan("shared-build", files))
+    targets = {(edge[0], edge[3], str(edge[6])) for edge in edges}
+    api = str({"method": "GET", "path": path})
+    assert targets == {("index.js:4", "back" if path == "/api" else "www", api)}, edges
+    assert len(edges) == 2
+
+
+# a PHP site in the build folder of another language's service is not that Compose service (the old rule counted every
+# language's services): web builds ./web (Node.js), a PHP file Compose never names sits inside it
+PHP_IN_NODE_FOLDER = {
+    "compose.yaml": 'services:\n  web:\n    build: ./web\n  caller:\n    build: ./caller\n',
+    "web/package.json": '{"name": "web", "dependencies": {"express": "^4.18.0"}}',
+    "web/index.js": "const express = require('express');\nconst app = express();\n"
+                    "app.get('/api', (req, res) => res.json({}));\napp.listen(3000);\n",
+    "web/legacy/www/old.php": "<?php\necho 'old';\n",
+    "caller/package.json": '{"name": "caller", "dependencies": {"express": "^4.18.0", "axios": "^1.6.0"}}',
+    "caller/index.js": "const express = require('express');\nconst axios = require('axios');\nconst app = express();\n"
+                       "app.get('/x', async (req, res) => res.json(await axios.get('http://web/api')));\n"
+                       "app.listen(3000);\n",
+}
+
+
+def test_a_php_site_inside_another_language_service_folder_is_not_named_by_its_compose_service():
+    edges, issues = _rows(_scan("php-in-node", PHP_IN_NODE_FOLDER))
+    assert [(edge[0], edge[3], edge[6]) for edge in edges] == [("index.js:4", "web", {"method": "GET", "path": "/api"})]
+    assert not [issue for issue in issues if issue[0] == "SERVICE_TARGET_AMBIGUOUS"]

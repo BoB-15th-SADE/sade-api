@@ -65,9 +65,32 @@ def _other_targets(analysis, compose, covered: set[str]) -> list[Target]:
         if len(matches) == 1:
             found[matches[0]].hosts.add(key.lower())
             found[matches[0]].compose = found[matches[0]].compose or key
+            found[matches[0]].composes.add(key)
             if service.ports and not found[matches[0]].ports:
                 found[matches[0]].ports = {internal for _, internal in service.ports}
     return list(found.values())
+
+
+def link_targets(ledger, analysis, compose) -> list[Target]:
+    """The services a call may name: the adapters' (targets_from) and the others of the scan (_other_targets), each
+    also named by every Compose service that builds its folder and no other service's (the old linker's build-folder
+    rule, linking.py; services of every language counted): two Compose services building one folder both name it."""
+    targets = targets_from(ledger) + _other_targets(analysis, compose, {item.service for item in ledger.configs})
+    by_name = {target.name: target for target in targets}
+    services = {node_id: node["name"] for node_id, node in analysis.nodes.items() if node["kind"] == "service"}
+    for key, service in sorted(compose.services.items()) if compose is not None else ():
+        if service.build_context is None or service.profiles:
+            continue
+        matches = [node_id for node_id in services if node_id.startswith("service_" + _slug(service.build_context + "_"))]
+        target = by_name.get(services[matches[0]]) if len(matches) == 1 else None
+        if target is None:
+            continue
+        target.hosts.add(key.lower())
+        target.compose = target.compose or key
+        target.composes.add(key)
+        if service.ports and not target.ports:
+            target.ports = {internal for _, internal in service.ports}
+    return targets
 
 
 def _routes(ledger, analysis, frameworks, ir_apis) -> list[str]:
@@ -101,7 +124,7 @@ def stage5_links(ledger, analysis, compose, frameworks=None, ir_apis=None) -> li
     if frameworks is None:
         frameworks, ir_apis = sorted(ledger.frameworks), computed_apis(ledger)
     calls = sorted(ledger.calls.values(), key=lambda call: call.id)
-    targets = targets_from(ledger) + _other_targets(analysis, compose, {item.service for item in ledger.configs})
+    targets = link_targets(ledger, analysis, compose)
     apis = [api for api in analysis.apis if policy.framework_of(api) not in frameworks] + ir_apis
     return link_calls(calls, targets, apis, ledger.settings, common=policy.COMMON_RULE, compose=compose)
 

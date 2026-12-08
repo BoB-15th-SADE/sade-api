@@ -171,11 +171,10 @@ def _replay(merged, analysis, compose) -> dict:
     """The name rule the old linker (linking.py) applied after the analyzers: every service name and Compose key of the
     scan, the caller itself only when nothing else matches."""
     from . import policy
-    from .links import link_calls, targets_from
-    from .shadow import _other_targets, computed_apis
+    from .links import link_calls
+    from .shadow import computed_apis, link_targets
     frameworks = sorted(merged.frameworks)
-    targets = [dataclasses.replace(target, framework=None) for target in
-               targets_from(merged) + _other_targets(analysis, compose, {item.service for item in merged.configs})]
+    targets = [dataclasses.replace(target, framework=None) for target in link_targets(merged, analysis, compose)]
     apis = [api for api in analysis.apis if policy.framework_of(api) not in frameworks] + computed_apis(merged)
     calls = sorted(merged.calls.values(), key=lambda call: call.id)
     return {link.call.id: link.service for link in link_calls(calls, targets, apis, merged.settings)}
@@ -234,8 +233,7 @@ def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
     replay: the scan merged its languages (or is PHP alone), where the old linker named services after the analyzers."""
     import copy
     from .facts import Ledger
-    from .links import targets_from
-    from .shadow import _other_targets, stage5_links
+    from .shadow import link_targets, stage5_links
     merged = Ledger()
     for ledger in ledgers:
         if ledger is not None:
@@ -251,8 +249,8 @@ def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
                      if item.key in ("directory", "module") and item.value is not None},
             replay=_replay(merged, analysis, compose) if replay else {},
             other={item.service for item in merged.configs if item.key == "language" and item.value in ("node", "php")},
-            compose_of={target.name: target.compose for target in targets_from(merged) + _other_targets(
-                analysis, compose, {item.service for item in merged.configs}) if target.compose},
+            compose_of={target.name: target.compose for target in link_targets(merged, analysis, compose)
+                        if target.compose},
             compose=compose)
         by_key: dict[tuple, list] = {}
         for link in links:

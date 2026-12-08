@@ -355,10 +355,8 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
         for api in apis:
             record_listed_route(ledger, api, "listed")
         record_services(ledger, services, "php")
-        for directory in sorted({start[1] for start in starts if getattr(start[5], "plain", None) is not None}):
-            if services[directory].compose is None:
-                _build_service(ledger, services[directory].name, service_node_id(directory, services[directory].name),
-                               nodes, compose)
+        # a site without a framework that Compose builds is named by that Compose service through the build-folder
+        # rule the shared linker applies with every language's services counted (ir/shadow.py link_targets)
     edges = _flows(apis, starts, services, calls, nodes, flow_issues, ledger)
     flow_issues.extend(calls.issues)
     analysis = Analysis(apis, {}, nodes, edges, inventory_issues, flow_issues, openapi_meta=metas,
@@ -384,20 +382,6 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
             request_path(index, route.framework, directory, route.middleware))
     analysis.privacy_flows = privacy.output()
     return analysis
-
-
-def _build_service(ledger, name: str, node_id: str, nodes: dict, compose: ComposeIndex) -> None:
-    """A site without a framework that Compose builds but neither mounts nor copies into a web root (plain.py gives it
-    no Compose service): the Compose service whose build folder holds only it, as the old linker read it (linking.py)."""
-    services = [key for key, node in nodes.items() if node["kind"] == "service"]
-    for key, service in sorted(compose.services.items()):
-        if service.build_context is None or service.profiles:
-            continue
-        prefix = "service_" + _slug(service.build_context + "_")
-        if node_id.startswith(prefix) and [other for other in services if other.startswith(prefix)] == [node_id]:
-            ledger.config(name, "host", key)
-            for internal in sorted({internal for _, internal in service.ports or ()}):
-                ledger.config(name, "port", internal)
 
 
 def _flows(apis, starts, services, calls, nodes, issues, ledger=None) -> list[dict]:
