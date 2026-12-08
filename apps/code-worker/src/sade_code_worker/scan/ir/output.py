@@ -301,7 +301,7 @@ def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
                            analysis.apis))
     report = {"rewritten": [], "added": [], "not_applied": [], "sinks": []}
     try:
-        links = stage5_links(merged, analysis, compose)
+        links = stage5_links(merged, analysis, compose, merged=replay)
         nodes = analysis.nodes
         context = _Context(
             folders={item.service: str(item.value) for item in merged.configs

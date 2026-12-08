@@ -380,3 +380,44 @@ SHARED_COMPOSE = {"compose.yaml": "services:\n  app:\n    build: ./back\n  worke
 def test_the_build_folder_rule_reaches_a_spring_service_as_in_main(front, back, expected):
     edges, _ = _rows(_scan("shared-build-languages", {**SHARED_COMPOSE, **front, **back}))
     assert [(edge[3], edge[5]) for edge in edges] == expected, edges
+
+
+# third review (d505dda): in a scan that merges languages, main (2b5416a) ran the old name rule (linking.py) after the
+# analyzers, on Spring calls too, so a Spring call reached a Spring service by the Compose keys that build its folder
+# (in a Spring-only scan the Spring analyzer leaves such a call at its address: test above). Decisions 1 and 2
+# (EXPECTED_CHANGES S4, N1, P1) still hold: the keys the caller's Compose networks reach, never a name that is not a
+# Compose host, never for a caller outside Compose (which says so with SERVICE_TARGET_UNVERIFIED).
+MIXED_SPRING_FRONT = _spring("front", "front-service", "\n".join([
+    "@RestController class Front { private RestTemplate client;",
+    '  @GetMapping("/a") String a() { return client.getForObject("http://worker:8080/api/x", String.class); }',
+    '  @GetMapping("/b") String b() { return client.getForObject("http://app:8080/api/x", String.class); }',
+    '  @GetMapping("/c") String c() { return client.getForObject("http://back-service:8080/api/x", String.class); }',
+    '  @GetMapping("/d") String d() { return client.getForObject("http://app:8080/api/none", String.class); } }']))
+MIXED_NODE_OTHER = {"other/package.json": '{"name": "other", "dependencies": {"express": "^4.18.0"}}',
+                    "other/index.js": "const express = require('express');\nconst app = express();\n"
+                                      "app.get('/o', (q, r) => r.json({}));\napp.listen(3000);\n"}
+BACK_BUILT = "services:\n  app:\n    build: ./back\n  worker:\n    build: ./back\n"
+API = {"method": "GET", "path": "/api/x"}
+LINKED = [("Front.java:2", "service", "back-service", API), ("Front.java:3", "service", "back-service", API),
+          ("Front.java:4", "http_endpoint", "back-service", None), ("Front.java:5", "service", "back-service", None)]
+UNLINKED = [("Front.java:2", "http_endpoint", "worker", None), ("Front.java:3", "http_endpoint", "app", None),
+            ("Front.java:4", "http_endpoint", "back-service", None), ("Front.java:5", "http_endpoint", "app", None)]
+
+
+@pytest.mark.parametrize("compose, expected, issues", [
+    (BACK_BUILT + "  front:\n    build: ./front\n  other:\n    build: ./other\n", LINKED,
+     [("TARGET_API_UNRESOLVED", "/edges/3/target_api")]),
+    (BACK_BUILT + "  front:\n    build: ./front\n", LINKED, [("TARGET_API_UNRESOLVED", "/edges/3/target_api")]),
+    (BACK_BUILT + "  other:\n    build: ./other\n", UNLINKED,
+     [("SERVICE_TARGET_UNVERIFIED", f"/edges/{index}") for index in range(4)]),
+], ids=["all-in-compose", "node-service-not-in-compose", "spring-caller-not-in-compose"])
+def test_a_spring_call_in_a_mixed_scan_reaches_a_spring_service_by_its_build_folder(compose, expected, issues):
+    flow = _scan("mixed-spring", {"compose.yaml": compose, **MIXED_SPRING_FRONT, **SHARED_SPRING_BACK,
+                                  **MIXED_NODE_OTHER})
+    edges = [edge for edge in flow["edges"] if edge["kind"] == "http_call"]
+    nodes = [flow["nodes"][edge["to"]] for edge in edges]
+    found = [(f"{edge['evidence'][0]['file'].rsplit('/', 1)[-1]}:{edge['evidence'][0]['line']}", node["kind"],
+              node.get("name") or node.get("host"), edge.get("target_api")) for edge, node in zip(edges, nodes)]
+    assert found == expected
+    assert [(issue["code"], issue["at"]) for issue in flow["scan"]["issues"] if issue["code"] in
+            ("TARGET_API_UNRESOLVED", "SERVICE_TARGET_UNVERIFIED", "SERVICE_TARGET_AMBIGUOUS")] == issues
