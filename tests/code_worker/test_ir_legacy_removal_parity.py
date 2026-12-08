@@ -342,3 +342,41 @@ def test_a_php_site_inside_another_language_service_folder_is_not_named_by_its_c
     edges, issues = _rows(_scan("php-in-node", PHP_IN_NODE_FOLDER))
     assert [(edge[0], edge[3], edge[6]) for edge in edges] == [("index.js:4", "web", {"method": "GET", "path": "/api"})]
     assert not [issue for issue in issues if issue[0] == "SERVICE_TARGET_AMBIGUOUS"]
+
+
+# second review (independent audit of 0ac1dd5): the build-folder rule reaches a Spring service only from a caller of
+# another language; a Spring caller names a Spring service by the Spring analyzer's own deployment rule, as in main
+# (2b5416a), so Spring results do not change. app and worker both build ./back.
+def _spring(folder: str, name: str, java: str) -> dict:
+    return {f"{folder}/src/main/resources/application.yml":
+            f"spring:\n  application:\n    name: {name}\nserver:\n  port: 8080\n",
+            f"{folder}/src/main/java/x/{folder.title()}.java": java}
+
+
+SHARED_SPRING_FRONT = _spring("front", "front-service", "\n".join([
+    "@RestController class Front { private RestTemplate client;",
+    '  @GetMapping("/a") String a() { return client.getForObject("http://worker:8080/api/x", String.class); }',
+    '  @GetMapping("/b") String b() { return client.getForObject("http://app:8080/api/x", String.class); } }']))
+SHARED_NODE_FRONT = {
+    "front/package.json": '{"name": "front", "dependencies": {"express": "^4.18.0", "axios": "^1.6.0"}}',
+    "front/index.js": "const express = require('express');\nconst axios = require('axios');\nconst app = express();\n"
+                      "app.get('/a', async (q, r) => { await axios.get('http://worker:8080/api/x'); "
+                      "r.json(await axios.get('http://app:8080/api/x')); });\napp.listen(3000);\n"}
+SHARED_SPRING_BACK = _spring("back", "back-service",
+                             '@RestController class Back { @GetMapping("/api/x") String x() { return ""; } }')
+SHARED_NODE_BACK = {"back/package.json": '{"name": "back", "dependencies": {"express": "^4.18.0"}}',
+                    "back/index.js": "const express = require('express');\nconst app = express();\n"
+                                     "app.get('/api/x', (q, r) => r.json({}));\napp.listen(8080);\n"}
+SHARED_COMPOSE = {"compose.yaml": "services:\n  app:\n    build: ./back\n  worker:\n    build: ./back\n"
+                                  "  front:\n    build: ./front\n"}
+
+
+@pytest.mark.parametrize("front, back, expected", [
+    (SHARED_SPRING_FRONT, SHARED_SPRING_BACK, [("worker", "code_reference"), ("app", "code_reference")]),
+    (SHARED_SPRING_FRONT, SHARED_NODE_BACK, [("back", "configured_address")] * 2),
+    (SHARED_NODE_FRONT, SHARED_SPRING_BACK, [("back-service", "configured_address")] * 2),
+    (SHARED_NODE_FRONT, SHARED_NODE_BACK, [("back", "configured_address")] * 2),
+], ids=["spring-to-spring", "spring-to-node", "node-to-spring", "node-to-node"])
+def test_the_build_folder_rule_reaches_a_spring_service_as_in_main(front, back, expected):
+    edges, _ = _rows(_scan("shared-build-languages", {**SHARED_COMPOSE, **front, **back}))
+    assert [(edge[3], edge[5]) for edge in edges] == expected, edges
