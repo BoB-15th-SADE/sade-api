@@ -124,13 +124,16 @@ def targets_from(ledger) -> list[Target]:
     return list(found.values())
 
 
-def _named(host: str, caller: Target | None, targets: list[Target], common: str, compose) -> set[str]:
-    """The common rule: the services a host names for this caller."""
+def _named(host: str, caller: Target | None, targets: list[Target], common: str, compose,
+           merged: bool = False) -> set[str]:
+    """The common rule: the services a host names for this caller. merged: the scan merged languages, where main ran the
+    old name rule after the analyzers on Spring calls too, so a Spring caller also reaches a Spring service by the
+    Compose keys that build its folder (still only those its networks reach)."""
     if common == "spring":
         if compose is None or caller is None or not caller.composes:
             return set()
         keys = set().union(*(compose.host_candidates(key, host) for key in sorted(caller.composes)))
-        spring = caller.framework == "spring"
+        spring = caller.framework == "spring" and not merged
         return {target.name for target in targets if (target.composes | (set() if spring else target.built)) & keys}
     return {target.name for target in targets if host.lower() in target.hosts}
 
@@ -188,7 +191,7 @@ def _choose_api(match, method, path, apis: list[dict], target: Target, bare: boo
 
 
 def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, match=match_target_api, *,
-               common: str = "node", compose=None) -> list[Link]:
+               common: str = "node", compose=None, merged: bool = False) -> list[Link]:
     by_name = {target.name: target for target in targets}
     links = []
     for call in calls:
@@ -202,7 +205,7 @@ def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, matc
             _caller_rule(link, call, targets, apis, match, by_name.get(call.service))
             continue
         caller = by_name.get(call.service)
-        candidates = {name for name in _named(host, caller, targets, common, compose)
+        candidates = {name for name in _named(host, caller, targets, common, compose, merged)
                       if _port_ok(by_name[name], scheme, port)}
         if common == "spring" and (compose is None or caller is None or not caller.composes):
             # decision 6, case 5: without the caller's deployment no name resolves; say which services carry it

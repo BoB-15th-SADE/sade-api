@@ -126,14 +126,16 @@ def _routes(ledger, analysis, frameworks, ir_apis) -> list[str]:
     return diffs
 
 
-def stage5_links(ledger, analysis, compose, frameworks=None, ir_apis=None) -> list:
-    """Every Call linked under the common rule (policy.COMMON_RULE); the output switch (output.py) uses the same."""
+def stage5_links(ledger, analysis, compose, frameworks=None, ir_apis=None, merged: bool = False) -> list:
+    """Every Call linked under the common rule (policy.COMMON_RULE); the output switch (output.py) uses the same.
+    merged: the scan merged languages (links._named)."""
     if frameworks is None:
         frameworks, ir_apis = sorted(ledger.frameworks), computed_apis(ledger)
     calls = sorted(ledger.calls.values(), key=lambda call: call.id)
     targets = link_targets(ledger, analysis, compose)
     apis = [api for api in analysis.apis if policy.framework_of(api) not in frameworks] + ir_apis
-    return link_calls(calls, targets, apis, ledger.settings, common=policy.COMMON_RULE, compose=compose)
+    return link_calls(calls, targets, apis, ledger.settings, common=policy.COMMON_RULE, compose=compose,
+                      merged=merged)
 
 
 def compare(ledger, analysis, compose=None) -> dict:
