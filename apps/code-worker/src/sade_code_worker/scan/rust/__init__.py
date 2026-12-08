@@ -16,12 +16,15 @@ from sade_code_worker.scan.ir.facts import Ledger
 from sade_code_worker.scan.ir.sanitize import clean_analysis, safe_env, safe_text
 from sade_code_worker.scan.model import Analysis
 from sade_code_worker.scan.node.detect import NodePackage
-from sade_code_worker.scan.node.settings import resolve_services
+from sade_code_worker.scan.node.settings import _parse_env, resolve_services
 
 from .calls import Crate as CrateCode, Source
 from .cargo import Crate, binary_users, library_crate, reqwest_crates
 
 __all__ = ["analyze_rust", "reqwest_crates", "service_node_id", "Crate"]
+
+DOTENV_LOAD = re.compile(r"\bdotenvy?::(?:dotenv|from_filename|from_path)\b|\bdotenvy?::dotenv_override\b|"
+                         r"read_to_string\(\s*\"\.env\"\s*\)")
 
 
 def _slug(value: str) -> str:
@@ -135,6 +138,12 @@ def analyze_rust(files: dict[str, str], compose, *, scan_root: str | None = None
     read: set[str] = set()
     for unit, readers in units.values():
         settings = services[unit.directory]
+        # the crate's own .env, when its code loads it (dotenvy / dotenv, or reads ".env" itself), as for Node.js and
+        # FastAPI: deployment values first, the file's next; an example file (.env.example) is never used
+        dotenv = ".env" if unit.directory == "." else f"{unit.directory}/.env"
+        if dotenv in files and any(DOTENV_LOAD.search(files[path]) for path in _sources(unit, crates, files)):
+            for key, item in _parse_env(dotenv, files[dotenv]).items():
+                settings.env.setdefault(key, item)
         ledger.config(settings.name, "name", settings.name)
         ledger.config(settings.name, "language", "rust")
         ledger.config(settings.name, "directory", unit.directory)

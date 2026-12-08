@@ -52,7 +52,7 @@ def resolve(fragments, settings: dict | None = None, *, url: bool = False, relat
                 state = UNRESOLVED
                 reasons.append(missing)
                 continue
-            out.append(str(value))
+            out.append(trimmed(str(value), getattr(fragment, "trims", ())))
         elif isinstance(fragment, Param):
             so_far = "".join(out)
             if url and not (so_far.startswith("/") or _ORIGIN.match(so_far) or relative and _SEGMENT.match(so_far)):
@@ -61,6 +61,17 @@ def resolve(fragments, settings: dict | None = None, *, url: bool = False, relat
         elif isinstance(fragment, Unknown):
             return Value(None, UNRESOLVED, reasons + [fragment.reason])
     return Value("".join(out), state, reasons)
+
+
+def trimmed(text: str, trims) -> str:
+    """`text` with each (side, pattern) cut repeatedly from its end / start; pattern "" is whitespace."""
+    for side, pattern in trims:
+        if not pattern:
+            text = text.rstrip() if side == "end" else text.lstrip()
+            continue
+        while text.endswith(pattern) if side == "end" else text.startswith(pattern):
+            text = text[:-len(pattern)] if side == "end" else text[len(pattern):]
+    return text
 
 
 def join_url(base: str | None, url: str | None) -> str | None:

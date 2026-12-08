@@ -40,9 +40,9 @@ VERBS = {"get", "post", "put", "patch", "delete", "head"}
 MODIFIERS = {"header", "headers", "bearer_auth", "basic_auth", "json", "form", "body", "query", "timeout", "version",
              "multipart", "fetch_mode_no_cors", "try_clone"}
 THROUGH = {"clone", "unwrap", "expect", "as_ref", "borrow", "deref", "get_or_init", "get_or_try_init", "force",
-           "to_owned", "into", "unwrap_or_default"}
+           "to_owned", "into", "unwrap_or_default", "map_err", "context", "with_context", "wrap_err", "wrap_err_with"}
 STRING_THROUGH = {"to_string", "to_owned", "clone", "as_str", "into", "as_ref", "borrow", "unwrap", "expect",
-                  "into_string", "parse", "as_deref"}
+                  "into_string", "parse", "as_deref", "map_err", "context", "with_context", "wrap_err", "wrap_err_with"}
 TRIMS = {"trim_end_matches": "end", "trim_end": "end", "trim_start_matches": "start", "trim_start": "start",
          "trim_matches": "both", "trim": "both"}
 CLIENTS = {"reqwest::Client": False, "reqwest::blocking::Client": True}
@@ -302,6 +302,12 @@ def _verb(src: Source, node: Node | None) -> str | None:
     return match[1] if match else None
 
 
+def _runtime(value: list, name: str) -> list:
+    """A parameter's argument known only at run time (an id from an earlier response, a CLI argument): in the URL it
+    is the parameter's template variable `{name}`, as for a request extractor (R-RQ-39); anything read stays."""
+    return [Param(name)] if value and all(isinstance(part, Unknown) for part in value) else value
+
+
 def _unknown(reason: str) -> Unknown:
     return Unknown(safe_text(reason))
 
@@ -555,7 +561,9 @@ class Crate:
                             (src, key, src.text(declaration.child_by_field_name("type"))))
             elif kind == "struct_expression":
                 self._pending.append((src, node))
-            elif kind == "type_item":
+            elif kind == "type_item" and not (node.parent is not None and node.parent.parent is not None and
+                                               node.parent.parent.type in ("impl_item", "trait_item")):
+                # an associated type (`type Params = Params;` in an impl) is no alias the module's paths go through
                 self.type_aliases.setdefault(src.text(node.child_by_field_name("name")), []).append(
                     (src, src.text(node.child_by_field_name("type"))))
             elif kind == "attribute_item" and TEST_ATTRIBUTE.match(src.text(node)):
@@ -626,7 +634,7 @@ class Crate:
             return self.impl_key(scope.src, scope.function)
         return next((key for key in self._item_keys(scope, name) if key in self.derives), None) if name else None
 
-    def canon(self, src: Source, text: str) -> str:
+    def canon(self, src: Source, text: str, depth: int = 0) -> str:
         """A path as the crate root sees it: `rq::Client` with `use reqwest as rq` -> reqwest::Client."""
         text = re.sub(r"::<.*?>|<.*", "", re.sub(r"\s+", "", text))
         parts = [part for part in text.split("::") if part]
@@ -641,9 +649,9 @@ class Crate:
                 if expanded == parts:
                     break
                 parts = expanded
-            elif self._alias(src, head) is not None and "<" not in self._alias(src, head)[1]:
+            elif depth < 4 and self._alias(src, head) is not None and "<" not in self._alias(src, head)[1]:
                 alias_src, alias = self._alias(src, head)
-                parts = self.canon(alias_src, alias).split("::") + parts[1:]
+                parts = self.canon(alias_src, alias, depth + 1).split("::") + parts[1:]
                 break
             else:
                 break
@@ -1486,7 +1494,8 @@ class Crate:
             return [_unknown(f"value of {name} is not known")]
         how, item = found
         if how == "arg":
-            return self.fragments(item[0], replace(item[1], depth=scope.depth, notes=scope.notes))
+            value = self.fragments(item[0], replace(item[1], depth=scope.depth, notes=scope.notes))
+            return _runtime(value, name)
         if how == "reason":
             return [_unknown(item)]
         if how == "shadow":
@@ -1507,7 +1516,8 @@ class Crate:
                 return [Param(name)]
             if isinstance(argument, str):
                 return [_unknown(argument)]
-            return self.fragments(argument[0], replace(argument[1], depth=scope.depth, notes=scope.notes))
+            return _runtime(self.fragments(argument[0], replace(argument[1], depth=scope.depth, notes=scope.notes)),
+                            name)
         return self._const_value(item, scope)
 
     def _changes(self, binding: Binding, scope: Scope):
@@ -1843,13 +1853,17 @@ class Crate:
                 continue
             if re.fullmatch(r"(?:std::)?env::var|dotenvy?::var", self.canon(src, src.text(function))):
                 key = _string(src, _strip(args[0])) if args else None
+                if key is None and args:
+                    # a helper's parameter (`fn required(name: &str) { env::var(name)... }`): the caller's literal
+                    key = _literal(self.fragments(_strip(args[0]), scope))
                 return self._env_default(key, default) if key else None
             return None
         return None
 
     def _trim(self, method: str, inner: list, args: list, src: Source) -> list:
-        """.trim_end_matches('/') and the other trims: applied to the literal at that end; a value known only at
-        deployment at that end cannot be trimmed here, so the result is Unknown."""
+        """.trim_end_matches('/') and the other trims: applied to the literal at that end; an environment variable at
+        that end keeps the trim, applied to the value the deployment sets (EnvRef.trims); any other value known only
+        at deployment cannot be trimmed here, so the result is Unknown."""
         if args:
             chars = _string(src, _strip(args[0]))
             if chars is None and _strip(args[0]).type == "char_literal":
@@ -1873,6 +1887,12 @@ class Crate:
         out = list(inner)
         for end in ([True] if side == "end" else [False] if side == "start" else [True, False]):
             edge = out[-1] if end else out[0]
+            if isinstance(edge, EnvRef) and (chars is None or chars):
+                # the deployed value with the cut applied when it is read (an origin's trailing "/", R-RQ-33)
+                default = cut(edge.default, end) if edge.default is not None else None
+                out[-1 if end else 0] = replace(edge, default=default,
+                                                trims=edge.trims + (("end" if end else "start", chars or ""),))
+                continue
             trimmed = cut(edge.text, end) if isinstance(edge, Literal) else ""
             if not trimmed:
                 return [_unknown(f".{method}() of a value known only at deployment")]
@@ -2152,7 +2172,13 @@ class Crate:
                 issues: list, suffix: str = "") -> None:
         url, base = list(req.url), req.base
         if req.join == "rfc3986" and base is not None and resolve(base, ledger.settings(service)).text is None:
-            url = [Unknown("Url::join with unresolved base: trailing slash unknown"), *url]
+            first = url[0].text if url and isinstance(url[0], Literal) else None
+            if base and isinstance(base[-1], Literal) and base[-1].text.endswith("/") and first is not None and                     not re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|[/?#.]", first):
+                # RFC 3986 5.2: a relative path joined to a base ending in "/" is appended to it, whatever the
+                # deployed origin is (`Url::parse(&format!("{}/", base))?.join("api/v1/x")`)
+                url = [*base, *url]
+            else:
+                url = [Unknown("Url::join with unresolved base: trailing slash unknown"), *url]
         url = _scrub(_joined(url))
         base = _scrub(base) if base is not None else None
         reasons = list(dict.fromkeys(safe_text(reason) for reason in req.reasons + scope.notes))
