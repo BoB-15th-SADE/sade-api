@@ -569,7 +569,7 @@ action(type="omfwd" target="${host}" port="${port}" protocol="tcp"
         : 'No messages yet. Check that the sender has the certificate, that port 6514 is open to it, and the rsyslog log on the sender.';
     body = (
       <div className="flex flex-col gap-3 px-5 py-4">
-        <Progress phases={['Connected', 'Waiting for messages', 'Messages received']} current={n ? 2 : 1} />
+        <Progress phases={['Connected', 'Waiting for messages', 'Messages received']} current={n ? 3 : 1} />
         <Help>{t('Nothing is stored until the mapping is applied. Known sensitive values are masked in samples, but other formats can still show.')}</Help>
         {!n && waited > 20 && <Note>{t(tip)}</Note>}
         {n > 0 && (
