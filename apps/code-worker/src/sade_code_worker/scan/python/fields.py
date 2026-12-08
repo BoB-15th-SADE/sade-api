@@ -197,6 +197,7 @@ class _Field:
     validation: list | None = None          # property paths a request may use (validation_alias)
     serialization: str | None = None
     exclude: bool = False
+    computed: bool = False                  # @computed_field: in the response only
 
 
 class Schemas:
@@ -500,7 +501,7 @@ class Reader:
                 self.type(module, root, view, depth + 1, keep)
         properties: dict = {}
         for item in fields.values():
-            if keep is not None and not keep(item.name):
+            if keep is not None and not keep(item.name) or item.computed and view == "in":
                 continue
             schema = self.type(item.module, item.annotation, view, depth + 1, keep.sub(item.name) if keep else None)
             for path in self._names(item, config, view):
@@ -523,6 +524,10 @@ class Reader:
             if item.type == "keyword_argument":           # class M(BaseModel, alias_generator=to_camel)
                 config[module.text(item.child_by_field_name("name"))] = (module, item.child_by_field_name("value"))
         for statement in (cls.child_by_field_name("body") or cls).named_children:
+            computed = self._computed(module, statement)
+            if computed is not None:
+                fields[computed.name] = computed
+                continue
             if statement.type == "class_definition" and module.text(statement.child_by_field_name("name")) == "Config":
                 for inner in walk(statement.child_by_field_name("body")):       # v1: class Config
                     if inner.type == "assignment" and inner.child_by_field_name("right") is not None:
@@ -541,6 +546,21 @@ class Reader:
                 if kind is not None and "ClassVar" not in module.text(kind):
                     fields[name] = self._field(module, name, kind, right)
         return fields, config
+
+    def _computed(self, module: Module, statement) -> _Field | None:
+        """A pydantic @computed_field property: serialized with its return type, under its alias when one is given."""
+        if statement.type != "decorated_definition":
+            return None
+        decorators = [_bare(item.named_children[0]) for item in statement.named_children if item.type == "decorator"]
+        found = next((item for item in decorators if self._final(
+            module, item.child_by_field_name("function") if item.type == "call" else item) == "computed_field"), None)
+        definition = statement.child_by_field_name("definition")
+        if found is None or definition is None or definition.type != "function_definition":
+            return None
+        name = module.text(definition.child_by_field_name("name"))
+        alias = string_value(module, arguments(found)[1].get("alias")) if found.type == "call" else None
+        returned = definition.child_by_field_name("return_type")
+        return _Field(name, module, returned, None, alias=alias, computed=True)
 
     @staticmethod
     def _config(module: Module, node) -> dict:
@@ -606,9 +626,18 @@ class Reader:
             return []
         return [[item.name]] if view == "py" else [[item.serialization or item.alias or generated or item.name]]
 
-    def model_class(self, module: Module, node):
-        """(module, class) when an annotation names a project model."""
+    def _required_member(self, module: Module, node):
+        """X of `X | None`, Optional[X] or Union[X, None]; the node itself otherwise."""
         node = _bare(node)
+        generic = _generic(node) if node is not None else None
+        members = [_bare(item) for item in generic[1]] if generic is not None and \
+            self._final(module, generic[0]) in ("Optional", "Union") else _members(module, node)
+        members = [item for item in members if item is not None and module.text(item) != "None"]
+        return members[0] if len(members) == 1 else node
+
+    def model_class(self, module: Module, node):
+        """(module, class) when an annotation names a project model (also `Model | None`)."""
+        node = self._required_member(module, node)
         found = self.values.resolve(module, node) if node is not None and node.type in ("identifier", "attribute") \
             else None
         return (found[1], found[2]) if found and found[0] == "class" and \
@@ -730,8 +759,8 @@ class Reader:
             embed = module.text(keywords.get("embed")) == "True"
             self.parts.append((alias or name, schema, "json" if kind == "body" else kind, embed,
                                self.model_class(owner, kind_node) is not None))
-        elif "UploadFile" in {self._final(owner, kind_node), *(self._final(owner, item) for item in
-                                                                (_generic(kind_node) or (None, []))[1])}:
+        elif "UploadFile" in {self._final(owner, kind_node), self._final(owner, self._required_member(owner, kind_node)),
+                              *(self._final(owner, item) for item in (_generic(kind_node) or (None, []))[1])}:
             self.parts.append((name, schema, "file", False, False))
         elif self._is_scalar(schema):                # F-REQ-02: list[str] without Query() is a body (FastAPI)
             self._add("query", name, schema, required)
@@ -869,10 +898,30 @@ class Reader:
             media = "multipart/form-data" if "file" in kinds else "application/x-www-form-urlencoded"
             if len(self.parts) == 1 and self.parts[0][4]:          # a form model: its fields are the form
                 return _json(self.parts[0][1], media)
-            return _json({"type": "object", "properties": {key: schema for key, schema, *_ in self.parts}}, media)
+            properties: dict = {}
+            for key, schema, kind, *_ in self.parts:
+                # a form model next to other form fields is flattened too: FastAPI reads each model's fields from the
+                # form itself (`token: Form(), profile: Profile | None = Form()` is the form token, name, age)
+                fields = self._model_fields(schema) if kind == "form" else None
+                properties.update(fields if fields is not None else {key: schema})
+            return _json({"type": "object", "properties": properties}, media)
         if len(self.parts) == 1 and not self.parts[0][3]:
             return _json(self.parts[0][1])
         return _json({"type": "object", "properties": {key: schema for key, schema, *_ in self.parts}})
+
+    def _model_fields(self, schema: dict) -> dict | None:
+        """The properties of a model schema ($ref, or a union of models without null); None for any other schema."""
+        if "$ref" in schema:
+            found = self.schemas.definitions.get(schema["$ref"].removeprefix("#/$defs/"), {})
+            return dict(found["properties"]) if found.get("type") == "object" and "properties" in found else None
+        members = [item for item in schema.get("anyOf", []) if item.get("type") != "null"]
+        merged: dict = {}
+        for item in members:
+            fields = self._model_fields(item)
+            if fields is None:
+                return None
+            merged.update(fields)
+        return merged if members else None
 
     # ---------- responses ----------
 
