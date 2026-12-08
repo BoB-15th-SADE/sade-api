@@ -415,18 +415,26 @@ def _renumber(issues: list[dict], prefix: str, kept: list[int]) -> None:
 
 
 def _drop_invalid(analysis: Analysis) -> None:
-    """One part the contract rejects must not lose the whole scan (all languages share this step).
+    """One Python / Rust part the contract rejects must not lose the whole scan.
 
-    An invalid TypeNode becomes unresolved; an API, flow node or edge that still breaks the contract is left out;
-    an entry_api / target_api naming no Inventory API is removed. Each leaves an issue, so the scan is partial.
-    A valid analysis is not touched, so its output stays byte for byte the same."""
+    Only rows of those languages are touched, row by row: a TypeNode a .py / .rs file defines becomes unresolved when
+    invalid; a Python / Rust API, an edge whose evidence is all .py / .rs, and a flow node only such edges use are
+    left out when they still break the contract; such an edge's entry_api / target_api naming no Inventory API is
+    removed. Each leaves an issue, so the scan is partial. A Spring / Node.js / PHP row is never repaired or left out:
+    its contract error fails the scan as before. A valid analysis is not touched, so its output stays byte for byte
+    the same."""
     inv, flow = analysis.inventory_issues, analysis.flow_issues
     defs = analysis.definitions or {}
     for name in list(defs):
+        if not str((analysis.definition_sources.get(name) or {}).get("file", "")).endswith(NEW_SOURCES):
+            continue
         escaped = name.replace("~", "~0").replace("/", "~1")
         defs[name] = repair_type_node(defs[name], f"/$defs/{escaped}", defs, inv)
     kept = []
     for index, api in enumerate(analysis.apis):
+        if not _new_api(api):
+            kept.append(index)
+            continue
         _repair_api_types(api, f"/apis/{index}", defs, inv)
         try:
             check_api(api, f"/apis/{index}", defs)
@@ -436,12 +444,19 @@ def _drop_invalid(analysis: Analysis) -> None:
             inv.append({"code": "API_INVALID", "at": "/apis",
                         "detail": f"An API at {code.get('file')}:{code.get('line')} was left out: {exc}"})
     if len(kept) < len(analysis.apis):
+        _unlink(analysis, set(range(len(analysis.apis))) - set(kept))
         _renumber(inv, "apis", kept)
         analysis.apis[:] = [analysis.apis[index] for index in kept]
         for parallel in (analysis.openapi_meta, analysis.api_history_eligible):   # lists kept index for index
             parallel[:] = [parallel[index] for index in kept if index < len(parallel)]
     nodes = analysis.nodes
+    users: dict[str, list[bool]] = {}
+    for edge in analysis.edges:
+        for end in ("from", "to") if isinstance(edge, dict) else ():
+            users.setdefault(edge.get(end), []).append(_new_edge(edge))
     for node_id in list(nodes):
+        if not (users.get(node_id) and all(users[node_id])):        # a node an older language's edge uses stays
+            continue
         try:
             check_node(node_id, nodes[node_id])
         except ValueError as exc:
@@ -451,6 +466,9 @@ def _drop_invalid(analysis: Analysis) -> None:
                 for api in analysis.apis if api["method"] is not None and api["path"] is not None}
     kept = []
     for index, edge in enumerate(analysis.edges):
+        if not _new_edge(edge):
+            kept.append(index)
+            continue
         try:
             check_edge(f"/edges/{index}", edge, nodes)
         except ValueError as exc:
@@ -508,12 +526,28 @@ def _classifier_error(result: dict) -> Exception | None:
     return None
 
 
+def _unlink(analysis: Analysis, indexes: set[int]) -> None:
+    """Edges of any language naming a Python / Rust API about to be left out lose that entry_api / target_api, with an
+    issue (the reference points into the dropped part; the edge itself stays)."""
+    keys = {(api["service"]["name"], api["method"], api["path"]) for index, api in enumerate(analysis.apis)
+            if index in indexes and api.get("method") is not None and api.get("path") is not None}
+    for index, edge in enumerate(analysis.edges):
+        for key, end in (("entry_api", "from"), ("target_api", "to")):
+            node = analysis.nodes.get(edge.get(end)) if isinstance(edge, dict) and key in edge else None
+            if node is not None and (node.get("name"), edge[key].get("method"), edge[key].get("path")) in keys:
+                del edge[key]
+                analysis.flow_issues.append({"code": "API_REFERENCE_INVALID", "at": f"/edges/{index}",
+                                             "detail": f"The edge's {key} names an API that was left out; it was "
+                                                       "removed"})
+
+
 def _leave_out_apis(analysis: Analysis, indexes: set[int], reason: str) -> None:
     for index in sorted(indexes):
         code = analysis.apis[index]["code"]
         analysis.inventory_issues.append({"code": "API_INVALID", "at": "/apis",
                                           "detail": f"An API at {code.get('file')}:{code.get('line')} was left out: "
                                                     f"{reason}"})
+    _unlink(analysis, indexes)
     kept = [index for index in range(len(analysis.apis)) if index not in indexes]
     _renumber(analysis.inventory_issues, "apis", kept)
     analysis.apis[:] = [analysis.apis[index] for index in kept]

@@ -11,7 +11,7 @@ def _api(path, schema, line):
             "fields": {"request": {"parameters": [], "body": {"state": "absent"}},
                        "responses": [{"status_code": "200", "headers": [],
                                       "body": {"content": [{"media_type": "application/json", "schema": schema}]}}]},
-            "code": {"file": "app.py", "line": line, "handler": "h", "access": None}}
+            "code": {"file": "app.py", "line": line, "handler": "h", "access": None, "language": "python"}}
 
 
 def _edge(line, **extra):
@@ -43,13 +43,14 @@ def test_a_bad_part_is_left_out_with_an_issue_and_the_rest_is_kept():
              "db": {"kind": "database", "host": "db", "port": 5432, "system": "postgresql", "name": "x",
                     "evidence": [{"file": "app.py", "line": 1}]},
              "broken": {"kind": "database", "evidence": []}}
-    edges = [_edge(4, entry_api={"method": "GET", "path": "/b"}), _edge(5, resolution="maybe"),
+    edges = [_edge(4, entry_api={"method": "GET", "path": "/b"}), _edge(5, resolution="maybe", to="broken"),
              _edge(6, entry_api={"method": "GET", "path": "/c"})]
     inventory_issues = [{"code": "X", "at": "/apis/2/fields", "detail": ""},
                         {"code": "Y", "at": "/apis/1", "detail": ""}]
     flow_issues = [{"code": "Z", "at": "/edges/2", "detail": ""}]
     analysis = Analysis(apis, defs, nodes, edges, inventory_issues, flow_issues, openapi_meta=[{1: 1}, {2: 2}, {3: 3}],
-                        api_history_eligible=[True, False, True])
+                        api_history_eligible=[True, False, True],
+                        definition_sources={"Good": {"file": "app.py"}, "Bad": {"file": "app.py"}})
     _drop_invalid(analysis)
 
     assert defs["Bad"] == {"state": "unresolved"} and defs["Good"] == {"type": "object", "properties": {}}
@@ -126,17 +127,86 @@ def test_without_python_or_rust_output_nothing_is_dropped(monkeypatch):
     assert scan_snapshot(_spring_snapshot(), "scan-1")["code_inventory.json"]["apis"]
 
 
+def _reject_path(monkeypatch, path):
+    from sade_code_worker.scan import artifact_builder
+    real = artifact_builder.check_api
+
+    def reject(api, base, defs):
+        if api["path"] == path:
+            raise ValueError(f"{base}/path: rejected")
+        real(api, base, defs)
+    monkeypatch.setattr(artifact_builder, "check_api", reject)
+
+
 def test_an_api_left_out_makes_the_code_evidence_partial(monkeypatch):
-    # in a scan with Python output, a Spring API the contract rejects is no silent loss: issue and code_evidence partial
+    # a FastAPI API the contract rejects is no silent loss: issue and code_evidence partial
     from sade_code_worker.scan import scan_snapshot
     monkeypatch.setenv("SADE_LANG_PYTHON", "1")
-    _reject_post(monkeypatch)
+    _reject_path(monkeypatch, "/other")
     out = scan_snapshot(_spring_snapshot(GUARD_APP), "scan-1")
-    methods = [api["method"] for api in out["code_inventory.json"]["apis"]]
-    assert "POST" not in methods and "GET" in methods
+    paths = [api["path"] for api in out["code_inventory.json"]["apis"]]
+    assert "/other" not in paths and "/items" in paths
     assert "API_INVALID" in [issue["code"] for issue in out["code_inventory.json"]["scan"]["issues"]]
     payload = out["code_evidence.json"]["payload"]
     assert payload["status"] == "partial" and "source_partial" in payload["reasons"]
+
+
+RUST_CRATE = {
+    "agent/Cargo.toml": """[package]
+name = "agent"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+reqwest = "0.12"
+tokio = { version = "1", features = ["full"] }
+""",
+    "agent/src/main.rs": """#[tokio::main]
+async fn main() -> Result<(), reqwest::Error> {
+    reqwest::get("http://example.com/x").await?;
+    Ok(())
+}
+""",
+}
+
+
+def _older(apis):
+    return [api for api in apis if api["code"].get("language") not in ("python", "rust")]
+
+
+def test_a_spring_row_the_contract_rejects_is_not_touched_next_to_a_rust_crate(monkeypatch):
+    # review of #165: the safety net works row by row; a Spring row is never repaired or left out, Rust or not
+    from sade_code_worker.scan import scan_snapshot
+    monkeypatch.delenv("SADE_LANG_PYTHON", raising=False)
+    monkeypatch.delenv("SADE_LANG_RUST", raising=False)
+    _reject_post(monkeypatch)
+    alone = scan_snapshot(_spring_snapshot(), "scan-1")["code_inventory.json"]
+    mixed = scan_snapshot(_spring_snapshot(RUST_CRATE), "scan-1")["code_inventory.json"]
+    assert _older(mixed["apis"]) == _older(alone["apis"])
+    assert "POST" in [api["method"] for api in mixed["apis"]]
+    assert "API_INVALID" not in [issue["code"] for issue in mixed["scan"]["issues"]]
+
+
+def test_a_broken_spring_row_still_fails_the_scan_next_to_a_rust_crate(monkeypatch):
+    import pytest
+    import sade_code_worker.scan as scan
+    import sade_code_worker.scan.languages  # noqa: F401 - patched below
+    from sade_code_worker.scan import scan_snapshot
+    real = scan.analyze
+
+    def broken(*args, **kwargs):
+        analysis = real(*args, **kwargs)
+        analysis.apis[0]["method"] = 7                   # the contract refuses it
+        return analysis
+    monkeypatch.setattr(scan, "analyze", broken)
+    monkeypatch.setattr(scan.languages, "analyze", broken)      # the path a scan with Rust / Node.js output takes
+    monkeypatch.delenv("SADE_LANG_PYTHON", raising=False)
+    monkeypatch.delenv("SADE_LANG_RUST", raising=False)
+    with pytest.raises(Exception) as alone:
+        scan_snapshot(_spring_snapshot(), "scan-1")
+    with pytest.raises(Exception) as mixed:
+        scan_snapshot(_spring_snapshot(RUST_CRATE), "scan-1")
+    assert type(mixed.value) is type(alone.value)
 
 
 def test_without_python_or_rust_output_the_classifier_check_is_not_run(monkeypatch):
