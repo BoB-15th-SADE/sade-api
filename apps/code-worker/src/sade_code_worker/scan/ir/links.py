@@ -199,7 +199,7 @@ def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, matc
         links.append(link)
         if host is None:
             link.state = UNRESOLVED
-            _caller_rule(link, call, targets, apis, match)
+            _caller_rule(link, call, targets, apis, match, by_name.get(call.service))
             continue
         caller = by_name.get(call.service)
         candidates = {name for name in _named(host, caller, targets, common, compose)
@@ -223,7 +223,7 @@ def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, matc
     return links
 
 
-def _caller_rule(link: Link, call, targets: list[Target], apis: list[dict], match) -> None:
+def _caller_rule(link: Link, call, targets: list[Target], apis: list[dict], match, caller: Target | None = None) -> None:
     rule = policy.CALLER_RULES.get(call.framework, policy.NO_CALLER_RULE)
     hint = call.service_hint
     if rule.service_name and hint and "${" not in hint:
@@ -235,7 +235,9 @@ def _caller_rule(link: Link, call, targets: list[Target], apis: list[dict], matc
             link.ambiguous_by = "service_name"
         if named:
             return
-    key = _property_key(call) if rule.property_key else None
+    # the old Spring linker read the property key only for a caller Compose runs (_compose_for_module): a module
+    # that two Compose services build, or none, has no deployment to say which services it reaches
+    key = _property_key(call) if rule.property_key and caller is not None and caller.compose else None
     if key is None:
         return
     found = _by_property(key, targets)
