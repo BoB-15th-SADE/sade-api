@@ -78,6 +78,10 @@ def link_targets(ledger, analysis, compose) -> list[Target]:
     targets = targets_from(ledger) + _other_targets(analysis, compose, {item.service for item in ledger.configs})
     by_name = {target.name: target for target in targets}
     services = {node_id: node["name"] for node_id, node in analysis.nodes.items() if node["kind"] == "service"}
+    for node in analysis.nodes.values():
+        if node["kind"] == "service" and node["name"] in by_name:
+            by_name[node["name"]].aliases.update(alias["name"] for alias in node.get("aliases") or ()
+                                                 if isinstance(alias, dict) and isinstance(alias.get("name"), str))
     for key, service in sorted(compose.services.items()) if compose is not None else ():
         if service.build_context is None or service.profiles:
             continue

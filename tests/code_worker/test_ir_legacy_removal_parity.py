@@ -402,12 +402,15 @@ LINKED = [("Front.java:2", "service", "back-service", API), ("Front.java:3", "se
           ("Front.java:4", "http_endpoint", "back-service", None), ("Front.java:5", "service", "back-service", None)]
 UNLINKED = [("Front.java:2", "http_endpoint", "worker", None), ("Front.java:3", "http_endpoint", "app", None),
             ("Front.java:4", "http_endpoint", "back-service", None), ("Front.java:5", "http_endpoint", "app", None)]
+# fourth review (R6): back-service (spring.application.name) is no Compose host; the call keeps its address and says why
+NAME_REASON = ("SERVICE_TARGET_UNVERIFIED", "/edges/2")
 
 
 @pytest.mark.parametrize("compose, expected, issues", [
     (BACK_BUILT + "  front:\n    build: ./front\n  other:\n    build: ./other\n", LINKED,
-     [("TARGET_API_UNRESOLVED", "/edges/3/target_api")]),
-    (BACK_BUILT + "  front:\n    build: ./front\n", LINKED, [("TARGET_API_UNRESOLVED", "/edges/3/target_api")]),
+     [("TARGET_API_UNRESOLVED", "/edges/3/target_api"), NAME_REASON]),
+    (BACK_BUILT + "  front:\n    build: ./front\n", LINKED,
+     [("TARGET_API_UNRESOLVED", "/edges/3/target_api"), NAME_REASON]),
     (BACK_BUILT + "  other:\n    build: ./other\n", UNLINKED,
      [("SERVICE_TARGET_UNVERIFIED", f"/edges/{index}") for index in range(4)]),
 ], ids=["all-in-compose", "node-service-not-in-compose", "spring-caller-not-in-compose"])
