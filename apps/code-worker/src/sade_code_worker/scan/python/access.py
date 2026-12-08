@@ -908,6 +908,8 @@ def middleware(values, kind, module, node, site) -> Middleware:
     def constant(name: str) -> str | None:
         target = values.resolve_name(module, name) if re.fullmatch(r"[A-Za-z_]\w*", name) else None
         return target[1].text(target[2]) if target and target[0] == "assign" else None
+    # a header the middleware sets on its response (`resp.headers["x-app"] = "1"`) is no credential it reads
+    read = RESPONSE_HEADER_WRITE.sub("", module.text(node))
     for statement in (node.child_by_field_name("body") or node).named_children:
         text = module.text(statement)
         handed = _handed(values, module, statement, requests, nexts)
@@ -934,13 +936,12 @@ def middleware(values, kind, module, node, site) -> Middleware:
                 found.unknown = found.unknown or f"middleware {found.name} at {site['file']}:{site['line']} " \
                     "decides by a path condition that is not a literal"
                 continue
-        if REJECT.search(text) and found.everywhere is None:
+        # a rejection by a middleware reading no credential (an IP block list) is no authentication
+        if REJECT.search(text) and found.everywhere is None and                 (CREDENTIAL.search(read) or handed and handed[0] == "reject"):
             found.everywhere = {**_site(module, statement), "kind": _kind(text)}
     found.verifies = found.verifies or any(
         item.type == "call" and values.external(module, item.child_by_field_name("function")) in VERIFY
         for item in walk(node))
-    # a header the middleware sets on its response (`resp.headers["x-app"] = "1"`) is no credential it reads
-    read = RESPONSE_HEADER_WRITE.sub("", module.text(node))
     if found.everywhere is None and not found.when and CREDENTIAL.search(read):
         found.unknown = found.unknown or f"middleware {found.name} at {site['file']}:{site['line']} reads a " \
             "credential and no rejection was read"

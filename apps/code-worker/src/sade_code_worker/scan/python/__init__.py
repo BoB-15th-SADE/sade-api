@@ -1219,8 +1219,13 @@ def _middleware(project, values, module, node, cls, keywords, apps) -> None:
     project backend of an AuthenticationMiddleware(backend=...) (fastapi.md F-REQ-13 E-4), for each app it is added
     to (None: the app is not known)."""
     name = (values.external(module, cls) if cls is not None else None) or ""
+    # BaseHTTPMiddleware(dispatch=f) runs f per request, as @app.middleware("http") does
+    dispatch = _endpoint(values, module, keywords.get("dispatch")) \
+        if name.rsplit(".", 1)[-1] == "BaseHTTPMiddleware" else None
     for app in apps:
-        if name.rsplit(".", 1)[-1] not in PLAIN_MIDDLEWARE:
+        if dispatch is not None:
+            project.middleware.append(("function", *dispatch, module.site(node), app))
+        elif name.rsplit(".", 1)[-1] not in PLAIN_MIDDLEWARE:
             project.middleware.append(("class", module, cls, module.site(node), app))
         if name.rsplit(".", 1)[-1] == "AuthenticationMiddleware" and keywords.get("backend") is not None:
             project.middleware.append(("backend", module, keywords["backend"], module.site(node), app))
