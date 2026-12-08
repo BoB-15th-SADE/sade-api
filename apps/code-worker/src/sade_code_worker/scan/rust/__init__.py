@@ -164,5 +164,5 @@ def analyze_rust(files: dict[str, str], compose, *, scan_root: str | None = None
                                                f"{unit.directory}"})
     analysis = Analysis([], {}, nodes, [], inventory_issues, flow_issues)
     analysis.ir_ledger = ledger
-    clean_analysis(analysis)
+    clean_analysis(analysis, files)
     return analysis

@@ -348,7 +348,7 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
     analysis.ir_ledger = ledger
     if apis:
         analysis.privacy_flows = privacy.output()
-    clean_analysis(analysis)
+    clean_analysis(analysis, files)
     return analysis
 
 
