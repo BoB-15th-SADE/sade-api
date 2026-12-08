@@ -107,6 +107,10 @@ def _servers_without_project(files: dict[str, str], scan_root: str | None, proje
     return issues
 
 
+# a folder no import can name, read only when it is not an example, a test or a tool (examples/basic-app, load-test)
+NOT_SERVICE_FOLDER = re.compile(r"/[^/]*(?:example|sample|demo|test|bench|load|locust|script|doc|tool)")
+
+
 def _modules(project: Project, files: dict[str, str], issues: list[dict]) -> None:
     for path, text in sorted(files.items()):
         if not path.endswith(".py") or not (project.directory == "." or path.startswith(project.directory + "/")):
@@ -116,7 +120,11 @@ def _modules(project: Project, files: dict[str, str], issues: list[dict]) -> Non
         # a file under a folder no import can name (user-service/main.py) is still read: run as a script or with
         # --app-dir, its routes are served
         relative = path if project.directory == "." else path[len(project.directory) + 1:]
-        names = module_names(path, project.directory) or [relative.removesuffix(".py").replace("/", ".")]
+        names = module_names(path, project.directory)
+        if not names and not NOT_SERVICE_FOLDER.search("/" + relative.rsplit("/", 1)[0].lower()):
+            names = [relative.removesuffix(".py").replace("/", ".")]
+        if not names:
+            continue
         module = parse(path, text, names[0])
         if module.root.has_error:
             issues.append({"code": "PYTHON_PARSE", "at": "/apis",
@@ -851,6 +859,12 @@ DISCOVERY = re.compile(r"\b(?:iter_modules|walk_packages|listdir|scandir|walk|gl
                        r"\s*\(")
 
 
+def _shown(module, node) -> str:
+    """A router expression for an issue: a call without its arguments (a literal there may be a secret)."""
+    callee = node.child_by_field_name("function") if node.type == "call" else None
+    return safe_text(module.text(callee))[:80] + "(...)" if callee is not None else safe_text(module.text(node))[:80]
+
+
 def _runtime_router(project, values, objects, module, node, receiver, child_node, verb, issues) -> None:
     """Spec 7: a router found at run time (a file or package walk, a module imported by a name string) is not read;
     say so, so the scan is partial rather than silently short of those routes. Its routes are not looked for."""
@@ -887,7 +901,7 @@ def _runtime_router(project, values, objects, module, node, receiver, child_node
     elif verb == "include_router":       # a library's router (fastapi_users.get_auth_router()), another package's
         issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
                        "detail": f"{module.path}:{module.line(node)}: include_router takes "
-                                 f"{safe_text(module.text(child_node))[:80]}, a router the scan did not read (from a "
+                                 f"{_shown(module, child_node)}, a router the scan did not read (from a "
                                  "library or outside the project, or a factory's result); its routes are not listed"})
 
 
@@ -1059,7 +1073,8 @@ def _assigned(project, values, objects, module, node) -> None:
     positional, keywords = arguments(right)
     wrapped = positional[0] if positional else keywords.get("app")
     name = ((values.external(module, callee) if callee is not None else None) or module.text(callee)).rsplit(".", 1)[-1]
-    if wrapped is None or not name[:1].isupper() or name in PLAIN_MIDDLEWARE | NOT_WRAPPERS:
+    if wrapped is None or not name[:1].isupper() or name in PLAIN_MIDDLEWARE | NOT_WRAPPERS or \
+            module.text(left) != module.text(wrapped):     # admin = Admin(app, engine) uses the app, wraps nothing
         return
     for obj in _objects_of(project, values, objects, module, wrapped):
         if obj.kind == "app":

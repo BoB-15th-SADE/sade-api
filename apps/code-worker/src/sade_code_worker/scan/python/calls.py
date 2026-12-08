@@ -40,7 +40,8 @@ SQL_CONTROL = {"BEGIN", "START", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOIN
 SQL_DDL = {"CREATE", "ALTER", "DROP", "COMMENT"}
 SENSITIVE_QUERY = re.compile(r"(?i)token|key|secret|passw(or)?d|pwd|auth|signature|sig|session|credential")
 # getattr(requests, verb)(url) / getattr(client, method)(...): the request is sent, its method is not known
-DYNAMIC_VERB = re.compile(r"\bgetattr\(\s*(httpx|requests|aiohttp|[\w.]*(?:client|session))\s*,", re.IGNORECASE)
+# the library modules by name; a client variable is told by its type (_call)
+DYNAMIC_VERB = re.compile(r"\bgetattr\(\s*(httpx|requests|aiohttp)\s*,")
 TEST_FILE = re.compile(r"(test_.*|.*_test\.py|conftest\.py)$")
 
 REDIS_FACTORIES = {"redis.Redis", "redis.StrictRedis", "redis.from_url", "redis.Redis.from_url",
@@ -291,6 +292,18 @@ def _unsupported(project, values: Values) -> list[dict]:
             issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
                            "detail": f"{module.path}:{line} picks the HTTP method of {match.group(1)} at run time "
                                      "(getattr); that request is not read"})
+    for module in sorted(set(project.modules.values()), key=lambda item: item.path):
+        if TEST_FILE.match(module.path.rsplit("/", 1)[-1]):
+            continue
+        for node in walk(module.root):          # executor.map(requests.get, urls), functools.partial(requests.post)
+            if node.type not in ("identifier", "attribute") or node.parent is None or \
+                    node.parent.type != "argument_list":
+                continue
+            library, _, verb = (_external(values, module, node) or "").rpartition(".")
+            if library in HTTP_FUNCTIONS and verb in HTTP_FUNCTIONS[library]:
+                issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
+                               "detail": f"{module.path}:{module.line(node)} passes {library}.{verb} on as a function; "
+                                         "the request it makes is not read"})
     databases = re.compile(r"^\s*(?:from|import)\s+(" + "|".join(map(re.escape, PYTHON_DB_IMPORTS)) + r")(?!\w)",
                            re.M)
     for module in sorted(set(project.modules.values()), key=lambda item: item.path):

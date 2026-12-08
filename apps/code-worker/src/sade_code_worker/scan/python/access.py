@@ -21,6 +21,7 @@ Judgement:
   anonymous   everything read and nothing about a credential (A8)
 """
 
+import builtins
 import re
 from dataclasses import dataclass, field
 
@@ -483,6 +484,7 @@ def decorator(values, module, node, found: Found) -> None:
 # who the caller is, as a middleware leaves it on the request: request.user / .auth, request.state.user
 IDENTITY = re.compile(r"\w+\.(?:user|auth|state\.\w*(?:user|principal|identity|claims|auth|token|jwt|"
                       r"account|subject|scope|permission|role)\w*)", re.IGNORECASE)
+SCOPE_IDENTITY = re.compile(r"""\w+\.scope\[\s*["'](?:user|auth)["']\s*\]""")
 # a credential by its name (header / cookie key, parameter or local name); a bare .headers / .cookies read is not one
 CREDENTIAL_NAME = re.compile(r"\.user\b|authori[sz]ation|token|credential|api[_-]?key|session", re.IGNORECASE)
 
@@ -547,6 +549,10 @@ def handler_checks(values, module, function, found: Found) -> None:
         # request.user / request.auth (Starlette AuthenticationMiddleware) and request.state.user (a middleware's
         # result): who the caller is, read by the handler (review of #165)
         if node.type == "attribute" and IDENTITY.fullmatch(module.text(node)) and \
+                module.text(node).split(".", 1)[0] in requests:
+            found.handler_reads.append(_site(module, node))
+        # request.scope["user"] / ["auth"]: what AuthenticationMiddleware sets, read without the property
+        if node.type == "subscript" and SCOPE_IDENTITY.fullmatch(module.text(node)) and \
                 module.text(node).split(".", 1)[0] in requests:
             found.handler_reads.append(_site(module, node))
         if node.type in ("call", "subscript") and re.match(r"\w+\.(?:headers|cookies)\b", module.text(node)) and \
@@ -738,6 +744,29 @@ def middleware(values, kind, module, node, site) -> Middleware:
     return found
 
 
+BUILTINS = frozenset(dir(builtins))
+
+
+def _instance_method(values, module, callee):
+    """The project method `name.method` calls when name is assigned an instance of a project class ((module,
+    function)), "library" for an external callee or an instance of an external class, None otherwise."""
+    if values.external(module, callee) is not None or callee.type == "identifier" and             module.text(callee) in BUILTINS and values.resolve(module, callee) is None:   # isinstance(request, X)
+        return "library"
+    receiver = callee.child_by_field_name("object") if callee.type == "attribute" else None
+    found = values.resolve(module, receiver) if receiver is not None and receiver.type == "identifier" else None
+    if not (found and found[0] == "assign" and found[2].type == "call"):
+        return None
+    owner, value = found[1], found[2]
+    function = value.child_by_field_name("function")
+    if values.external(owner, function) is not None:
+        return "library"
+    cls = values.resolve(owner, function) if function.type in ("identifier", "attribute") else None
+    if not (cls and cls[0] == "class"):
+        return None
+    method = _method(cls[1], cls[2], module.text(callee.child_by_field_name("attribute")))
+    return (cls[1], method) if method is not None else None
+
+
 def _handed(values, module, node, requests: set, nexts: set, depth: int = 0, project_only: bool = False):
     """What the calls in node that are handed the request do (a middleware delegating its check, `await
     check(request)`): ("reject", "401" / "403", verifies) when a project function on the way rejects; ("unknown", why)
@@ -758,7 +787,14 @@ def _handed(values, module, node, requests: set, nexts: set, depth: int = 0, pro
         target = values.resolve(module, callee) if external is None and callee.type in ("identifier", "attribute") \
             else None
         if project_only and not (target and target[0] == "function") and depth < DEPTH:
-            continue                     # a handler hands the request to libraries all the time (templates, limits)
+            # a handler hands the request to libraries all the time (templates, limits): an object built by a
+            # library class is skipped; a project class's method (auth.verify(request)) is followed; what is not
+            # resolved at all is not read (unknown)
+            method = _instance_method(values, module, callee)
+            if method == "library":
+                continue
+            if method is not None:
+                target = ("function", *method)
         if not (target and target[0] == "function") or depth >= DEPTH:
             unknown = unknown or (f"hands the request to {text} at {module.path}:{module.line(item)}, which is not "
                                   "read")

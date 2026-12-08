@@ -38,7 +38,7 @@ app.include_router(users.get_auth_router(None), prefix="/auth")
 app.include_router(shared)
 ''')
     found = _codes(analysis, "API_MAPPING_UNRESOLVED")
-    assert any("main.py:6: include_router takes users.get_auth_router(None)" in item for item in found)
+    assert any("main.py:6: include_router takes users.get_auth_router(...)" in item for item in found)
     assert any("main.py:7: include_router takes shared" in item for item in found)
 
 
@@ -158,3 +158,87 @@ def var():
 '''))
     assert {("GET", "/enum"), ("POST", "/enum")} <= set(rows)
     assert any(path == "/var" for _, path in rows)              # its method unknown, the route still listed
+
+
+# second independent review (after 391fb81)
+def test_a_credential_check_in_a_project_class_method_the_handler_calls_is_not_anonymous():
+    analysis = _scan('''class Auth:
+    def verify(self, request):
+        if not request.headers.get("authorization"):
+            raise HTTPException(status_code=401)
+
+auth = Auth()
+
+@app.get("/a")
+def a(request: Request):
+    auth.verify(request)
+    return 1
+
+@app.get("/b")
+def b(request: Request):
+    return request.scope["user"]
+
+@app.get("/c")
+def c(request: Request):
+    return isinstance(request, Request)
+''')
+    rows = _rows(analysis)
+    assert _mode(rows[("GET", "/a")]) is None and _mode(rows[("GET", "/b")]) is None
+    assert _mode(rows[("GET", "/c")]) == "anonymous"            # a builtin taking the request is no check
+
+
+def test_an_http_function_passed_on_as_a_function_is_reported():
+    analysis = _scan('''import functools
+import requests
+from concurrent.futures import ThreadPoolExecutor
+
+@app.get("/a")
+def a():
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(requests.get, ["http://orders:8000/orders"]))
+    send = functools.partial(requests.post, "http://orders:8000/orders")
+    return send(json={})
+''', requirements="fastapi\nrequests\n")
+    assert _codes(analysis, "HTTP_CLIENT_UNRESOLVED") == [
+        "main.py:10 passes requests.get on as a function; the request it makes is not read",
+        "main.py:11 passes requests.post on as a function; the request it makes is not read"]
+
+
+def test_an_app_used_by_a_library_object_is_no_middleware():
+    rows = _rows(_scan('''from sqladmin import Admin
+admin = Admin(app, None)
+
+@app.get("/a")
+def a():
+    return 1
+'''))
+    assert _mode(rows[("GET", "/a")]) == "anonymous"
+
+
+def test_getattr_on_a_database_session_is_no_http_request():
+    analysis = _scan('''db_session = make()
+
+@app.get("/a")
+def a():
+    getattr(db_session, "close")()
+    return 1
+''')
+    assert _codes(analysis, "HTTP_CLIENT_UNRESOLVED") == []
+
+
+def test_examples_and_load_tests_in_folders_no_import_can_name_are_not_services():
+    files = {"requirements.txt": "fastapi\nrequests\n",
+             "main.py": HEAD + '\n@app.get("/real")\ndef real():\n    return 1\n',
+             "examples/basic-app/demo.py": HEAD + '\n@app.get("/demo")\ndef demo():\n    return 1\n',
+             "load-test/locustfile.py": "import requests\n\ndef hit():\n    requests.get('http://x/orders')\n"}
+    analysis = _scan("", files=files)
+    assert set(_rows(analysis)) == {("GET", "/real")}
+    assert list(analysis.ir_ledger.calls.values()) == []
+
+
+def test_a_router_built_with_a_literal_does_not_show_the_literal():
+    analysis = _scan('''from shared_pkg import make_router
+app.include_router(make_router("s3cr3tValue"))
+''')
+    found = _codes(analysis, "API_MAPPING_UNRESOLVED")
+    assert found and not any("s3cr3tValue" in item for item in found)
