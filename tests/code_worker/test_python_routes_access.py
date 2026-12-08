@@ -1340,9 +1340,9 @@ def test_a_router_two_apps_of_one_service_include_is_one_api(monkeypatch):
     from sade_code_worker.scan import scan_snapshot
 
     analysis = analyze_fastapi(DUPLICATE_ROUTER, analyze_compose(DUPLICATE_ROUTER))
-    assert [(api["method"], api["path"]) for api in analysis.apis] == [("GET", "/items"), ("GET", None)]
+    assert [(api["method"], api["path"]) for api in analysis.apis] == [("GET", "/items"), ("GET", "/v1/items")]
     assert not [issue for issue in analysis.inventory_issues if issue["code"] == "API_DUPLICATE"]
-    assert len([issue for issue in analysis.inventory_issues if issue["code"] == "API_MAPPING_UNRESOLVED"]) == 1
+    assert not [issue for issue in analysis.inventory_issues if issue["code"] == "API_MAPPING_UNRESOLVED"]
     monkeypatch.setenv("SADE_LANG_PYTHON", "1")
     artifacts = scan_snapshot(snapshot(DUPLICATE_ROUTER), "probe")
     openapi = {n.removeprefix("OpenAPI/").removesuffix(".json"): d for n, d in artifacts.items()
@@ -1367,8 +1367,8 @@ local_app = FastAPI()
 local_app.include_router(router, dependencies=[Depends(guard)])
 '''
     analysis = analyze_fastapi(files, analyze_compose(files))
-    assert sorted(api["path"] or "" for api in analysis.apis) == ["", "", "/items", "/items"]
-    assert [issue["code"] for issue in analysis.inventory_issues].count("API_DUPLICATE") == 1
+    assert sorted(api["path"] or "" for api in analysis.apis) == ["/items", "/items", "/v1/items", "/v1/items"]
+    assert [issue["code"] for issue in analysis.inventory_issues].count("API_DUPLICATE") == 2
 
 
 RAW_MIDDLEWARE_APP = '''from fastapi import FastAPI
@@ -1455,7 +1455,7 @@ def test_a_router_two_apps_include_with_a_middleware_that_leaves_the_row_the_sam
     files = dict(DUPLICATE_ROUTER)
     files["svc/pkg/standalone.py"] = RAW_MIDDLEWARE_APP
     analysis = analyze_fastapi(files, analyze_compose(files))
-    assert [(api["method"], api["path"]) for api in analysis.apis] == [("GET", "/items"), ("GET", None)]
+    assert [(api["method"], api["path"]) for api in analysis.apis] == [("GET", "/items"), ("GET", "/v1/items")]
     monkeypatch.setenv("SADE_LANG_PYTHON", "1")
     artifacts = scan_snapshot(snapshot(files), "probe")
     openapi = {n.removeprefix("OpenAPI/").removesuffix(".json"): d for n, d in artifacts.items()

@@ -467,15 +467,6 @@ app.router.dependencies += [Depends(verify)]
 def a():
     return 1
 ''',
-    "status-by-name": '''from http import HTTPStatus
-app = FastAPI()
-
-@app.get("/a")
-def a(request: Request):
-    if request.client.host != "10.0.0.1":
-        return Response(status_code=HTTPStatus.FORBIDDEN)
-    return 1
-''',
     "middleware-raises-custom": '''class Blocked(Exception):
     pass
 

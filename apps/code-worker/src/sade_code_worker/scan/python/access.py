@@ -26,6 +26,7 @@ Judgement:
 import builtins
 import re
 from dataclasses import dataclass, field
+from http import HTTPStatus
 
 from sade_code_worker.scan.ir.sanitize import safe_text
 from sade_code_worker.scan.python.generator import Factory
@@ -37,8 +38,11 @@ DEPENDS = {"fastapi.Depends", "fastapi.Security", "fastapi.params.Depends", "fas
 # a token is "verified" when a PyJWT / python-jose decode or a digest comparison is called, or a dependency compares a
 # header / cookie it reads and rejects; a credential handed to another library leaves verification unknown (opaque)
 VERIFY = {"jwt.decode", "jose.jwt.decode", "jwt.api_jwt.decode", "secrets.compare_digest", "hmac.compare_digest"}
-REJECT = re.compile(r"\b40[13]\b|HTTP_40[13]_")
-REJECT_ANY = re.compile(r"HTTPException\s*\(\s*(?:status_code\s*=\s*)?(?:\d|status\.HTTP_4)|\b4\d\d\b")
+# http.HTTPStatus names too (HTTPStatus.UNAUTHORIZED is 401); the 4xx names are read from the standard library
+CLIENT_ERRORS = "|".join(sorted(status.name for status in HTTPStatus if 400 <= status.value < 500))
+REJECT = re.compile(r"\b40[13]\b|HTTP_40[13]_|\bHTTPStatus\.(?:UNAUTHORIZED|FORBIDDEN)\b")
+REJECT_ANY = re.compile(r"HTTPException\s*\(\s*(?:status_code\s*=\s*)?(?:\d|status\.HTTP_4|(?:http\.)?HTTPStatus\.(?:"
+                        + CLIENT_ERRORS + r")\b)|\b4\d\d\b")
 READS = re.compile(r"\b(?:Header|Cookie|Query)\s*\(|\.(?:headers|cookies)\b")
 CREDENTIAL = re.compile(r"\.(?:headers|cookies|user)\b|authori[sz]ation|token|credential|api_?key|session",
                         re.IGNORECASE)
@@ -84,7 +88,7 @@ def _site(module, node) -> dict:
 
 
 def _kind(text: str) -> str:
-    return "403" if re.search(r"\b403\b|HTTP_403", text) else "401" if REJECT.search(text) else "other"
+    return "403" if re.search(r"\b403\b|HTTP_403|HTTPStatus\.FORBIDDEN\b", text) else "401" if REJECT.search(text) else "other"
 
 
 # A8 narrowed (review of #165, third round): a route is anonymous only when nothing that runs for it (its dependencies,
@@ -155,7 +159,8 @@ def _touch(values, module, node, requests) -> str | None:
     text = module.text(node)
     if node.type == "raise_statement":
         return "raises an exception (it may answer 401 / 403, or an exception handler may)"
-    if node.type == "integer" and text in ("401", "403") or node.type == "identifier" and STATUS_NAME.fullmatch(text):
+    if node.type == "integer" and text in ("401", "403") or node.type == "identifier" and STATUS_NAME.fullmatch(text) or \
+            node.type == "attribute" and re.fullmatch(r"(?:http\.)?HTTPStatus\.(?:UNAUTHORIZED|FORBIDDEN)", text):
         return f"names {text}"
     if node.type == "keyword_argument" and module.text(node.child_by_field_name("name")) == "status_code" or \
             node.type == "pair" and re.fullmatch(r"""["']status["']""", module.text(node.child_by_field_name("key"))):
