@@ -33,6 +33,8 @@ class Target:
     built: set[str] = field(default_factory=set)          # a Spring module's build-folder keys: not for Spring callers
     config_ports: set[int] = field(default_factory=set)   # values of the target policy's port_key (server.port)
     module: str | None = None                             # the source folder (a Spring module)
+    aliases: set[str] = field(default_factory=set)        # the service node's other names (spring.application.name):
+                                                          # never linked by, only named in SERVICE_TARGET_UNVERIFIED
 
     def __post_init__(self):
         if self.compose:
@@ -55,6 +57,7 @@ class Link:
     ambiguous_by: str | None = None                       # without an address: service_name | property_key
     candidates: list[str] = field(default_factory=list)   # the services a property key names (ambiguous_by)
     weak: bool = False                                    # reached only by the target's assumed default port
+    unverified: bool = False                              # the host names a service the common rule does not reach
 
 
 def endpoint(url: str | None):
@@ -176,6 +179,24 @@ def _named(host: str, caller: Target | None, targets: list[Target], common: str,
     return {target.name for target in targets if host.lower() in target.hosts}
 
 
+def _unreached(host: str, caller: Target, targets: list[Target], compose) -> str | None:
+    """Why a host that names a service of the scan links nothing under decision 1 (review of #134): a Compose service key
+    or alias the caller's networks do not reach, or a service name (spring.application.name, a package name) that is no
+    Compose host. The link stays an address; the reason names the services, as for a caller outside Compose."""
+    keys = {key for key, service in compose.services.items()
+            if key == host or any(host in aliases for aliases in service.aliases.values())}
+    reached = set().union(*(compose.host_candidates(key, host) for key in sorted(caller.composes)))
+    same = sorted(target.name for target in targets if (target.composes | target.built) & (keys - reached))
+    if same:
+        return f"the Compose service {host} is not on the caller's networks; services of that name: {', '.join(same)}"
+    same = sorted(target.name for target in targets
+                  if host.lower() in {target.name.lower()} | {alias.lower() for alias in target.aliases})
+    if same:
+        return (f"{host} is a service name, not a Compose service on the caller's networks; "
+                f"services of that name: {', '.join(same)}")
+    return None
+
+
 def _port_ok(target: Target, scheme: str | None, port: int | None) -> bool:
     """The target rule: does the URL's port reach this service."""
     rule = policy.TARGET_RULES.get(target.framework, policy.NO_TARGET_RULE)
@@ -266,13 +287,18 @@ def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, matc
             _caller_rule(link, call, targets, apis, match, by_name.get(call.service))
             continue
         caller = by_name.get(call.service)
-        candidates = {name for name in _named(host, caller, targets, common, compose, merged)
-                      if _port_ok(by_name[name], scheme, port)}
+        named = _named(host, caller, targets, common, compose, merged)
+        candidates = {name for name in named if _port_ok(by_name[name], scheme, port)}
         if common == "spring" and (compose is None or caller is None or not caller.composes):
             # decision 6, case 5: without the caller's deployment no name resolves; say which services carry it
             same = sorted(target.name for target in targets if host.lower() in target.hosts)
             link.reasons.append("the caller has no deployment information (not in Compose)"
                                 + (f"; services of that name: {', '.join(same)}" if same else ""))
+        elif common == "spring" and not named:
+            reason = _unreached(host, caller, targets, compose)
+            if reason:
+                link.reasons.append(reason)
+                link.unverified = True
         if common == "node" and call.service in candidates and len(candidates) > 1:
             candidates.discard(call.service)
         if len(candidates) != 1:

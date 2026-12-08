@@ -21,6 +21,8 @@ What the output kept from the old linkers' order of work (linking.py named any s
 key, then the IR took that link back): an address the old rule names one service by (link_calls common "node",
 replay) keeps basis configured_address, and says why it is not linked with SERVICE_TARGET_UNVERIFIED when the link
 has reasons (decision 5). A Spring-only scan never ran that rule (replay=False).
+A host that names a service of the scan the common rule does not reach (a service name, a Compose key on another
+network: links._unreached) keeps its address and says so with SERVICE_TARGET_UNVERIFIED in any scan (review of #134).
 Issues go where the output had them before the old linkers were removed (_place): a site the old linker linked as the
 IR does at the old linker's place (the Spring analyzer's, among its route issues by edge, Ledger.linked_at; the old name
 rule's right after the analyzers, by edge), a site the IR linked otherwise or a dropped call after those, by site.
@@ -111,7 +113,7 @@ def _write(analysis, index: int, edge: dict, link, context, issues: list) -> boo
     if link.ambiguous:
         issues.append({"code": "SERVICE_TARGET_AMBIGUOUS", "at": at,
                        "detail": "Multiple services match the HTTP address host " + str(link.host)})
-    elif named and link.reasons:
+    elif (named or link.unverified) and link.reasons:
         issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": at, "detail": "; ".join(link.reasons)})
     return True
 

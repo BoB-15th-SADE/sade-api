@@ -263,6 +263,7 @@ def test_an_openfeign_declared_url_links_as_the_existing_output(annotation, opti
 def test_the_common_rule_reaches_only_names_of_the_callers_compose_networks():
     # decision 6 (EXPECTED_CHANGES N1-N3, S4): the Spring rule for every framework; the old name rule (linking.py)
     # linked line 23 and both line 7 calls
+    # R6 (fourth review): the OTel name (line 23) and the other network (reports line 7) say why with UNVERIFIED
     rows, issues = _http_rows("link_rules_shop")
     assert rows == {("members", 18, "service", "/orders/{id}"),        # case 1: alias order-api
                     ("members", 23, "http_endpoint", None),            # OTel name, no address
@@ -272,6 +273,10 @@ def test_the_common_rule_reaches_only_names_of_the_callers_compose_networks():
     assert sorted((issue["code"], issue["detail"]) for issue in issues) == [
         ("SERVICE_TARGET_AMBIGUOUS", "Multiple services match the HTTP address host shop-api"),
         # decision 5 (stage 7 review): the Compose-less caller keeps why the service of that name is not linked
+        ("SERVICE_TARGET_UNVERIFIED",
+         "order-svc is a service name, not a Compose service on the caller's networks; services of that name: order-svc"),
+        ("SERVICE_TARGET_UNVERIFIED",
+         "the Compose service orders is not on the caller's networks; services of that name: order-svc"),
         ("SERVICE_TARGET_UNVERIFIED",
          "the caller has no deployment information (not in Compose); services of that name: members")]
 

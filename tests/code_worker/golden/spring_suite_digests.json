@@ -4601,11 +4601,11 @@
  ],
  "tests/code_worker/test_service_rename_mapping.py::test_two_node_services_sharing_a_name_take_their_own_logs": [
   "analyze:98353eb604bcb4a31a76bfb847ff628c3967c1ddd4d3b0aea0cb947d1654bd89",
-  "scan:47c739435c7b91b65fccec33e80aadfa08d482938cdbe07e60af0ef8dd255dd9"
+  "scan:35a7a229ac01bce64f2c83d2bab72b52b9f575f24eb560ce17d16fbab223b0b0"
  ],
  "tests/code_worker/test_service_rename_mapping.py::test_two_spring_services_sharing_a_name_take_their_own_logs": [
   "analyze:22df9edaa79d1042e6b70ea6c9cd982908149176b8fa3c099c6be64e81fbc955",
-  "scan:e60c6446e31c6daf6b9b91588c0d9918c5a033c01213251305c8f9f4db34d2ff"
+  "scan:92cc4321ac168b83fa51c48a4e14345e7a3f9af845e0e11b84fc5e2cb42b7793"
  ],
  "tests/code_worker/test_spring_forms.py::test_add_path_prefix_applies_to_controllers_its_predicate_matches": [
   "scan:ea306ae5195300fe6ca6c9e86a9b410caa646788c72b027151234aba62361729"
