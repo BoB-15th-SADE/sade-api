@@ -12,12 +12,13 @@ loads). A configuration that is not static (forRootAsync factories, ConfigServic
 stays unresolved with DATABASE_UNRESOLVED.
 """
 
+import posixpath
 import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from sade_code_worker.scan.database_deployments import _host
-from sade_code_worker.scan.node.engine.node_eval import CallV, Const, Ctx, EnvDefault, ExtV, MemberV, ObjV
+from sade_code_worker.scan.node.engine.node_eval import CallV, Const, Ctx, EnvDefault, EnvValue, ExtV, MemberV, ObjV
 from sade_code_worker.scan.node.engine.node_index import line_of, text
 
 SCHEMES = {"postgres": "postgresql", "postgresql": "postgresql", "mysql": "mysql", "mariadb": "mariadb",
@@ -183,19 +184,63 @@ class DatabaseFinder:
         provider = re.search(r'\bprovider\s*=\s*"([^"]+)"', match.group(2))
         system = SCHEMES.get(provider.group(1), provider.group(1)) if provider else None
         url = re.search(r'\burl\s*=\s*(?:env\(\s*"([^"]+)"\s*\)|"([^"]+)")', match.group(2))
-        value = None
-        if url and url.group(2):
-            value = url.group(2)
-        elif url and url.group(1) in self.env:
-            value, source = self.env[url.group(1)]
+        key = url.group(1) if url else None
+        value = url.group(2) if url else None
+        problem = "Prisma datasource URL is missing or cannot be resolved from its schema or config"
+        if url is None and not re.search(r'\burl\s*=', match.group(2)):
+            config = self._prisma_config(path)
+            if config:
+                value, key, evidence = config
+        if key:
+            value, source = self.env.get(key, (None, None))
             if isinstance(source, dict) and source.get("file"):
                 evidence = {"file": source["file"], "line": source.get("line")}
-        if value is None:
-            return [Database("prisma", None, evidence, f"Prisma datasource url env(\"{url.group(1) if url else '?'}\") "
-                                                       f"is not set in the deployment configuration", connection_id)]
+            problem = f'Prisma datasource url env("{key}") is not set in the deployment configuration'
+        if not isinstance(value, str):
+            return [Database("prisma", None, evidence, problem, connection_id)]
         scheme, host, port, name = _from_url(value, system)
         return [Database("prisma", _node(scheme or system, host, port, name, evidence), evidence,
                          connection_id=connection_id)]
+
+    def _prisma_config(self, schema_path):
+        directory = self.a.ix.package_of(schema_path)
+        configs = [posixpath.normpath(posixpath.join(directory, "prisma.config." + ext))
+                   for ext in ("ts", "js", "mts", "cts", "mjs", "cjs")]
+        paths = [path for path in configs if path in self.a.ix.files]
+        if len(paths) != 1:
+            return None
+        config = self.ev.export_value(paths[0], "default")
+        if not (isinstance(config, CallV) and isinstance(config.callee, ExtV)
+                and config.callee.module == "prisma/config" and config.callee.path == ("defineConfig",)
+                and config.args):
+            return None
+        options = self.ev.ev(config.args[0], config.ctx)
+        if not isinstance(options, ObjV) or not options.complete or options.spreads:
+            return None
+        if "schema" in options.props:
+            selected = self._get(options, "schema")
+            if not isinstance(selected, str):
+                return None
+            target = posixpath.normpath(posixpath.join(directory, selected))
+            if schema_path != target and not schema_path.startswith(target + "/"):
+                return None
+        elif posixpath.relpath(schema_path, directory) not in {"prisma/schema.prisma", "schema.prisma"}:
+            return None
+        datasource = self.ev.obj_get(options, "datasource")
+        if not isinstance(datasource, ObjV) or datasource.spreads or "url" not in datasource.props:
+            return None
+        value = self.ev.obj_get(datasource, "url")
+        evidence = {"file": datasource.file.rel, "line": line_of(datasource.props["url"])}
+        if (isinstance(value, CallV) and isinstance(value.callee, ExtV) and value.callee.module == "prisma/config"
+                and value.callee.path == ("env",) and value.args):
+            key = self._const(self.ev.ev(value.args[0], value.ctx))
+            return None, key if isinstance(key, str) else None, evidence
+        if isinstance(value, EnvValue):
+            return None, value.env_name, evidence
+        if (isinstance(value, ExtV) and value.module == "global" and len(value.path) == 3
+                and value.path[:2] == ("process", "env")):
+            return None, value.path[2], evidence
+        return self._const(value), None, evidence
 
     def for_creator(self, creator, depth=0) -> Database | None:
         if depth >= 12:
@@ -207,6 +252,22 @@ class DatabaseFinder:
         callee = self.ev.deref(creator.callee)
         if isinstance(callee, MemberV):
             return self.for_creator(callee.base, depth+1)
+        if (isinstance(callee, ExtV) and callee.module == "@prisma/client"
+                and callee.path == ("PrismaClient",) and creator.args):
+            options = self.ev.ev(creator.args[0], creator.ctx)
+            if isinstance(options, ObjV) and "adapter" in options.props:
+                adapter = self.ev.obj_get(options, "adapter")
+                evidence = {"file": creator.file.rel, "line": line_of(creator.node)}
+                node = None
+                if (isinstance(adapter, CallV) and adapter.new and isinstance(adapter.callee, ExtV)
+                        and adapter.callee.module == "@prisma/adapter-pg" and adapter.callee.path == ("PrismaPg",)
+                        and adapter.args):
+                    options = self.ev.ev(adapter.args[0], adapter.ctx)
+                    url = self._get(options, "connectionString")
+                    evidence = {"file": adapter.file.rel, "line": line_of(adapter.node)}
+                    if isinstance(url, str):
+                        node = _node(*_from_url(url, "postgresql"), evidence)
+                return Database("prisma", node, evidence, None if node else "Prisma client adapter destination is unresolved")
         if isinstance(callee, ExtV) and callee.module.startswith("drizzle-orm/"):
             if callee.module == "drizzle-orm/pglite":
                 return Database("drizzle", None, {"file": creator.file.rel, "line": line_of(creator.node)},
