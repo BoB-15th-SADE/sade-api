@@ -1174,6 +1174,10 @@ class NodeSchemas:
                 more = self.zod_object(o, depth) if o is not None else self.deref(self._zod_arg(args[0], ctx, depth))
                 s.setdefault('properties', {}).update(more.get('properties') or {})
                 if more.get('required'): s['required'] = list(dict.fromkeys((s.get('required') or []) + more['required']))
+                if 'properties' not in more or isinstance(more.get('additionalProperties'), dict):
+                    # code-worker: an extension that is not resolved still adds keys: they stay unresolved, not dropped
+                    s['additionalProperties'] = more.get('additionalProperties') or unknown(
+                        'schema-reference', 'Extension `' + text(args[0], ctx.file.src)[:60] + '` not resolved.')
             elif name in ('pick', 'omit') and args:
                 o = self._obj_arg(args[0], ctx)
                 keys = list(o.props) if o is not None else []
@@ -1181,6 +1185,7 @@ class NodeSchemas:
                 keep = [k for k in props if (k in keys) == (name == 'pick')]
                 s['properties'] = {k: props[k] for k in keep}
                 if s.get('required'): s['required'] = [r for r in s['required'] if r in keep]
+                if name == 'pick': s.pop('additionalProperties', None)
             elif name == 'partial':
                 s.pop('required', None)
             elif name == 'required' and s.get('properties'):
@@ -1258,6 +1263,10 @@ class NodeSchemas:
         return s
 
     def _zod_arg(self, node, ctx, depth):
+        # code-worker: X.shape (as in Base.extend(X.shape) or {...X.shape}) is the fields of the object schema X
+        if node.type == 'member_expression' and text(node.child_by_field_name('property'), ctx.file.src) == 'shape':
+            if depth > 12: return unknown('schema-reference', '`' + text(node, ctx.file.src)[:60] + '` not resolved.')
+            return self.deref(self._zod_arg(node.child_by_field_name('object'), ctx, depth + 1))
         v = self.ev.ev(node, ctx)
         # the chain may start in another file (auth.Me.nullable() -> z.object({...}) in auth.ts): its calls are read
         # in the context the chain returns, the later ones switch back through the '__ctx__' markers
@@ -1271,16 +1280,26 @@ class NodeSchemas:
         return unknown('schema-reference')
 
     def zod_object(self, o, depth):
-        props, required = {}, []
+        props, required, extra = {}, [], None
+        # code-worker: spreads ({...Base.shape, x}) come first, the object's own keys override them
+        for n in o.spreads:
+            more = self.deref(self._zod_arg(n, o.ctx, depth + 1)) if n is not None and depth <= 12 else {}
+            if 'properties' not in more or isinstance(more.get('additionalProperties'), dict):
+                extra = more.get('additionalProperties') or unknown(
+                    'schema-reference', 'Spread `' + (text(n, o.file.src)[:60] if n is not None else '') + '` not resolved.')
+            props.update(more.get('properties') or {})
+            required += [r for r in more.get('required') or [] if r not in required]
         for k, n in o.props.items():
             if not hasattr(n, 'type'): continue
             s = self._zod_arg(n, o.ctx, depth)
             s = dict(s)
+            if k in required: required.remove(k)
             if s.pop('x-required', False): required.append(k)
             if '$ref' not in s: s.setdefault('x-sade-evidence', [o.file.evidence(n, 'validation-schema-field')])
             props[k] = s
         out = {'type': 'object', 'properties': props}
         if required: out['required'] = required
+        if extra is not None: out['additionalProperties'] = extra
         return out
 
     def yup(self, calls, ctx, depth):
