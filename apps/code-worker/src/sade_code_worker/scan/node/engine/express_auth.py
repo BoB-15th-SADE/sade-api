@@ -68,6 +68,8 @@ def library_policy(builder, descriptor):
             return result
         if not names or names - {"jwt", "bearer", "basic", "local", "anonymous"}:
             return result
+        if names == {"anonymous"}:
+            return {"mode": "anonymous"}
         result = {"mode": "optional" if "anonymous" in names else "required"}
         # passport-jwt permits custom/cookie extractors; its strategy name proves no transport.
         if names - {"anonymous"} == {"bearer"}:

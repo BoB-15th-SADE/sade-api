@@ -55,6 +55,33 @@ def test_express_records_library_and_source_auth_modes(setup, middleware, expect
         assert evidence["declarations"]
 
 
+@pytest.mark.parametrize("strategy", ["'anonymous'", "['anonymous']"])
+def test_passport_anonymous_only_is_anonymous_in_inventory_and_openapi(strategy):
+    artifact = scan("const passport=require('passport');\n"
+                    "app.get('/items',passport.authenticate(" + strategy + "),(req,res)=>res.json({ok:true}));")
+    code = rows(artifact)["/items"]["code"]
+    assert code["auth_evidence"] == {"mode": "anonymous", "conditions": [], "declarations": [], "checks": []}
+    assert code["access"] == []
+    assert len(code["access_declarations"]["items"]) == 1
+    doc = artifact["OpenAPI/api.json"]
+    assert doc["paths"]["/items"]["get"]["security"] == []
+    assert not doc.get("components", {}).get("securitySchemes")
+
+
+def test_passport_anonymous_does_not_override_a_custom_callback_or_a_later_guard():
+    artifact = scan("""
+const passport=require('passport');
+app.get('/callback',passport.authenticate('anonymous',(err,user)=>{}),(req,res)=>res.json({ok:true}));
+app.get('/guarded',passport.authenticate('anonymous'),(req,res)=>{
+  if (!req.headers.authorization) return res.status(401).end();
+  res.json({ok:true});
+});
+""")
+    apis = rows(artifact)
+    assert apis["/callback"]["code"]["auth_evidence"]["mode"] == "unknown"
+    assert apis["/guarded"]["code"]["auth_evidence"]["mode"] == "required"
+
+
 @pytest.mark.parametrize(("body", "expected"), [
     ("if (!req.headers.authorization) return res.status(401).end(); next();", "required"),
     ("const token=req.headers['authorization']; if (!token) return res.sendStatus(401); next();", "required"),
