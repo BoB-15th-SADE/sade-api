@@ -3704,6 +3704,8 @@ export interface components {
     PrivacySink: {
       /** Call */
       call?: string | null;
+      /** Column */
+      column?: string | null;
       /** Database */
       database?: string | null;
       /** File */

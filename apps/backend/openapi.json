@@ -10007,6 +10007,17 @@
             ],
             "title": "Call"
           },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
           "database": {
             "anyOf": [
               {

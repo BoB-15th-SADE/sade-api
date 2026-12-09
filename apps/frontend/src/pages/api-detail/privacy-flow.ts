@@ -46,7 +46,12 @@ export function sinkLabel(sink: PrivacySink): SinkLabel {
     // The database the call is linked to, by name or host, when it says more than the engine already does.
     const db = database && database.toLowerCase() !== engine?.toLowerCase() ? `${engine ?? 'DB'} (${database})` : engine ?? 'DB';
     const table = clean(sink.table);
+    const column = clean(sink.column);
     const read = READS.has((clean(sink.operation) ?? '').toLowerCase());
+    if (table && column && !read) {
+      const place = `${table}.${column}`;
+      return named({ text: 'Write to {db} column {place}', vars: { db, place } }, { text: 'Store {field} in {db} column {place}' }, guessed);
+    }
     if (table) {
       return read ? named({ text: 'Read from {db} table {table}', vars: { db, table } }, { text: 'Look up {db} table {table} by {field}' }, guessed)
         : named({ text: 'Write to {db} table {table}', vars: { db, table } }, { text: 'Store {field} in {db} table {table}' }, guessed);

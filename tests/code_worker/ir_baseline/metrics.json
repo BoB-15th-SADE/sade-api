@@ -134,8 +134,10 @@
    "anonymous": 1,
    "optional": 2
   },
-  "privacy_flows": 0,
-  "privacy_sinks": [],
+  "privacy_flows": 1,
+  "privacy_sinks": [
+   "http app/api/users/[id]/route.ts:8 -> {\"method\": \"POST\"}"
+  ],
   "issues": {
    "HTTP_CLIENT_UNRESOLVED": 1,
    "TYPE_UNRESOLVED": 2

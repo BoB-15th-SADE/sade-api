@@ -68,6 +68,8 @@ describe('flowSentence', () => {
     [{ kind: 'database', operation: 'read', repository: 'redis' }, 'email로 Redis 조회', 'Look up Redis by email'],
     [{ kind: 'database', operation: 'write', repository: 'pg', table: 'orders' },
       'email을 PostgreSQL orders 테이블에 저장', 'Store email in PostgreSQL table orders'],
+    [{ kind: 'database', operation: 'write', repository: 'pg', table: 'inquiry', column: 'contact_email' },
+      'email을 PostgreSQL inquiry.contact_email 컬럼에 저장', 'Store email in PostgreSQL column inquiry.contact_email'],
     [{ kind: 'database', operation: 'write', repository: 'ioredis' }, 'email을 Redis에 저장', 'Store email in Redis'],
     [{ kind: 'database', operation: 'read', repository: 'drizzle', table: 'user', system: 'postgresql' },
       'email로 PostgreSQL user 테이블 조회', 'Look up PostgreSQL table user by email'],

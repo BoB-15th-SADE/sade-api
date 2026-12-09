@@ -2220,8 +2220,11 @@
  "tests/code_worker/test_next_app_router.py::test_workspace_handler_picker_preserves_export_and_implementation_sites": [
   "scan:f96c970587ea7db10e3b3093809ddb2b83978fe12735acbecaa6a8f96eaa00a7"
  ],
+ "tests/code_worker/test_next_handler_evidence.py::test_next_app_json_request_values_follow_postgres_insert_bindings": [
+  "scan:88b77826db918671c2bcd177816892645a1e80762bf5b3aae8373e37d79f3370"
+ ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_auth_and_request_fields_follow_source_and_preserve_uncertainty": [
-  "scan:d826bd0e0061a9de751dcac9a8663cda473adff760d95564f63e680aa62f6af3"
+  "scan:6c844e3360fc4911acc41d660f0472f924582a412f1f515548bb8067be6416f5"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_boolean_and_throwing_auth_helpers_require_credentials": [
   "scan:695889ca794f1d41f6dff1629e081af13573e66705bcab5d42924eb4f177d7ad"
@@ -2230,13 +2233,13 @@
   "scan:a66a315df8d89ca02e6b493af59349a55b4d695826e275e073608d884485acdc"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_middleware_auth_requires_matching_route_and_real_denial": [
-  "scan:c4f3a97d5c6905ab021cd6ea30189b6858d0f594ece3859477c7b1560817d872"
+  "scan:4f19141573f48516043d7f97ec541d9f0fbce32ee3fd50a5e21a9273e29dbce4"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_records_explicit_access_checks_with_source": [
   "scan:b71a83d4c6d8a66356005528bd0c5e3d4b2f75d0f4451c40e95192a6ea964997"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_schema_binding_through_wrapper_and_imported_schema": [
-  "scan:c281414fc1faca83177a6ef8c1afec31aa6c78a7de1201cf79984d3cbf4f37d9"
+  "scan:2cc85081488a6d69a59c493d10048a6a2ebdaa8c365713e32ca6cd5bb5916ef5"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_pages_captured_method_list_requires_an_actual_guard": [
   "scan:e66f3f3994ba8060f1aa422233eb0107caf909b2e4c6b9b9ead40c53d90dbbb8"
