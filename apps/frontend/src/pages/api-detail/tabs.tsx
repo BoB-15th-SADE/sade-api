@@ -13,6 +13,7 @@ import { flowSentence, groupFlows } from './privacy-flow';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { PriorityManagement } from './priority';
 import { codeFileUrl } from './code-link';
+import { RouteAliases } from './route-aliases';
 
 export type DetailTab = 'overview' | 'fields' | 'manage';
 // Each tab answers one question. Summary: what is this API and is it a concern now. Fields: what data it carries.
@@ -149,6 +150,9 @@ function MoreDetails({ api }: { api: ApiDetail }) {
           {code.next_route.router === 'pages' ? 'Pages Router' : 'App Router'}
         </KeyValue>}
         {code?.next_route?.method_resolved === false && <KeyValue label={t('Method')}>{t('Unknown')}</KeyValue>}
+        {!!code?.next_route?.aliases?.length && <KeyValue label={t('Configured route aliases')}>
+          <RouteAliases code={code} />
+        </KeyValue>}
         {!!code?.deployment_registrations?.length && <KeyValue label={t('Deployment registration')}>
           {code.deployment_registrations.map(r => <div key={r.artifact}>
             {r.environment}, {r.deployment_version}, {r.build_id}

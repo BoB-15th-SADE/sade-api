@@ -1139,7 +1139,21 @@
                   "handler_resolved": {"type": "boolean"},
                   "catch_all": {"enum": ["optional", "required"]},
                   "router": {"enum": ["pages", "app"]},
-                  "method_resolved": {"type": "boolean"}
+                  "method_resolved": {"type": "boolean"},
+                  "aliases": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "required": ["path", "file", "line"],
+                      "properties": {
+                        "path": {"type": "string", "pattern": "^/"},
+                        "file": {"type": "string", "minLength": 1},
+                        "line": {"type": "integer", "minimum": 1}
+                      },
+                      "additionalProperties": false
+                    }
+                  }
                 }
               },
               "registration_chain": {

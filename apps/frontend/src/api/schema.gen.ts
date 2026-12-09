@@ -3135,6 +3135,8 @@ export interface components {
     };
     /** NextRoute */
     NextRoute: {
+      /** Aliases */
+      aliases?: components["schemas"]["NextRouteAlias"][];
       /** Automatic Methods */
       automatic_methods: ("HEAD" | "OPTIONS")[];
       /** Catch All */
@@ -3152,6 +3154,15 @@ export interface components {
        * @enum {string}
        */
       router?: "pages" | "app";
+    };
+    /** NextRouteAlias */
+    NextRouteAlias: {
+      /** File */
+      file: string;
+      /** Line */
+      line: number;
+      /** Path */
+      path: string;
     };
     /**
      * OpenApiDocumentView
