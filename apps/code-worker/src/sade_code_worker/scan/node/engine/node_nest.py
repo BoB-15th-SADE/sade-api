@@ -11,7 +11,7 @@ from .node_index import text, line_of, string_value, param_patterns, CLASS_TYPES
 from .node_eval import (Ctx, Const, Unknown, ObjV, ArrV, FuncV, ExtV, ClassV, InstV, MemberV, CallV, BudgetExceeded)
 from .node_schema import unknown, merge_object, decorators_of, decorator_parts
 from .node_handler import HandlerAnalyzer, HandlerFacts, Frame
-from .node_express import express_path, join_path, parse_doc, name_words
+from .node_express import express_path, join_path, parse_doc, name_words, AUTH_READ
 
 HTTP_DECORATORS = {'Get': 'GET', 'Post': 'POST', 'Put': 'PUT', 'Patch': 'PATCH', 'Delete': 'DELETE', 'Options': 'OPTIONS',
                    'Head': 'HEAD', 'All': '*', 'Sse': 'GET'}
@@ -44,6 +44,30 @@ API_RESPONSES = {'ApiOkResponse': 200, 'ApiCreatedResponse': 201, 'ApiAcceptedRe
                  'ApiInternalServerErrorResponse': 500, 'ApiNotImplementedResponse': 501, 'ApiBadGatewayResponse': 502,
                  'ApiServiceUnavailableResponse': 503, 'ApiGatewayTimeoutResponse': 504, 'ApiDefaultResponse': 'default'}
 PUBLIC_DECORATORS = {'Public', 'SkipAuth', 'AllowAnonymous', 'IsPublic', 'NoAuth', 'PublicRoute', 'Anonymous', 'SkipJwt'}
+PUBLIC_KEY = re.compile(r'public|anonym|skip_?(?:auth|jwt|guard)|no_?auth|allow_?(?:anonym|public|unauth)', re.I)
+PUBLIC_OPTION = re.compile(r'\b(?:public|isPublic|anonymous|allowAnonymous|skipAuth)\s*:\s*true\b')
+# a guard / middleware rejects a request without credentials: 401, or a missing request user
+REJECTS = re.compile(r'UnauthorizedException|HttpStatus\.UNAUTHORIZED|StatusCodes\.UNAUTHORIZED|\b401\b|isAuthenticated\s*\(')
+
+
+def route_matches(pattern, tail):
+    """A Nest route pattern of setGlobalPrefix({exclude}) / consumer.forRoutes() (path-to-regexp of Nest 8-10 and 11:
+    ':id', '*', '(.*)', '*name', '{*name}', '{/*name}', '{optional}') matches the route path `tail`, which is written
+    the same way (':id' in a route matches ':id' or any segment in the pattern)."""
+    out, i, p = '', 0, '/' + pattern.strip().strip('/')
+    while i < len(p):
+        if p.startswith('(.*)', i):
+            out, i = out + '.*', i + 4
+        elif p[i] == '*':
+            m = re.match(r'\*\w*', p[i:]); out, i = out + '.*', i + len(m.group())
+        elif p[i] == ':':
+            m = re.match(r':\w+\??', p[i:]); out, i = out + '[^/]+', i + len(m.group())
+        elif p[i] in '{}':
+            out, i = out + ('(?:' if p[i] == '{' else ')?'), i + 1
+        else:
+            out, i = out + re.escape(p[i]), i + 1
+    return re.fullmatch(out.rstrip('/') + '/?', '/' + tail.strip('/')) is not None
+
 ROLE_DECORATORS = re.compile(r'^(Roles?|HasRoles?|Permissions?|RequirePermissions?|RequireRoles?|Scopes?|Policies|CheckPolicies|'
                              r'Authorize|Auth|Allow|AllowRoles|Rbac)$')
 NEST_EXCEPTION_BODY = {'type': 'object', 'x-sade-origin': 'well-known-type NestJS HttpException response body',
@@ -206,7 +230,7 @@ class NestBuilder:
         if key in self._service_cfg:
             return self._service_cfg[key]
         cfg = {'prefix': None, 'exclude': [], 'versioning': None, 'default_version': None, 'version_prefix': 'v',
-               'global_guards': [], 'validation_pipe': False, 'evidence': {}, 'response_wraps': []}
+               'global_guards': [], 'middlewares': [], 'validation_pipe': False, 'evidence': {}, 'response_wraps': []}
         for prop, n, f, values, conditions in self.configuration_calls(service, app):
             args = self.ev.args_of(n)
             if prop == 'setGlobalPrefix' and args:
@@ -289,8 +313,78 @@ class NestBuilder:
                 cfg['global_guards'].append((name, f, {'file': f.rel, 'line': line, 'rule': 'nest-app-guard'}))
             if re.search(rb'provide\s*:\s*APP_PIPE\s*,\s*useClass\s*:\s*ValidationPipe|provide\s*:\s*APP_PIPE[^}]*ValidationPipe', f.src):
                 cfg['validation_pipe'] = True
+            cfg['middlewares'] += self.consumer_routes(f)
         self._service_cfg[key] = cfg
         return cfg
+
+    def consumer_routes(self, f):
+        """configure(consumer) { consumer.apply(A, B).exclude(...).forRoutes(...) } ->
+        [(middleware nodes, targets, excludes, evidence, file)]; a target is ('path', pattern, method | None),
+        ('controller', class key) or ('unknown',)."""
+        out = []
+        if b'forRoutes' not in f.src: return out
+        stack = [f.root]
+        while stack:
+            n = stack.pop()
+            stack.extend(n.named_children)
+            fn = n.child_by_field_name('function') if n.type == 'call_expression' else None
+            if fn is None or fn.type != 'member_expression' or text(fn.child_by_field_name('property'), f.src) != 'forRoutes':
+                continue
+            excludes, chain, prop = [], fn.child_by_field_name('object'), None
+            while chain is not None and chain.type == 'call_expression':
+                cfn = chain.child_by_field_name('function')
+                prop = text(cfn.child_by_field_name('property'), f.src) if cfn is not None and cfn.type == 'member_expression' else None
+                if prop == 'exclude':
+                    excludes += self.route_infos(self.ev.args_of(chain), f); chain = cfn.child_by_field_name('object')
+                else:
+                    break
+            if chain is None or chain.type != 'call_expression' or prop != 'apply':
+                continue
+            out.append((self.ev.args_of(chain), self.route_infos(self.ev.args_of(n), f), excludes,
+                        f.evidence(n, 'nest-middleware-for-routes'), f))
+        return out
+
+    def route_infos(self, args, f):
+        out = []
+        for a in args:
+            v = self.ev.deref(self.val(a, f))
+            if isinstance(v, Const) and isinstance(v.value, str):
+                out.append(('path', v.value, None))
+            elif isinstance(v, ObjV) and 'path' in v.props:
+                p = self.ev.deref(self.ev.obj_get(v, 'path'))
+                m = text(v.props.get('method'), f.src) if hasattr(v.props.get('method'), 'type') else ''
+                meth = m.rsplit('.', 1)[-1] if m else None
+                out.append(('path', p.value, None if meth in (None, 'ALL') else meth) if isinstance(p, Const) and isinstance(p.value, str)
+                           else ('unknown',))
+            elif isinstance(v, ClassV):
+                out.append(('controller', (v.file.rel, v.node.start_byte)))
+            else:
+                out.append(('unknown',))
+        return out
+
+    def route_middlewares(self, cfg, tail, verb, controller):
+        """Middleware wrappers of the consumer.forRoutes() bindings that cover this route. A middleware is
+        authentication when its own code reads the credential (AUTH_READ) and refuses the request without it."""
+        def hit(t):
+            return t[0] == 'controller' and t[1] == controller or \
+                t[0] == 'path' and (t[2] is None or t[2] == verb) and route_matches(t[1], tail)
+        out = []
+        for mws, targets, excludes, ev, f in cfg['middlewares']:
+            # an unread target or exclusion leaves the binding undecided: nothing is concluded from it
+            if any(t[0] == 'unknown' for t in targets + excludes) or not any(map(hit, targets)) or any(map(hit, excludes)):
+                continue
+            for node in mws:
+                v = self.val(node, f)
+                if isinstance(v, InstV): v = v.cls
+                w = {'name': text(node, f.src)[:120], 'kind': 'other', 'values': [], 'evidence': ev, 'scope': 'global',
+                     'via': 'MiddlewareConsumer'}
+                if isinstance(v, (ClassV, FuncV)) and v.node is not None:
+                    body = text(v.node, v.file.src)
+                    if AUTH_READ.search(body) and REJECTS.search(body):
+                        w['kind'], w['basis'] = 'authentication', 'source'
+                        if re.search(r'authorization|Bearer|jwt\.verify', body, re.I): w['scheme'] = 'bearerAuth'
+                out.append(w)
+        return out
 
     def interceptor_wrap(self, arg, f):
         """`new TransformInterceptor()` whose intercept() is `next.handle().pipe(map((data) => ({ success: true, data, ... })))`:
@@ -424,13 +518,34 @@ class NestBuilder:
     def public_decorators(self):
         if self._public is not None: return self._public
         names = set(PUBLIC_DECORATORS)
+        self._public_keys, self._public_options = {}, {}
         for rel, f in self.ix.files.items():
             if b'SetMetadata' not in f.src: continue
             for m in re.finditer(rb'(?:const|function)\s+([A-Z]\w*)\s*=?\s*(?:\([^)]*\)\s*(?::\s*\w+\s*)?=>|\([^)]*\)\s*\{\s*return)\s*SetMetadata\(\s*([^,]+),\s*true', f.src):
                 key = m.group(2).decode()
-                if re.search(r'public|anonym|skip|no_?auth|allow', key, re.I): names.add(m.group(1).decode())
+                # ALLOW_DURING_IMPERSONATION, SKIP_LOGGING ...: other metadata, not an opening of the route
+                if PUBLIC_KEY.search(key):
+                    names.add(m.group(1).decode()); self._public_keys[m.group(1).decode()] = key
+            # option form: Authenticated = (options = {}) => SetMetadata(AUTH_ROUTE, options), opened by @Authenticated({ public: true })
+            for m in re.finditer(rb'(?:const|function)\s+([A-Z]\w*)\s*=?\s*(?:<[^>()]*>)?\(\s*(\w+)', f.src):
+                body = re.split(rb'\n(?:export\s+)?(?:const|function|class)\s', f.src[m.end():m.end() + 1200], maxsplit=1)[0]
+                km = re.search(rb'SetMetadata\(\s*([^,()]+?)\s*,\s*' + re.escape(m.group(2)) + rb'\s*\)', body)
+                if km: self._public_options[m.group(1).decode()] = km.group(1).decode()
         self._public = names
         return names
+
+    def opens_route(self, dname, dargs, src):
+        """The decorator makes the route public: @Public(), or an option-form decorator given `{ public: true }`."""
+        if dname in self.public_decorators(): return True
+        return dname in self._public_options and any(PUBLIC_OPTION.search(text(a, src)) for a in dargs)
+
+    def honors_public(self, guard_src, dname):
+        """The guard's file reads the metadata the public decorator sets (its key, or a `public` flag for the
+        well-known decorator names that come without a key in source)."""
+        key = self._public_keys.get(dname) or self._public_options.get(dname)
+        if key:
+            return key.strip('\'"`').split('.')[-1].encode() in guard_src
+        return re.search(rb'isPublic|IS_PUBLIC|\.public\b|' + re.escape(dname.encode()), guard_src, re.I) is not None
 
     # ---------- controllers ----------
     def class_chain(self, f, cls, name, service):
@@ -640,12 +755,7 @@ class NestBuilder:
 
     def full_path(self, cfg, version, mprefix, cp, p, verb):
         tail = join_path(join_path(mprefix, cp), p)
-        excluded = False
-        for ex, meth in cfg['exclude']:
-            exp = '/' + ex.strip('/')
-            if (meth is None or meth == verb) and (express_path(tail)[0] or tail).rstrip('/') == exp.rstrip('/') or \
-                    (meth is None or meth == verb) and tail.rstrip('/') == exp.rstrip('/'):
-                excluded = True
+        excluded = any((meth is None or meth == verb) and route_matches(ex, tail) for ex, meth in cfg['exclude'])
         base = ''
         if cfg['prefix'] and not excluded: base = '/' + cfg['prefix'].strip('/')
         if cfg['versioning'] == 'URI' and isinstance(version, str) and version:
@@ -717,6 +827,7 @@ class NestBuilder:
         if mtags and mtags[0]:
             vals = [str(x) for x in (self.py(a, mf) for a in mtags[0]) if isinstance(x, str)]
             if vals: op['tags'], op['tag_origin'] = vals, 'openapi-annotation'
+        self._route = (join_path(join_path(mprefix, cp), p), verb, (f.rel, cls.start_byte))   # for consumer.forRoutes()
         try:
             self.ev.begin_unit()
             self.analyse(op, f, cls, m, mdict, class_decs, mdecs, decs, verb, path, cfg, service, inst, mname)
@@ -739,7 +850,7 @@ class NestBuilder:
         self.request_body(op, facts, mdict, mf)
         self.responses(op, m, mf, fv, mdict, class_decs, verb, res_param, facts, cfg)
         self.documentation(op, m, mf, mdict)
-        self.access(op, f, cls, mdecs, decs, cfg, service, mf)
+        self.access(op, f, cls, mdecs, decs, cfg, service, mf, route=self._route)
         # code-worker: interceptors, guards, pipes and exception filters on this route (and pipes given to a parameter
         # decorator: @Body(new TrimPipe())) run code the privacy trace does not follow
         def first_name(node, src):
@@ -1189,6 +1300,7 @@ class NestBuilder:
             hm = re.search(r'AuthGuard\s*\(\s*([^)]*)\)', htext)
             if hm: strategy = hm.group(1).strip(' \'"[]')
             body = text(v.node, v.file.src)
+            w['_src'] = v.file.src
             if strategy is None:
                 if re.search(r'x-api-key|api-key|apikey', body, re.I):
                     w['scheme'] = 'apiKey'
@@ -1196,8 +1308,14 @@ class NestBuilder:
                     w['api_key_header'] = km.group(1) if km else 'x-api-key'
                 elif re.search(r'authorization|Bearer|verifyAsync|jwtService\.verify|jwt\.verify', body, re.I):
                     w['scheme'] = 'bearerAuth'
-            if re.search(r'Reflector|getAllAndOverride|roles|permission', body, re.I) and not strategy and 'scheme' not in w:
-                w['kind'] = 'authorization'
+            if not strategy and 'scheme' not in w:
+                # access control by what the guard reads: the request user's roles / rights, or a refusal without
+                # credentials. Reading route metadata (Reflector) alone is not: maintenance, read-only and
+                # impersonation guards read it too.
+                if re.search(r'\.user\b', body) and re.search(r'roles?\b|permission|scope|polic|ability|isAdmin|admin', body, re.I):
+                    w['kind'] = 'authorization'
+                elif REJECTS.search(body):
+                    w['kind'] = 'authentication'
         if strategy is not None:
             w['values'] = [s.strip(' \'"') for s in strategy.split(',') if s.strip(' \'"')]
             if any('jwt' in s or s == 'bearer' for s in w['values']) or not w['values']: w['scheme'] = 'bearerAuth'
@@ -1208,15 +1326,18 @@ class NestBuilder:
         if re.search(r'Throttler', name): w['kind'] = 'rate_limit'
         elif w['kind'] == 'other':
             if re.search(r'role|permission|polic|admin|owner|scope|acl|casl|ability', name, re.I): w['kind'] = 'authorization'
-            elif re.search(r'auth|jwt|token|session|apikey|api_key|guard', name, re.I) or w.get('scheme'): w['kind'] = 'authentication'
+            # "...Guard" alone is every guard (ReadOnlyModeGuard, OidcEnabledGuard): not a sign of authentication
+            elif re.search(r'auth|jwt|token|session|apikey|api_key', name, re.I) or w.get('scheme'): w['kind'] = 'authentication'
         return w
 
-    def access(self, op, f, cls, mdecs, cdecs, cfg, service, mf=None):
+    def access(self, op, f, cls, mdecs, cdecs, cfg, service, mf=None, route=None):
         mf = mf or f
         wrappers, reqs = [], []
         public = self.public_decorators()
         composed = ((getattr(self, '_cur', None) or {}).get('extra') or {}).get('composed', [])
-        is_public = any(p[0] in public for p, _ in mdecs) or any(p[0] in public for p, _ in cdecs) or any(c[0] in public for c in composed)
+        openers = [p[0] for p, _ in mdecs if self.opens_route(p[0], p[1], mf.src)] + \
+                  [p[0] for p, _ in cdecs if self.opens_route(p[0], p[1], f.src)] + [c[0] for c in composed if c[0] in public]
+        is_public = bool(openers)
         late = []                 # guards / roles applied through custom decorators (applyDecorators)
         for (aname, aargs, anode, af, actx, deco) in composed:
             ev = af.evidence(anode, 'nest-applyDecorators')
@@ -1249,7 +1370,7 @@ class NestBuilder:
                             elif not isinstance(x, Const): vals.append(text(a, src))
                     wrappers.append({'name': '@' + dname, 'kind': 'authorization', 'values': vals, 'evidence': ev, 'scope': scope})
                     reqs += vals
-                elif dname in public:
+                elif self.opens_route(dname, dargs, src):
                     wrappers.append({'name': '@' + dname, 'kind': 'public', 'values': [], 'evidence': ev, 'scope': scope})
                 elif dname in ('ApiBearerAuth', 'ApiSecurity', 'ApiBasicAuth', 'ApiOAuth2', 'ApiCookieAuth'):
                     wrappers.append({'name': '@' + dname, 'kind': 'documented-security', 'values': [x for x in (self.py(a, df) for a in dargs) if isinstance(x, str)],
@@ -1264,6 +1385,30 @@ class NestBuilder:
             if is_public and w['kind'] in ('authentication', 'authorization'):
                 w['skipped_by_public_decorator'] = True
             wrappers.append(w)
+        if route is not None:
+            wrappers += self.route_middlewares(cfg, *route)
+        honored = []
+        for w in wrappers:
+            src = w.pop('_src', None)
+            if not is_public or w['name'].startswith('@') or w['kind'] not in ('authentication', 'authorization'):
+                continue
+            if src is not None and all(self.honors_public(src, d) for d in openers):
+                # a route / controller guard that reads the public flag itself lets the request through too
+                w['skipped_by_public_decorator'] = True
+                honored.append(w)
+            elif w.get('skipped_by_public_decorator'):
+                honored.append(None)       # a global guard skipped without reading its source: not shown to honor it
+        if is_public and honored and all(honored) and not any(
+                w['kind'] in ('authentication', 'authorization') and not w.get('skipped_by_public_decorator')
+                and not w['name'].startswith('@') for w in wrappers):
+            # every credential guard on the route reads the public flag and lets the request through without one
+            op['auth_evidence'] = {
+                'mode': 'anonymous', 'conditions': ['credential_branch_skipped'],
+                'declarations': [{'name': w['name'], 'values': [str(x) for x in w.get('values') or []],
+                                  'source': {'file': w['evidence']['file'], 'line': w['evidence']['line']}}
+                                 for w in wrappers if w['kind'] == 'public' or w in honored
+                                 if (w.get('evidence') or {}).get('file') and (w.get('evidence') or {}).get('line')],
+                'checks': []}
         active = [w for w in wrappers if not w.get('skipped_by_public_decorator')]
         guards = [w for w in active if not w['name'].startswith('@') and w['kind'] in ('authentication', 'authorization')]
         roles_declared = any(w['kind'] == 'authorization' and w['name'].startswith('@') for w in active)
