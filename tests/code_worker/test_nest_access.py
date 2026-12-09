@@ -204,36 +204,3 @@ def test_route_patterns():
     assert not route_matches("articles/:slug", "/articles/feed/extra")
     assert route_matches("*", "/anything/at/all") and route_matches("(.*)", "/x")
     assert not route_matches("user", "/users")
-
-
-def test_headers_a_route_guard_reads_are_request_fields_of_its_routes():
-    files = {
-        "src/main.ts": _main(),
-        "src/config.ts": "export const HEADER_KEY_TENANT = 'Tenant-Id';\nexport const HEADER_KEY_TRACE = 'X-Trace';\n",
-        "src/guards.ts": (
-            "import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';\n"
-            "import { HEADER_KEY_TENANT, HEADER_KEY_TRACE } from './config';\n"
-            "@Injectable()\nexport class TenantGuard implements CanActivate {\n  canActivate(context: ExecutionContext) {\n"
-            "    const request = context.switchToHttp().getRequest();\n"
-            "    const tenant = request.headers?.[HEADER_KEY_TENANT.toLowerCase()];\n"
-            "    const auth = request.headers['authorization'];\n    return Boolean(tenant || auth);\n  }\n}\n"
-            "@Injectable()\nexport class TraceGuard implements CanActivate {\n  canActivate(context: ExecutionContext) {\n"
-            "    const request = context.switchToHttp().getRequest();\n"
-            "    return !!request.header(HEADER_KEY_TRACE);\n  }\n}\n"),
-        "src/shop.controller.ts": (
-            "import { Controller, Get, UseGuards } from '@nestjs/common';\nimport { TenantGuard } from './guards';\n"
-            "@Controller('shop')\nexport class ShopController {\n  @Get('orders')\n  @UseGuards(TenantGuard)\n  orders() { return []; }\n"
-            "  @Get('status')\n  status() { return {}; }\n}\n"),
-        "src/app.module.ts": (
-            "import { Module } from '@nestjs/common';\nimport { APP_GUARD } from '@nestjs/core';\n"
-            "import { ShopController } from './shop.controller';\nimport { TraceGuard } from './guards';\n"
-            "@Module({ controllers: [ShopController], providers: [{ provide: APP_GUARD, useClass: TraceGuard }] })\n"
-            "export class AppModule {}\n"),
-    }
-    apis = _apis(files)
-
-    def headers(key):
-        return [p["name"] for p in apis[key]["fields"]["request"]["parameters"] if p["in"] == "header"]
-    # the route guard's own header, not the credential header; the global guard's header belongs to no single API
-    assert headers(("GET", "/shop/orders")) == ["tenant-id"]
-    assert headers(("GET", "/shop/status")) == []

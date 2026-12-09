@@ -68,10 +68,6 @@ def route_matches(pattern, tail):
             out, i = out + re.escape(p[i]), i + 1
     return re.fullmatch(out.rstrip('/') + '/?', '/' + tail.strip('/')) is not None
 
-
-# headers a guard reads that are not request fields of the API: credentials (the security scheme) and transport headers
-STANDARD_HEADERS = {'authorization', 'cookie', 'host', 'origin', 'referer', 'user-agent', 'via', 'forwarded', 'x-real-ip',
-                    'if-modified-since', 'if-none-match', 'accept', 'accept-language', 'content-type', 'content-length'}
 ROLE_DECORATORS = re.compile(r'^(Roles?|HasRoles?|Permissions?|RequirePermissions?|RequireRoles?|Scopes?|Policies|CheckPolicies|'
                              r'Authorize|Auth|Allow|AllowRoles|Rbac)$')
 NEST_EXCEPTION_BODY = {'type': 'object', 'x-sade-origin': 'well-known-type NestJS HttpException response body',
@@ -365,38 +361,6 @@ class NestBuilder:
             else:
                 out.append(('unknown',))
         return out
-
-    def guard_headers(self, op, cls_v, w):
-        """Request headers a guard's canActivate reads (`getRequest(context).headers[X]`, `.header(X)`) are request
-        fields of every route it guards. Standard and credential headers are left to the security scheme."""
-        f, src = cls_v.file, cls_v.file.src
-        body = cls_v.node.child_by_field_name('body')
-        meth = next((c for c in (body.named_children if body is not None else []) if c.type == 'method_definition'
-                     and text(c.child_by_field_name('name'), src) == 'canActivate'), None)
-        if meth is None: return
-        reqs = set(re.findall(r'(?:const|let)\s+(\w+)\s*(?::[^=;]+)?=\s*[^;\n]*?\bgetRequest\b', text(meth, src)))
-        if not reqs: return
-        have = {(p['in'], p['name'].lower()) for p in op['parameters']}
-        stack = [meth]
-        while stack:
-            n = stack.pop()
-            stack.extend(n.named_children)
-            key = None
-            if n.type == 'subscript_expression':
-                m = re.fullmatch(r'(\w+)\.headers\??', text(n.child_by_field_name('object'), src) or '')
-                if m and m.group(1) in reqs: key = n.child_by_field_name('index')
-            elif n.type == 'call_expression':
-                fn = n.child_by_field_name('function')
-                m = re.fullmatch(r'(\w+)\??\.(header|get)', text(fn, src) or '') if fn is not None else None
-                if m and m.group(1) in reqs and self.ev.args_of(n): key = self.ev.args_of(n)[0]
-            if key is None: continue
-            v = self.ev.deref(self.ev.ev(key, Ctx(f, {})))
-            if not (isinstance(v, Const) and isinstance(v.value, str) and v.value): continue
-            name = v.value.lower()
-            if name in STANDARD_HEADERS or name.startswith('x-forwarded-') or ('header', name) in have: continue
-            have.add(('header', name))
-            op['parameters'].append(self.pentry(name, 'header', False, {'type': 'string'}, f.evidence(n, 'nest-guard-header'),
-                                                'guard ' + w['name'][:40]))
 
     def route_middlewares(self, cfg, tail, verb, controller):
         """Middleware wrappers of the consumer.forRoutes() bindings that cover this route. A middleware is
@@ -1336,7 +1300,7 @@ class NestBuilder:
             hm = re.search(r'AuthGuard\s*\(\s*([^)]*)\)', htext)
             if hm: strategy = hm.group(1).strip(' \'"[]')
             body = text(v.node, v.file.src)
-            w['_src'], w['_cls'] = v.file.src, v
+            w['_src'] = v.file.src
             if strategy is None:
                 if re.search(r'x-api-key|api-key|apikey', body, re.I):
                     w['scheme'] = 'apiKey'
@@ -1426,11 +1390,6 @@ class NestBuilder:
         honored = []
         for w in wrappers:
             src = w.pop('_src', None)
-            cls_v = w.pop('_cls', None)
-            # a guard put on the route or its controller reads the header for these routes; a global guard reads it on
-            # every request of the application (impersonation, tenant), which is not a field of one API
-            if cls_v is not None and w.get('scope') != 'global' and not w.get('skipped_by_public_decorator'):
-                self.guard_headers(op, cls_v, w)
             if not is_public or w['name'].startswith('@') or w['kind'] not in ('authentication', 'authorization'):
                 continue
             if src is not None and all(self.honors_public(src, d) for d in openers):
