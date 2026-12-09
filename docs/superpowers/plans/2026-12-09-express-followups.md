@@ -115,10 +115,18 @@ Implemented and verified: 47 public registration tests and 928 Node/Next/IR/sens
 
 ## 11. Captured Express deployment routes
 
-- [ ] Existing Node registered_routes/route_collection matching and source-missing-route fallback are already implemented. Reuse these contracts; improve `deploy/integrations/node/frameworks.mjs` Express capture for implicit HEAD on GET and `.all()` methods, and add Express capture/end-to-end receipt regressions. Mark unrepresentable method coverage partial rather than claiming complete coverage.
-- [ ] Link only matching service/environment/revision captures. Preserve source routes and provenance; captured method/path does not prove fields or authentication. Add source-missing registered Express routes only through existing unknown-field contracts.
+Implemented and verified: 5 registration capture tests, 54 focused Python tests and 939 Node/Next/IR/sensitive tests. Express implicit HEAD uses the effective GET handler, explicit HEAD takes precedence, and all-method capture expands the shared eight-method whitelist while reporting partial coverage. Existing trusted receipt correlation and capture-only unknown-field contracts are reused.
+
+- [x] Existing Node registered_routes/route_collection matching and source-missing-route fallback are already implemented. Reuse these contracts; improve `deploy/integrations/node/frameworks.mjs` Express capture for implicit HEAD on GET and `.all()` methods, and add Express capture/end-to-end receipt regressions. Mark unrepresentable method coverage partial rather than claiming complete coverage.
+- [x] Link only matching service/environment/revision captures. Preserve source routes and provenance; captured method/path does not prove fields or authentication. Add source-missing registered Express routes only through existing unknown-field contracts.
 - Regression: matching Express capture fills a missing route with unknown auth/types; wrong service/revision does not; duplicate matching method/path retains source fields.
-- [ ] Run deployment/capture/Node contract tests and final broader check, review, commit `feat: Express 배포 라우트 등록정보로 코드 분석 결과 보완`.
+- [x] Run deployment/capture/Node contract tests and final broader check, review, commit `feat: Express 배포 라우트 등록정보로 코드 분석 결과 보완`.
+
+## 12. Final regression integration
+
+Full code-worker verification found five failures: an old z.infer required-field expectation still assumes schema input, and four shadow checks show the Express recorder drops existing authentication evidence. Correct the explicit input/output fixture and carry the existing evidence through the Express IR recorder, without changing snapshots or inventing auth judgments. Rerun focused and full suites, review, then commit the integration correction separately.
+
+- [ ] Diagnose and correct the five full-suite regressions, then verify and commit.
 
 ## Completion
 
