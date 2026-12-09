@@ -43,6 +43,17 @@ DB_LIBRARIES = {"@prisma/client": "prisma", "typeorm": "typeorm", "mongoose": "m
 # Kysely query builders: the verb that starts a chain, and whether it writes
 KYSELY_VERBS = {"selectFrom": "read", "insertInto": "write", "replaceInto": "write", "updateTable": "write",
                 "deleteFrom": "write", "mergeInto": "write"}
+KYSELY_TERMINALS = {"execute", "executeTakeFirst", "executeTakeFirstOrThrow", "stream"}
+PRISMA_RAW = {"$queryRaw", "$queryRawUnsafe", "$executeRaw", "$executeRawUnsafe"}
+PRISMA_MODEL = {
+    "findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany",
+    "count", "aggregate", "groupBy", "create", "createMany", "createManyAndReturn",
+    "update", "updateMany", "updateManyAndReturn", "upsert", "delete", "deleteMany",
+    "findRaw", "aggregateRaw",
+}
+TYPEORM_READ_TERMINALS = {"getOne", "getOneOrFail", "getMany", "getManyAndCount", "getCount", "getExists",
+                         "getRawOne", "getRawMany", "getRawAndEntities", "stream"}
+TYPEORM_BUILDER_WRITES = {"insert", "update", "delete", "softDelete", "restore"}
 REDIS_READ = {"get", "mget", "hget", "hgetall", "hmget", "exists", "smembers", "sismember", "lrange", "zrange",
               "zrangebyscore", "zscore", "keys", "scan", "ttl", "pttl", "llen", "scard", "zcard", "getex", "strlen"}
 REDIS_IGNORED = {"connect", "quit", "disconnect", "on", "once", "off", "duplicate", "pipeline", "multi", "exec",
@@ -302,14 +313,7 @@ class FlowTracer:
         # Nest's PrismaService exposes the Prisma client through dependency injection.
         # Keep module helpers and unrelated service methods out of the DB graph.
         if module == "nestjs-prisma" and names[:1] == ["PrismaService"]:
-            if len(names) == 2 and last in {"$queryRaw", "$queryRawUnsafe", "$executeRaw", "$executeRawUnsafe"}:
-                family = "prisma"
-            elif len(names) == 3 and last in {
-                "findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany",
-                "count", "aggregate", "groupBy", "create", "createMany", "createManyAndReturn",
-                "update", "updateMany", "updateManyAndReturn", "upsert", "delete", "deleteMany",
-            }:
-                family = "prisma"
+            family = "prisma"
         if family == "drizzle":
             return self._drizzle_sink(call, names, ctx)
         if family == "kysely":
@@ -365,11 +369,8 @@ class FlowTracer:
         return sink
 
     def _kysely_sink(self, call, names, ctx) -> Sink | None:
-        """db.selectFrom('user').where(...).execute() / db.insertInto('t').values(v): one edge for the whole chain (its
-        outermost call), operation from the verb that starts it, table from the verb's first argument."""
-        parent = call.parent
-        if parent is not None and parent.type == "member_expression" and parent.parent is not None \
-                and parent.parent.type == "call_expression":
+        """The builder sends a query at its first execution. Its return value is ordinary application data."""
+        if not names or names[-1] not in KYSELY_TERMINALS or KYSELY_TERMINALS.intersection(names[:-1]):
             return None
         verb = next((name for name in names if name in KYSELY_VERBS), None)
         if verb is None:
@@ -480,16 +481,41 @@ class FlowTracer:
             sink.table, _ = self._string(receiver.args[0], receiver.ctx)
             sink.receiver = "Collection"
         elif system == "prisma":
-            if last.startswith("$"):
-                if last.startswith(("$query", "$execute")):
-                    sink.operation = "read" if last.startswith("$query") else "write"
-                    sink.query = _template(args[0], ctx) if args else None
-                    return sink
+            if path[:1] in {("PrismaService",), ("PrismaClient",)}:
+                delegate = path[1:]
+            elif path[:2] == ("Prisma", "TransactionClient"):
+                delegate = path[2:]
+            else:
                 return None
-            if len(names) >= 2:
-                sink.table, sink.entity = names[-2], names[-2]
-                sink.receiver = "prisma." + names[-2]
+            if delegate[:1] in {("#",), ("()",)}:
+                delegate = delegate[1:]
+            while delegate[:2] == ("$extends", "()"):
+                delegate = delegate[2:]
+            if len(delegate) == 1 and last in PRISMA_RAW:
+                sink.operation = "read" if last.startswith("$query") else "write"
+                sink.query = _template(args[0], ctx) if args else None
+                return sink
+            if len(delegate) != 2 or last not in PRISMA_MODEL:
+                return None
+            sink.table = sink.entity = names[-2]
+            sink.receiver = "prisma." + names[-2]
         elif system == "typeorm":
+            # Only the execution call is a sink. A materialized result can still trace back to its library.
+            if "createQueryBuilder" in names:
+                builder = names[names.index("createQueryBuilder") + 1:]
+                if not builder or (TYPEORM_READ_TERMINALS | {"execute"}).intersection(builder[:-1]):
+                    return None
+                if last == "execute":
+                    sink.operation = "write" if TYPEORM_BUILDER_WRITES.intersection(builder) else "read"
+                elif last in TYPEORM_READ_TERMINALS:
+                    sink.operation = "read"
+                else:
+                    return None
+            elif last in BUILTIN_METHODS - {"find"} or any(
+                name in {"query", "save", "remove", "count", "insert", "update", "delete", "upsert"}
+                or name.startswith("find") for name in names[:-1]
+            ):
+                return None
             entity = self._typeorm_entity(value)
             if entity:
                 sink.entity, sink.table = entity
@@ -529,8 +555,13 @@ class FlowTracer:
 
     def _typeorm_entity(self, value):
         base = value.base if isinstance(value, MemberV) else None
-        while isinstance(base, MemberV):
-            base = base.base
+        while isinstance(base, (MemberV, CallV)):
+            if isinstance(base, MemberV):
+                base = base.base
+            elif isinstance(base.callee, MemberV) and base.callee.prop not in {"getRepository", "createQueryBuilder"}:
+                base = base.callee.base
+            else:
+                break
         if isinstance(base, InstV) and "__type_node__" in base.fields:
             node, file = base.fields["__type_node__"], base.fields["__type_file__"]
             arguments = next((child for child in node.named_children if child.type == "type_arguments"), None)
@@ -543,6 +574,8 @@ class FlowTracer:
             cls = self.ev.deref(self._value(base.args[0], base.ctx or Ctx(base.file, {})))
             if isinstance(cls, ClassV):
                 return cls.name, _decorated_table(cls) or cls.name
+            if isinstance(base.callee, MemberV) and base.callee.prop == "createQueryBuilder":
+                return self._typeorm_entity(base.callee)
         return None
 
     def _value_of_name(self, name, file):

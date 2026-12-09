@@ -898,6 +898,41 @@ app.listen(3000);
     assert {(verb, path) for _, verb, path in routes if path} == {('GET', '/active'), ('GET', '/new')}
 
 
+def test_query_results_do_not_become_database_operations():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "catalog", "scripts": {"start": "node app.js"},
+                                    "dependencies": {"express": "4", "typeorm": "0.3", "@prisma/client": "5", "kysely": "0.27"}}),
+        "app.js": """
+const app = require('express')();
+const { DataSource } = require('typeorm');
+class Article {}
+const repo = new DataSource({type:'postgres'}).getRepository(Article);
+const { PrismaClient, Prisma } = require('@prisma/client');
+const client = new PrismaClient();
+const { Kysely } = require('kysely');
+const db = new Kysely({});
+app.get('/articles', async (req,res) => {
+  const articles = await repo.createQueryBuilder('a').where('a.id > 0').getMany();
+  articles.push({});
+  await repo.createQueryBuilder('a').delete().where('a.id = 1').execute();
+  await repo.find();
+  await client.$queryRawUnsafe('select 1').then(rows => rows.reduce((a,b) => a+b, 0));
+  const users = await client.user.findMany();
+  users.map(x => x.id).filter(Boolean);
+  Prisma.join([]);
+  const item = await db.selectFrom('asset').selectAll().executeTakeFirst();
+  res.send(item.path.toUpperCase());
+});
+app.listen(3000);
+""",
+    })
+    edges = [edge for edge in artifacts["code_flow.json"]["edges"] if edge["kind"] == "database_access"
+             and edge.get("entry_api")]
+    assert sorted((e["database"]["operation"], [t["name"] for t in e["database"]["tables"] or []]) for e in edges) == [
+        ("read", []), ("read", ["Article"]), ("read", ["Article"]), ("read", ["asset"]), ("read", ["user"]),
+        ("write", ["Article"])]
+
+
 def test_promise_continuations_do_not_create_extra_flow_edges():
     files = {'package.json': json.dumps({'name': 'library', 'dependencies': {'express': '4', 'sequelize': '6'}}),
              'app.js': """
