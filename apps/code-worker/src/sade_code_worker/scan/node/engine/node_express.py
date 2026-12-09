@@ -10,7 +10,7 @@ import re
 
 from .node_index import text, line_of, string_value, param_patterns
 from .node_eval import (Ctx, Const, Unknown, ObjV, ArrV, FuncV, ModuleV, ExtV, ClassV, InstV, CallV, MemberV, RouterV, why,
-                        BudgetExceeded)
+                        BudgetExceeded, FEDERATED_STRATEGIES)
 from .node_handler import HandlerAnalyzer, HandlerFacts, Frame, REQ_LOCATIONS
 from .node_schema import unknown, merge_object, OBJECT_ID
 
@@ -493,11 +493,21 @@ class ExpressBuilder:
                 d['kind'] = 'upload'
                 d['upload'] = v
                 return d
-            if mod == 'passport' or re.match(r'passport\.authenticate', label):
+            if mod == 'passport' and isinstance(v.callee, ExtV) and v.callee.path == ('authenticate',):
                 strategy = strs[0] if strs else ''
                 if not strategy and args:
                     av = self.ev.deref(self.ev.ev(args[0], v.ctx))
                     if isinstance(av, ArrV): strategy = ','.join(str(x.value) for x in av.items if isinstance(x, Const))
+                scope = self.ix.package_of(v.file.rel)
+                registrations = self.ev.passport_strategies
+                explicit = self.ev.ev(args[0], v.ctx) if args else None
+                choices = explicit.items if isinstance(explicit, ArrV) and explicit.complete else [explicit]
+                if (choices and (scope, None) not in registrations
+                        and all(isinstance(item, Const) and isinstance(item.value, str)
+                                and registrations.get((scope, item.value), {None}) <= FEDERATED_STRATEGIES.keys()
+                                for item in choices)):
+                    d.update(kind='federated_login', values=[item.value for item in choices], library='passport.authenticate')
+                    return d
                 d['kind'] = 'authentication'
                 d['values'] = [strategy] if strategy else []
                 d['passport'] = strategy
@@ -696,6 +706,8 @@ class ExpressBuilder:
         if isinstance(node, Foreign): node = None
         wrappers = []
         mws = items[:-1]
+        if isinstance(v, CallV) and isinstance(v.callee, ExtV) and v.callee.module == 'passport' and v.callee.path == ('authenticate',):
+            return node, v, items, wrappers
         cur_node, cur = node, v
         for _ in range(3):
             if cur_node is not None and cur_node.type == 'call_expression':
@@ -901,7 +913,7 @@ class ExpressBuilder:
         self.parser_media(op, mws, verb)
         self.documentation(op, fv, e, hnode)
         self.tags(op, fv, e, router)
-        self.access(op, mws, service)
+        self.access(op, mws, service, fv)
         self.a.middleware_descs[op['id']] = (list(mws), list(errs))   # code-worker: privacy follows them too
 
     # ---------- middleware effects ----------
@@ -1353,7 +1365,7 @@ class ExpressBuilder:
         op['tags'], op['tag_origin'] = [base], 'router-file'
 
     # ---------- access ----------
-    def access(self, op, mws, service):
+    def access(self, op, mws, service, handler):
         wrappers, reqs = [], []
         authn = authz = rate = False
         schemes = []
@@ -1381,6 +1393,14 @@ class ExpressBuilder:
                         'requirements': sorted(set(str(r) for r in reqs)), 'wrappers': wrappers,
                         'basis': 'Express middleware lists (route, router.use, app.use and mount chains) classified by name and, for '
                                  'source middleware, by the headers / cookies they read; not runtime enforcement proof.'}
+        login = [w for w in wrappers if w['kind'] == 'federated_login']
+        handler_checks_auth = handler and AUTH_READ.search(text(handler.node, handler.file.src))
+        if login and not handler_checks_auth and all(w['kind'] in {'federated_login', 'validation', 'rate_limit'} for w in wrappers):
+            op['auth_evidence'] = {
+                'mode': 'anonymous', 'conditions': ['federated_login'],
+                'declarations': [{'name': w['name'], 'values': w['values'],
+                                  'source': {k: w['evidence'][k] for k in ('file', 'line')}}
+                                 for w in login if w.get('evidence')], 'checks': []}
         schemes = [s for s in schemes if s]
         if authn and schemes: op['security_requirements'] = sorted(set(schemes))
 
