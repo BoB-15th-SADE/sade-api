@@ -61,7 +61,7 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings], next_ap
     from sade_code_worker.scan.node.express_version import package_versions, versions as express_versions
     limit = sys.getrecursionlimit()
     with tempfile.TemporaryDirectory(prefix="sade-node-") as folder:
-        root = Path(folder)
+        root = Path(folder).resolve()
         entry_files = extensionless_entries(files)
         _materialize(files, root, entry_files)
         config = {"service_roots": {directory: settings.name for directory, settings in services.items()},
