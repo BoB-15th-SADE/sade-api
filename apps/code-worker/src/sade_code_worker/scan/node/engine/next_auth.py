@@ -607,6 +607,29 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                 walk(child, linear and n.type not in ("catch_clause", "ternary_expression", "switch_statement",
                                                        "for_statement", "while_statement", "binary_expression"))
 
+        def string_result(node):
+            node = unwrap(node)
+            if node is None:
+                return False
+            if node.type in {"string", "template_string"}:
+                return True
+            return (node.type == "binary_expression" and text(node.child_by_field_name("operator"), src) == "+"
+                    and (string_result(node.child_by_field_name("left")) or string_result(node.child_by_field_name("right"))))
+
+        def raw_authorization_header(node):
+            node = unwrap(node)
+            if node is None or node.type != "call_expression":
+                return False
+            fn = node.child_by_field_name("function")
+            headers = fn.child_by_field_name("object") if fn is not None and fn.type == "member_expression" else None
+            if headers is None or text(fn.child_by_field_name("property"), src) != "get":
+                return False
+            receiver = headers.child_by_field_name("object")
+            if receiver is None or text(receiver, src) not in frame.req or plain_header(headers) != "authorization":
+                return False
+            binding = adapter.ix.lookup(fv.file, receiver, text(receiver, src))
+            return binding is not None and binding.node == fv.node
+
         def missing_credential(test):
             if test is None or not test.named_children:
                 return None
@@ -621,6 +644,10 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                     return missing_credential(left) or missing_credential(right)
                 if operator == "==" and text(right, src) in {"null", "undefined"}:
                     return credential(left)
+                # Headers.get returns null for a missing header, so it cannot equal a string.
+                if operator == "!==" and ((string_result(right) and raw_authorization_header(left))
+                                          or (string_result(left) and raw_authorization_header(right))):
+                    return "authorization_header"
             return None
 
         if body is not None:

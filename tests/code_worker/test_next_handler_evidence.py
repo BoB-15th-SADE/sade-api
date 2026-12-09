@@ -3,6 +3,61 @@ import json
 from tests.code_worker.test_next_app_router import package, scan
 
 
+def test_next_inline_json_fields_require_an_awaited_request_body():
+    [row] = scan({"package.json": package("web"), "app/inquiries/route.ts": """
+export async function POST(req: Request) {
+  const email = (await req.json()).email;
+  const phone = ((await req.json()) as Record<string, unknown>)['phone'];
+  req.json().then(console.log);
+  (await fetch('/other')).status;
+  (await req.json())[dynamicKey];
+  { const req = new Response('{}'); (await req.json()).other; }
+  return Response.json({ok: true});
+}"""})["code_inventory.json"]["apis"]
+    schema = row["fields"]["request"]["body"]["content"][0]["schema"]
+    assert set(schema.get("properties", {})) == {"email", "phone"}
+
+
+def test_next_authorization_header_compared_with_a_string():
+    header = "req.headers.get('Authorization')"
+    cases = {
+        "token": (f"!token || {header} !== 'Bearer ' + token", True),
+        "reverse": (f"`Bearer ${{token}}` !== {header}", True),
+        "nullable": (f"{header} !== req.headers.get('x-token')", False),
+        "conditional": (f"debug && {header} !== 'token'", False),
+        "unrelated": ("req.headers.get('x-name') !== 'staff'", False),
+        "fallback": (f"({header} || 'public') !== 'public'", False),
+    }
+    files = {"package.json": package("web")}
+    for name, (condition, _) in cases.items():
+        files[f"app/{name}/route.ts"] = (
+            "export function GET(req) { const token = process.env.QA_TOKEN;"
+            f"if ({condition}) return new Response(null, {{status: 401}});"
+            "return Response.json({ok: true}); }")
+    rows = scan(files)["code_inventory.json"]["apis"]
+    required = {row["path"] for row in rows if row["code"]["auth_evidence"]["mode"] == "required"}
+    assert required == {"/" + name for name, (_, mandatory) in cases.items() if mandatory}
+
+
+def test_next_request_type_comes_from_a_rejecting_input_guard():
+    cases = {
+        "guard": ("", "typeof value !== 'string' || !value.includes('@')", 400, "string"),
+        "conditional": ("", "flag && typeof value !== 'string'", 400, None),
+        "fallback": ("if (preview) return Response.json({});", "typeof value !== 'string'", 422, None),
+        "accepts": ("", "typeof value !== 'string'", 200, None),
+    }
+    files = {"package.json": package("web")}
+    for name, (prefix, condition, status, _) in cases.items():
+        files[f"app/{name}/route.ts"] = (
+            "export async function POST(req){ const value=(await req.json()).email;"
+            f"{prefix} if ({condition}) return Response.json({{}}, {{status:{status}}});"
+            "return Response.json({ok:true}); }")
+    rows = scan(files)["code_inventory.json"]["apis"]
+    actual = {row["path"]: row["fields"]["request"]["body"]["content"][0]["schema"]["properties"]["email"].get("type")
+              for row in rows}
+    assert actual == {"/" + name: expected for name, (*_, expected) in cases.items()}
+
+
 def test_next_browser_calls_are_not_service_flows_and_documents_keep_their_model():
     result = scan({
         "package.json": package("web"),
