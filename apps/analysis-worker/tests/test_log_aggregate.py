@@ -652,3 +652,16 @@ def test_untraced_ingress_retains_only_the_unmatched_count_without_guessing_ips(
         assert row["count"] == row["estimated_count"] == row["unattributed_count"] == expected
         assert row["ip_counts"] == [] and row["ips"] == []
     assert clients["three"]["count"] == 50 and "estimated_count" not in clients["three"]
+
+
+def test_traced_recipients_do_not_consume_untraced_client_requests():
+    hosts = [{"service": svc, "hosts": []} for svc in ("a", "b")]
+    incoming = {"src": "a", "dst": "b", "n": 100}
+    for gateway in (False, True):
+        entries = [{"svc": "b", "ip": "", "n": 100, "has_trace": True, "has_parent": not gateway,
+                    "behind_gateway": gateway, "forwarded": gateway},
+                   {"svc": "b", "ip": "", "n": 300, "has_trace": False, "has_parent": False}]
+        doc = aggregate.flow("j", WINDOW, hosts, [], [] if gateway else [incoming], entries,
+                             [{**incoming, "paired_traced": 0}] if gateway else [])
+        [client] = doc["sade.clients"]
+        assert client["to"] == "b" and client["estimated_count"] == 300

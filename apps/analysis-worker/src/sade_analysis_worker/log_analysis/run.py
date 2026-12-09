@@ -446,10 +446,13 @@ SELECT svc, ip,
        parent_id != '' AND ((trace_id, parent_id) IN (SELECT `trace.id`, `span.id` FROM logs FINAL WHERE `span.id` != '')
          OR (trace_id, svc) IN (SELECT trace_id, api_service FROM {ROWS} WHERE observer IN (2, 3) AND trace_id != ''))
          AS has_parent,
-       trace_id != '' AS has_trace, count() AS n
+       trace_id != '' AS has_trace,
+       NOT gw AND has_trace AND svc IN ({BEHIND_GATEWAY}) AS behind_gateway,
+       behind_gateway AND (trace_id, svc) IN
+           (SELECT trace_id, upstream FROM {ROWS} WHERE gw AND trace_id != '') AS forwarded,
+       count() AS n
 FROM {ROWS} WHERE NOT egress AND svc != '' AND path != ''
-  AND NOT (NOT gw AND trace_id != '' AND svc IN ({BEHIND_GATEWAY}))
-GROUP BY svc, ip, has_parent, has_trace
+GROUP BY svc, ip, has_parent, has_trace, behind_gateway, forwarded
 """
 
 

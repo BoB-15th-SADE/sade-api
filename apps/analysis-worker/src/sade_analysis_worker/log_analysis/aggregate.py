@@ -539,12 +539,14 @@ def flow(job_id: str, window: dict, hosts: list[dict], egress: list[dict], spans
         else:
             add(r["src"], r["dst"], "service", int(r["n"]))
 
-    # A shared proxy/backend span already identifies its traced recipient. Do not charge it to untraced rows.
-    paired = {(r["src"], r["dst"]): int(r.get("paired_traced") or 0) for r in proxies}
+    paired = {}
+    for r in proxies:
+        paired[r["dst"]] = paired.get(r["dst"], 0) + int(r.get("paired_traced") or 0)
     incoming = {}
-    for (src, dst, kind), edge in calls.items():
+    for (_, dst, kind), edge in calls.items():
         if kind == "service":
-            incoming[dst] = incoming.get(dst, 0) + max(0, edge["count"] - paired.get((src, dst), 0))
+            incoming[dst] = incoming.get(dst, 0) + edge["count"]
+    traced_incoming = {}
     untraced = {}
     clients = {}
     for r in entries:
@@ -553,7 +555,10 @@ def flow(job_id: str, window: dict, hosts: list[dict], egress: list[dict], spans
         if not r["has_trace"] and r["svc"] in incoming:
             untraced[r["svc"]] = untraced.get(r["svc"], 0) + int(r["n"])
             continue
-        if r["has_trace"] and r["has_parent"]:
+        if r["has_trace"] and (r["has_parent"] or int(r.get("forwarded") or 0)):
+            traced_incoming[r["svc"]] = traced_incoming.get(r["svc"], 0) + int(r["n"])
+            continue
+        if int(r.get("behind_gateway") or 0):
             continue
         entry = clients.setdefault(r["svc"], {"to": r["svc"], "ips": set(), "count": 0,
                                              "ip_counts": {}, "unattributed_count": 0})
@@ -572,7 +577,9 @@ def flow(job_id: str, window: dict, hosts: list[dict], egress: list[dict], spans
             entry["ip_counts"][ip] = entry["ip_counts"].get(ip, 0) + count
     # Counts share a window, but individual untraced ingress and egress cannot be paired by IP.
     for svc, received in untraced.items():
-        residual = received - incoming[svc]
+        # Proxy pairs and traced recipients can describe the same calls.
+        explained = max(traced_incoming.get(svc, 0), paired.get(svc, 0))
+        residual = received - max(0, incoming[svc] - explained)
         if residual <= 0:
             continue
         entry = clients.setdefault(svc, {"to": svc, "ips": set(), "count": 0,
