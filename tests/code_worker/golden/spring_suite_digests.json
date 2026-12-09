@@ -2986,10 +2986,10 @@
   "scan:a6b3bd3961e33e432aa9b9c6c1dbd4d97c55a9382914e423f855e0b8e9f7f116"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_nest_guard_built_by_a_factory_is_read": [
-  "scan:12914284f97170bb19c67f2287f0086f4488e36763435d4c35643ea78dad69e3"
+  "scan:a1f4a43e4d553593a0ba2d0fb99f04febc9995e8ec89d70bc68627c754279e39"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_nest_guard_in_source_hands_the_request_to_a_helper_that_logs": [
-  "scan:9ec958d038e234c942bcac027e0a0f3a05e94b79c7f62527cb48d6e388b008e5"
+  "scan:65baa6af05564ef7b7ea8c5fb577d439a8245cb0cd46bf89f32398ffb91c84dd"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_nest_service_typed_with_an_interface_reaches_every_implementation": [
   "scan:9914b2d89dc7aa5b7506cf2e7751bbb42979c269841c22f13a5e871f33e89275"
