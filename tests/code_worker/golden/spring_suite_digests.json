@@ -3032,7 +3032,7 @@
   "scan:d3707f830d10e72a9400969098972e519f2090a100ce14af1c573ec09793bd7b"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_transaction_handle_is_the_database_client": [
-  "scan:6b5780d4f491f9436876eaa249888223a5c6b9eecf8328892f758309ca375d45"
+  "scan:619cf94e22dd11fecb75f4b6c07931c3be527ccc8860698ddaa4185e25501197"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_winston_format_that_deletes_a_key_drops_it": [
   "scan:65ad653c6dddfba403adf3fa78b2acc912bb222146cfd355ea7e7518d08b55a5"

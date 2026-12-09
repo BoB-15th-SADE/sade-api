@@ -154,6 +154,9 @@ class FlowTracer:
                 if known:
                     value = Const(template)
             values.append(value if value is not None else Unknown("unresolved argument"))
+        return self._bound_invocation(target, call, caller, values)
+
+    def _bound_invocation(self, target, call, caller, values):
         ctx = self._ctx(target)
         for index, pattern, _, default, _ in param_patterns(target.node):
             if pattern is None:
@@ -637,6 +640,24 @@ class FlowTracer:
             return ()
         return (indicator for indicator in indicators.items if isinstance(indicator, FuncV) and indicator.node is not None)
 
+    def _kysely_callback(self, callee, call, ctx):
+        if not isinstance(callee, MemberV) or callee.prop != "execute":
+            return None
+        builder = callee.base
+        if not isinstance(builder, CallV) or not isinstance(builder.callee, MemberV):
+            return None
+        factory = builder.callee
+        if factory.prop not in {"transaction", "connection"}:
+            return None
+        root = self.library_root(factory.base)
+        args = self.ev.args_of(call)
+        if not root or root[0] != "kysely" or len(args) != 1:
+            return None
+        callback = self._value(args[0], ctx)
+        if isinstance(callback, FuncV):
+            return callback, factory.base
+        return None
+
     def function_id(self, fv: FuncV, service: str) -> int:
         key = (fv.file.rel, fv.node.start_byte)
         if key not in self.ids:
@@ -717,6 +738,12 @@ class FlowTracer:
                                           f"{compiled.file.rel}:{line_of(compiled.node)}. Runtime target unverified.",
                             })
                         value, compiler_proof = compiled, proof
+                if not compiler_proof and (bound := self._kysely_callback(value, call, ctx)):
+                    callback, db = bound
+                    self.result.graph_edges.add((self.function_id(fv, service), self.function_id(callback, service),
+                                                 line_of(call)))
+                    queue.append((callback, [*via, {"file": fv.file.rel, "line": line_of(call)}],
+                                  *self._bound_invocation(callback, call, ctx, [db]), conditional))
                 for indicator in (() if compiler_proof else self._health_indicators(fn, call, value, ctx)):
                     self.result.graph_edges.add((self.function_id(fv, service), self.function_id(indicator, service),
                                                  line_of(call)))

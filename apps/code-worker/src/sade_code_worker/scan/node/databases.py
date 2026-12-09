@@ -218,6 +218,15 @@ class DatabaseFinder:
             except Exception:
                 client = None
             return self.for_creator(client, depth+1)
+        if (isinstance(callee, ExtV) and callee.module == "kysely"
+                and callee.path == ("Kysely",) and creator.args):
+            options = self.ev.ev(creator.args[0], creator.ctx)
+            dialect = self.ev.obj_get(options, "dialect") if isinstance(options, ObjV) else None
+            if (isinstance(dialect, CallV) and isinstance(dialect.callee, ExtV) and dialect.callee.module == "kysely"
+                    and dialect.callee.path in {("PostgresDialect",), ("MysqlDialect",)} and dialect.args):
+                config = self.ev.ev(dialect.args[0], dialect.ctx)
+                if isinstance(config, ObjV):
+                    return self.for_creator(self.ev.obj_get(config, "pool"), depth+1)
         return self._call(creator.node, creator.file, creator.ctx, callee)
 
     def _call(self, node, f, ctx=None, target=None) -> Database | None:
