@@ -30,6 +30,9 @@ from types import SimpleNamespace
 import re
 from dataclasses import dataclass, field, replace
 
+from sqlglot import exp, parse
+from sqlglot.errors import ParseError, TokenError
+
 from sade_code_worker.scan.node.engine.node_eval import ArrV, CallV, ClassV, Const, FuncV, InstV, MemberV, ObjV
 from sade_code_worker.scan.node.engine.node_nest import NEST_NOT_TRACED, NEST_QUIET
 from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, param_patterns, pattern_names, \
@@ -189,6 +192,7 @@ POSTGRES_IDENTIFIER = r'(?:[a-zA-Z_][a-zA-Z_0-9$]*|"[a-zA-Z_][a-zA-Z_0-9$]*")'
 POSTGRES_INSERT = re.compile(
     rf'\s*INSERT\s+INTO\s+(?P<table>{POSTGRES_IDENTIFIER}(?:\.{POSTGRES_IDENTIFIER})?)\s*'
     r'\((?P<columns>[^()]+)\)\s+VALUES\s*\((?P<values>[^()]+)\)\s*;?\s*', re.IGNORECASE | re.ASCII)
+POSTGRES_PARAMETER = re.compile(r"[1-9][0-9]{0,5}")
 # request members that hold the URL: it carries the path and query parameters
 URL_PROPS = {"url", "originalUrl", "path", "baseUrl"}
 # rxjs operators: those that hand each value on unchanged, those whose callback's result replaces it
@@ -875,28 +879,22 @@ class _Review:
         return False
 
     def next_postgres_query(self, args, node, frame):
-        """Map a literal INSERT's $n bindings to the values in its inline parameter array."""
+        """Map the values in an inline parameter array to the columns written by literal SQL."""
         query = string_value(args[0], frame.file.src) if len(args) == 2 else None
-        match = POSTGRES_INSERT.fullmatch(query) if query and len(query) <= 4000 else None
-        if match and args[1].type == "array":
-            columns = [part.strip() for part in match["columns"].split(",")]
-            placeholders = [part.strip() for part in match["values"].split(",")]
+        bindings = _postgres_write_bindings(query) if query and len(query) <= 4000 else None
+        if bindings and args[1].type == "array":
+            table, writes, parameters = bindings
             parts = [child for child in args[1].children[1:-1] if child.type != "comment"]
             elements = parts[::2]
-            numbered = [re.fullmatch(r"\$([1-9][0-9]{0,5})", part) for part in placeholders]
-            if (len(columns) == len(numbered) and all(numbered)
-                    and all(re.fullmatch(POSTGRES_IDENTIFIER, column) for column in columns)
+            if (parameters == set(range(len(elements)))
                     and all(child.is_named and child.type != "spread_element" for child in elements)
                     and all(child.type == "," for child in parts[1::2])):
-                positions = [int(part[1]) - 1 for part in numbered]
-                if set(positions) == set(range(len(elements))):
-                    table = ".".join(_postgres_name(part) for part in match["table"].split("."))
-                    values = [self.value(element, frame) for element in elements]
-                    for column, position in zip(columns, positions):
-                        sink = {"kind": "database", "operation": "write", "repository": "pg", "system": "postgresql",
-                                "table": table, "column": _postgres_name(column)}
-                        self.record(self.flatten(values[position], node, frame.file.rel), sink, frame, node)
-                    return
+                values = [self.value(element, frame) for element in elements]
+                for column, position in writes:
+                    sink = {"kind": "database", "operation": "write", "repository": "pg", "system": "postgresql",
+                            "table": table, "column": column}
+                    self.record(self.flatten(values[position], node, frame.file.rel), sink, frame, node)
+                return
         values = [self.value(arg, frame) for arg in args]
         if any(values):
             self.unresolved.add("database_value_flow_unresolved")
@@ -3285,6 +3283,46 @@ class NodePrivacy:
 
 def _postgres_name(identifier: str) -> str:
     return identifier[1:-1] if identifier.startswith('"') else identifier.lower()
+
+
+def _postgres_write_bindings(query: str) -> tuple[str, list[tuple[str, int]], set[int]] | None:
+    if match := POSTGRES_INSERT.fullmatch(query):
+        columns = [part.strip() for part in match["columns"].split(",")]
+        values = [part.strip() for part in match["values"].split(",")]
+        if (len(columns) != len(values) or not all(re.fullmatch(POSTGRES_IDENTIFIER, column) for column in columns)
+                or not all(value.startswith("$") and POSTGRES_PARAMETER.fullmatch(value[1:]) for value in values)):
+            return None
+        table = ".".join(_postgres_name(part) for part in match["table"].split("."))
+        writes = [(_postgres_name(column), int(value[1:]) - 1) for column, value in zip(columns, values)]
+        return table, writes, {position for _, position in writes}
+    if not re.match(r"\s*UPDATE\s", query, re.IGNORECASE):
+        return None
+    try:
+        statements = parse(query, read="postgres")
+    except (ParseError, TokenError, RecursionError):
+        return None
+    if len(statements) != 1 or not isinstance(update := statements[0], exp.Update):
+        return None
+    if not isinstance(update.this, exp.Table) or any(
+            value for key, value in update.args.items() if key not in {"this", "expressions", "where"}):
+        return None
+    parts = update.this.parts
+    if not parts or not all(isinstance(part, exp.Identifier) for part in parts):
+        return None
+    table = ".".join(part.name if part.quoted else part.name.lower() for part in parts)
+    parameters = list(update.find_all(exp.Parameter))
+    if update.find(exp.Placeholder) or not all(POSTGRES_PARAMETER.fullmatch(param.name) for param in parameters):
+        return None
+    writes = []
+    for assignment in update.expressions:
+        if (not isinstance(assignment, exp.EQ) or not isinstance(assignment.this, exp.Column)
+                or assignment.this.table or not isinstance(column := assignment.this.this, exp.Identifier)
+                or not isinstance(parameter := assignment.expression, exp.Parameter)):
+            return None
+        writes.append((column.name if column.quoted else column.name.lower(), int(parameter.name) - 1))
+    if len({column for column, _ in writes}) != len(writes):
+        return None
+    return table, writes, {int(parameter.name) - 1 for parameter in parameters}
 
 
 def _query_keys(handler: FuncV | None) -> set | None:
