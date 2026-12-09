@@ -104,10 +104,9 @@ def test_named_authenticate_callback_can_shadow_the_request():
 
 @pytest.mark.parametrize(("handler", "callback_prefix", "callback_suffix"), [
     ("gate.bind(null,{})", "", ""),
-    ("gate", "async ", ""),
     ("gate", "(", ").bind(null,{})"),
 ])
-def test_login_requires_source_parameter_bindings_and_synchronous_auth_callback(handler, callback_prefix, callback_suffix):
+def test_login_requires_source_parameter_bindings(handler, callback_prefix, callback_suffix):
     artifact = scan("const passport=require('passport');\n"
                     "function gate(req,res,next){return passport.authenticate('jwt'," +
                     callback_prefix + "(err,user)=>{" + GUARD + "return " + LOGIN + ";}" +

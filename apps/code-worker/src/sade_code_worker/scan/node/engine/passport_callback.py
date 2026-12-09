@@ -4,6 +4,7 @@ import re
 
 from .node_eval import ExtV, FuncV, ObjV
 from .node_index import FUNCTION_TYPES, line_of, param_patterns, string_value, text
+from .passport_predicate import UnprovenPredicate, guard_value
 from .passport_strategies import reassigned_binding, strategy_policy
 
 
@@ -173,28 +174,6 @@ def analyze(builder, function, auth_errors=None):
             return False
         return all(pure(child) for child in node.named_children if child.type != "comment")
 
-    def predicate(node, values):
-        if node is None:
-            return None
-        if node.type == "parenthesized_expression" and node.named_children:
-            return predicate(node.named_children[0], values)
-        if node.type == "identifier":
-            return values.get(text(node, src))
-        if node.type in {"true", "false"}:
-            return node.type == "true"
-        if node.type == "unary_expression" and node.children[0].type == "!":
-            value = predicate(node.named_children[-1], values)
-            return not value if value is not None else None
-        if node.type == "binary_expression":
-            op = text(node.child_by_field_name("operator"), src)
-            left = predicate(node.child_by_field_name("left"), values)
-            right = predicate(node.child_by_field_name("right"), values)
-            if op == "||":
-                return True if True in (left, right) else False if left is False and right is False else None
-            if op == "&&":
-                return False if False in (left, right) else True if left is True and right is True else None
-        return None
-
     closed_errors = None
 
     def effect(expression, pending, *, returning_error=None):
@@ -225,7 +204,7 @@ def analyze(builder, function, auth_errors=None):
 
     # A normal success in a login wrapper must originate inside the completion callback.
     login_calls = set()
-    has_local_declarations = False
+    async_callback = any(child.type == "async" for child in callback.node.children)
     stack = [callback_body]
     while stack:
         node = stack.pop()
@@ -234,7 +213,7 @@ def analyze(builder, function, auth_errors=None):
         if node.type in {"variable_declaration", "lexical_declaration", "function_declaration",
                          "generator_function_declaration", "class_declaration"}:
             # Hoisting can shadow a captured request or dispatch even below an unreachable return.
-            has_local_declarations = True
+            return unknown
         if node.type == "call_expression":
             method = node.child_by_field_name("function")
             if method is not None and method.type == "member_expression" and (
@@ -242,12 +221,13 @@ def analyze(builder, function, auth_errors=None):
                     and text(method.child_by_field_name("property"), src) in {"login", "logIn"}):
                 login_calls.add(node.id)
         stack.extend(node.named_children)
-    if login_calls:
-        declaration = function.node.parent if function.node.parent.type == "variable_declarator" else function.node
-        if (function.is_bound or callback.is_bound or any(child.type == "async" for child in callback.node.children)
-                or reassigned_binding(builder.ev, declaration.child_by_field_name("name"), frame.ctx)
-                or auth_errors is not None and (function.file.rel, function.node.id) in auth_errors.uncertain_wrappers):
-            return unknown
+    declaration = function.node.parent if function.node.parent.type == "variable_declarator" else function.node
+    uncertain_wrapper = (function.is_bound or callback.is_bound
+                         or reassigned_binding(builder.ev, declaration.child_by_field_name("name"), frame.ctx)
+                         or auth_errors is not None and (function.file.rel, function.node.id) in auth_errors.uncertain_wrappers)
+    if login_calls and uncertain_wrapper:
+        return unknown
+    predicate_sources = {}
 
     def login_completion(expression, values, pending, login_error):
         if expression is None or expression.id not in login_calls:
@@ -255,7 +235,6 @@ def analyze(builder, function, auth_errors=None):
         method = expression.child_by_field_name("function")
         args = builder.ev.args_of(expression)
         if (pending is not None or login_error is not None or not values[user]
-                or has_local_declarations
                 or any(child.type == "optional_chain" for child in [*expression.children, *method.children])
                 or len(args) not in {2, 3} or args[0].type != "identifier" or text(args[0], src) != user
                 or len(args) == 3 and (args[1].type != "object" or not passive(args[1]))):
@@ -302,9 +281,13 @@ def analyze(builder, function, auth_errors=None):
             return sequence([child for child in node.named_children if child.type != "comment"], values, pending, login_error)
         if node.type == "if_statement":
             test = node.child_by_field_name("condition")
-            if not pure(test):
+            if uncertain_wrapper and not pure(test):
                 return [("unknown", None)]
-            decided = predicate(test, values)
+            try:
+                decided = guard_value(builder.ev, test, frame.ctx, values, spend, predicate_sources,
+                                      async_callback=async_callback and login_error is None)
+            except UnprovenPredicate:
+                return [("unknown", None)]
             branches = ("consequence", "alternative") if decided is None else (
                 "consequence" if decided else "alternative",)
             return [state for branch in branches for state in statement(node.child_by_field_name(branch), values, pending, login_error)]

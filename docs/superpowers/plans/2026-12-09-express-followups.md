@@ -96,10 +96,12 @@ Implemented and verified: 238 focused authentication/contracts and 859 Node/Next
 
 ## 9. Authentication source helpers and async callbacks
 
-- [ ] Extend callback tests and callback/source-analysis modules.
-- [ ] Follow bounded source helper calls with argument binding, returned/awaited flow and try/catch ordering; reject opaque/detached asynchronous work. Do not execute callbacks or assume any async return completes authentication.
+Implemented and verified: 255 focused authentication/contracts and 881 Node/Next/IR/sensitive tests. Returned pure predicate helpers use source identity, declaration stability and argument bindings; async helpers require explicit await and primitive boolean results. Async authentication callbacks reuse proven guard/login ordering. Effectful helpers, detached work and unknown throw/catch recovery remain unknown.
+
+- [x] Extend callback tests and callback/source-analysis modules.
+- [x] Follow bounded source helper calls with argument binding, returned/awaited flow and try/catch ordering; reject opaque/detached asynchronous work. Do not execute callbacks or assume any async return completes authentication.
 - Regression: returned project helper with identical guard order keeps required; await pure/source-resolved helper can be followed; detached helper or unknown throw/catch remains unknown.
-- [ ] Run callback/auth regressions, review, commit `feat: Express 인증 헬퍼와 비동기 콜백 분석 지원`.
+- [x] Run callback/auth regressions, review, commit `feat: Express 인증 헬퍼와 비동기 콜백 분석 지원`.
 
 ## 10. Static route registration patterns
 
