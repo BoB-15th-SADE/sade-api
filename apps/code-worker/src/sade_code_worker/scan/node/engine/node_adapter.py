@@ -1248,6 +1248,63 @@ class NodeAdapter:
                 if field:
                     ha.body_field(facts, field, {'type': expected}, False, f.evidence(term, 'request-json-type-guard'))
 
+        def form_read(n):
+            if n is None or n.type != 'call_expression': return None
+            fn = n.child_by_field_name('function')
+            if fn is None or fn.type != 'member_expression': return None
+            if binding_id(fn.child_by_field_name('object')) not in form_vars: return None
+            method = text(fn.child_by_field_name('property'), src)
+            args = self.ev.args_of(n)
+            field = string_value(args[0], src) if args and method in ('get', 'getAll') else None
+            return (field, method) if field else None
+
+        def invalid_file_array(test):
+            # A true OR term suffices to reject the request. An AND term may allow non-file values.
+            test = unwrap(test)
+            if test is None: return None
+            if test.type == 'binary_expression' and text(test.child_by_field_name('operator'), src) == '||':
+                return invalid_file_array(test.child_by_field_name('left')) or invalid_file_array(test.child_by_field_name('right'))
+            if test.type != 'call_expression': return None
+            fn = test.child_by_field_name('function')
+            args = self.ev.args_of(test)
+            if fn is None or fn.type != 'member_expression' or text(fn.child_by_field_name('property'), src) != 'some' or len(args) != 1:
+                return None
+            callback = args[0]
+            if callback.type not in ('arrow_function', 'function_expression'): return None
+            params = param_patterns(callback)
+            if not params or params[0][1] is None or params[0][1].type != 'identifier': return None
+            check = callback.child_by_field_name('body')
+            if check is not None and check.type == 'statement_block':
+                statements = [child for child in check.named_children if child.type != 'comment']
+                check = statements[0].named_children[0] if len(statements) == 1 and statements[0].type == 'return_statement' and statements[0].named_children else None
+            check = unwrap(check)
+            if check is None or check.type != 'unary_expression' or check.children[0].type != '!': return None
+            check = unwrap(check.child_by_field_name('argument'))
+            if check is None or check.type != 'binary_expression' or text(check.child_by_field_name('operator'), src) != 'instanceof':
+                return None
+            left, right = check.child_by_field_name('left'), check.child_by_field_name('right')
+            if (text(left, src) == text(params[0][1], src) and right is not None and text(right, src) == 'File'
+                    and self.ix.lookup(f, right, 'File') is None):
+                return binding_id(fn.child_by_field_name('object'))
+            return None
+
+        def record_file_guard(n):
+            # Restrict the proof to an immediate validation after reading the array.
+            if n.parent != body or rejection(n.child_by_field_name('consequence'), frame) not in ('400', '422'):
+                return
+            previous = n.prev_named_sibling
+            while previous is not None and previous.type == 'comment':
+                previous = previous.prev_named_sibling
+            if previous is None or previous.type != 'lexical_declaration' or previous.children[0].type != 'const':
+                return
+            array = invalid_file_array(n.child_by_field_name('condition'))
+            for declaration in previous.named_children:
+                if declaration.id != array: continue
+                read = form_read(unwrap(declaration.child_by_field_name('value')))
+                if read and read[1] == 'getAll':
+                    facts.files[read[0]] = ({'type': 'array', 'items': {'type': 'string', 'format': 'binary'}},
+                                           f.evidence(n, 'formData.file-validation'))
+
         stack = [body]
         while stack:
             n = stack.pop()
@@ -1269,7 +1326,7 @@ class NodeAdapter:
                     ta = n.child_by_field_name('type')
                     if ta is not None: ha.body_schema(self.schemas.ts(ta, f), facts, f.evidence(n, 'ts-annotated-variable'), 'ts-annotated-variable')
                 elif kind == 'formData' and pattern is not None and pattern.type == 'identifier':
-                    form_vars.add(text(pattern, src))
+                    form_vars.add(n.id)
                     facts.__dict__['multipart'] = True
             field = json_field(n)
             if field:
@@ -1294,16 +1351,14 @@ class NodeAdapter:
                     if kind == 'formData': facts.__dict__['multipart'] = True
                     elif kind == 'text': facts.__dict__['body_media'] = 'text/plain'
                     elif kind in ('arrayBuffer', 'blob'): facts.__dict__['body_media'] = 'application/octet-stream'
-                elif fn is not None and fn.type == 'member_expression' and text(fn.child_by_field_name('object'), src) in form_vars and \
-                        text(fn.child_by_field_name('property'), src) in ('get', 'getAll') and args:
-                    k = string_value(args[0], src)
-                    if k:
-                        p = n.parent
-                        while p is not None and p.type in ('parenthesized_expression', 'non_null_expression'): p = p.parent
-                        cast = text(p.named_children[-1], src) if p is not None and p.type == 'as_expression' else ''
-                        s = {'type': 'string', 'format': 'binary'} if re.search(r'\b(File|Blob)\b', cast) else {'type': 'string'}
-                        if text(fn.child_by_field_name('property'), src) == 'getAll': s = {'type': 'array', 'items': s}
-                        facts.files.setdefault(k, (s, f.evidence(n, 'formData.get')))
+                elif read := form_read(n):
+                    k, method = read
+                    p = n.parent
+                    while p is not None and p.type in ('parenthesized_expression', 'non_null_expression'): p = p.parent
+                    cast = text(p.named_children[-1], src) if p is not None and p.type == 'as_expression' else ''
+                    s = {'type': 'string', 'format': 'binary'} if re.search(r'\b(File|Blob)\b', cast) else {'type': 'string'}
+                    if method == 'getAll': s = {'type': 'array', 'items': s}
+                    facts.files.setdefault(k, (s, f.evidence(n, 'formData.get')))
                 elif re.search(r'(NextResponse|Response)\.json$', ft) and args:
                     status = 200
                     if len(args) > 1:
@@ -1361,6 +1416,8 @@ class NodeAdapter:
                     ha.add_response(facts, status, media, {'type': 'string'} if media else None, f.evidence(n, 'next-response'), 'new ' + ct, {})
             elif n.type == 'throw_statement' and n.named_children:
                 ha.error_response(n.named_children[0], frame, facts, 'throw')
+            elif n.type == 'if_statement':
+                record_file_guard(n)
 
         if body.type == 'statement_block' and frame.depth == 0:
             declarations = ('comment', 'lexical_declaration', 'variable_declaration')
