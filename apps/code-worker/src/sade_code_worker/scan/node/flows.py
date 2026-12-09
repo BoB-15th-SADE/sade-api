@@ -338,9 +338,7 @@ class FlowTracer:
     def _drizzle_sink(self, call, names, ctx) -> Sink | None:
         """db.select().from(news) / db.insert(t).values(…) / db.query.users.findMany(): one edge for the whole chain
         (only its outermost call is a sink), operation from the verb, table from pgTable('name') / mysqlTable(…)."""
-        parent = call.parent
-        if parent is not None and parent.type == "member_expression" and parent.parent is not None \
-                and parent.parent.type == "call_expression":
+        if chain_continues(call, ctx.file.src):
             return None
         verbs = [name for name in names if name in ("select", "selectDistinct", "insert", "update", "delete", "query",
                                                     "execute")]
@@ -367,9 +365,7 @@ class FlowTracer:
     def _kysely_sink(self, call, names, ctx) -> Sink | None:
         """db.selectFrom('user').where(...).execute() / db.insertInto('t').values(v): one edge for the whole chain (its
         outermost call), operation from the verb that starts it, table from the verb's first argument."""
-        parent = call.parent
-        if parent is not None and parent.type == "member_expression" and parent.parent is not None \
-                and parent.parent.type == "call_expression":
+        if chain_continues(call, ctx.file.src):
             return None
         verb = next((name for name in names if name in KYSELY_VERBS), None)
         if verb is None:
@@ -864,6 +860,16 @@ class FlowTracer:
             this = InstV(ClassV(owner, f, {}, text(name, f.src) if name is not None else ""), owner, typed=True)
         name = node.child_by_field_name("name")
         return FuncV(node, f, {}, this, text(name, f.src) if name is not None else "", this.cls if this else None)
+
+
+def chain_continues(call, src) -> bool:
+    """A builder call another call follows (db.selectFrom(t).where(…)): only the chain's last call is the sink. A
+    Promise continuation (.then / .catch / .finally) is not part of the chain: the call before it is that last call."""
+    parent = call.parent
+    if parent is None or parent.type != "member_expression" or parent.parent is None \
+            or parent.parent.type != "call_expression":
+        return False
+    return text(parent.child_by_field_name("property"), src) not in ("then", "catch", "finally")
 
 
 def _in_branch(node, body):
