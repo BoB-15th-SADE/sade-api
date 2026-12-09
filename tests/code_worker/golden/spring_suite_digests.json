@@ -2221,7 +2221,7 @@
   "scan:f96c970587ea7db10e3b3093809ddb2b83978fe12735acbecaa6a8f96eaa00a7"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_app_json_request_values_follow_postgres_insert_bindings": [
-  "scan:88b77826db918671c2bcd177816892645a1e80762bf5b3aae8373e37d79f3370"
+  "scan:2c783cc9fc1aa020b0a7b1a92d05e4b3a8c1baaa7bce8ce105d3f9ac6b5a1f5d"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_auth_and_request_fields_follow_source_and_preserve_uncertainty": [
   "scan:6c844e3360fc4911acc41d660f0472f924582a412f1f515548bb8067be6416f5"
