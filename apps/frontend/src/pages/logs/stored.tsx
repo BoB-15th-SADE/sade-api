@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { formatDate } from '../../components/values';
 import { useServices } from '../../api/hooks';
 import { useRun } from '../../api/run';
+import { usePolicyGet, type Settings } from '../../api/policy';
 import { DASH } from '../../lib/dash';
 import { useT } from '../../i18n/i18n';
 import { logsApi, reanalyze, type CsvUpload, type LogFreshness, type ServiceNameRule, type StoredSource } from '../../logs/api';
@@ -312,6 +313,33 @@ export function DeleteStored({ source, rows, live }: { source: StoredSource; row
   );
 }
 
+// The service names one upload stored. Files of one kind often share a name (access.log), so this is what tells
+// them apart, and a wrong name shows here. A name a service name rule merges into another shows both.
+const SERVICES_SHOWN = 3;
+function UploadServices({ services, aliases }: { services: CsvUpload['services']; aliases: Map<string, string> }) {
+  const t = useT();
+  if (!services) return <>{DASH}</>;
+  if (!services.length) return <span className="text-muted-foreground">{t('None stored')}</span>;
+  return (
+    <ul className="m-0 grid list-none gap-0.5 p-0">
+      {services.slice(0, SERVICES_SHOWN).map(s => {
+        const merged = aliases.get(s.name);
+        return (
+          <li key={s.name} className="font-mono text-[14px] [overflow-wrap:anywhere]">
+            {s.name || <span className="font-sans text-muted-foreground">{t('No service name')}</span>}
+            {merged && (
+              <span className="font-sans text-[13px] text-muted-foreground" title={t('A service name rule analyzes these rows as {service}. The stored rows keep the name they were sent with.', { service: merged })}>
+                {' → '}{merged}
+              </span>
+            )}
+          </li>
+        );
+      })}
+      {services.length > SERVICES_SHOWN && <li className="text-[13px] text-muted-foreground">{t('and more')}</li>}
+    </ul>
+  );
+}
+
 // CSV screen: recent uploads, each can be cancelled (its rows deleted).
 export function CsvUploads() {
   const t = useT();
@@ -319,6 +347,8 @@ export function CsvUploads() {
   const { latest, watchNextRun } = useRun();
   const uploads = useQuery({ queryKey: ['logs', 'uploads'], queryFn: logsApi.uploads });
   const [cancel, setCancel] = useState<CsvUpload | null>(null);
+  const settings = usePolicyGet<Settings>('/settings');
+  const aliases = new Map((settings.data?.service_aliases ?? []).map(rule => [rule.alias, rule.service]));
   const list = uploads.data?.uploads ?? [];
   const summary = uploads.data?.summary;
   if (!list.length) return null;
@@ -334,6 +364,7 @@ export function CsvUploads() {
           <thead>
             <tr className="border-b border-line text-left text-[13.5px] text-muted-foreground">
               <th className="py-2 font-normal">{t('File')}</th>
+              <th className="px-3 py-2 font-normal">{t('Service name')}</th>
               <th className="px-3 py-2 font-normal">{t('Uploaded')}</th>
               <th className="px-3 py-2 text-right font-normal">{t('Rows in file')}</th>
               <th className="px-3 py-2 text-right font-normal">{t('Stored')}</th>
@@ -347,6 +378,7 @@ export function CsvUploads() {
             {list.map(u => (
               <tr key={u.id}>
                 <td className="py-2 font-mono text-[14px]">{u.file_name || DASH_NAME}</td>
+                <td className="px-3 py-2"><UploadServices services={u.services} aliases={aliases} /></td>
                 <td className="px-3 py-2">{formatDate(u.created_at)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{num(u.rows_in_file)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{num(u.rows_stored)}</td>
