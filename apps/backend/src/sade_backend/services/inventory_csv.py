@@ -12,7 +12,7 @@ import io
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
-from sade_backend.models import api_history, api_state, read_priority, read_sources
+from sade_backend.models import read_priority
 
 Lang = Literal["en", "ko"]
 
@@ -65,11 +65,10 @@ STATE_WORDS = _words(shadow=("Shadow", "Shadow"), zombie=("Zombie", "Zombie"))
 
 
 def state_word(payload: Mapping[str, Any], lang: Lang) -> str:
-    """The State cell. The payload carries `history` and `sade.service_sources` (results.with_history), as the list does."""
-    usage = payload.get("sade.usage") or {}
-    value = api_state(payload.get("sade.status") or "unknown", read_sources(payload.get("sade.sources")).model_dump(), usage,
-                      api_history(usage, payload.get("history")), payload.get("sade.service_sources"))["value"]
-    return STATE_WORDS[lang].get(value, DASH) if value else DASH
+    """Read the same stored deployment assessment as the Inventory list."""
+    return STATE_WORDS[lang].get(payload.get("sade.state_value"), DASH)
+
+
 ACCESS_SCOPE_WORDS = _words(public=("Public", "공개"), partner=("Partner", "파트너"), internal=("Internal", "내부"))
 GATEWAY_WORDS = _words(via=("Via Gateway", "경유"), bypass=("Bypasses Gateway", "우회"))
 BASE_URL_FROM = _words(

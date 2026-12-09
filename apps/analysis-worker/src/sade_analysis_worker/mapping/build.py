@@ -3,6 +3,8 @@
 import dataclasses
 
 from .addresses import AddressBuilder
+from .deployments import DeploymentEvidence
+from .deployment_state import annotate_state
 from .exposure import ExposureJudge
 from .flow import FlowBuilder
 from .hosts import ENTRY_KEY, with_entry_hosts
@@ -11,7 +13,7 @@ from .links import ApiIndex
 from .model import CountCallsByPath, Json, MappingInputs, OriginAddressSink
 from .names import ServiceNames
 from .paths import LogPathRewriter, gateway_routes, settings_gateway_routes
-from .scopes import scope_collisions
+from .scopes import bind_deployment_services, scope_collisions
 
 
 def _external_targets(inputs: MappingInputs, names: ServiceNames) -> set[str]:
@@ -114,6 +116,7 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     `origin_address_sink` receives classified address counts outside the graph JSON.
     Discard its run-local rows if building fails; no database writes belong in this callback.
     """
+    inputs = bind_deployment_services(inputs)
     inputs, _ = with_entry_hosts(inputs)
     inputs, collisions, blocked_aliases = scope_collisions(inputs)
     declared, contested = _code_aliases(inputs, blocked_aliases)
@@ -169,8 +172,11 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     from .priority_v4 import index_api_edges
     api_edges = index_api_edges(inputs, names)
     official_paths = {(e.group, e.path_key) for e in builder.entries.values() if e.spec}
+    deployments = DeploymentEvidence(inputs)
     for api in inventory["sade.apis"]:
         entry = builder.entries[api["sade.api_key"]]
+        deployments.attach(api, entry)
+        annotate_state(api)
         api.update(exposure.access_scope(entry, api.get("sade.path_template"), log_indices))
         api["sade.priority"] = normalize_priority(entry, api, inputs, exposure, log_indices=log_indices,
             api_edges=api_edges, official_path=(entry.group, entry.path_key) in official_paths)

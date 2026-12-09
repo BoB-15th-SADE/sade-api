@@ -312,9 +312,9 @@ CASES = {
                               [_api(**{"sade.fields": [_field("request", "query", "api_key")]})]),
     "data-credential-in-response": ([_api(**{"sade.fields": [_field("response", "body", "password")]})],
                                     [_api(**{"sade.fields": [_field("response", "body", "email")]})]),
-    "inv-shadow-api": ([_api(**{"sade.status": "shadow"})], [_api()]),
-    "inv-zombie-api": ([_api(**{"sade.usage": {**_codes(), "reason": "not_called"}})],
-                       [_api(**{"sade.usage": _codes(s200=3)})]),
+    "inv-shadow-api": ([_api(**{"sade.state_value": "shadow"})], [_api(**{"sade.status": "shadow"})]),
+    "inv-zombie-api": ([_api(**{"sade.state_value": "zombie"})],
+                       [_api(**{"sade.usage": {**_codes(), "reason": "not_called"}})]),
     "inv-old-version-live": (
         [_path("/v1/orders", **{"sade.usage": _codes(s200=2)}), _path("/v2/orders", **{"sade.usage": _codes(s200=9)})],
         [_path("/v1/orders", **{"sade.usage": _codes(s200=2)}), _path("/v2/orders", **{"sade.usage": _codes(s404=9)})]),
@@ -572,7 +572,7 @@ def test_every_policy_has_korean_texts():
 def test_evidence_is_a_sentence_in_both_languages():
     sample = {"external": "public", "auth": "none", "method": "TRACE", "url_sensitive_types": "[email]",
               "response_sensitive_types": "[password]", "response_sensitive": "true", "status": "shadow",
-              "in_log": "false", "usage_reason": "not_called", "has_2xx": "true", "older_version_live": "true",
+              "in_log": "false", "deployment_state": "shadow", "usage_reason": "not_called", "has_2xx": "true", "older_version_live": "true",
               "undocumented_method": "true", "path_signature": "api_docs", "calls": "35", "error_rate_5xx": "0.2",
               "destination": "external", "request_sensitive": "true", "kind": "http", "source_type": "service",
               "gateway_bypass": "true", "path": "/redis.conf", "response_code": "[200, 403]"}

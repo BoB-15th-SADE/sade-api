@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
+    AwareDatetime,
     AfterValidator,
     BaseModel,
     ConfigDict,
@@ -448,38 +449,20 @@ def api_history(usage: dict[str, Any], stored: dict[str, Any] | None) -> dict[st
     return {**stored, "last_call": last_call}
 
 
-def _time(value: Any) -> datetime | None:
-    if isinstance(value, datetime) or value is None:
-        return value
-    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-
-
-def api_state(status: str, sources: dict[str, bool], usage: dict[str, Any], history: dict[str, Any],
-              service_sources: dict[str, Any] | None) -> dict[str, Any]:
-    """`state` of an API from where it was found and whether its service's logs call it (12-06 meeting).
-    zombie: in the spec or code, the service has logs, and no stored log calls it. shadow: called, and missing from
-    what the service declares (in the code but not the spec of a service with a spec, or in neither: sade.status
-    shadow). Same rule as services.results.STATE_SQL. `missing` lists the places the service has (spec, code) that
-    this API is not in, and `log` when the service has no logs; `basis` false: a log-only API of a service with
-    neither a spec nor code, nothing to compare with. `days`: for a Zombie that was called before (an older log), the
-    days from that last call to its service's last call; null when no call of it was ever seen."""
-    reason = usage.get("reason")
-    service = service_sources or {}
-    if reason == "not_called":
-        value = "zombie"
-    elif status == "shadow" or (status == "not_in_spec" and reason == "ok"):
-        value = "shadow"
-    else:
-        value = None
+def api_state(payload: dict[str, Any], sources: dict[str, bool]) -> dict[str, Any]:
+    """The mapper qualifies the state per deployment. Generic source gaps remain informational."""
+    reason = (payload.get("sade.usage") or {}).get("reason")
+    service = payload.get("sade.service_sources") or {}
+    scoped_value = payload.get("sade.state_value")
+    value = scoped_value if scoped_value in ("shadow", "zombie") else None
     missing = [place for place in ("spec", "code") if service.get(place) and not sources.get(place)]
     if reason == "no_logs_for_service":
         missing.append("log")
     days = None
-    if value == "zombie":
-        last, called = _time(history.get("service_last_called_at")), _time(history.get("last_called_at"))
-        days = (last - called).days if last and called and last >= called else None
+    # Historical calls are service-wide and cannot date an environment-specific assessment.
     basis = bool(sources.get("spec") or sources.get("code") or service.get("spec") or service.get("code"))
-    return {"value": value, "missing": missing, "days": days, "basis": basis}
+    return {"value": value, "missing": missing, "days": days, "basis": basis,
+            "scope_status": payload.get("sade.state_scope_status", "unconfirmed")}
 
 
 class ApiHistory(Model):
@@ -497,12 +480,40 @@ class ApiHistory(Model):
 
 
 class ApiState(Model):
-    """Shadow or Zombie from the spec, code and logs of the API and its service (models.api_state). value null: neither."""
+    """Positive state shared by the applicable deployment scopes; null includes insufficient evidence."""
 
     value: Literal["shadow", "zombie"] | None
     missing: list[Literal["spec", "code", "log"]]
     days: int | None
     basis: bool
+    scope_status: Literal["unconfirmed", "mixed", "assessed"] = "unconfirmed"
+
+
+class ScopedUsage(Model):
+    calls: int | None = None
+    first_seen: datetime | None = None
+    last_seen: datetime | None = None
+    status_counts: dict[str, int] = Field(default_factory=dict)
+
+
+class DeploymentEvidence(Model):
+    service: str
+    environment: str | None
+    deployed: bool | None = None
+    official: bool | None = None
+    usage: ScopedUsage
+    shadow: bool | None = None
+    zombie: bool | None = None
+    state: Literal["shadow", "zombie"] | None = None
+    reasons: list[str] = Field(default_factory=list)
+    code_service: str | None = None
+    code_input_ref: str | None = None
+    deployment_ref: str | None = None
+    registration_refs: list[str] = Field(default_factory=list)
+    official_spec_ref: str | None = None
+    official_path_prefix: str | None = None
+    log_input_ref: str | None = None
+    observation: "ObservationScope | None" = None
 
 
 PriorityGrade = Literal["P1", "P2", "P3", "P4", "P5"]
@@ -882,12 +893,12 @@ class ApiListItem(ResponseWithDefaults):
             usage = data.get("sade.usage") or {}
             history = api_history(usage, data.get("history"))
             data = {**data, "history": history, "sade.sources": sources,
-                    "state": api_state(data.get("sade.status") or "unknown", sources.model_dump(), usage, history,
-                                       data.get("sade.service_sources"))}
+                    "state": api_state(data, sources.model_dump())}
         return data
 
 
 class ApiDetail(ApiListItem):
+    deployment_evidence: list[DeploymentEvidence] = Field(default_factory=list, validation_alias="sade.deployment_evidence")
     path_key: str = Field(validation_alias="sade.path_key")
     exposure_from: list[ExposureFrom] = Field(validation_alias="sade.exposure_from")
     external_paths: list[ExternalPath] = Field(default_factory=list, validation_alias="sade.external_paths")  # v1.6
@@ -1317,6 +1328,8 @@ class FlowSite(SourceLocation):
     operation: Literal["read", "write", "read_write"] | None = Field(default=None, exclude_if=_omit_none)
     command: str | None = Field(default=None, exclude_if=_omit_none)  # database: the call made (GET, SET)
     after_response: bool | None = Field(default=None, exclude_if=_omit_none)  # BackgroundTasks (G5)
+    conditional_call: bool | None = Field(default=None, exclude_if=_omit_none)
+    related_locations: list[SourceLocation] | None = Field(default=None, exclude_if=_omit_none)
 
 
 class FlowIssue(Model):
@@ -1365,6 +1378,7 @@ class UnresolvedDbEvidence(Model):
 
 
 class UnresolvedHttpEvidence(Model):
+    related_locations: list[SourceLocation] | None = Field(default=None, exclude_if=_omit_none)
     scan_id: str | None = None
     api_key: str | None = None
     method: str | None = None
@@ -1588,6 +1602,51 @@ class AddressService(Model):
     service: Text
 
 
+class RegisteredRoute(Model):
+    model_config = ConfigDict(extra="forbid")
+    method: Annotated[str, StringConstraints(to_upper=True, pattern=r"^[A-Za-z]+$", max_length=32)]
+    path: UrlPath
+
+
+class ObservationScope(Model):
+    model_config = ConfigDict(extra="forbid")
+    log_input_ref: Text
+    start: AwareDatetime
+    end: AwareDatetime
+    minimum_seconds: int = Field(gt=0)
+    complete: bool
+
+    @model_validator(mode="after")
+    def _ordered(self):
+        if self.end <= self.start:
+            raise ValueError("end must be after start")
+        return self
+
+
+class DeploymentScope(Model):
+    """Operator evidence for one service/environment, pinned to the selected input snapshots."""
+    model_config = ConfigDict(extra="forbid")
+    service: Text
+    environment: Text
+    code_service: Text | None = None
+    code_input_ref: Text | None = None
+    deployment_ref: Text | None = None
+    registered_routes: list[RegisteredRoute] = Field(default_factory=list, max_length=10000)
+    official_spec_ref: Text | None = None
+    official_path_prefix: UrlPath | None = None
+    observation: ObservationScope | None = None
+
+    @model_validator(mode="after")
+    def _evidence_pairs(self):
+        if bool(self.code_service) != bool(self.code_input_ref):
+            raise ValueError("code_service and code_input_ref must be provided together")
+        if self.registered_routes and not self.deployment_ref:
+            raise ValueError("registered_routes requires deployment_ref")
+        if bool(self.official_spec_ref) != bool(self.official_path_prefix):
+            raise ValueError("official_spec_ref and official_path_prefix must be provided together")
+        return self
+
+
 def _unique(items: list[Any], key: str) -> list[Any]:
     seen: set[str] = set()
     for item in items:
@@ -1603,10 +1662,12 @@ UNIQUE_KEY = {"service_aliases": "alias", "gateway_rules": "prefix", "context_pa
 
 SETTING_FIELDS = (
     "internal_networks", "partner_ips", "service_aliases", "gateway_rules", "context_paths", "address_services",
+    "deployment_scopes",
 )
 
 
 class SettingsBody(Model):
+    deployment_scopes: list[DeploymentScope] = Field(default_factory=list)
     internal_networks: list[str]
     partner_ips: list[PartnerIp]
     service_aliases: list[ServiceAlias]
@@ -1635,6 +1696,14 @@ class SettingsPatch(Model):
     model_config = ConfigDict(extra="forbid")
 
     base_version: int = Field(ge=1)
+    deployment_scopes: list[DeploymentScope] = Field(default=None, max_length=MAX_SETTING_ITEMS)
+
+    @field_validator("deployment_scopes")
+    @classmethod
+    def _distinct_scopes(cls, scopes):
+        if len({(s.service, s.environment) for s in scopes}) != len(scopes):
+            raise ValueError("duplicate service and environment")
+        return scopes
     # Defaults are not validated, so an omitted field stays None while an explicit null is a 422.
     internal_networks: list[Cidr] = Field(default=None, max_length=MAX_SETTING_ITEMS)
     partner_ips: list[PartnerIp] = Field(default=None, max_length=MAX_SETTING_ITEMS)

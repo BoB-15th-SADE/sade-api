@@ -27,7 +27,7 @@ describe('Inventory display rules (api.md 3장 v1.6 화면 표기)', () => {
   it('maps contract values to the agreed words', () => {
     expect(EXTERNALS.map(v => ACCESS_SCOPE[v].text)).toEqual(['Public', 'Internal', DASH]);
     expect(AUTH_SUMMARIES.map(v => AUTH[v].text)).toEqual(['Access Rule Found', 'No Auth Declared', 'Mismatch', DASH]);
-    expect(API_STATUSES.map(v => STATUS[v].text)).toEqual(['Documented', 'Undocumented', 'Shadow', DASH]);
+    expect(API_STATUSES.map(v => STATUS[v].text)).toEqual(['Documented', 'Undocumented', 'Log only', DASH]);
     expect(SENSITIVE_EMPTY).toMatchObject({ analyzed: { text: DASH }, not_analyzed: { text: DASH }, value_unavailable: { text: DASH } });
   });
 
@@ -38,7 +38,7 @@ describe('Inventory display rules (api.md 3장 v1.6 화면 표기)', () => {
 
   it('badges only the values to watch, Shadow and No Auth Declared in red, and never says Unknown', () => {
     expect(all.filter(l => l.tone === 'public').map(l => l.text)).toEqual(['Public']);
-    expect(all.filter(l => l.tone === 'danger').map(l => l.text).sort()).toEqual(['No Auth Declared', 'Shadow']);
+    expect(all.filter(l => l.tone === 'danger').map(l => l.text)).toEqual(['No Auth Declared']);
     expect(all.filter(l => l.tone === 'caution').map(l => l.text).sort()).toEqual(['Mismatch', 'Undocumented']);
     expect(all.some(l => /unknown/i.test(l.text))).toBe(false);
   });
@@ -47,7 +47,7 @@ describe('Inventory display rules (api.md 3장 v1.6 화면 표기)', () => {
     const list = (l: Look) => listLook(l)?.text ?? '';
     expect(EXTERNALS.map(v => list(ACCESS_SCOPE[v]))).toEqual(['Public', 'Internal', DASH]);
     expect(AUTH_SUMMARIES.map(v => list(AUTH[v]))).toEqual(['Access Rule Found', 'No Auth Declared', 'Mismatch', DASH]);
-    expect(API_STATUSES.map(v => list(STATUS[v]))).toEqual(['Documented', 'Undocumented', 'Shadow', DASH]);
+    expect(API_STATUSES.map(v => list(STATUS[v]))).toEqual(['Documented', 'Undocumented', 'Log only', DASH]);
     expect(listLook(ACCESS_SCOPE.none)!.tone).toBe('quiet');
     expect(list(SENSITIVE_EMPTY.analyzed)).toBe('');
     expect(list(SENSITIVE_EMPTY.not_analyzed)).toBe(DASH);

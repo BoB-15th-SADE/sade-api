@@ -74,11 +74,6 @@ def _when(value, *, timespec="minutes") -> str:
     return value.astimezone(UTC).isoformat(sep=" ", timespec=timespec).removesuffix("+00:00") + " UTC"
 
 
-def _window(api: ApiDetail) -> str | None:
-    window = api.priority.quality.log_window
-    return f"{window.from_[:10]} ~ {window.to[:10]}" if window.from_ and window.to else None
-
-
 def r_importance(api, ctx):                                            # 3.1.1-1
     if api.priority.grade:
         return "pass", f"관리 우선순위 {api.priority.grade}로 평가됨"
@@ -250,19 +245,24 @@ def r_period_calls(api, ctx):                                          # 3.2.4-3
 
 
 def r_shadow(api, ctx):                                                # 3.2.5-1
-    if api.status != "shadow":
-        return None
-    return "fail", f"호출 {api.usage.calls}건, 최근 호출 {_when(api.usage.last_seen)}"
+    scopes = [s.environment for s in api.deployment_evidence if s.shadow is True and s.environment]
+    if scopes:
+        return "fail", f"공식 명세에서 누락된 배포 환경: {', '.join(scopes)}"
+    if api.status in ("shadow", "not_in_spec") and api.state.scope_status != "assessed":
+        return "unknown", "해당 배포와 공식 명세의 적용 범위를 확인해야 합니다."
+    return None
 
 
 def r_unused(api, ctx):                                                # 3.2.9-2
+    unused = [s.environment for s in api.deployment_evidence if s.zombie is True and s.environment]
+    if unused:
+        return "fail", f"충분한 관측 기간 동안 호출이 없는 배포 환경: {', '.join(unused)}"
     if api.usage.reason == "no_logs_for_service":
         return None
     if api.usage.reason == "undetermined":
         return "unknown", "같은 서비스 이름의 저장소 여러 곳이 이 API를 선언해 로그로는 사용 여부를 알 수 없습니다."
     if api.usage.reason == "not_called":
-        window = _window(api)
-        return "fail", f"수집 기간({window}) 내 호출 이력 없음" if window else "로그 수집 기간 내 호출 이력 없음"
+        return "unknown", "배포 환경과 관측 기간의 수집 범위를 확인해야 합니다."
     return "pass", f"최근 호출 {_when(api.usage.last_seen)}"
 
 

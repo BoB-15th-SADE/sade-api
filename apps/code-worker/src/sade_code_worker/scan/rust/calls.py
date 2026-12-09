@@ -21,7 +21,6 @@ Every literal passes through ir/sanitize when recorded; headers, bodies and cred
 never read, a query value of a sensitive name is never kept.
 """
 
-import os
 import re
 from dataclasses import dataclass, field, replace
 from urllib.parse import quote, urljoin, urlsplit
@@ -87,6 +86,7 @@ class Req:
     join: str = "append"
     blocking: bool = False
     reasons: list = field(default_factory=list)
+    construction: Location | None = None
 
 
 @dataclass
@@ -94,6 +94,14 @@ class Kind:
     what: str                      # client | client-builder | builder | request | split (build_split's pair)
     blocking: bool = False
     req: Req | None = None
+    alternatives: tuple[Req, ...] = ()
+
+    def requests(self):
+        return (self.req, *self.alternatives) if self.req is not None else ()
+
+    def map_requests(self, update):
+        values = [update(req) for req in self.requests()]
+        return replace(self, req=values[0], alternatives=tuple(values[1:]))
 
 
 @dataclass
@@ -136,6 +144,8 @@ class Scope:
     notes: list = field(default_factory=list)   # what one request's reading could not follow (issues)
     top: int | None = None         # the sending function: its parameters take each call site's argument
     expand: list | None = None     # the parameters of `top` the reading met (None: none is expanded)
+    closure_args: dict | None = None  # (binding start, name) -> argument and lexical caller scope
+
 
 
 class Source:
@@ -200,6 +210,10 @@ def _tail(block: Node | None) -> Node | None:
     if block is None or block.type != "block":
         return block
     children = [child for child in block.named_children if child.type not in ("line_comment", "block_comment")]
+    if children and children[-1].type == "expression_statement":
+        last = children[-1]
+        if last.named_child_count == 1 and not any(child.type == ";" for child in last.children):
+            return last.named_children[0]  # tree-sitter wraps a trailing match/if in a statement
     if children and children[-1].type not in ("let_declaration", "expression_statement") and \
             not children[-1].type.endswith("_item"):
         return children[-1]
@@ -385,52 +399,25 @@ def _peel(text: str | None) -> str:
     return text
 
 
-def _merge(kinds: list, label: str, by: str = "branch") -> Kind | None:
-    """Several possible builders / clients (branches, reassignments, several returns, the call sites of the function
-    that sends: by): what they share is kept, what differs is unresolved with the reason (never one of them)."""
+def _merge(kinds: list, label: str) -> Kind | None:
+    """Keep each possible request paired with its own method, URL and construction site."""
     real = [kind for kind in kinds if kind is not None]
     if not real or len({kind.what for kind in real}) != 1:
         return None
-    what, blocking = real[0].what, any(kind.blocking for kind in real)
-    if what in ("client", "client-builder") or len(kinds) == 1:
-        return Kind(what, blocking, real[0].req) if len(real) == len(kinds) else None
-    if len(real) < len(kinds) or any(kind.req is None for kind in real):
-        return Kind(what, blocking, Req(None, [_unknown(f"{label}: a branch gives a request this scan does not read")],
-                                        blocking=blocking))
-    reqs = [kind.req for kind in real]
-    reasons = list(dict.fromkeys(reason for req in reqs for reason in req.reasons))
-    methods = {req.method for req in reqs}
-    method = methods.pop() if len(methods) == 1 else None
-    if method is None and len(reqs) > 1 and len({req.method for req in reqs}) > 1:
-        reasons.append(f"{label}: the method differs by {by} "
-                       f"({', '.join(sorted(str(req.method) for req in reqs))})")
-    first = reqs[0]
-    if all((req.url, req.base, req.join) == (first.url, first.base, first.join) for req in reqs):
-        return Kind(what, blocking, Req(method, first.url, first.base, first.join, blocking, reasons))
-    return Kind(what, blocking, Req(method, [_unknown(f"{label}: the URL differs by {by}")], None, "append", blocking,
-                                    reasons))
-
-
-def _shared(reqs: list, label: str) -> list | None:
-    """The URL the call sites of the sending function all give, up to where they differ (a literal to its last "/"),
-    then Unknown: one send is one request (C-01) and keeps the address its call sites agree on. None: no such URL."""
-    first = reqs[0]
-    if any((req.base, req.join) != (first.base, first.join) for req in reqs):
-        return None
-    urls = [_joined(list(req.url)) for req in reqs]
-    if all(url == urls[0] for url in urls):
-        return None
-    shared = []
-    for parts in zip(*urls):
-        if all(part == parts[0] for part in parts):
-            shared.append(parts[0])
-            continue
-        if all(isinstance(part, Literal) for part in parts):
-            common = os.path.commonprefix([part.text for part in parts])
-            if "/" in common:
-                shared.append(Literal(common[:common.rfind("/") + 1]))
-        break
-    return shared + [_unknown(f"{label}: the URL differs by call site")]
+    first = real[0]
+    if first.what in ("client", "client-builder"):
+        return first if len(real) == len(kinds) else None
+    options = []
+    for kind in kinds:
+        if kind is None or kind.req is None:
+            requests = [Req(None, [_unknown(f"{label}: a branch gives a request this scan does not read")],
+                            blocking=first.blocking)]
+        else:
+            requests = kind.requests()
+        for req in requests:
+            if req not in options:
+                options.append(req)
+    return Kind(first.what, first.blocking, options[0], tuple(options[1:]))
 
 
 class Crate:
@@ -852,6 +839,9 @@ class Crate:
         inner = [shadow for shadow in shadows if shadow.name == name and shadow.start <= scope.at < shadow.end]
         shadow = max(inner, key=lambda item: item.start) if inner else None
         if shadow is not None and (let is None or shadow.start > let.start):
+            key = (shadow.start, name)
+            if scope.closure_args and key in scope.closure_args:
+                return "arg", scope.closure_args[key]
             return "shadow", shadow
         if let is not None:
             return "let", let
@@ -1121,13 +1111,13 @@ class Crate:
             found = options[0] if options else None
             if found is None or found.what != "split":
                 return None
-            return Kind("client", found.blocking) if binding.index == 0 else Kind("request", found.blocking, found.req)
+            return Kind("client", found.blocking) if binding.index == 0 else replace(found, what="request")
         for node in self._assignments(binding, scope):
             other = self.kind(node.child_by_field_name("right"), replace(scope, at=node.start_byte))
             options = [other] if self._definite(node, scope) else options + [other]
         found = _merge(options, f"{binding.name} (reassigned)") if options else None
         if found is not None and found.what == "request":
-            return Kind("request", found.blocking, self._request_changes(binding, scope, found.req))
+            return found.map_requests(lambda req: self._request_changes(binding, scope, req))
         return found
 
     def _kind_call(self, node: Node, scope: Scope) -> Kind | None:
@@ -1148,21 +1138,19 @@ class Crate:
                     return Kind("builder", found.blocking, self._req(method.upper(), None, args[0], scope,
                                                                      found.blocking))
                 if method == "request" and len(args) == 2:
-                    verb, reason = self.method(args[0], scope)
-                    return Kind("builder", found.blocking, self._req(verb, reason, args[1], scope, found.blocking))
+                    return self._method_request("builder", args[0], args[1], scope, found.blocking)
                 return found if method in THROUGH or (method == "get" and not args) else None
             if found.what == "client-builder":
                 return Kind("client", found.blocking) if method == "build" else found
             if found.what == "builder":
                 if method == "query" and args:
                     pairs, reason = self._query(args[0], scope)
-                    req = replace(found.req, url=_with_query(found.req.url, pairs),
-                                  reasons=found.req.reasons + ([reason] if reason else []))
-                    return Kind("builder", found.blocking, req)
+                    return found.map_requests(lambda req: replace(
+                        req, url=_with_query(req.url, pairs), reasons=req.reasons + ([reason] if reason else [])))
                 if method in MODIFIERS or method in THROUGH:
                     return found
                 if method in ("build", "build_split"):
-                    return Kind("request" if method == "build" else "split", found.blocking, found.req)
+                    return replace(found, what="request" if method == "build" else "split")
                 return None
             return found if method in THROUGH else None
         picked = self._request_functions(function, scope)
@@ -1179,8 +1167,7 @@ class Crate:
         if head in CLIENT_BUILDERS and last in ("new", "default"):
             return Kind("client-builder", CLIENT_BUILDERS[head])
         if head in REQUESTS and last == "new" and len(args) == 2:
-            verb, reason = self.method(args[0], scope)
-            return Kind("request", REQUESTS[head], self._req(verb, reason, args[1], scope, REQUESTS[head]))
+            return self._method_request("request", args[0], args[1], scope, REQUESTS[head])
         if args and (path in WRAPPERS or head.rsplit("::", 1)[-1] in WRAPPERS | {"Lazy", "LazyLock", "OnceCell"}):
             return self.kind(args[0], scope)                        # Arc::new(c), Some(c), Lazy::new(|| ..)
         return self._helper(last or path, node, args, scope, False) if (last or path) not in NOT_HELPERS else None
@@ -1212,8 +1199,7 @@ class Crate:
         if verb in VERBS and len(args) == 2:
             return Kind("builder", blocking, self._req(verb.upper(), None, args[1], scope, blocking))
         if verb == "request" and len(args) == 3:
-            method, reason = self.method(args[1], scope)
-            return Kind("builder", blocking, self._req(method, reason, args[2], scope, blocking))
+            return self._method_request("builder", args[1], args[2], scope, blocking)
         return None
 
     def _helper(self, name: str, node: Node, args: list, scope: Scope, method_call: bool) -> Kind | None:
@@ -1279,17 +1265,29 @@ class Crate:
 
     def _req(self, method: str | None, reason: str | None, url_node: Node | None, scope: Scope, blocking: bool) -> Req:
         url, base, join = self.url(url_node, scope) if url_node is not None else ([Unknown("no URL")], None, "append")
-        return Req(method, url, base, join, blocking, [reason] if reason else [])
+        parent = url_node.parent if url_node is not None else None
+        builder = parent.parent if parent is not None else None
+        location = Location(scope.src.path, scope.src.line(builder.start_byte), builder.start_byte) if builder else None
+        return Req(method, url, base, join, blocking, [reason] if reason else [], location)
 
-    def method(self, node: Node | None, scope: Scope) -> tuple[str | None, str | None]:
+    def _method_request(self, what, method, url, scope, blocking):
+        options = [Kind(what, blocking, self._req(verb, reason, url, scope, blocking))
+                   for verb, reason in self._methods(method, scope)]
+        return _merge(options, "the request method")
+
+    def method(self, node, scope):
+        values = self._methods(node, scope)
+        return values[0] if len(values) == 1 else (None, "the method differs by branch")
+
+    def _methods(self, node: Node | None, scope: Scope) -> list[tuple[str | None, str | None]]:
         """Method::PATCH, Method::from_bytes(b"PURGE"), "GET".parse::<Method>() (R-RQ-13); (None, reason) otherwise."""
         src = scope.src
         node = _strip(node)
         if node is None or scope.depth > MAX_DEPTH:
-            return None, "method is not known"
+            return [(None, "method is not known")]
         text = src.text(node)
         if node.type == "scoped_identifier" and re.fullmatch(r"(?:\w+::)*Method::[A-Z]+", text):
-            return text.rsplit("::", 1)[-1], None
+            return [(text.rsplit("::", 1)[-1], None)]
         deeper = replace(scope, depth=scope.depth + 1)
         if node.type == "call_expression":
             function = node.child_by_field_name("function")
@@ -1297,32 +1295,32 @@ class Crate:
                 function = function.child_by_field_name("function")
             field = src.text(function.child_by_field_name("field"))                 if function is not None and function.type == "field_expression" else None
             if field in ("unwrap", "expect"):
-                return self.method(function.child_by_field_name("value"), deeper)
+                return self._methods(function.child_by_field_name("value"), deeper)
             # "PURGE".parse::<Method>(), Method::from_bytes(b"PURGE"): only a literal written there is a method
             verb = _verb(src, function.child_by_field_name("value")) if field == "parse" else                 _verb(src, _args(node)[0]) if field is None and function is not None and _args(node) and                 src.text(function).rsplit("::", 1)[-1] in ("from_bytes", "from_str", "try_from") else None
             if verb:
-                return verb, None
+                return [(verb, None)]
         if node.type in ("if_expression", "match_expression"):
-            found = {self.method(branch, deeper) for branch in _branches(node)
-                     if branch is not None and not _diverges(src, branch)}
-            return found.pop() if len(found) == 1 else (None, f"method differs by branch at line {src.line(node.start_byte)}")
+            return list(dict.fromkeys(option for branch in _branches(node)
+                                      if branch is not None and not _diverges(src, branch)
+                                      for option in self._methods(branch, deeper))) or [(None, "no returning method")]
         if node.type == "block":
-            return self.method(_tail(node), deeper)
+            return self._methods(_tail(node), deeper)
         if node.type == "identifier":
             found = self.lookup(scope, text)
             if found and found[0] == "let" and found[1].value is not None and not self._assignments(found[1], scope):
-                return self.method(found[1].value, replace(deeper, at=found[1].start))
+                return self._methods(found[1].value, replace(deeper, at=found[1].start))
             if found and found[0] == "arg":
-                return self.method(found[1][0], replace(found[1][1], depth=scope.depth + 1, notes=scope.notes))
+                return self._methods(found[1][0], replace(found[1][1], depth=scope.depth + 1, notes=scope.notes))
             if found and found[0] == "const" and found[1][1] is not None:
-                return self.method(found[1][1], Scope(found[1][0], None, 0, self.module_of(found[1][0], found[1][1]),
+                return self._methods(found[1][1], Scope(found[1][0], None, 0, self.module_of(found[1][0], found[1][1]),
                                                       None, scope.depth + 1, scope.notes))
             if found and found[0] == "param":
                 argument = self.argument(scope, found[1])
                 if not isinstance(argument, str):
-                    return self.method(argument[0], replace(argument[1], notes=scope.notes))
-                return None, f"method is runtime value: {text}; {argument}"
-        return None, f"method is runtime value: {safe_text(text[:60])}"
+                    return self._methods(argument[0], replace(argument[1], notes=scope.notes))
+                return [(None, f"method is runtime value: {text}; {argument}")]
+        return [(None, f"method is runtime value: {safe_text(text[:60])}")]
 
     def _query(self, node: Node | None, scope: Scope) -> tuple[list, str | None]:
         """.query(&[("page", p), ("api_key", k)]) -> ([(key, fragment)], reason when part of it is not read): a
@@ -2029,73 +2027,119 @@ class Crate:
             return self._shape(_strip(found[1].value), replace(scope, at=found[1].start), depth + 1)
         return None
 
+    def _closure_sites(self, outer, scope):
+        """Direct invocations of the lexical let-bound closure containing this send. None for other callables."""
+        closure = outer.parent
+        while closure is not None and closure.type not in ("function_item", "closure_expression"):
+            closure = closure.parent
+        if closure is None or closure.type != "closure_expression":
+            return None
+        declaration = closure.parent
+        if declaration is None or declaration.type != "let_declaration":
+            return None  # inline callback; the surrounding iterator or combinator controls invocation
+        pattern = declaration.child_by_field_name("pattern")
+        if pattern is None or pattern.type != "identifier":
+            return None
+        name = scope.src.text(pattern)
+        parameters = closure.child_by_field_name("parameters").named_children
+        body = closure.child_by_field_name("body")
+        deferred = body.type == "async_block" or any(child.type == "async" for child in closure.children)
+        sites = []
+        for call in walk(declaration.parent, ("function_item",)):
+            if call.type != "call_expression" or call.start_byte < declaration.end_byte:
+                continue
+            callee = call.child_by_field_name("function")
+            if callee is None or callee.type != "identifier" or scope.src.text(callee) != name:
+                continue
+            caller = replace(scope, at=call.start_byte, expand=None, notes=[])
+            binding = self.lookup(caller, name)
+            if not binding or binding[0] != "let" or binding[1].start != declaration.start_byte:
+                continue
+            if self._assignments(binding[1], caller):
+                continue
+            args = {}
+            for param, argument in zip(parameters, _args(call)):
+                declared = param.child_by_field_name("pattern") if param.type == "parameter" else param
+                if declared is not None and declared.type == "identifier":
+                    args[(closure.start_byte, scope.src.text(declared))] = (argument, caller)
+            sites.append((replace(scope, closure_args=args, notes=[], expand=[]), call, caller, deferred))
+        return sites
+
     def requests(self, src: Source, service: str, ledger: Ledger, issues: list) -> None:
-        """Every request the file sends, as a Call fact (sends inside join! / vec! and other macros included)."""
+        """Read each send using the arguments of the invocation that supplies its request."""
         unread: list = []
         for node, shift, macro in self._call_nodes(src, unread):
             start = node.start_byte + shift
             if src.in_test(start):
                 continue
+            callee = node.child_by_field_name("function")
+            if callee is None:
+                continue
+            if callee.type == "field_expression":
+                if src.text(callee.child_by_field_name("field")) not in ("send", "execute"):
+                    continue
+            elif self.canon(src, src.text(callee)) not in GETS:
+                continue
             outer = macro if macro is not None else node
             function = _function_of(outer)
             scope = Scope(src, function, outer.start_byte, self.module_of(src, outer),
                           top=function.start_byte if function is not None else None, expand=[])
-            found, candidate = self._send(node, scope)
-            where = f"{src.path}:{src.line(start)}"
-            if found is None:
-                shape = self._shaped(node, scope) if candidate else None
-                if shape is not None or (candidate and scope.notes):   # notes: what reading reqwest's met
-                    call = src.text(node.child_by_field_name("function").child_by_field_name("field"))
-                    reasons = list(dict.fromkeys(scope.notes)) or [shape]
-                    issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
-                                   "detail": safe_text(f"a .{call}() at {where} is not read as a reqwest request: "
-                                                       + "; ".join(reasons))})
-                continue
-            if not (found.blocking or self._sent(node, scope, macro)):
-                continue                               # a future never awaited nor handed on sends nothing (R-RQ-18)
-            if found.blocking:
-                self.blocking_used = True
-                if function is not None and any(child.type == "function_modifiers" and "async" in src.text(child)
-                                                for child in function.children):
-                    issues.append({"code": "REQWEST_NOTE", "at": "/edges",
-                                   "detail": f"reqwest blocking request at {where} runs inside an async function, "
-                                             "where reqwest panics"})
-            if not scope.expand:
-                self._record(src, start, found.req, scope, service, ledger, issues)
-                continue
-            # the request reads parameters of the function that sends it: each call site's arguments are read, and the
-            # one send expression stays one request (C-01, R-RQ-13 / 17): what the call sites share is kept, what
-            # differs is unresolved with the reason
-            sites, maybe = self.call_sites(function, src)
-            name = src.text(function.child_by_field_name("name"))
-            runs = [(None, replace(scope, expand=None, notes=[]))] if not sites else [
-                (site, replace(scope, args=self.bind(src, function, site[0], site[1], site[2]), expand=None, notes=[]))
-                for site in sites]
-            read = []
-            for site, again in runs:
-                found, _ = self._send(node, again)
-                at = site[3] if site else None
-                if found is None:                      # the client or builder this call site gives is not reqwest's
-                    issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges", "detail": safe_text(
-                        f"a .send() at {where}" + (f" (for the call of fn {name} at {at})" if at else "") +
-                        " is not read as a reqwest request: " + ("; ".join(dict.fromkeys(again.notes)) or
-                                                                 "its client is not proven to be a reqwest Client"))})
+            closure_sites = self._closure_sites(outer, scope)
+            for bound, invocation, caller, deferred in (closure_sites if closure_sites is not None else
+                                                        [(scope, None, None, False)]):
+                if deferred and not self._sent(invocation, caller, None):
                     continue
-                read.append((found.req, again))
-            if read:
-                merged = read[0][0]
-                if len(read) > 1:
-                    merged = _merge([Kind("builder", req.blocking, req) for req, _ in read], f"fn {name}",
-                                    "call site").req
-                    shared = _shared([req for req, _ in read], f"fn {name}")
-                    if shared is not None:
-                        merged = replace(merged, url=shared, base=read[0][0].base, join=read[0][0].join)
-                notes = list(dict.fromkeys(note for _, again in read for note in again.notes))
-                self._record(src, start, merged, replace(read[0][1], notes=notes), service, ledger, issues)
-            for at in maybe if sites else []:
-                issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges", "detail": safe_text(
-                    f"reqwest request at {where}: fn {name} may also be called at {at}, where this scan cannot tell "
-                    "(receiver type not known, or inside a macro); that call's request is not read")})
+                found, candidate = self._send(node, bound)
+                if found is None:
+                    shape = self._shaped(node, bound) if candidate else None
+                    if shape is not None or (candidate and bound.notes):
+                        method = src.text(callee.child_by_field_name("field"))
+                        reasons = list(dict.fromkeys(bound.notes)) or [shape]
+                        issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges", "detail": safe_text(
+                            f"a .{method}() at {src.path}:{src.line(start)} is not read as a reqwest request: "
+                            + "; ".join(reasons))})
+                    continue
+                if not found.blocking and not self._sent(node, bound, macro):
+                    continue
+                if invocation is not None and not found.blocking and not self._sent(invocation, caller, None):
+                    continue
+                if found.blocking:
+                    self.blocking_used = True
+                    if function is not None and any(child.type == "function_modifiers" and "async" in src.text(child)
+                                                    for child in function.children):
+                        issues.append({"code": "REQWEST_NOTE", "at": "/edges", "detail":
+                                       f"reqwest blocking request at {src.path}:{src.line(start)} runs inside an "
+                                       "async function, where reqwest panics"})
+                origin = Location(src.path, src.line(invocation.start_byte), invocation.start_byte) if invocation else None
+                runs = [(found, bound, (origin,) if origin else ())]
+                if bound.expand:
+                    sites, maybe = self.call_sites(function, src)
+                    runs = []
+                    name = src.text(function.child_by_field_name("name"))
+                    if not sites:
+                        again = replace(bound, expand=None, notes=[])
+                        runs.append((self._send(node, again)[0], again, (origin,) if origin else ()))
+                    for site_src, call, site, _, byte in sites:
+                        if any(child.type == "function_modifiers" and "async" in src.text(child)
+                               for child in function.children) and not self._sent(call, site, None):
+                            continue
+                        again = replace(bound, args=self.bind(src, function, site_src, call, site), expand=None, notes=[])
+                        location = Location(site_src.path, site_src.line(byte), byte)
+                        runs.append((self._send(node, again)[0], again, (origin, location) if origin else (location,)))
+                    for at in maybe if sites else []:
+                        issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges", "detail": safe_text(
+                            f"reqwest request at {src.path}:{src.line(start)}: fn {name} may also be called at {at}, "
+                            "where this scan cannot tell (receiver type not known, or inside a macro); "
+                            "that call's request is not read")})
+                for option, context, sites in runs:
+                    if option is None:
+                        issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges", "detail":
+                                       f"reqwest request at {src.path}:{src.line(start)}: the call site's "
+                                       "request builder is not known"})
+                        continue
+                    for index, req in enumerate(option.requests()):
+                        self._record(src, start, req, context, service, ledger, issues, sites, index,
+                                     bool(option.alternatives))
         for name, start in unread:
             if not src.in_test(start):
                 issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
@@ -2146,6 +2190,9 @@ class Crate:
         if parent.type == "arguments" and parent.parent is not None and macro is not None and \
                 scope.src.text(parent.parent.child_by_field_name("function")) == "__sade":
             return scope.src.text(macro.child_by_field_name("macro")).rsplit("::", 1)[-1] in SENT_MACROS
+        if parent.type == "arguments" and parent.parent is not None and scope.src.text(
+                parent.parent.child_by_field_name("function")) in ("drop", "std::mem::drop", "core::mem::drop"):
+            return False
         if parent.type == "expression_statement":
             return False
         if parent.type == "let_declaration":
@@ -2169,7 +2216,7 @@ class Crate:
         return True
 
     def _record(self, src: Source, start: int, req: Req, scope: Scope, service: str, ledger: Ledger,
-                issues: list, suffix: str = "") -> None:
+                issues: list, sites: tuple, index: int, conditional: bool) -> None:
         url, base = list(req.url), req.base
         if req.join == "rfc3986" and base is not None and resolve(base, ledger.settings(service)).text is None:
             first = url[0].text if url and isinstance(url[0], Literal) else None
@@ -2186,9 +2233,26 @@ class Crate:
         status = Status(UNRESOLVED, unknown.reason) if unknown else \
             Status(PARTIAL, "; ".join(reasons)) if reasons else Status()
         where = Location(src.path, src.line(start), start)
-        ledger.call(Call(f"{service}:{src.path}:{start}:-{suffix}", service, "rust", where, req.method, url, "reqwest",
-                         base=base, status=status, join=req.join))
-        site = f" (for the call at {suffix[1:]})" if suffix else ""
+        suffix = "".join(f"@{site.file}:{site.start_byte}" for site in sites)
+        if conditional:
+            suffix += f"#{index}"
+        opaque = (not conditional and req.construction is None and req.method is None and base is None
+                  and all(isinstance(part, Unknown) for part in url))
+        if opaque:
+            # Different wrappers can forward an opaque Request to one transport. Without separately
+            # identified builders these are caller evidence for the same unresolved send site.
+            suffix = ""
+        evidence = []
+        if conditional or sites:
+            for site in (req.construction, *sites):
+                if site and (site.file, site.line) != (where.file, where.line) and site not in evidence:
+                    evidence.append(site)
+        call = ledger.call(Call(f"{service}:{src.path}:{start}:-{suffix}", service, "rust", where, req.method, url,
+                                "reqwest", base=base, status=status, join=req.join, conditional=conditional))
+        for location in evidence:
+            if location not in call.evidence:
+                call.evidence.append(location)
+        site = f" (for the call at {sites[-1].file}:{sites[-1].line})" if sites else ""
         for reason in reasons:
             issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
                            "detail": f"reqwest request at {src.path}:{where.line}{site}: {reason}"})

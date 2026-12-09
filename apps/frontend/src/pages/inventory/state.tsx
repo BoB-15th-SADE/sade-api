@@ -27,6 +27,12 @@ const MISSING: Record<'spec' | 'code', string> = { spec: 'Not in the spec', code
 // The two lines of the hover note, or null when a dash has nothing to say (found everywhere it should be).
 export function stateNote(a: Pick<ApiListItem, 'state' | 'sources'>): StateNote | null {
   const { value, missing, days, basis } = a.state;
+  if (!value && a.state.scope_status === 'mixed') {
+    return { what: [['State varies by environment']], todo: 'Review the deployment evidence' };
+  }
+  if (!value && a.state.scope_status === 'unconfirmed') {
+    return { what: [['Insufficient scoped evidence']], todo: 'Review the deployment evidence' };
+  }
   const gaps = (['spec', 'code'] as const).filter(place => missing.includes(place));
   const what: Phrase[] = gaps.map(place => [MISSING[place]]);
   if (value === 'zombie') {

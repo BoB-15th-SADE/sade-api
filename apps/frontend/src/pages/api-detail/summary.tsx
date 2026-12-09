@@ -235,9 +235,34 @@ function StateCard({ api }: { api: ApiDetail }) {
       <Row name={<span className="text-muted-foreground">{t('Sources found')}</span>}>
         <span className="flex flex-wrap gap-1">{(['code', 'spec', 'log'] as const).map(s => <SourceTag key={s} source={s} on={!!api.sources[s]} />)}</span>
       </Row>
+      {api.deployment_evidence?.map(scope => {
+        const refs = [scope.deployment_ref, ...(scope.registration_refs ?? []), scope.code_input_ref,
+          scope.official_spec_ref, scope.log_input_ref].filter(Boolean);
+        return <Row key={scope.environment} name={scope.environment ?? DASH}>
+          <div className="space-y-1">
+            <span>{[scope.shadow && 'Shadow', scope.zombie && 'Zombie'].filter(Boolean).join(' / ') || DASH}</span>
+            <span className="ml-2 text-muted-foreground">{t('Calls')} {scope.usage.calls ?? DASH}</span>
+            <div>{t('Deployment registration')} {scope.deployed == null ? DASH : t(scope.deployed ? 'Yes' : 'No')}</div>
+            <div>{t('Official spec')} {scope.official == null ? DASH : t(scope.official ? 'Yes' : 'No')}</div>
+            {scope.usage.last_seen && <div>{t('Last Seen')} {scope.usage.last_seen}</div>}
+            {scope.observation && <div>{scope.observation.start} – {scope.observation.end}</div>}
+            {scope.reasons?.map(reason => <div key={reason} className="text-muted-foreground">{t(SCOPE_REASON[reason] ?? reason)}</div>)}
+            {refs.length > 0 && <details><summary>{t('Evidence sources')}</summary>
+              {refs.map(ref => <div className="break-all" key={ref}>{ref}</div>)}</details>}
+          </div>
+        </Row>;
+      })}
     </Card>
   );
 }
+
+const SCOPE_REASON: Record<string, string> = {
+  not_registered: 'Absent from the deployment register',
+  deployment_unconfirmed: 'Deployment unconfirmed', official_scope_unknown: 'Official spec scope unknown',
+  observation_missing: 'Collection window unknown', observation_incomplete: 'Partial collection',
+  observation_invalid: 'Invalid collection window', observation_too_short: 'Collection window too short',
+  calls_unknown: 'Call count unknown',
+};
 
 // Automatic owners come from CODEOWNERS or the last API editor; manual changes outlive scans.
 // Only the latest analysis can be changed.

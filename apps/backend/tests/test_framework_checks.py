@@ -40,14 +40,17 @@ def test_each_rule_has_copy_text_so_a_finding_can_be_handed_over():
 
 
 def test_a_shadow_api_fails_its_checks_with_counts_but_no_logged_value():
-    shadow = _detail(api("order-service", "GET", "/orders/legacy", status="shadow", sources="log", calls=33, minutes_ago=5,
-                         fields=[field("response", "body", ["phone"], "str", labels=("phone",), seen_in="log")]))
+    source = api("order-service", "GET", "/orders/legacy", status="shadow", sources="log", calls=33, minutes_ago=5,
+                 fields=[field("response", "body", ["phone"], "str", labels=("phone",), seen_in="log")])
+    assert checks.r_shadow(_detail(source), {})[0] == "unknown"
+    shadow = _detail({**source, "sade.state_value": "shadow", "sade.deployment_evidence": [
+        {"service": "order-service", "environment": "north", "usage": {"calls": 33}, "shadow": True}]})
     documented = _detail(api("order-service", "GET", "/orders", status="documented", sources="code+spec"), owners=["@team"])
     result = checks.evaluate([shadow, documented])
     check = _find(result, "3.2.5-1")
     assert check["status"] == "fail" and check["counts"]["targets"] == 1
     finding = check["findings"][0]
-    assert finding["path"] == "/orders/legacy" and "33건" in finding["evidence"]
+    assert finding["path"] == "/orders/legacy" and "north" in finding["evidence"]
     spec = _find(result, "3.2.1-1")
     assert spec["counts"] == {"targets": 2, "fail": 1, "unknown": 0, "pass": 1}
     owner = _find(result, "3.1.3-1")

@@ -49,8 +49,8 @@ evidence:
     data-sensitive-over-public: "Public API whose response has fields classified as sensitive."
     data-sensitive-in-url: "The URL path or query string carries these data types: {url_sensitive_types}."
     data-credential-in-response: "The response has fields of these data types: {response_sensitive_types}."
-    inv-shadow-api: "Seen in traffic logs only; neither the spec nor the code scan has it."
-    inv-zombie-api: "In the spec or code, but not called while service logs were collected."
+    inv-shadow-api: "Registered in the deployment and missing from its official spec."
+    inv-zombie-api: "Registered in the deployment with zero calls over the verified collection window."
     inv-old-version-live: "A newer version of this path exists, and this older version still answered 2xx."
     inv-undocumented-method: "The logs show this method on a path whose spec lists other methods only."
     exp-actuator-debug: "The path matches a known Actuator or debug path pattern and answered 2xx."
@@ -252,7 +252,7 @@ policies:
       assert:
         response_sensitive_types: [password, access_token, refresh_token, api_key, session_cookie, secret]
   - id: inv-shadow-api
-    summary: "Flags an API seen in traffic logs but present in neither the spec nor the code scan."
+    summary: "Flags a registered API missing from the official spec covering its deployment."
     impact: "An undocumented API is not reviewed, tested or monitored like the rest, so its access control and data handling are unknown."
     remediation: "Find the owner, then document and review the API, or remove it if it is not needed."
     availability: ready
@@ -260,14 +260,14 @@ policies:
     yaml: |
       id: inv-shadow-api
       info:
-        name: Shadow API seen only in logs
+        name: Deployed API missing from its official spec
         severity: medium
         category: inventory
         owasp: API9:2023
       assert:
-        status: shadow
+        deployment_state: shadow
   - id: inv-zombie-api
-    summary: "Flags an API that is in the spec or code but received no calls while logs were collected for its service."
+    summary: "Flags a registered API with zero calls over a sufficiently long, complete collection window in its environment."
     impact: "An unused API still adds attack surface and may not get the maintenance and fixes that active APIs get."
     remediation: "Confirm whether the API is still needed. If not, remove it from the code and the spec."
     availability: ready
@@ -279,10 +279,8 @@ policies:
         severity: low
         category: inventory
         owasp: API9:2023
-      scope:
-        in_log: false
       assert:
-        usage_reason: not_called
+        deployment_state: zombie
   - id: inv-old-version-live
     summary: "Flags an older API version (for example /v1) that still answers with 2xx while a newer version also answers."
     impact: "Old versions often lack fixes and controls added to the new version, and attackers can call them directly."

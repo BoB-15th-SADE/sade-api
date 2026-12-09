@@ -103,6 +103,7 @@ class Entry:
     code: CodeRef | None = None
     codes: list[CodeRef] = field(default_factory=list)
     spec: SpecRef | None = None
+    spec_input_refs: set[str] = field(default_factory=set)
     log_template: str | None = None
     usage: Usage = field(default_factory=Usage)
     log_labels: set[str] | None = None  # None = no log row carried `sade.sensitive_labels`
@@ -383,6 +384,8 @@ class InventoryBuilder:
             for path, method, operation in operations:
                 full_path = join_path(prefix, path)
                 entry = self._entry(group, method, make_path_key(full_path, "declared"))
+                if upload.input_ref:
+                    entry.spec_input_refs.add(upload.input_ref)
                 if entry.spec is None:
                     entry.spec = SpecRef(upload, path, operation, full_path)
 

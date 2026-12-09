@@ -910,6 +910,13 @@
               }
             ]
           },
+          "deployment_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentEvidence"
+            },
+            "title": "Deployment Evidence",
+            "type": "array"
+          },
           "exposure": {
             "enum": [
               "public",
@@ -1138,6 +1145,7 @@
           "gateway_probe",
           "history",
           "state",
+          "deployment_evidence",
           "path_key",
           "exposure_from",
           "external_paths",
@@ -2015,7 +2023,7 @@
         "type": "object"
       },
       "ApiState": {
-        "description": "Shadow or Zombie from the spec, code and logs of the API and its service (models.api_state). value null: neither.",
+        "description": "Positive state shared by the applicable deployment scopes; null includes insufficient evidence.",
         "properties": {
           "basis": {
             "title": "Basis",
@@ -2043,6 +2051,16 @@
             },
             "title": "Missing",
             "type": "array"
+          },
+          "scope_status": {
+            "default": "unconfirmed",
+            "enum": [
+              "unconfirmed",
+              "mixed",
+              "assessed"
+            ],
+            "title": "Scope Status",
+            "type": "string"
           },
           "value": {
             "anyOf": [
@@ -4982,6 +5000,184 @@
         "title": "DeleteCodeInventoriesInput",
         "type": "object"
       },
+      "DeploymentEvidence": {
+        "properties": {
+          "code_input_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Input Ref"
+          },
+          "code_service": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Service"
+          },
+          "deployed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed"
+          },
+          "deployment_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Ref"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "log_input_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Input Ref"
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObservationScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "official": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official"
+          },
+          "official_path_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Path Prefix"
+          },
+          "official_spec_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Spec Ref"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "registration_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Registration Refs",
+            "type": "array"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "shadow": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shadow",
+                  "zombie"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ScopedUsage"
+          },
+          "zombie": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zombie"
+          }
+        },
+        "required": [
+          "service",
+          "environment",
+          "usage"
+        ],
+        "title": "DeploymentEvidence",
+        "type": "object"
+      },
       "DeploymentRegistration": {
         "properties": {
           "artifact": {
@@ -5125,6 +5321,120 @@
           "deployment_repo"
         ],
         "title": "DeploymentRepositoryInput",
+        "type": "object"
+      },
+      "DeploymentScope": {
+        "additionalProperties": false,
+        "description": "Operator evidence for one service/environment, pinned to the selected input snapshots.",
+        "properties": {
+          "code_input_ref": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Input Ref"
+          },
+          "code_service": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Service"
+          },
+          "deployment_ref": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Ref"
+          },
+          "environment": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^\\S(.*\\S)?$",
+            "title": "Environment",
+            "type": "string"
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObservationScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "official_path_prefix": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^/\\S*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Path Prefix"
+          },
+          "official_spec_ref": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Spec Ref"
+          },
+          "registered_routes": {
+            "items": {
+              "$ref": "#/components/schemas/RegisteredRoute"
+            },
+            "maxItems": 10000,
+            "title": "Registered Routes",
+            "type": "array"
+          },
+          "service": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^\\S(.*\\S)?$",
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "environment"
+        ],
+        "title": "DeploymentScope",
         "type": "object"
       },
       "DetectedVsClosed": {
@@ -6210,6 +6520,17 @@
             ],
             "title": "Command"
           },
+          "conditional_call": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conditional Call"
+          },
           "file": {
             "anyOf": [
               {
@@ -6269,6 +6590,20 @@
               }
             ],
             "title": "Path"
+          },
+          "related_locations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceLocation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Locations"
           },
           "resolution": {
             "anyOf": [
@@ -7980,6 +8315,46 @@
           "automatic_methods"
         ],
         "title": "NextRoute",
+        "type": "object"
+      },
+      "ObservationScope": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "log_input_ref": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^\\S(.*\\S)?$",
+            "title": "Log Input Ref",
+            "type": "string"
+          },
+          "minimum_seconds": {
+            "exclusiveMinimum": 0.0,
+            "title": "Minimum Seconds",
+            "type": "integer"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "log_input_ref",
+          "start",
+          "end",
+          "minimum_seconds",
+          "complete"
+        ],
+        "title": "ObservationScope",
         "type": "object"
       },
       "OpenApiDocumentView": {
@@ -10749,6 +11124,30 @@
         "title": "ReachTable",
         "type": "object"
       },
+      "RegisteredRoute": {
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "maxLength": 32,
+            "pattern": "^[A-Za-z]+$",
+            "title": "Method",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^/\\S*$",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "path"
+        ],
+        "title": "RegisteredRoute",
+        "type": "object"
+      },
       "RegistrationChain": {
         "properties": {
           "commit": {
@@ -12679,6 +13078,54 @@
         "title": "ScopeTestOut",
         "type": "object"
       },
+      "ScopedUsage": {
+        "properties": {
+          "calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calls"
+          },
+          "first_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Status Counts",
+            "type": "object"
+          }
+        },
+        "title": "ScopedUsage",
+        "type": "object"
+      },
       "Score": {
         "additionalProperties": false,
         "properties": {
@@ -13546,6 +13993,13 @@
             "title": "Context Paths",
             "type": "array"
           },
+          "deployment_scopes": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentScope"
+            },
+            "title": "Deployment Scopes",
+            "type": "array"
+          },
           "gateway_rules": {
             "items": {
               "$ref": "#/components/schemas/GatewayRule"
@@ -13622,6 +14076,14 @@
             "title": "Context Paths",
             "type": "array"
           },
+          "deployment_scopes": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentScope"
+            },
+            "maxItems": 1000,
+            "title": "Deployment Scopes",
+            "type": "array"
+          },
           "gateway_rules": {
             "items": {
               "$ref": "#/components/schemas/GatewayRule"
@@ -13677,6 +14139,13 @@
               "$ref": "#/components/schemas/ContextPath"
             },
             "title": "Context Paths",
+            "type": "array"
+          },
+          "deployment_scopes": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentScope"
+            },
+            "title": "Deployment Scopes",
             "type": "array"
           },
           "gateway_rules": {
@@ -15124,6 +15593,20 @@
               }
             ],
             "title": "Path"
+          },
+          "related_locations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceLocation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Locations"
           },
           "scan_id": {
             "anyOf": [

@@ -32,8 +32,8 @@ export type CheckStatus = FrameworkCheck['status'];
 // Older responses may omit the Fastify evidence fields.
 type DetailResult = Ok<'/api/v1/apis/{api_ref}'>;
 type ScopeKeys = 'access_scope' | 'access_scope_evidence' | 'external_access_unconfirmed' | 'auth_evidence';
-export type ApiDetail = Omit<DetailResult, ScopeKeys | 'response_evidence'> &
-  Partial<Pick<DetailResult, ScopeKeys | 'response_evidence'>>;
+export type ApiDetail = Omit<DetailResult, ScopeKeys | 'response_evidence' | 'deployment_evidence'> &
+  Partial<Pick<DetailResult, ScopeKeys | 'response_evidence' | 'deployment_evidence'>>;
 export type AccessScope = DetailResult['access_scope'];
 export type AccessScopeEvidence = Schemas['ApiAccessScopeEvidence'];
 export type AuthFinding = Schemas['ApiAuthDeclaration'] | Schemas['ApiAuthCheck'];
