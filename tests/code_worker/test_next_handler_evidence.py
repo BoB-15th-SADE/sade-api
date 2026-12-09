@@ -84,7 +84,8 @@ export async function saveUnknown(email) {
 }""",
         "app/store/route.ts": """import {save} from '../../lib/inquiries';
 export async function POST(request: Request) {
-  const email = (await request.json()).email;
+  const payload = await request.json();
+  const email = payload.email;
   await save(email, 'ticket');
   return Response.json({ok: true});
 }""",
