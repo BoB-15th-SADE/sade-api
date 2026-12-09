@@ -704,6 +704,7 @@ class FlowTracer:
             if body is None:
                 continue
             self.ev.begin_unit()
+            certain: set = set()            # switch cases this invocation's values surely run
             if pages_scope is not None and fv.file.rel == start.file.rel and fv.node == start.node:
                 owned, skip, partitioned = pages_scope
                 calls = (call for region in (owned if partitioned else [body]) for call in _calls(region, skip=skip))
@@ -713,9 +714,10 @@ class FlowTracer:
                 calls = _decided_calls(body, lambda node: self._absent_param_guard(node, fv, absent_params),
                                        lambda a, b: None)
             else:
-                calls = _calls(body)
+                # switch (permission) on a value the caller passed: only the matching cases (if-branches stay)
+                calls = _decided_calls(body, lambda node: None, lambda a, b: self._same(a, b, ctx), certain=certain)
             for call in calls:
-                conditional = inherited_condition or (fv is not wrapper and _in_branch(call, body))
+                conditional = inherited_condition or (fv is not wrapper and _in_branch(call, body, certain))
                 fn = call.child_by_field_name("function") or call.child_by_field_name("constructor")
                 if fn is None:
                     continue
@@ -944,10 +946,15 @@ def chain_continues(call, src) -> bool:
     return text(parent.child_by_field_name("property"), src) not in ("then", "catch", "finally")
 
 
-def _in_branch(node, body):
-    """Whether reaching this expression requires selecting a branch in the current function."""
+def _in_branch(node, body, certain=()):
+    """Whether reaching this expression requires selecting a branch in the current function. certain: spans of switch
+    cases the known subject surely runs."""
     while node != body and node.parent is not None:
         parent = node.parent
+        if parent.type in ("switch_case", "switch_default") and _span(parent) not in certain:
+            value = parent.child_by_field_name("value")
+            if value is None or _span(node) != _span(value):
+                return True
         if parent.type in ("if_statement", "ternary_expression"):
             if node != parent.child_by_field_name("condition"):
                 return True
@@ -986,7 +993,7 @@ def _calls(body, nested: bool = True, skip=()):
         stack.extend(reversed(node.named_children))
 
 
-def _decided_calls(body, truth, same, nested=True):
+def _decided_calls(body, truth, same, nested=True, certain=None):
     """_calls, skipping the branch of an if / ternary / && / || that a known condition rules out, and the cases of a
     switch on a known value that do not match. An unknown condition keeps every branch."""
     stack = [body]
@@ -1012,16 +1019,58 @@ def _decided_calls(body, truth, same, nested=True):
             subject = node.child_by_field_name("value")
             cases = node.child_by_field_name("body")
             if subject is not None and cases is not None:
-                kept = []
-                for case in cases.named_children:
-                    value = case.child_by_field_name("value")
-                    if value is None or case.type != "switch_case":
-                        kept.append(case)
-                        continue
-                    if same(subject, value) is not False:
-                        kept.append(case)
+                kept, sure = _switch_cases(subject, cases.named_children, same)
+                if certain is not None:
+                    certain.update(_span(case) for case in sure)
                 children = [subject, *kept]
         stack.extend(reversed(children))
+
+
+def _span(node):
+    return node.start_byte, node.end_byte, node.type
+
+
+def _switch_cases(subject, cases, same):
+    """The cases of a switch that may run, and those that surely run. Execution enters at the first case whose value
+    matches, at any earlier case that may match, at default when no case surely matches, and falls through each case
+    that does not end in break / return / throw / continue."""
+    cases = [case for case in cases if case.type in ("switch_case", "switch_default")]
+    matches = [None if case.type == "switch_default" else same(subject, case.child_by_field_name("value"))
+               for case in cases]
+    entries, sure_entry = [], None
+    for index, match in enumerate(matches):
+        if cases[index].type == "switch_default" or match is False:
+            continue
+        entries.append(index)
+        if match is True:
+            sure_entry = index if len(entries) == 1 else None
+            break
+    else:
+        default = next((i for i, case in enumerate(cases) if case.type == "switch_default"), None)
+        if default is not None:
+            entries.append(default)
+            if not entries[:-1]:
+                sure_entry = default        # every case value surely differs
+    kept, sure = set(), set()
+    for entry in entries:
+        for index in range(entry, len(cases)):
+            kept.add(index)
+            if entry == sure_entry:
+                sure.add(index)
+            if _case_ends(cases[index]):
+                break
+    return [cases[i] for i in sorted(kept)], [cases[i] for i in sorted(sure)]
+
+
+def _case_ends(case):
+    """Whether a switch case's statements end in a jump, so execution does not fall into the next case."""
+    value = case.child_by_field_name("value")
+    statements = [child for child in case.named_children if child.type != "comment"
+                  and (value is None or _span(child) != _span(value))]
+    while statements and statements[-1].type == "statement_block":
+        statements = [child for child in statements[-1].named_children if child.type != "comment"]
+    return bool(statements) and statements[-1].type in (
+        "break_statement", "return_statement", "throw_statement", "continue_statement")
 
 
 def _ref(fv: FuncV) -> dict:
