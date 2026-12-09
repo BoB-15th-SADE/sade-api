@@ -669,7 +669,7 @@ class ExpressBuilder:
             v = self.ev.deref(self.ev.ev(a, ctx))
             ev = ctx.file.evidence(a, 'validation-middleware-argument')
             if isinstance(v, CallV) and self.sc.library_of(v) in ('joi', 'zod', 'yup'):
-                schema = self.sc.strip_required_markers(copy.deepcopy(self.sc.chain_schema(v.node, v.ctx)))
+                schema = self.sc.strip_required_markers(copy.deepcopy(self.sc.chain_schema(v.node, v.ctx, direction='input')))
                 out.append((loc_hint, schema, ev, 'validation-' + self.sc.library_of(v)))
             elif isinstance(v, ClassV):
                 out.append((loc_hint or 'body', self.sc.class_ref(v.node, v.file), ev, 'class-validator-dto'))
@@ -680,7 +680,7 @@ class ExpressBuilder:
                     if key in ('body', 'query', 'params', 'headers', 'cookies'):
                         sv = self.ev.deref(self.ev.obj_get(v, k))
                         if isinstance(sv, CallV) and self.sc.library_of(sv) in ('joi', 'zod', 'yup'):
-                            segs[key] = self.sc.strip_required_markers(copy.deepcopy(self.sc.chain_schema(sv.node, sv.ctx)))
+                            segs[key] = self.sc.strip_required_markers(copy.deepcopy(self.sc.chain_schema(sv.node, sv.ctx, direction='input')))
                         elif isinstance(sv, ObjV):
                             segs[key] = self.sc.strip_required_markers(self.sc.object_fields(sv, 0, self.sc.joi_field))
                         elif isinstance(sv, ClassV):
@@ -1101,7 +1101,7 @@ class ExpressBuilder:
             sv = self.ev.deref(self.ev.obj_get(o, key))
             ev = v.file.evidence(v.node, 'celebrate')
             if isinstance(sv, CallV):
-                schema = self.sc.strip_required_markers(copy.deepcopy(self.sc.chain_schema(sv.node, sv.ctx)))
+                schema = self.sc.strip_required_markers(copy.deepcopy(self.sc.chain_schema(sv.node, sv.ctx, direction='input')))
             elif isinstance(sv, ObjV):
                 schema = self.sc.strip_required_markers(self.sc.object_fields(sv, 0, self.sc.joi_field))
             else:

@@ -58,6 +58,8 @@ Implemented and verified: 81 focused/contracts and 655 regression tests. Source 
 
 ## 5. Validation input/output types
 
+Implemented and verified: 58 public direction cases, 89 focused/contracts and 718 Node/Next/IR/scan-sensitive tests. Explicit Express directions and genuine Zod type utilities preserve legacy defaults elsewhere. Awaited consumption is propagated per expression, including native Promise.all and ternary results; unsupported factory receivers, promises, bindings and parser mutations cannot confirm parsed response data.
+
 - [ ] Add direction-specific regression fixtures in the validation tests.
 - [ ] Modify schema/parser handoffs to distinguish known input/output for Zod transform/pipe/coercion. Support source-provable transforms first; unknown callbacks retain unknown output, never the untransformed type as confirmed output.
 - Regression: `z.string().transform(v => v.length)` keeps string input and produces numeric output when used by parse then response. Side-effecting or opaque transform callbacks remain unknown output.
@@ -96,13 +98,13 @@ Implemented and verified: 81 focused/contracts and 655 regression tests. Source 
 ## 10. Static route registration patterns
 
 - [ ] Add `tests/code_worker/test_node_express_registration_patterns.py`.
-- [ ] Extend bounded evaluation in `node_eval.py` for a genuinely missed finite registration pattern, preferring route tables via Object.entries/keys or finite indexed loops. Existing literal concatenation, for-of and array callbacks already work.
+- [ ] Extend bounded evaluation in `node_eval.py` for finite route tables registered through Array.reduce (with a known initial accumulator). Existing Object.entries/keys, literal concatenation, for-of and common array callbacks already work; do not reimplement them.
 - Regression: finite method/path/handler table must register only declared routes; unknown entries/loop bounds remain unresolved with no fabricated route.
 - [ ] Run Express routing and IR baselines, review, commit `feat: Express 설정 참조와 라우트 등록 패턴 분석 확대`.
 
 ## 11. Captured Express deployment routes
 
-- [ ] Inspect and extend existing Node captured-route support in `build_reports.py`, deployment evidence collection and their tests; reuse existing registered_routes/route_collection contracts.
+- [ ] Existing Node registered_routes/route_collection matching and source-missing-route fallback are already implemented. Reuse these contracts; improve `deploy/integrations/node/frameworks.mjs` Express capture for implicit HEAD on GET and `.all()` methods, and add Express capture/end-to-end receipt regressions. Mark unrepresentable method coverage partial rather than claiming complete coverage.
 - [ ] Link only matching service/environment/revision captures. Preserve source routes and provenance; captured method/path does not prove fields or authentication. Add source-missing registered Express routes only through existing unknown-field contracts.
 - Regression: matching Express capture fills a missing route with unknown auth/types; wrong service/revision does not; duplicate matching method/path retains source fields.
 - [ ] Run deployment/capture/Node contract tests and final broader check, review, commit `feat: Express 배포 라우트 등록정보로 코드 분석 결과 보완`.

@@ -307,6 +307,7 @@ class Evaluator:
         self.call_memo = {}
         self.active = set()
         self.assigned = {}
+        self.overwritten_parse_methods = set()
         self.interpreted = set()
         self.callbacks_run = set()
         self.steps = 0
@@ -2031,6 +2032,8 @@ class Evaluator:
                 base = self.ev(obj, ctx)
                 if isinstance(base, InstV): base.fields[prop] = v
                 elif isinstance(base, ObjV): base.cache[prop] = v
+                elif isinstance(base, CallV) and prop in ('parse', 'parseAsync'):
+                    self.overwritten_parse_methods.add((base.file.rel, base.node.id, prop))
         elif left.type == 'subscript_expression':
             # db[model.name] = model: a key the evaluator knows is a plain member assignment; any other key is not kept
             key = self.deref(self.ev(left.child_by_field_name('index'), ctx))
@@ -2038,6 +2041,8 @@ class Evaluator:
                 base = self.ev(left.child_by_field_name('object'), ctx)
                 if isinstance(base, InstV): base.fields[key.value] = v
                 elif isinstance(base, ObjV): base.cache[key.value] = v
+                elif isinstance(base, CallV) and key.value in ('parse', 'parseAsync'):
+                    self.overwritten_parse_methods.add((base.file.rel, base.node.id, key.value))
         elif left.type == 'identifier':
             b = self.ix.lookup(f, left, text(left, f.src))
             if b is not None and b.kind == 'var' and not b.path:

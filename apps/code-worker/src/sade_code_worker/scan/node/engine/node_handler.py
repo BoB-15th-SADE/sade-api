@@ -121,7 +121,6 @@ class Frame:
     parent: object = None
     depth: int = 0
     label: str = ''
-    validation_writes: set = field(default_factory=set)
     validation_detached: bool = False
 
 
@@ -146,6 +145,7 @@ class HandlerAnalyzer:
         self.ev = evaluator
         self.sc = schemas
         self._class_status_cache = {}
+        self._validation_writes = {}
         self.response_evidence = response_evidence
 
     # ---------- entry ----------
@@ -307,7 +307,7 @@ class HandlerAnalyzer:
         if cur.type == 'identifier':
             name = text(cur, frame.file.src)
             if follow_arguments and self.own_param(cur, frame):
-                if name in frame.validation_writes: return None
+                if frame.depth and self.validation_binding_written(cur, frame.file): return None
                 arg = frame.subst.get(name)
                 if arg is not None and arg[1] is not frame:  # defaults do not inherit request provenance
                     if names: return None
@@ -640,7 +640,7 @@ class HandlerAnalyzer:
             if not isinstance(root, ExtV) or VALIDATOR_LIBS.get(root.module) != lib: return False
         where = REQ_LOCATIONS.get(names[0]) if names else None
         if not whole_req and where is None: return False
-        schema = self.sc.strip_required_markers(copy.deepcopy(self.sc.chain_schema(val.node, val.ctx)))
+        schema = self.sc.strip_required_markers(copy.deepcopy(self.sc.chain_schema(val.node, val.ctx, direction='input')))
         origin = 'validation-' + lib
         ev = frame.file.evidence(n, origin)
         facts.validation_origins.add(origin)
@@ -654,16 +654,47 @@ class HandlerAnalyzer:
 
     def validation_schema_argument(self, node, frame):
         seen = set()
-        while node.type == 'identifier' and self.own_param(node, frame):
+        while True:
+            while node.type in ('parenthesized_expression', 'non_null_expression'):
+                node = node.named_children[0]
+            if node.type != 'identifier': break
+            if self.validation_binding_written(node, frame.file): return None, frame
+            if not self.own_param(node, frame): break
             name = text(node, frame.file.src)
             key = (id(frame), name)
-            if key in seen or name in frame.validation_writes:
+            if key in seen:
                 return None, frame
             seen.add(key)
             arg = frame.subst.get(name)
             if arg is None: break
             node, frame = arg
         return node, frame
+
+    def parsed_receiver(self, node, frame):
+        node, frame = self.validation_schema_argument(node, frame)
+        if node is None: return None
+        value = self.ev.ev(node, frame.ctx)
+        if not isinstance(value, CallV): return None
+        # The evaluator follows source factories. Their returned value can still be wrapped in a Promise.
+        seen = set()
+        while node is not None and node.id not in seen:
+            seen.add(node.id)
+            if node.type == 'identifier':
+                if self.validation_binding_written(node, frame.file): return None
+                binding = self.ix.lookup(frame.file, node, text(node, frame.file.src))
+                if binding is None or binding.kind != 'var' or binding.path: break
+                node = binding.node.child_by_field_name('value')
+            elif node.type == 'call_expression':
+                fn = node.child_by_field_name('function')
+                if isinstance(self.ev.deref(self.ev.ev(fn, frame.ctx)), FuncV): return None
+                node = fn
+            elif node.type in ('member_expression', 'subscript_expression'):
+                node = node.child_by_field_name('object')
+            elif node.type in ('parenthesized_expression', 'non_null_expression', 'as_expression'):
+                node = node.named_children[0]
+            else:
+                break
+        return value
 
     def segmented(self, schema, facts, ev, origin):
         """{body: ..., query: ..., params: ...} validation schemas (zod / Joi request-segment objects)."""
@@ -950,24 +981,43 @@ class HandlerAnalyzer:
         before = len(facts.responses)
         body = callee.node.child_by_field_name('body')
         if body is not None:
-            sub.validation_writes = self.validation_writes(body, sub)
             self.walk(body, sub, facts, validation_only=validation_only)
         for r in facts.responses[before:]:
             r['origin'] = r['origin'] + ' via ' + (callee.name or text(fn, f.src)[:40])
 
-    def validation_writes(self, body, frame):
-        """A write may break a parameter's provenance on any path through a helper."""
+    def validation_bindings(self, node, file, *, follow_aliases):
+        """Follow simple identifier aliases within the same file, retaining lexical scope."""
+        seen = set()
+        while node is not None and node.type in ('identifier', 'shorthand_property_identifier_pattern'):
+            name = text(node, file.src)
+            binding = self.ix.lookup(file, node, name)
+            if binding is None: break
+            key = (binding.node.id, name)
+            if key in seen: break
+            seen.add(key)
+            yield key
+            if not follow_aliases or binding.kind != 'var' or binding.path: break
+            node = binding.node.child_by_field_name('value')
+
+    def validation_binding_written(self, node, file):
+        if file.rel not in self._validation_writes:
+            self._validation_writes[file.rel] = self.validation_writes(file)
+        return any(key in self._validation_writes[file.rel] for key in self.validation_bindings(node, file, follow_aliases=True))
+
+    def validation_writes(self, file):
+        """Index writes by lexical binding, including assignments to a schema's parse method."""
         names = set()
-        stack = [body]
+        stack = [file.root]
         while stack:
             node = stack.pop()
             target = None
             if node.type in ('assignment_expression', 'augmented_assignment_expression', 'for_in_statement'):
                 target = node.child_by_field_name('left')
             elif node.type == 'update_expression' or (node.type == 'unary_expression' and
-                    text(node.child_by_field_name('operator'), frame.file.src) == 'delete'):
+                    text(node.child_by_field_name('operator'), file.src) == 'delete'):
                 target = node.child_by_field_name('argument')
             if target is not None:
+                through_member = target.type in ('member_expression', 'subscript_expression')
                 pending = [target]
                 while pending:
                     target = pending.pop()
@@ -980,8 +1030,8 @@ class HandlerAnalyzer:
                         pending.append(target.child_by_field_name('value'))
                     elif target.type in ('object_pattern', 'array_pattern', 'rest_pattern', 'parenthesized_expression'):
                         pending.extend(target.named_children)
-                    elif target.type in ('identifier', 'shorthand_property_identifier_pattern') and self.own_param(target, frame):
-                        names.add(text(target, frame.file.src))
+                    elif target.type in ('identifier', 'shorthand_property_identifier_pattern'):
+                        names.update(self.validation_bindings(target, file, follow_aliases=through_member))
             stack.extend(node.named_children)
         return names
 
@@ -1174,7 +1224,7 @@ class HandlerAnalyzer:
         return self.class_error_status(cls, args, fr, depth)
 
     # ---------- value shapes ----------
-    def infer(self, node, frame, depth=0):
+    def infer(self, node, frame, depth=0, *, awaited=False):
         """Schema of the value an expression produces (response bodies)."""
         if node is None: return None
         if depth > 8: return unknown('inference-depth-limit')
@@ -1182,14 +1232,14 @@ class HandlerAnalyzer:
         src = f.src
         t = node.type
         if t in ('parenthesized_expression', 'await_expression', 'non_null_expression'):
-            return self.infer(node.named_children[0] if node.named_children else None, frame, depth + 1)
+            return self.infer(node.named_children[0] if node.named_children else None, frame, depth + 1, awaited=awaited or t == 'await_expression')
         if t in ('as_expression', 'satisfies_expression'):
             target = node.named_children[-1]
             if len(node.named_children) == 1 or text(target, src) in ('any', 'unknown', 'const') or t == 'satisfies_expression':
-                return self.infer(node.named_children[0], frame, depth + 1)
-            return self.sc.ts(target, f)
+                return self.infer(node.named_children[0], frame, depth + 1, awaited=awaited)
+            return self.response_type(target, f, awaited)
         if t == 'type_assertion':
-            return self.sc.ts(node.named_children[0], f)
+            return self.response_type(node.named_children[0], f, awaited)
         if t in ('string', 'template_string'): return {'type': 'string'}
         if t == 'number':
             return {'type': 'integer'} if re.fullmatch(r'-?\d+', text(node, src)) else {'type': 'number'}
@@ -1205,8 +1255,8 @@ class HandlerAnalyzer:
                 if i and i not in uniq: uniq.append(i)
             return {'type': 'array', 'items': uniq[0] if len(uniq) == 1 else ({'anyOf': uniq} if uniq else {})}
         if t == 'ternary_expression':
-            return self.union([self.infer(node.child_by_field_name('consequence'), frame, depth + 1),
-                               self.infer(node.child_by_field_name('alternative'), frame, depth + 1)])
+            return self.union([self.infer(node.child_by_field_name('consequence'), frame, depth + 1, awaited=awaited),
+                               self.infer(node.child_by_field_name('alternative'), frame, depth + 1, awaited=awaited)])
         if t == 'binary_expression':
             op = text(node.child_by_field_name('operator'), src)
             if op in ('||', '??'):
@@ -1227,7 +1277,7 @@ class HandlerAnalyzer:
             if text(node, src).startswith('typeof'): return {'type': 'string'}
             return {'type': 'number'}
         if t == 'identifier' or t == 'shorthand_property_identifier':
-            return self.infer_identifier(node, frame, depth)
+            return self.infer_identifier(node, frame, depth, awaited=awaited)
         if t == 'member_expression':
             return self.infer_member(node, frame, depth)
         if t == 'subscript_expression':
@@ -1242,7 +1292,7 @@ class HandlerAnalyzer:
                 except (ValueError, IndexError): pass
             return unknown('computed-member')
         if t in ('call_expression',):
-            return self.infer_call(node, frame, depth)
+            return self.infer_call(node, frame, depth, awaited=awaited)
         if t == 'new_expression':
             ctor = node.child_by_field_name('constructor')
             name = text(ctor, src)
@@ -1322,12 +1372,12 @@ class HandlerAnalyzer:
     def binding_frame(self, b, frame):
         return frame if b.file is frame.file else Frame(b.file, None, Ctx(b.file, {}))
 
-    def infer_identifier(self, node, frame, depth):
+    def infer_identifier(self, node, frame, depth, *, awaited=False):
         f = frame.file
         name = text(node, f.src)
         if name in frame.subst:
             n2, fr2 = frame.subst[name]
-            return self.infer(n2, fr2, depth + 1)
+            return self.infer(n2, fr2, depth + 1, awaited=awaited)
         if name == 'undefined': return {'x-sade-void': True}
         b = self.ix.lookup(f, node, name)
         if b is None:
@@ -1336,14 +1386,19 @@ class HandlerAnalyzer:
             d = b.node
             ta = d.child_by_field_name('type')
             if ta is not None and not b.path:
-                return self.sc.ts(ta, b.file)
+                return self.response_type(ta, b.file, awaited)
             value = d.child_by_field_name('value')
             if value is None:
                 # let x; ... x = expr
                 assigned = self.last_assignment(d, name, b.file)
-                if assigned is not None: return self.infer(assigned, self.binding_frame(b, frame), depth + 1)
+                if assigned is not None: return self.infer(assigned, self.binding_frame(b, frame), depth + 1, awaited=awaited)
                 return unknown('declared-without-value ' + name)
             fr = self.binding_frame(b, frame)
+            if self.response_evidence and self.validation_binding_written(node, f):
+                initial = value
+                while initial.type in ('parenthesized_expression', 'await_expression', 'as_expression', 'non_null_expression'):
+                    initial = initial.named_children[0]
+                if initial.type == 'call_expression': return unknown('reassigned-call-result')
             if b.path:
                 # const [a, b] = await Promise.all([...]) / const { data } = await x
                 base = self.infer(value, fr, depth + 1)
@@ -1362,7 +1417,7 @@ class HandlerAnalyzer:
                             return unknown('destructured-property ' + p)
                 return base
             if value.type in ('arrow_function', 'function_expression'): return unknown('function-value')
-            return self.infer(value, fr, depth + 1)
+            return self.infer(value, fr, depth + 1, awaited=awaited)
         if b.kind == 'param':
             fn = b.node
             # callback parameter: .then(x => ...), .map(x => ...), Model.find({}, (err, docs) => ...)
@@ -1385,7 +1440,7 @@ class HandlerAnalyzer:
             # typed parameter
             for i, pattern, tnode, default, decs in param_patterns(fn):
                 if i == b.index and tnode is not None and not b.path:
-                    return self.sc.ts(tnode, b.file)
+                    return self.response_type(tnode, b.file, awaited)
             if frame.parent is not None and fn == frame.func:
                 pass
             return unknown('parameter ' + name)
@@ -1471,7 +1526,7 @@ class HandlerAnalyzer:
             return unknown('member ' + text(node, f.src)[:60])
         return unknown('member ' + prop + ' not in inferred shape')
 
-    def infer_call(self, node, frame, depth):
+    def infer_call(self, node, frame, depth, *, awaited=False):
         f = frame.file
         src = f.src
         fn = node.child_by_field_name('function')
@@ -1491,14 +1546,31 @@ class HandlerAnalyzer:
         if ftext in ('Object.assign',) and args:
             parts = [self.sc.deref(self.infer(a, frame, depth + 1) or {}) for a in args]
             return merge_object([p for p in parts if p.get('properties')]) if any(p.get('properties') for p in parts) else unknown('object-assign')
+        if self.response_evidence and ftext in ('Promise.all', 'Promise.allSettled', 'Promise.resolve'):
+            if self.ix.lookup(f, fn, 'Promise') is not None: return unknown('shadowed-promise-constructor')
+            if not awaited: return unknown('unawaited-promise')
         if ftext in ('Promise.all', 'Promise.allSettled') and args and args[0].type == 'array':
-            items = [self.infer(c, frame, depth + 1) for c in args[0].named_children]
-            return {'type': 'array', 'prefixItems': items}
-        if ftext in ('Promise.resolve',) and args: return self.infer(args[0], frame, depth + 1)
+            consume_items = awaited and ftext == 'Promise.all'
+            items = [self.infer(c, frame, depth + 1, awaited=consume_items) for c in args[0].named_children if c.type != 'comment']
+            result = {'type': 'array', 'prefixItems': items}
+            if consume_items and items and all(item == items[0] for item in items):
+                result['items'] = items[0]
+            return result
+        if ftext in ('Promise.resolve',) and args: return self.infer(args[0], frame, depth + 1, awaited=awaited)
         if ftext in ('Array.from',) and args: return {'type': 'array'}
         if last in ('uuid', 'v4', 'uuidv4', 'randomUUID'): return {'type': 'string', 'format': 'uuid'}
         if fn.type == 'member_expression':
             obj = fn.child_by_field_name('object')
+            if last in ('parse', 'parseAsync') and args and self.validation_scope(node, frame):
+                value = self.parsed_receiver(obj, frame)
+                if value is not None:
+                    if (value.file.rel, value.node.id, last) in self.ev.overwritten_parse_methods:
+                        return unknown('zod-method-overwritten')
+                    schema = self.sc.zod_value_schema(value, 'output')
+                    if schema is not None:
+                        if last == 'parseAsync' and not awaited:
+                            return unknown('unawaited-zod-parse')
+                        return self.sc.strip_required_markers(schema)
             if obj.type == 'identifier' and (text(obj, src) in frame.req or frame.aliases.get(text(obj, src)) in ('get', 'header')) and last in ('get', 'header'):
                 return {'type': 'string'}
             if last == 'array' and obj.type == 'call_expression' and text(obj.child_by_field_name('function'), src).endswith('validationResult'):
@@ -1532,28 +1604,47 @@ class HandlerAnalyzer:
             if shape is not None: return shape
         callee = self.ev.deref(self.ev.ev(fn, frame.ctx))
         if isinstance(callee, FuncV):
-            return self.function_result(callee, args, frame, depth)
+            return self.function_result(callee, node, args, frame, depth, awaited)
         if isinstance(callee, MemberV) and isinstance(callee.base, InstV):
             m = self.ev.inst_member(callee.base, callee.prop, None)
-            if isinstance(m, FuncV): return self.function_result(m, args, frame, depth)
+            if isinstance(m, FuncV): return self.function_result(m, node, args, frame, depth, awaited)
         if isinstance(callee, ExtV):
             return unknown('external-call ' + ftext[:60], 'Value returned by external function `' + ftext[:60] + '` is not determinable from source.')
         return unknown('call ' + ftext[:60], 'Value returned by `' + ftext[:60] + '` is not determinable from source.')
 
-    def function_result(self, fv, args, frame, depth):
+    def response_type(self, annotation, file, awaited):
+        node = annotation
+        while node.type in ('type_annotation', 'parenthesized_type') and node.named_children:
+            node = node.named_children[-1]
+        if self.response_evidence and not awaited and node.type == 'generic_type':
+            if text(node.child_by_field_name('name'), file.src) in ('Promise', 'PromiseLike'):
+                return unknown('unawaited-promise')
+        return self.sc.ts(annotation, file)
+
+    def function_result(self, fv, call, args, frame, depth, awaited):
+        unawaited = any(c.type == 'async' for c in fv.node.children) and not awaited
+        detached = (fv.is_bound or unawaited or any(arg.type == 'spread_element' for arg in args)
+                    or not self.validation_scope(call, frame))
+        if self.response_evidence and detached:
+            return unknown('unresolved-helper-result')
         rt = fv.node.child_by_field_name('return_type')
         if rt is not None:
-            s = self.sc.ts(rt, fv.file)
+            s = self.response_type(rt, fv.file, awaited)
+            if s.get('x-sade-unknown') == 'unawaited-promise': return s
             if not s.get('x-sade-unknown') and not s.get('x-sade-void'): return s
         if depth > 5: return unknown('call-depth-limit')
         sub = Frame(fv.file, fv.node, Ctx(fv.file, dict(fv.env), fv.this, 1), parent=frame, depth=frame.depth + 1)
+        sub.validation_detached = detached
         for i, pattern, tnode, default, decs in param_patterns(fv.node):
-            if pattern is not None and pattern.type == 'identifier' and i < len(args):
+            if pattern is None or pattern.type != 'identifier': continue
+            if i < len(args):
                 sub.subst[text(pattern, fv.file.src)] = (args[i], frame)
+            elif default is not None:
+                sub.subst[text(pattern, fv.file.src)] = (default, sub)
         rets = self.return_exprs(fv.node)
         if not rets: return {'x-sade-void': True} if fv.node.child_by_field_name('body') is not None and \
             fv.node.child_by_field_name('body').type == 'statement_block' else unknown('no-return')
-        shapes = [self.infer(r, sub, depth + 2) for r in rets[:6]]
+        shapes = [self.infer(r, sub, depth + 2, awaited=awaited) for r in rets[:6]]
         known = [s for s in shapes if s and not s.get('x-sade-unknown') and not s.get('x-sade-void')]
         return self.union(known) if known else (shapes[0] if shapes else unknown('function-result'))
 
