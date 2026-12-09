@@ -240,7 +240,7 @@ class NestBuilder:
         if key in self._service_cfg:
             return self._service_cfg[key]
         cfg = {'prefix': None, 'exclude': [], 'versioning': None, 'default_version': None, 'version_prefix': 'v',
-               'global_guards': [], 'middlewares': [], 'validation_pipe': False, 'evidence': {}, 'response_wraps': []}
+               'global_guards': [], 'middlewares': [], 'validation_pipe': False, 'whitelist': False, 'evidence': {}, 'response_wraps': []}
         for prop, n, f, values, conditions in self.configuration_calls(service, app):
             args = self.ev.args_of(n)
             if prop == 'setGlobalPrefix' and args:
@@ -299,6 +299,7 @@ class NestBuilder:
                 for a in args: cfg['global_guards'].append((a, f, f.evidence(n, 'nest-global-guard')))
             elif prop == 'useGlobalPipes':
                 if 'ValidationPipe' in text(n, f.src): cfg['validation_pipe'] = True
+                if any(self.pipe_whitelist(a, f) for a in args): cfg['whitelist'] = True
             elif prop == 'useGlobalInterceptors' and args:
                 unknown_ones = []
                 for a in args:
@@ -321,8 +322,11 @@ class NestBuilder:
                 name = m.group(2).decode()
                 line = f.src[:m.start()].count(b'\n') + 1
                 cfg['global_guards'].append((name, f, {'file': f.rel, 'line': line, 'rule': 'nest-app-guard'}))
-            if re.search(rb'provide\s*:\s*APP_PIPE\s*,\s*useClass\s*:\s*ValidationPipe|provide\s*:\s*APP_PIPE[^}]*ValidationPipe', f.src):
+            for m in re.finditer(rb'provide\s*:\s*APP_PIPE\s*,\s*useClass\s*:\s*ValidationPipe|provide\s*:\s*APP_PIPE[^}]*ValidationPipe', f.src):
                 cfg['validation_pipe'] = True
+                # `{ provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true }) }` (or useFactory returning it)
+                ident = f.root.descendant_for_byte_range(m.end() - len(b'ValidationPipe'), m.end())
+                if ident is not None and self.pipe_whitelist(ident.parent, f): cfg['whitelist'] = True
             cfg['middlewares'] += self.consumer_routes(f)
         self._service_cfg[key] = cfg
         return cfg
@@ -395,6 +399,19 @@ class NestBuilder:
                         if re.search(r'authorization|Bearer|jwt\.verify', body, re.I): w['scheme'] = 'bearerAuth'
                 out.append(w)
         return out
+
+    def pipe_whitelist(self, node, f):
+        """`new ValidationPipe({ whitelist: true })` of @nestjs/common, the options object possibly a constant of another
+        module -> True. Anything not statically settled -> False (request properties are then all kept)."""
+        if node is None or node.type != 'new_expression': return False
+        c = node.child_by_field_name('constructor')
+        if c is None or c.type != 'identifier' or text(c, f.src) != 'ValidationPipe': return False
+        b = self.ix.lookup(f, c, 'ValidationPipe')
+        if b is None or b.kind != 'import' or b.spec != '@nestjs/common': return False
+        args = self.ev.args_of(node)
+        o = self.val(args[0], f) if args else None
+        w = self.ev.deref(self.ev.obj_get(o, 'whitelist')) if isinstance(o, ObjV) and 'whitelist' in o.props else None
+        return isinstance(w, Const) and w.value is True
 
     def interceptor_wrap(self, arg, f):
         """`new TransformInterceptor()` whose intercept() is `next.handle().pipe(map((data) => ({ success: true, data, ... })))`:
@@ -877,7 +894,10 @@ class NestBuilder:
         fv = FuncV(m, mf, {}, inst, mname, inst.cls)
         self.a.handler_funcs[op['id']] = fv      # code-worker: the handler, where flows and privacy start
         facts = HandlerFacts()
-        res_param = self.params(op, m, mf, mdict, facts, path, fv)
+        # ValidationPipe({ whitelist: true }) global, on the controller or on the route strips undecorated DTO properties
+        whitelist = cfg.get('whitelist') or any(self.pipe_whitelist(a, af) for d, af in ((mdict.get('UsePipes'), mf), (class_decs.get('UsePipes'), f))
+                                                 if d for a in d[0])
+        res_param = self.params(op, m, mf, mdict, facts, path, fv, whitelist)
         self.request_body(op, facts, mdict, mf)
         self.responses(op, m, mf, fv, mdict, class_decs, verb, res_param, facts, cfg)
         self.documentation(op, m, mf, mdict)
@@ -904,7 +924,7 @@ class NestBuilder:
         return op
 
     # ---------- parameters ----------
-    def params(self, op, m, f, mdict, facts, path, fv=None):
+    def params(self, op, m, f, mdict, facts, path, fv=None, whitelist=False):
         src = f.src
         names = re.findall(r'\{([^{}]+)\}', path)
         params = {}
@@ -921,6 +941,7 @@ class NestBuilder:
                     kv = self.val(dargs[0], f)
                     if isinstance(kv, Const) and isinstance(kv.value, str): key = kv.value
                 pipes = [a for a in dargs[1:]] if key is not None else list(dargs)
+                strip = whitelist or any(self.pipe_whitelist(a, f) for a in pipes)
                 if dname in ('Res', 'Response'):
                     passthrough = any(re.search(r'passthrough\s*:\s*true', text(a, src)) for a in dargs)
                     res_param = (pname, passthrough)
@@ -941,7 +962,7 @@ class NestBuilder:
                         if dflt is not None: s = {**s, 'default': dflt}; req = False
                         params[('query', key)] = self.pentry(key, 'query', req, s, ev, '@Query')
                     else:
-                        props = self.dto_props(tnode, f)
+                        props = self.dto_props(tnode, f, strip)
                         for k, ps, req in props:
                             params[('query', k)] = self.pentry(k, 'query', req, ps, ev, '@Query() dto')
                         if not props and pattern is not None:
@@ -961,12 +982,18 @@ class NestBuilder:
                         facts.body_fields[key] = (s, not optional, ev)
                     else:
                         s = self.tsx(tnode, f) if tnode is not None else unknown('untyped-body', '@Body() parameter has no type.')
+                        array_strip = False
                         for a in pipes:
                             if 'ParseArrayPipe' in text(a, src) and a.type in ('new_expression', 'call_expression'):
                                 pargs = self.ev.args_of(a)
                                 o = self.val(pargs[0], f) if pargs else None
                                 cls = self.ev.deref(self.ev.obj_get(o, 'items')) if isinstance(o, ObjV) and 'items' in o.props else None
                                 if isinstance(cls, ClassV): s = {'type': 'array', 'items': self.sc.class_ref(cls.node, cls.file)}
+                                w = self.ev.deref(self.ev.obj_get(o, 'whitelist')) if isinstance(o, ObjV) and 'whitelist' in o.props else None
+                                array_strip = isinstance(w, Const) and w.value is True
+                        # ValidationPipe skips Array / Object metatypes (toValidate): an array body loses properties only
+                        # through ParseArrayPipe({ items, whitelist: true }), which validates each item with its own options
+                        if (array_strip if s.get('type') == 'array' else strip): s = self.sc.whitelisted(s)
                         facts.body_schemas.append((s, ev, '@Body() ' + (text(tnode, src) if tnode is not None else '')))
                         op['request_body_required'] = True
                 elif dname in ('UploadedFile', 'UploadedFiles'):
@@ -1107,9 +1134,10 @@ class NestBuilder:
                     return self.sc.py(self.ev.ev(args.named_children[0], self.ctx(f)))
         return None
 
-    def dto_props(self, tnode, f):
+    def dto_props(self, tnode, f, whitelist=False):
         if tnode is None: return []
-        s = self.sc.deref(self.tsx(tnode, f))
+        s = self.tsx(tnode, f)
+        s = self.sc.deref(self.sc.whitelisted(s) if whitelist else s)
         req = set(s.get('required') or [])
         out = []
         for k, ps in (s.get('properties') or {}).items():
