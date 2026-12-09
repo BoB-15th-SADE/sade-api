@@ -76,6 +76,7 @@ def library_policy(builder, descriptor):
 def analyze(builder, handler, middleware):
     declarations, checks, conditions = [], [], set()
     modes = []
+    protected = False
     for descriptor in middleware:
         function = descriptor.get("func")
         policy = library_policy(builder, descriptor)
@@ -84,6 +85,8 @@ def analyze(builder, handler, middleware):
                                         express=True, express_middleware=True)
         mode = policy["mode"]
         modes.append(mode)
+        descriptor["authentication_mode"] = mode
+        descriptor["optional"] = mode == "optional"
         if mode != "anonymous" and descriptor.get("evidence"):
             location = descriptor["evidence"]
             declarations.append({"name": descriptor["name"], "values": descriptor.get("values") or [],
@@ -95,8 +98,8 @@ def analyze(builder, handler, middleware):
             checks.append({"file": location["file"], "line": location["line"],
                            "kind": "401" if mode == "required" else "credential_read"})
         if mode == "required" and "unknown" not in modes:
-            break  # a proven earlier gate already blocks the handler without a credential
-    else:
+            protected = True
+    if not protected:
         if isinstance(handler, FuncV):
             policy, _ = source_evidence(builder.a, builder.ha, [(handler, set())], open_path=True, express=True)
             modes.append(policy["mode"])
@@ -107,7 +110,7 @@ def analyze(builder, handler, middleware):
                                      "source": {"file": handler.file.rel, "line": handler.node.start_point.row + 1}})
         else:
             modes.append("unknown")
-    mode = "unknown" if "unknown" in modes else "required" if "required" in modes else (
+    mode = "required" if protected else "unknown" if "unknown" in modes else "required" if "required" in modes else (
         "optional" if "optional" in modes else "anonymous")
     if mode == "optional":
         conditions.add("credential_branch_skipped")

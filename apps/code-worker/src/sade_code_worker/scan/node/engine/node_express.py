@@ -904,9 +904,9 @@ class ExpressBuilder:
         self.parser_media(op, mws, verb)
         self.documentation(op, fv, e, hnode)
         self.tags(op, fv, e, router)
-        self.access(op, mws, service)
         from .express_auth import analyze
         op['auth_evidence'] = analyze(self, fv, mws)
+        self.access(op, mws, service)
         self.a.middleware_descs[op['id']] = (list(mws), list(errs))   # code-worker: privacy follows them too
 
     # ---------- middleware effects ----------
@@ -1367,6 +1367,7 @@ class ExpressBuilder:
             if kind in ('infrastructure', 'upload', None) and not d.get('scheme'): continue
             w = {'name': d['name'], 'kind': kind, 'values': d.get('values') or [], 'evidence': d.get('evidence'), 'scope': d.get('scope', 'router')}
             if d.get('optional'): w['optional'] = True
+            if 'authentication_mode' in d: w['authentication_mode'] = d['authentication_mode']
             if d.get('scheme'): w['scheme'] = d['scheme']
             if d.get('basis'): w['basis'] = d['basis']
             wrappers.append(w)

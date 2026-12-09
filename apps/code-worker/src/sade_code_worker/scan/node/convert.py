@@ -192,6 +192,9 @@ def access(op: dict) -> tuple[list[dict], list[dict]]:
         values = [str(value) for value in wrapper.get("values") or [] if str(value)]
         item = {"name": name, "arguments": values or _call_arguments(name), "source": source}
         declarations.append({**item, "scope": scopes.get(wrapper.get("scope"), "route_class"), "declared_at": source})
+        if framework == "express" and kind in {"authentication", "authorization", "credentials"} and (
+                wrapper.get("optional") or wrapper.get("authentication_mode") != "required"):
+            continue
         if framework == "nestjs" or wrapper.get("basis") in {"library", "source"}:
             confirmed.append(item)
     return confirmed, declarations
