@@ -85,7 +85,7 @@ app.get('/items',jwt({}),(req,res)=>{
     assert doc["paths"]["/items"]["get"]["x-sade-authentication"] == "required"
 
 
-def test_passport_jwt_strategy_name_does_not_establish_its_credential_transport():
+def test_registered_default_passport_jwt_strategy_uses_its_cookie_extractor():
     artifact = scan("""
 const passport=require('passport');
 const {Strategy:JwtStrategy}=require('passport-jwt');
@@ -94,5 +94,5 @@ app.get('/items',passport.authenticate('jwt'),(req,res)=>res.json({ok:true}));
 """)
     assert rows(artifact)["/items"]["code"]["auth_evidence"]["mode"] == "required"
     operation = artifact["OpenAPI/api.json"]["paths"]["/items"]["get"]
-    assert "security" not in operation
-    assert operation["x-sade-authentication"] == "required"
+    assert operation["security"] == [{"CookieAuth1": []}]
+    assert artifact["OpenAPI/api.json"]["components"]["securitySchemes"]["CookieAuth1"]["name"] == "token"

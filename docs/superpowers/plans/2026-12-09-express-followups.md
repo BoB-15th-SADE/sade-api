@@ -67,6 +67,8 @@ Implemented and verified: 58 public direction cases, 89 focused/contracts and 71
 
 ## 6. Passport registrations and extractors
 
+Implemented and verified: 193 focused auth/contracts and 790 Node/Next/IR/sensitive tests. Direct top-level registrations use constructor-time extractor snapshots and actual Passport receiver/package identity; cross-file registrations require unconditional source load evidence. Mutations and copied uncertain arrays cannot establish transport. Callback control-flow proof remains independent of unavailable transport details. No secret option values are exported.
+
 - [ ] Add `tests/code_worker/test_node_express_passport_strategies.py`.
 - [ ] Add a bounded registration model alongside `express_auth.py`, using the evaluator/index rather than regex-only matching.
 - [ ] Connect `passport.use(name?, new JwtStrategy({jwtFromRequest: extractor}, verify))` to `authenticate(name)`. Confirm strategy package, same Passport instance, registration ambiguity/order, supported header/cookie extractors and alternate extractor OR semantics. Unsupported/dynamic extractors produce no invented scheme. Existing bare jwt-name behavior remains unchanged without registration proof.

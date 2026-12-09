@@ -15,9 +15,9 @@ NEUTRAL = {"express", "body-parser", "cookie-parser", "express-session", "cors",
 
 def cookie_extractor(value):
     """A pure extractor returning one literal cookie of its request argument."""
-    if not isinstance(value, FuncV):
+    if not isinstance(value, FuncV) or value.is_bound:
         return None
-    if value.node.type.startswith("generator_") or any(child.type == "*" for child in value.node.children):
+    if value.node.type.startswith("generator_") or any(child.type in {"*", "get", "set"} for child in value.node.children):
         return None
     params = param_patterns(value.node)
     request = params[0][1] if params and params[0][0] == 0 else None
@@ -66,10 +66,12 @@ def library_policy(builder, descriptor):
             return False
         if isinstance(value, Const):
             return True
-        if isinstance(value, ArrV) and value.complete:
+        if isinstance(value, ArrV) and value.complete and not getattr(value, "membership_mutated", False):
             return all(passive(item, depth + 1) for item in value.items)
         if isinstance(value, ObjV) and value.complete and not value.spreads:
-            return all(passive(builder.ev.obj_get(value, key), depth + 1) for key in value.props)
+            keys = value.props.keys() | value.cache.keys()
+            return ("__proto__" not in keys and not getattr(value, "uncertain_auth_options", False)
+                    and all(passive(builder.ev.obj_get(value, key), depth + 1) for key in keys))
         return False
 
     if module in NEUTRAL or module == "passport" and path == ("initialize",):
@@ -81,7 +83,7 @@ def library_policy(builder, descriptor):
         options = builder.ev.deref(builder.ev.ev(args[index], value.ctx))
         if not isinstance(options, ObjV) or not options.complete or options.spreads:
             return None
-        if key not in options.props:
+        if key not in options.props and key not in options.cache:
             return default
         found = builder.ev.deref(builder.ev.obj_get(options, key))
         return found.value if isinstance(found, Const) and type(found.value) is bool else None
@@ -102,24 +104,15 @@ def library_policy(builder, descriptor):
             result = {"mode": "required" if required else "optional", "scheme": scheme}
         return result
     if module == "passport" and path == ("authenticate",) and args:
-        strategy = builder.ev.deref(builder.ev.ev(args[0], value.ctx))
-        strategies = strategy.items if isinstance(strategy, ArrV) and strategy.complete else [strategy]
-        if not all(isinstance(item, Const) and isinstance(item.value, str) for item in strategies):
+        # A custom callback or a forwarded authentication error can transfer control.
+        if len(args) > 2:
             return result
-        names = {item.value for item in strategies}
-        # A custom callback owns the response and may accept a missing user.
-        if len(args) > 2 or len(args) == 2 and not isinstance(builder.ev.deref(builder.ev.ev(args[1], value.ctx)), ObjV):
-            return result
-        if not names or names - {"jwt", "bearer", "basic", "local", "anonymous"}:
-            return result
-        if names == {"anonymous"}:
-            return {"mode": "anonymous"}
-        result = {"mode": "optional" if "anonymous" in names else "required"}
-        # passport-jwt permits custom/cookie extractors; its strategy name proves no transport.
-        if names - {"anonymous"} == {"bearer"}:
-            result["scheme"] = {"type": "http", "scheme": "bearer"}
-        elif names - {"anonymous"} == {"basic"}:
-            result["scheme"] = {"type": "http", "scheme": "basic"}
+        if len(args) == 2:
+            options = builder.ev.deref(builder.ev.ev(args[1], value.ctx))
+            if not isinstance(options, ObjV) or not passive(options) or option(1, "failWithError", False) is not False:
+                return result
+        from .passport_strategies import strategy_policy
+        return strategy_policy(builder.ev, value.node, value.ctx, value.callee, builder.ev.ev(args[0], value.ctx))
     return result
 
 
@@ -186,16 +179,18 @@ def openapi_security(builder, handler, middleware, evidence):
         policy = descriptor["authentication_policy"]
         if policy["mode"] == "anonymous":
             continue
-        if policy["mode"] == "unknown" or not (scheme := policy.get("scheme")):
+        schemes = [policy["scheme"]] if "scheme" in policy else policy.get("schemes")
+        if policy["mode"] == "unknown" or not schemes:
             return unresolved
-        augmented = [group if scheme in group else [*group, scheme] for group in groups]
-        alternatives = [*groups, *augmented] if policy["mode"] == "optional" else augmented
-        groups = []
-        for group in alternatives:
-            if group not in groups:
-                groups.append(group)
-        if len(groups) > 32:
-            return unresolved
+        alternatives = groups.copy() if policy["mode"] == "optional" else []
+        for group in groups:
+            for scheme in schemes:
+                combined = group if scheme in group else [*group, scheme]
+                if combined not in alternatives:
+                    alternatives.append(combined)
+                    if len(alternatives) > 32:
+                        return unresolved
+        groups = alternatives
     # An extra source guard or unread handler can impose another, unmodelled requirement.
     if not isinstance(handler, FuncV):
         return unresolved

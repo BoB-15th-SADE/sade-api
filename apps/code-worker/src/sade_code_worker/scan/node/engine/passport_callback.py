@@ -2,8 +2,9 @@
 
 import re
 
-from .node_eval import ArrV, Const, ExtV, FuncV, ObjV
+from .node_eval import ExtV, FuncV, ObjV
 from .node_index import FUNCTION_TYPES, line_of, param_patterns, string_value, text
+from .passport_strategies import strategy_policy
 
 
 def analyze(builder, function):
@@ -73,9 +74,7 @@ def analyze(builder, function):
         if not isinstance(options, ObjV) or not options.complete or options.spreads:
             return unknown
     strategy = builder.ev.deref(builder.ev.ev(args[0], frame.ctx))
-    strategies = strategy.items if isinstance(strategy, ArrV) and strategy.complete else [strategy]
-    if not strategies or not all(isinstance(item, Const) and item.value in {"jwt", "bearer", "basic", "local"}
-                                 for item in strategies):
+    if strategy_policy(builder.ev, factory, frame.ctx, target, strategy, callback=True)["mode"] != "required":
         return unknown
     callback = builder.ev.deref(builder.ev.ev(args[-1], frame.ctx))
     if not isinstance(callback, FuncV) or callback.file.rel != function.file.rel or not (
