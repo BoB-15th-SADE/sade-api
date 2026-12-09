@@ -302,3 +302,12 @@ def test_models_accept_the_contract_nulls_and_database_unresolved():
         {"nodes": [], "edges": [], "truncated": False, "unresolved": [{"from": "svc:a", "kind": "database", "count": 1}]}
     )
     assert graph.model_dump(by_alias=True)["unresolved"][0]["kind"] == "database"
+
+
+def test_spec_route_with_only_failed_attempts_is_a_zombie_candidate():
+    from sade_backend.models import api_state
+
+    usage = {"reason": "route_not_found", "calls": 7, "status_counts": {"404": 7}}
+    sources = {"spec": True, "code": False, "log": True}
+    state = api_state("documented", sources, usage, {}, {"code": True, "log": True})
+    assert state == {"value": "zombie", "missing": ["code"], "days": None, "basis": True}

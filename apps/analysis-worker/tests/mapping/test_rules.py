@@ -905,6 +905,20 @@ def test_8_status_order_and_usage_reason():
     assert found["withspec:GET:/doc"]["sade.usage"]["reason"] == "not_called"
 
 
+@pytest.mark.parametrize("code_path,statuses,calls,expected", [
+    ("/other", {"404": 6, "405": 1}, 7, "route_not_found"),
+    ("/probe", {"404": 7}, 7, "ok"), (None, {"405": 7}, 7, "ok"),
+    ("/other", {"404": 6, "200": 1}, 7, "ok"), ("/other", {"401": 7}, 7, "ok"),
+    ("/other", {"403": 7}, 7, "ok"), ("/other", {"404": 6}, 7, "ok"),
+])
+def test_spec_only_usage_preserves_failed_attempts(code_path, statuses, calls, expected):
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", code_path)) if code_path else None,
+                 spec_uploads=[SpecUpload("s", spec({"/probe": {"get": {"responses": {}}}}))],
+                 log_inventory=logs(log_api("s", "GET", "/probe", status_counts=statuses, calls=calls)))
+    usage = apis(inv)["s:GET:/probe"]["sade.usage"]
+    assert (usage["reason"], usage["calls"], usage["status_counts"]) == (expected, calls, statuses)
+
+
 def test_8_no_logs_for_service():
     inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/a")), log_inventory=logs(log_api("other", "GET", "/a")))
     assert apis(inv)["s:GET:/a"]["sade.usage"] == {"calls": 0, "first_seen": None, "last_seen": None, "status_counts": {}, "reason": "no_logs_for_service"}
