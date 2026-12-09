@@ -904,8 +904,9 @@ class ExpressBuilder:
         self.parser_media(op, mws, verb)
         self.documentation(op, fv, e, hnode)
         self.tags(op, fv, e, router)
-        from .express_auth import analyze
+        from .express_auth import analyze, openapi_security
         op['auth_evidence'] = analyze(self, fv, mws)
+        op['openapi_security'] = openapi_security(self, fv, mws, op['auth_evidence'])
         self.access(op, mws, service)
         self.a.middleware_descs[op['id']] = (list(mws), list(errs))   # code-worker: privacy follows them too
 

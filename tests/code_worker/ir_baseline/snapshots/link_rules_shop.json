@@ -559,6 +559,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "declaration",
@@ -622,6 +628,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "declaration",
@@ -707,6 +719,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "declaration",
@@ -797,6 +815,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "declaration",
@@ -882,6 +906,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "declaration",
@@ -1538,7 +1568,8 @@
        },
        "required": true
       }
-     ]
+     ],
+     "security": []
     }
    }
   },
@@ -1549,11 +1580,6 @@
     "id": "ir-link_rules_shop",
     "status": "partial",
     "issues": [
-     {
-      "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1jobs~1members~1{id}/post",
-      "detail": "Security requirements are not confirmed by the scanned source"
-     },
      {
       "code": "SERVERS_UNRESOLVED",
       "at": "",
@@ -1588,7 +1614,8 @@
         }
        }
       }
-     }
+     },
+     "security": []
     }
    },
    "/items": {
@@ -1607,7 +1634,8 @@
         }
        }
       }
-     }
+     },
+     "security": []
     }
    }
   },
@@ -1618,16 +1646,6 @@
     "id": "ir-link_rules_shop",
     "status": "partial",
     "issues": [
-     {
-      "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1featured/get",
-      "detail": "Security requirements are not confirmed by the scanned source"
-     },
-     {
-      "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1items/get",
-      "detail": "Security requirements are not confirmed by the scanned source"
-     },
      {
       "code": "SERVERS_UNRESOLVED",
       "at": "",
@@ -1854,7 +1872,8 @@
        },
        "required": true
       }
-     ]
+     ],
+     "security": []
     }
    }
   },
@@ -1865,11 +1884,6 @@
     "id": "ir-link_rules_shop",
     "status": "partial",
     "issues": [
-     {
-      "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1reports~1orders~1{id}/get",
-      "detail": "Security requirements are not confirmed by the scanned source"
-     },
      {
       "code": "SERVERS_UNRESOLVED",
       "at": "",
@@ -1907,7 +1921,8 @@
         }
        }
       }
-     }
+     },
+     "security": []
     }
    }
   },
@@ -1918,11 +1933,6 @@
     "id": "ir-link_rules_shop",
     "status": "partial",
     "issues": [
-     {
-      "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1items/get",
-      "detail": "Security requirements are not confirmed by the scanned source"
-     },
      {
       "code": "SERVERS_UNRESOLVED",
       "at": "",

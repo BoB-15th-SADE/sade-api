@@ -338,6 +338,19 @@ def _openapi_operation(api: dict, template: str, canonical: str, meta: dict | No
 
 def _openapi_security(document: dict, operation_security: dict, issues: list[dict]) -> None:
     schemes: dict = {}
+
+    def register(scheme):
+        key = next((name for name, value in schemes.items() if value == scheme), None)
+        if key is None:
+            if scheme["type"] == "http":
+                key = "BasicAuth" if scheme["scheme"] == "basic" else "BearerAuth"
+                if key in schemes:
+                    key += str(len(schemes) + 1)
+            else:
+                key = f"CookieAuth{len(schemes) + 1}"
+            schemes[key] = scheme
+        return key
+
     for (path, method), (operation_at, security) in operation_security.items():
         if security is None:
             issues.append({"code": "SECURITY_UNRESOLVED", "at": operation_at,
@@ -355,6 +368,14 @@ def _openapi_security(document: dict, operation_security: dict, issues: list[dic
         if security["mode"] == "denied":
             operation["x-sade-authentication"] = "denied"
             continue
+        if "requirements" in security:
+            requirements = []
+            for group in security["requirements"]:
+                item = {register(scheme): [] for scheme in group}
+                if item not in requirements:
+                    requirements.append(item)
+            operation["security"] = requirements
+            continue
         if not (scheme := security.get("scheme")):
             operation["x-sade-authentication"] = security["mode"]
             issues.append({"code": "SECURITY_UNRESOLVED", "at": operation_at,
@@ -362,15 +383,7 @@ def _openapi_security(document: dict, operation_security: dict, issues: list[dic
                                       if mechanism == "oauth2-login" else
                                       "The authentication scheme is not confirmed by the scanned source")})
             continue
-        key = next((name for name, value in schemes.items() if value == scheme), None)
-        if key is None:
-            if scheme["type"] == "http":
-                key = "BasicAuth" if scheme["scheme"] == "basic" else "BearerAuth"
-                if key in schemes:
-                    key += str(len(schemes) + 1)
-            else:
-                key = f"CookieAuth{len(schemes) + 1}"
-            schemes[key] = scheme
+        key = register(scheme)
         operation["security"] = ([{}, {key: []}] if security["mode"] == "optional" else [{key: []}])
     if schemes:
         document.setdefault("components", {})["securitySchemes"] = schemes

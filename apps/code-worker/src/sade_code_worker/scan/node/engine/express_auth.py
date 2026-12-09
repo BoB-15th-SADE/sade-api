@@ -51,6 +51,9 @@ def library_policy(builder, descriptor):
             (), ("default",), ("expressjwt",), ("auth",)}:
         key = "credentialsRequired" if module == "express-jwt" else "authRequired"
         required = option(0, key, True)
+        options = builder.ev.deref(builder.ev.ev(args[0], value.ctx)) if args else None
+        if isinstance(options, ObjV) and "getToken" in options.props:
+            return result  # the custom reader determines both transport and missing-credential behaviour
         if required is not None:
             result = {"mode": "required" if required else "optional", "scheme": {"type": "http", "scheme": "bearer"}}
         return result
@@ -66,7 +69,8 @@ def library_policy(builder, descriptor):
         if not names or names - {"jwt", "bearer", "basic", "local", "anonymous"}:
             return result
         result = {"mode": "optional" if "anonymous" in names else "required"}
-        if names - {"anonymous"} <= {"jwt", "bearer"} and names - {"anonymous"}:
+        # passport-jwt permits custom/cookie extractors; its strategy name proves no transport.
+        if names - {"anonymous"} == {"bearer"}:
             result["scheme"] = {"type": "http", "scheme": "bearer"}
         elif names - {"anonymous"} == {"basic"}:
             result["scheme"] = {"type": "http", "scheme": "basic"}
@@ -85,6 +89,7 @@ def analyze(builder, handler, middleware):
                                         express=True, express_middleware=True)
         mode = policy["mode"]
         modes.append(mode)
+        descriptor["authentication_policy"] = policy
         descriptor["authentication_mode"] = mode
         descriptor["optional"] = mode == "optional"
         if mode != "anonymous" and descriptor.get("evidence"):
@@ -119,3 +124,35 @@ def analyze(builder, handler, middleware):
     unique = {(c["file"], c["line"], c["kind"]): c for c in checks}
     return {"mode": mode, "conditions": sorted(conditions), "declarations": declarations,
             "checks": [unique[key] for key in sorted(unique)]}
+
+
+def openapi_security(builder, handler, middleware, evidence):
+    """Express's ordered policies as alternatives of simultaneously required schemes."""
+    mode = evidence["mode"]
+    if mode == "unknown":
+        return None
+    if mode == "anonymous":
+        return {"mode": mode}
+    unresolved = {"mode": mode}
+    groups = [[]]
+    for descriptor in middleware:
+        policy = descriptor["authentication_policy"]
+        if policy["mode"] == "anonymous":
+            continue
+        if policy["mode"] == "unknown" or not (scheme := policy.get("scheme")):
+            return unresolved
+        augmented = [group if scheme in group else [*group, scheme] for group in groups]
+        alternatives = [*groups, *augmented] if policy["mode"] == "optional" else augmented
+        groups = []
+        for group in alternatives:
+            if group not in groups:
+                groups.append(group)
+        if len(groups) > 32:
+            return unresolved
+    # An extra source guard or unread handler can impose another, unmodelled requirement.
+    if not isinstance(handler, FuncV):
+        return unresolved
+    policy, _ = source_evidence(builder.a, builder.ha, [(handler, set())], open_path=True, express=True)
+    if policy["mode"] != "anonymous" or groups == [[]]:
+        return unresolved
+    return {"mode": mode, "requirements": groups}

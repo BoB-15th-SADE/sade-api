@@ -252,6 +252,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "declaration",
@@ -670,7 +676,8 @@
        },
        "required": true
       }
-     ]
+     ],
+     "security": []
     }
    }
   },
@@ -681,11 +688,6 @@
     "id": "ir-name_clash_shop",
     "status": "partial",
     "issues": [
-     {
-      "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1api~1orders~1{id}/get",
-      "detail": "Security requirements are not confirmed by the scanned source"
-     },
      {
       "code": "SERVERS_UNRESOLVED",
       "at": "",

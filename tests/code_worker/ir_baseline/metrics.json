@@ -8,8 +8,8 @@
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
-   "declared": 2,
-   "none_declared": 3
+   "anonymous": 3,
+   "required": 2
   },
   "privacy_flows": 2,
   "privacy_sinks": [
@@ -71,7 +71,8 @@
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
-   "none_declared": 11
+   "anonymous": 5,
+   "none_declared": 6
   },
   "privacy_flows": 0,
   "privacy_sinks": [],
@@ -92,7 +93,8 @@
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
-   "none_declared": 5
+   "anonymous": 1,
+   "none_declared": 4
   },
   "privacy_flows": 0,
   "privacy_sinks": [],
@@ -152,7 +154,8 @@
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
-   "none_declared": 6
+   "anonymous": 2,
+   "none_declared": 4
   },
   "privacy_flows": 2,
   "privacy_sinks": [
