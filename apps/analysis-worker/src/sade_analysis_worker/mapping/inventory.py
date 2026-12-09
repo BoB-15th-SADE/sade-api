@@ -811,7 +811,10 @@ class InventoryBuilder:
                 code = "not_declared"
         elif entry.code:
             values = [(ref.api.get("code") or {}).get("access") for ref in entry.codes]
-            if all(value == values[0] for value in values):
+            # Location identifies the declaration, not its guard policy. Preserve evaluation order.
+            policies = [None if access is None else [(guard["name"], guard.get("arguments")) for guard in access]
+                        for access in values]
+            if all(policy == policies[0] for policy in policies):
                 access = values[0]
                 # An empty extraction does not establish absence of a global
                 # security policy. Keep raw access unchanged in the code block.
