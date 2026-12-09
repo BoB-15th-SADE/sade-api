@@ -90,6 +90,23 @@ def _bare(node):
     return node
 
 
+TRANSPORT_HEADERS = {"content-length", "content-type", "content-encoding", "transfer-encoding", "host", "connection",
+                     "upgrade", "te", "trailer"}
+
+
+def _local_value(module: Module, name):
+    """The value a name is given once in a function enclosing it (a closure's variable); None otherwise."""
+    scope = access._enclosing_function(name)
+    while scope is not None and scope.type == "function_definition":
+        given = [item.child_by_field_name("right") for item in walk(scope.child_by_field_name("body") or scope)
+                 if item.type == "assignment" and access._enclosing_function(item) == scope and
+                 module.text(item.child_by_field_name("left")) == module.text(name)]
+        if given:
+            return given[0] if len(given) == 1 else None
+        scope = access._enclosing_function(scope)
+    return None
+
+
 def _generic(node):
     """(head, [arguments]) of list[X] / Optional[X] / Annotated[...] in both parse forms, else None."""
     node = _bare(node)
@@ -250,6 +267,7 @@ class Reader:
         self.bindings: list[dict] = []              # type variable -> (module, argument) of generic models read
         self.notes: list[str] = []                  # types left unresolved inside a schema (TYPE_UNRESOLVED)
         self.skipped: list[str] = []                # dependencies whose parameters are not read (PARAMETERS_PARTIAL)
+        self.given: dict[str, str] = {}             # factory parameter -> the string its call gives (_given)
 
     # ---------- types ----------
 
@@ -667,17 +685,22 @@ class Reader:
             self._add("path", name, {"type": "string"}, True)
         read = self._reads(module, function, requests) if requests else None
         for owner, node, request in middleware:
-            self._request_maps(owner, node, {request})
+            self._request_maps(owner, node, {request}, middleware=True)
         return self.parameters, self.required, self._body(read)
 
-    def _request_maps(self, module: Module, function, requests: set[str]) -> None:
+    def _request_maps(self, module: Module, function, requests: set[str], middleware: bool = False) -> None:
         """Literal keys read from request.headers / query_params / cookies in a function: parameters, not required."""
         for node in walk(function.child_by_field_name("body") or function):
             if node.type == "attribute" and module.text(node.child_by_field_name("object")) in requests:
                 where = {"query_params": "query", "headers": "header", "cookies": "cookie"}.get(
                     module.text(node.child_by_field_name("attribute")))
+                key = self._key(module, node) if where else None
+                # a middleware reading a header of the message itself (content-length, host) gives every API no
+                # parameter of its own; one the API may use (accept-language, a credential) stays one
+                if middleware and where == "header" and key and key.lower() in TRANSPORT_HEADERS:
+                    continue
                 if where:
-                    self._add(where, self._key(module, node), {"type": "string"}, False)
+                    self._add(where, key, {"type": "string"}, False)
 
     def _add(self, where: str, name: str | None, schema: dict, required: bool) -> None:
         if not name:
@@ -711,6 +734,16 @@ class Reader:
         name = self._external(module, node.child_by_field_name("function"), ("fastapi",))
         return MARKERS.get(name)
 
+    def _one_marker(self, module: Module, node):
+        """node, or for `Query(alias=n, default_factory=f) if f else Query(alias=n, default=d)` its first side when
+        both sides are the same marker."""
+        node = _bare(node)
+        if node is None or node.type != "conditional_expression":
+            return node
+        sides = [node.named_children[0], node.named_children[-1]] if len(node.named_children) == 3 else []
+        kinds = {self._marker(module, side) for side in sides}
+        return sides[0] if len(kinds) == 1 and None not in kinds else None
+
     def _defaults(self, module: Module, node) -> bool:
         """A default value is given (Query(...), Field() and Field(...) give none)."""
         if node is None:
@@ -729,8 +762,15 @@ class Reader:
         if default is not None and default.type in ("identifier", "attribute"):
             # USER = Depends(verify) / LIMIT = Query(10): a default bound to a marker by name is that marker
             found = self.values.resolve(module, default)
-            if found and found[0] == "assign" and self._marker(found[1], found[2]):
-                written = found[1], found[2]
+            if found and found[0] == "assign":
+                given = found[1], self._one_marker(found[1], found[2])
+            elif not found and default.type == "identifier":
+                # def factory(): q = Query(default=[...]); def inner(order_by: list[str] = q): ...; return inner
+                given = module, self._one_marker(module, _local_value(module, default))
+            else:
+                given = module, None
+            if given[1] is not None and self._marker(*given):
+                written = given
         required = not self._defaults(*written)
         if marker is None and self._marker(*written):
             marker = written
@@ -741,7 +781,13 @@ class Reader:
         if self._final(owner, kind_node) in INJECTED:
             return
         keywords = arguments(marker[1])[1] if marker else {}
-        alias = string_value(marker[0], keywords.get("validation_alias") or keywords.get("alias")) if marker else None
+        named = keywords.get("validation_alias") or keywords.get("alias") if marker else None
+        alias = self._alias(marker[0], named) if named is not None else None
+        if named is not None and alias is None:
+            # Query(alias=name) whose value is not known: the wire name is not the Python one, so none is listed
+            self.skipped.append(f"{module.path}:{module.line(named)}: parameter {name} takes the name "
+                                f"{safe_text(module.text(named))[:60]}, which is not read")
+            return
         schema = self.type(owner, kind_node, "in")
         if kind == "path" or kind is None and name in variables:
             if name in variables:
@@ -810,7 +856,7 @@ class Reader:
                 function.type in ("identifier", "attribute") else None
             if made and made[0] == "class":                     # check = Checker(): its __call__ runs
                 found, called = made, True
-        if called and found and found[0] == "function" or not found and target.type == "attribute":
+        if called and found and found[0] == "function" or not found and target.type in ("attribute", "call"):
             made = access.callable_target(self.values, module, target)     # E-12: a factory's result, a method
             if made is not None:
                 found, called = made[:3], made[3]
@@ -819,9 +865,50 @@ class Reader:
                                 "result, an object or outside the project); the parameters it reads are not listed")
             return
         owner, node = found[1], found[2]
-        if (owner.path, node.start_byte, called) in self.seen:
+        given = self._given(module, target) if found[0] == "function" else {}
+        if (owner.path, node.start_byte, called, tuple(sorted(given.items()))) in self.seen:
             return
-        self.seen.add((owner.path, node.start_byte, called))
+        self.seen.add((owner.path, node.start_byte, called, tuple(sorted(given.items()))))
+        outer, self.given = self.given, given
+        try:
+            self._read_target(module, target, where, owner, node, found, called, variables, depth)
+        finally:
+            self.given = outer
+
+    def _given(self, module: Module, target) -> dict[str, str]:
+        """The strings a dependency factory's call gives its parameters (`range_filter("run_after", DagRun)`): the
+        function it returns names its query parameters with them (Query(alias=f"{filter_name}_gte"))."""
+        callee = target.child_by_field_name("function") if target is not None and target.type == "call" else None
+        factory = self.values.resolve(module, callee) if callee is not None and             callee.type in ("identifier", "attribute") else None
+        if not (factory and factory[0] == "function"):
+            return {}
+        positional, keywords = arguments(target)
+        names = [name for name, _, _ in parameters(factory[1], factory[2])]
+        given = {**dict(zip(names, positional)), **{name: keywords[name] for name in names if name in keywords}}
+        return {name: text for name, node in given.items() if (text := string_value(module, node)) is not None}
+
+    def _alias(self, module: Module, node) -> str | None:
+        """An alias= value: a literal, or a factory parameter (or an f-string of them) its call gives (_given)."""
+        text = string_value(module, node)
+        if text is not None or node is None:
+            return text
+        if node.type == "identifier":
+            return self.given.get(module.text(node))
+        if node.type != "string":
+            return None
+        out = []
+        for child in node.children:
+            if child.type == "string_content":
+                out.append(module.text(child))
+            elif child.type == "interpolation":
+                expression = child.named_children[0] if child.named_children else None
+                if expression is None or expression.type != "identifier" or                         module.text(expression) not in self.given:
+                    return None
+                out.append(self.given[module.text(expression)])
+        return "".join(out)
+
+    def _read_target(self, module, target, where, owner, node, found, called, variables, depth) -> None:
+        """_depends once the target is resolved: the parameters it takes, with self.given bound."""
         if found[0] == "class":
             entry = "__call__" if called else "__init__"
             method = next((item for item in (node.child_by_field_name("body") or node).named_children
@@ -850,11 +937,55 @@ class Reader:
             assigned = f"{owner.text(node.child_by_field_name('name'))}.__signature__"
             if any(item.type == "assignment" and owner.text(item.child_by_field_name("left")) == assigned
                    for item in walk(node.parent)):
+                made = self._signature_model(module, target, owner, node)
+                if made is not None:
+                    # FastAPI issue #1474's recipe (make_dependable(Model)): the signature is the model's __init__,
+                    # each field a query parameter when the factory wraps the defaults in Query(), else a parameter
+                    # FastAPI places by its type as for any function
+                    (model_module, model), queries = made
+                    found_fields, config = self.fields(model_module, model)
+                    for item in found_fields.values():
+                        if queries:
+                            self._add("query", self._names(item, config, "in")[0][0],
+                                      self.type(item.module, item.annotation, "in"),
+                                      not self._defaults(item.module, item.value))
+                        else:
+                            self._param(item.module, self._names(item, config, "in")[0][0], item.annotation,
+                                        item.value, variables, depth)
+                    return
                 self.skipped.append(f"{where}: dependency {safe_text(module.text(target))[:80]} sets its "
                                     "__signature__ at run time; the parameters it reads are not listed")
                 return
         for name, annotation, default in parameters(owner, node) if node is not None else []:
             self._param(owner, name, annotation, default, variables, depth)
+
+    def _signature_model(self, module: Module, target, owner: Module, function):
+        """(module, class) of the model a factory call passes when the function it returns gets its signature from
+        that model at run time, and whether its defaults are wrapped in FastAPI's Query: the factory calls
+        inspect.signature(<its parameter>) and the call (make_dependable(ArtifactFilter)) gives a project model for that
+        parameter. None otherwise."""
+        callee = target.child_by_field_name("function") if target is not None and target.type == "call" else None
+        factory = self.values.resolve(module, callee) if callee is not None and \
+            callee.type in ("identifier", "attribute") else None
+        if not (factory and factory[0] == "function" and factory[1].path == owner.path and
+                access._enclosing_function(function) == factory[2]):
+            return None
+        # its own parameter names, `cls` included (parameters() leaves self and cls out, as a method's)
+        names = [owner.text(item if item.type == "identifier" else item.child_by_field_name("name") or next(
+            (child for child in item.named_children if child.type == "identifier"), item))
+            for item in (factory[2].child_by_field_name("parameters") or factory[2]).named_children]
+        read = [owner.text(arguments(item)[0][0]) for item in walk(factory[2])
+                if item.type == "call" and arguments(item)[0] and
+                self.values.external(owner, item.child_by_field_name("function")) == "inspect.signature"]
+        queries = any(item.type == "call" and self._marker(owner, item) == "query" for item in walk(factory[2]))
+        positional, keywords = arguments(target)
+        for position, name in enumerate(names):
+            argument = positional[position] if position < len(positional) else keywords.get(name)
+            if name in read and argument is not None and argument.type in ("identifier", "attribute"):
+                found = self.values.resolve(module, argument)
+                if found and found[0] == "class" and self._kind(found[1], found[2]) == "model":
+                    return (found[1], found[2]), queries
+        return None
 
     def _scheme(self, module: Module, node) -> bool:
         """A fastapi.security scheme object (F-REQ-13, as corrected): it adds no request parameter, the way Spring
