@@ -77,6 +77,8 @@ Implemented and verified: 193 focused auth/contracts and 790 Node/Next/IR/sensit
 
 ## 7. Authentication error forwarding
 
+Implemented and verified: 122 targeted Passport tests and 813 broad Node/Next/IR/sensitive tests. Private operation error contexts conservatively cover route, mount and chain registrations; only proven terminal/forwarding synchronous handlers close an error path. Reassigned bindings and truncated array membership cannot prove closure. Public response/privacy metadata stays separate.
+
 - [ ] Extend `test_node_express_passport_callback.py`.
 - [ ] Modify `passport_callback.py` and the error middleware handoff.
 - [ ] Model returned `next(err)` as an error transition, confirming rejection only when every applicable ordered error handler prevents normal continuation. Terminal response/default Express error behavior may be used when proven; a handler calling `next()` must not become mandatory authentication.
@@ -101,6 +103,7 @@ Implemented and verified: 193 focused auth/contracts and 790 Node/Next/IR/sensit
 
 - [ ] Add `tests/code_worker/test_node_express_registration_patterns.py`.
 - [ ] Extend bounded evaluation in `node_eval.py` for finite route tables registered through Array.reduce (with a known initial accumulator). Existing Object.entries/keys, literal concatenation, for-of and common array callbacks already work; do not reimplement them.
+- [x] Preserve incomplete membership when the existing array_iter 200-item budget truncates map/filter results. Moved forward and fixed as a Task 7 safety dependency: filtered error handlers and a 201-item strategy array must not lose a recovery/anonymous path. Public regressions pass.
 - Regression: finite method/path/handler table must register only declared routes; unknown entries/loop bounds remain unresolved with no fabricated route.
 - [ ] Run Express routing and IR baselines, review, commit `feat: Express 설정 참조와 라우트 등록 패턴 분석 확대`.
 

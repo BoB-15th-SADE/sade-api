@@ -287,3 +287,11 @@ def test_copies_of_changed_arrays_do_not_restore_known_membership(copy, strategy
     artifact = scan(SETUP + config + route)
     assert rows(artifact)["/items"]["code"]["auth_evidence"]["mode"] == "unknown"
     assert "security" not in artifact["OpenAPI/api.json"]["paths"]["/items"]["get"]
+
+
+def test_truncated_filtered_strategy_list_cannot_hide_an_anonymous_alternative():
+    config = ("passport.use('tenant',new JWT(options,verify));"
+              "const names=['tenant'," + "'skip'," * 199 + "'anonymous'].filter(n=>n!=='skip');")
+    artifact = scan(SETUP + config + ROUTE.replace("'tenant'", "names"))
+    assert rows(artifact)["/items"]["code"]["auth_evidence"]["mode"] == "unknown"
+    assert "security" not in artifact["OpenAPI/api.json"]["paths"]["/items"]["get"]

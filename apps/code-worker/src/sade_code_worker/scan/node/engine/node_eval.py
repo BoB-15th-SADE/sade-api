@@ -1875,22 +1875,25 @@ class Evaluator:
         results = []
         for i, item in enumerate(arr.items[:200]):
             results.append(self.call_func(cb, [item, Const(i)], args[0], ctx, memo=False))
+        complete = arr.complete and len(results) == len(arr.items)
         if op in ('map', 'flatMap'):
-            out = ArrV(results, args[0], arr.complete)
+            out = ArrV(results, args[0], complete)
             if getattr(arr, 'listing', None) and all(isinstance(r, Const) for r in results): out.listing = arr.listing
             return out
         if op in ('some', 'every'):
             # code-worker: a list of literals tested with a callback that gives literals (redaction key lists)
-            if arr.complete and all(isinstance(r, Const) for r in results):
+            if complete and all(isinstance(r, Const) for r in results):
                 hits = [r.value not in (None, False, 0, '') for r in results]
                 return Const(any(hits) if op == 'some' else all(hits))
             return Unknown(op + ' over values not known statically')
         if op == 'filter':
             if all(isinstance(r, Const) for r in results):
-                out = ArrV([x for x, r in zip(arr.items, results) if r.value not in (None, False, 0, '')], args[0], arr.complete)
+                out = ArrV([x for x, r in zip(arr.items, results) if r.value not in (None, False, 0, '')], args[0], complete)
                 if getattr(arr, 'listing', None): out.listing = arr.listing
                 return out
             if getattr(arr, 'listing', None): return Unknown('directory listing filtered by a predicate not known statically')
+            if not complete:
+                return ArrV(arr.items, args[0], False)
         return arr
 
     def require(self, args, node, ctx):
@@ -2105,7 +2108,7 @@ class Evaluator:
                 self.modified_jwt_strategies.add(self.sig(target))
         elif left.type == 'identifier':
             b = self.ix.lookup(f, left, text(left, f.src))
-            if b is not None and b.kind == 'var' and not b.path:
+            if b is not None and b.kind in ('var', 'decl') and not b.path:
                 key = (b.file.rel, b.node.id, self.activation(ctx, b.node, b.file) if b.file is f else 0)
                 self.assigned[key] = v
                 if key in self.var_memo and is_unknown(self.var_memo[key]): self.var_memo[key] = v

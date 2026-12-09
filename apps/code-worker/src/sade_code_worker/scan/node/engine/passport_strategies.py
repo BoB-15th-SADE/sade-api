@@ -10,7 +10,7 @@ def _external(value, path, *, new=False):
             and value.callee.module == "passport-jwt" and value.callee.path == path)
 
 
-def _reassigned(ev, node, ctx, depth=0):
+def reassigned_binding(ev, node, ctx, depth=0):
     """A cached initializer is insufficient proof once the referenced binding has been assigned."""
     if not ev.assigned or node is None or not hasattr(node, "type"):
         return False
@@ -18,18 +18,18 @@ def _reassigned(ev, node, ctx, depth=0):
         return True
     if node.type in {"identifier", "shorthand_property_identifier"}:
         binding = ev.ix.lookup(ctx.file, node, text(node, ctx.file.src))
-        if binding is None or binding.kind != "var":
+        if binding is None or binding.kind not in {"var", "decl"}:
             return False
         activation = ev.activation(ctx, binding.node, binding.file)
         if (binding.file.rel, binding.node.id, activation) in ev.assigned:
             return True
-        return _reassigned(ev, binding.node.child_by_field_name("value"), ctx, depth + 1)
+        return binding.kind == "var" and reassigned_binding(ev, binding.node.child_by_field_name("value"), ctx, depth + 1)
     field = {"member_expression": "object", "subscript_expression": "object", "call_expression": "function",
              "new_expression": "constructor"}.get(node.type)
     if field:
-        return _reassigned(ev, node.child_by_field_name(field), ctx, depth + 1)
+        return reassigned_binding(ev, node.child_by_field_name(field), ctx, depth + 1)
     if node.type in {"array", "parenthesized_expression", "spread_element"}:
-        return any(_reassigned(ev, child, ctx, depth + 1) for child in node.named_children)
+        return any(reassigned_binding(ev, child, ctx, depth + 1) for child in node.named_children)
     return False
 
 
@@ -40,12 +40,12 @@ def _extractors(ev, value, *, allow_list=True):
     if cookie:
         return [cookie]
     if isinstance(value, CallV) and isinstance(value.callee, ExtV) and (
-            value.callee.package in ev.modified_jwt_extractors or _reassigned(ev, value.node, value.ctx)):
+            value.callee.package in ev.modified_jwt_extractors or reassigned_binding(ev, value.node, value.ctx)):
         return None
     if _external(value, ("ExtractJwt", "fromAuthHeaderAsBearerToken")) and not value.args:
         return [{"type": "http", "scheme": "bearer"}]
     if allow_list and _external(value, ("ExtractJwt", "fromExtractors")) and len(value.args) == 1:
-        if _reassigned(ev, value.args[0], value.ctx):
+        if reassigned_binding(ev, value.args[0], value.ctx):
             return None
         readers = ev.deref(ev.ev(value.args[0], value.ctx))
         if (isinstance(readers, ArrV) and readers.complete and not getattr(readers, "membership_mutated", False)
@@ -63,15 +63,15 @@ def _extractors(ev, value, *, allow_list=True):
 
 def snapshot_extractor(ev, strategy):
     """Passport-jwt copies jwtFromRequest from its options when the constructor runs."""
-    if _reassigned(ev, strategy.node.child_by_field_name("constructor"), strategy.ctx):
+    if reassigned_binding(ev, strategy.node.child_by_field_name("constructor"), strategy.ctx):
         return
     strategy.jwt_extractor = None
-    if len(strategy.args) == 2 and not _reassigned(ev, strategy.args[0], strategy.ctx):
+    if len(strategy.args) == 2 and not reassigned_binding(ev, strategy.args[0], strategy.ctx):
         options = ev.deref(ev.ev(strategy.args[0], strategy.ctx))
         if (isinstance(options, ObjV) and options.complete and not options.spreads
                 and not getattr(options, "uncertain_auth_options", False)):
             source = getattr(options, "jwt_extractor_assignment", (options.props.get("jwtFromRequest"), options.ctx))
-            if not _reassigned(ev, *source):
+            if not reassigned_binding(ev, *source):
                 strategy.jwt_extractor = ev.deref(ev.obj_get(options, "jwtFromRequest"))
 
 
@@ -80,7 +80,7 @@ def _passport_receiver(ev, callee, call, ctx):
     if function.type not in {"member_expression", "subscript_expression"}:
         return False
     base = function.child_by_field_name("object")
-    if _reassigned(ev, base, ctx):
+    if reassigned_binding(ev, base, ctx):
         return False
     receiver = ev.deref(ev.ev(base, ctx))
     return (isinstance(receiver, ExtV) and receiver.module == "passport" and not receiver.path
@@ -91,13 +91,13 @@ def observe(ev, callee, node, args, ctx):
     """Keep only public transport details. An unknown name can overwrite any registration."""
     method = callee.path[0]
     explicit_name = len(args) >= 2 or method == "unuse"
-    name = ev.deref(ev.ev(args[0], ctx)) if explicit_name and args and not _reassigned(ev, args[0], ctx) else None
+    name = ev.deref(ev.ev(args[0], ctx)) if explicit_name and args and not reassigned_binding(ev, args[0], ctx) else None
     name = name.value if type(name) is Const and isinstance(name.value, str) and name.value else None
     strategy = ev.deref(ev.ev(args[-1], ctx)) if method == "use" and len(args) in {1, 2} else None
     extractor = None
     strategy_site = None
     if (_external(strategy, ("Strategy",), new=True) and hasattr(strategy, "jwt_extractor")
-            and not _reassigned(ev, args[-1], ctx)):
+            and not reassigned_binding(ev, args[-1], ctx)):
         if not explicit_name and ev.sig(strategy) not in ev.modified_jwt_strategies:
             name = "jwt"
         # Only an unconditional, top-level installation establishes a strategy.
@@ -131,7 +131,7 @@ def strategy_policy(ev, call, ctx, callee, strategy, *, callback=False):
     strategy = ev.deref(strategy)
     strategies = strategy.items if (isinstance(strategy, ArrV) and strategy.complete
                                     and not getattr(strategy, "membership_mutated", False)) else [strategy]
-    if (not strategies or None in registrations or len(strategies) > 32 or _reassigned(ev, ev.args_of(call)[0], ctx)
+    if (not strategies or None in registrations or len(strategies) > 32 or reassigned_binding(ev, ev.args_of(call)[0], ctx)
             or not all(type(item) is Const and isinstance(item.value, str) for item in strategies)):
         return unknown
     schemes = []

@@ -7,7 +7,71 @@ from .node_index import FUNCTION_TYPES, line_of, param_patterns, string_value, t
 from .passport_strategies import strategy_policy
 
 
-def analyze(builder, function):
+def response_kind(builder, expression, src, responses, pure):
+    chain = builder.ha.chain_calls(expression, src)
+    root = expression
+    for _ in chain:
+        root = root.child_by_field_name("function").child_by_field_name("object")
+    if not chain or root is None or root.type != "identifier" or text(root, src) not in responses:
+        return None
+    status = 200
+    for index, (method, arguments, _) in enumerate(chain):
+        if not all(pure(arg) for arg in arguments):
+            return None
+        if method == "status" or method == "sendStatus" and index == len(chain) - 1:
+            raw = text(arguments[0], src) if len(arguments) == 1 else ""
+            if not re.fullmatch(r"[1-5][0-9]{2}", raw):
+                return None
+            status = int(raw)
+        elif index != len(chain) - 1:
+            return None
+    method, arguments, _ = chain[-1]
+    if method == "redirect":
+        if len(arguments) == 2 and text(arguments[0], src) in {"301", "302", "303", "307", "308"}:
+            arguments = arguments[1:]
+        location = string_value(arguments[0], src) if len(arguments) == 1 else None
+        if not location or not re.match(r"^/(?:login|sign-in|signin)(?:[/?#]|$)", location):
+            return None
+        kind = "credential_check"
+    elif method in {"end", "send", "json", "jsonp", "sendStatus"}:
+        if status < 400:
+            return "response"
+        kind = str(status) if status in {401, 403} else "credential_check"
+    else:
+        return None
+    return kind
+
+
+def closed_error_handler(builder, handler):
+    """A simple four-argument handler must answer or forward its original error."""
+    params = param_patterns(handler.node)
+    if (handler.is_bound or len(params) != 4 or handler.node.type.startswith("generator_")
+            or any(child.type in {"*", "async"} for child in handler.node.children)
+            or any(pattern is None or pattern.type != "identifier" or default is not None
+                   for _, pattern, _, default, _ in params)):
+        return False
+    src = handler.file.src
+    names = [text(pattern, src) for _, pattern, *_ in params]
+    if len(set(names)) != 4:
+        return False
+    error, _, response, dispatch = names
+    expr = handler.node.child_by_field_name("body")
+    if expr is not None and expr.type == "statement_block":
+        statements = [child for child in expr.named_children if child.type != "comment"]
+        if len(statements) != 1 or statements[0].type not in {"expression_statement", "return_statement"}:
+            return False
+        expr = next((c for c in statements[0].named_children if c.type != "comment"), None)
+    if expr is None or expr.type != "call_expression":
+        return False
+    fn = expr.child_by_field_name("function")
+    args = builder.ev.args_of(expr)
+    if fn is not None and fn.type == "identifier" and text(fn, src) == dispatch:
+        return len(args) == 1 and args[0].type == "identifier" and text(args[0], src) == error
+    return response_kind(builder, expr, src, {response}, lambda arg: arg.type in {
+        "number", "string", "true", "false", "null"}) is not None
+
+
+def analyze(builder, function, auth_errors=None):
     if not isinstance(function, FuncV):
         return None
     unknown = {"mode": "unknown"}
@@ -129,49 +193,32 @@ def analyze(builder, function):
                 return False if False in (left, right) else True if left is True and right is True else None
         return None
 
-    def response(expression):
-        chain = builder.ha.chain_calls(expression, src)
-        root = expression
-        for _ in chain:
-            root = root.child_by_field_name("function").child_by_field_name("object")
-        if not chain or root is None or root.type != "identifier" or text(root, src) not in frame.res:
-            return None
-        status = 200
-        for index, (method, arguments, _) in enumerate(chain):
-            if not all(pure(arg) for arg in arguments):
-                return None
-            if method == "status" or method == "sendStatus" and index == len(chain) - 1:
-                raw = text(arguments[0], src) if len(arguments) == 1 else ""
-                if not re.fullmatch(r"[1-5][0-9]{2}", raw):
-                    return None
-                status = int(raw)
-            elif index != len(chain) - 1:
-                return None
-        method, arguments, _ = chain[-1]
-        if method == "redirect":
-            if len(arguments) == 2 and text(arguments[0], src) in {"301", "302", "303", "307", "308"}:
-                arguments = arguments[1:]
-            location = string_value(arguments[0], src) if len(arguments) == 1 else None
-            if not location or not re.match(r"^/(?:login|sign-in|signin)(?:[/?#]|$)", location):
-                return None
-            kind = "credential_check"
-        elif method in {"end", "send", "json", "jsonp", "sendStatus"}:
-            if status < 400:
-                return "response"
-            kind = str(status) if status in {401, 403} else "credential_check"
-        else:
-            return None
-        checks.add((function.file.rel, line_of(expression), kind))
-        return "reject"
+    closed_errors = None
 
-    def effect(expression, pending):
+    def effect(expression, pending, *, returning_error=False):
+        nonlocal closed_errors
         if expression is None or expression.type != "call_expression":
             return "unknown", None
         fn = expression.child_by_field_name("function")
         if fn is not None and fn.type == "identifier" and text(fn, src) in frame.nxt:
-            return ("next", None) if not builder.ev.args_of(expression) and pending is None else ("unknown", None)
-        answered = response(expression)
-        return ("continue", answered) if answered else ("unknown", None)
+            args = builder.ev.args_of(expression)
+            if pending is None and not args:
+                return "next", None
+            if (pending is None and returning_error and len(args) == 1 and args[0].type == "identifier"
+                    and text(args[0], src) == error):
+                if closed_errors is None:
+                    closed_errors = auth_errors is not None and all(closed_error_handler(builder, h) for h in auth_errors)
+                if closed_errors:
+                    checks.add((function.file.rel, line_of(expression), "credential_check"))
+                    return "reject", None
+            return "unknown", None
+        kind = response_kind(builder, expression, src, frame.res, pure)
+        if kind is None:
+            return "unknown", None
+        if kind == "response":
+            return "continue", "response"
+        checks.add((function.file.rel, line_of(expression), kind))
+        return "continue", "reject"
 
     def sequence(statements, values, pending):
         states = [("continue", pending)]
@@ -207,7 +254,7 @@ def analyze(builder, function):
         if node.type == "return_statement":
             if expression is None:
                 return [(pending or "unknown", None)]
-            kind, reply = effect(expression, pending)
+            kind, reply = effect(expression, pending, returning_error=values[error])
             return [(reply or "unknown", None) if kind == "continue" else (kind, reply)]
         if node.type == "expression_statement":
             if expression is not None and expression.type == "assignment_expression":

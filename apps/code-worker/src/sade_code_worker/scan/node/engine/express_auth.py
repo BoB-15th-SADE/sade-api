@@ -116,7 +116,7 @@ def library_policy(builder, descriptor):
     return result
 
 
-def analyze(builder, handler, middleware):
+def analyze(builder, handler, middleware, auth_errors=None):
     declarations, checks, conditions = [], [], set()
     modes = []
     protected = False
@@ -124,7 +124,7 @@ def analyze(builder, handler, middleware):
         function = descriptor.get("func")
         policy = library_policy(builder, descriptor)
         if policy is None:
-            policy = source_policy(builder, function, middleware=True)
+            policy = source_policy(builder, function, auth_errors, middleware=True)
         mode = policy["mode"]
         modes.append(mode)
         descriptor["authentication_policy"] = policy
@@ -146,10 +146,10 @@ def analyze(builder, handler, middleware):
             protected = True
     if not protected:
         if isinstance(handler, FuncV):
-            policy = source_policy(builder, handler)
+            policy = source_policy(builder, handler, auth_errors)
             modes.append(policy["mode"])
-            checks.extend(policy["checks"])
-            conditions.update(policy["conditions"])
+            checks.extend(policy.get("checks", []))
+            conditions.update(policy.get("conditions", []))
             if policy["mode"] != "anonymous":
                 declarations.append({"name": handler.name or "handler", "values": [],
                                      "source": {"file": handler.file.rel, "line": handler.node.start_point.row + 1}})
@@ -166,7 +166,7 @@ def analyze(builder, handler, middleware):
             "checks": [unique[key] for key in sorted(unique)]}
 
 
-def openapi_security(builder, handler, middleware, evidence):
+def openapi_security(builder, handler, middleware, evidence, auth_errors=None):
     """Express's ordered policies as alternatives of simultaneously required schemes."""
     mode = evidence["mode"]
     if mode == "unknown":
@@ -194,15 +194,15 @@ def openapi_security(builder, handler, middleware, evidence):
     # An extra source guard or unread handler can impose another, unmodelled requirement.
     if not isinstance(handler, FuncV):
         return unresolved
-    policy = source_policy(builder, handler)
+    policy = source_policy(builder, handler, auth_errors)
     if policy["mode"] != "anonymous" or groups == [[]]:
         return unresolved
     return {"mode": mode, "requirements": groups}
 
 
-def source_policy(builder, function, *, middleware=False):
+def source_policy(builder, function, auth_errors=None, *, middleware=False):
     from .passport_callback import analyze as callback_policy
-    policy = callback_policy(builder, function)
+    policy = callback_policy(builder, function, auth_errors)
     if policy is not None:
         return policy
     policy, _ = source_evidence(builder.a, builder.ha, [(function, set())], open_path=True,
