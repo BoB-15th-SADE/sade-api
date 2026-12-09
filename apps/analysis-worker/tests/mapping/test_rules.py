@@ -1444,6 +1444,13 @@ def test_11_another_repositorys_gateway_says_nothing_about_a_service_it_does_not
     assert exposure_of(got["c:GET:/c/x"]) == ("unknown", False, False, ["code_route"])  # behind gw, no route to it
 
 
+def test_estimated_client_ingress_does_not_establish_gateway_bypass():
+    clients = [{"to": "gw", "ips": ["203.0.113.2"], "count": 1},
+               {"to": "b", "ips": [], "count": 2, "estimated_count": 2}]
+    got, _ = exposure_run([route_edge({"kind": "segment_prefix", "path": "/b"})], clients=clients)
+    assert got["b:GET:/b/items"]["sade.gateway_bypass"] is None
+
+
 def test_11_bypass_needs_a_gateway_in_front_and_direct_client_calls():
     clients = [{"to": "gw", "ips": ["203.0.113.9"], "count": 3}, {"to": "b", "ips": ["203.0.113.9"], "count": 1}]
     got, _ = exposure_run([route_edge({"kind": "segment_prefix", "path": "/b", "methods": ["GET"]})], clients=clients)

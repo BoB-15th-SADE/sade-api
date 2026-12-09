@@ -1758,7 +1758,7 @@ export interface components {
       /** Partner Name */
       partner_name: string | null;
       /** Reasons */
-      reasons: ("ambiguous_partner" | "missing_or_invalid_ip" | "settings_unavailable" | "legacy_input" | "incomplete_ip_counts")[];
+      reasons: ("ambiguous_partner" | "missing_or_invalid_ip" | "settings_unavailable" | "legacy_input" | "incomplete_ip_counts" | "untraced_ingress_estimate")[];
       /**
        * Scope
        * @enum {string}

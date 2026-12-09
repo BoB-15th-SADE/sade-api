@@ -400,7 +400,7 @@ PAIRS_FOR_SERVICE = pairs_sql("service = {service:String}")
 # vanished and nginx with another service.type drew clients -> nginx and clients -> order side by side):
 #   - a gateway (or a proxy that shares its span with the service behind it) keeps its name and gets one line
 #     gateway -> upstream per request it passed on (GATEWAY_LINES);
-#   - the requests a service behind a gateway logged itself are not first requests (BEHIND_GATEWAY);
+#   - behind a gateway, suppress traced backend copies and reconcile untraced ingress against forwarding counts;
 #   - a row with no service.name is read as host.name's, without a pod suffix;
 #   - a proxy row is neither the parent nor the child of a trace line.
 ROWS = f"({BASE})"
@@ -432,7 +432,8 @@ WHERE child.parent_id != '' AND child.trace_id != '' AND src != '' AND dst != ''
 GROUP BY src, dst
 """
 GATEWAY_LINES = f"""
-SELECT svc AS src, upstream AS dst, count() AS n
+SELECT svc AS src, upstream AS dst, count() AS n,
+       uniqExactIf((trace_id, span_id), is_front AND trace_id != '' AND span_id != '') AS paired_traced
 FROM {ROWS} WHERE gw AND src != '' AND dst != '' AND src != dst GROUP BY src, dst
 """
 # Requests a service received: rows with a path. An application log line that only carries a trace (kept by the
@@ -445,10 +446,13 @@ SELECT svc, ip,
        parent_id != '' AND ((trace_id, parent_id) IN (SELECT `trace.id`, `span.id` FROM logs FINAL WHERE `span.id` != '')
          OR (trace_id, svc) IN (SELECT trace_id, api_service FROM {ROWS} WHERE observer IN (2, 3) AND trace_id != ''))
          AS has_parent,
-       trace_id != '' AS has_trace, count() AS n
+       trace_id != '' AS has_trace,
+       NOT gw AND has_trace AND svc IN ({BEHIND_GATEWAY}) AS behind_gateway,
+       behind_gateway AND (trace_id, svc) IN
+           (SELECT trace_id, upstream FROM {ROWS} WHERE gw AND trace_id != '') AS forwarded,
+       count() AS n
 FROM {ROWS} WHERE NOT egress AND svc != '' AND path != ''
-  AND NOT (NOT gw AND svc IN ({BEHIND_GATEWAY}))
-GROUP BY svc, ip, has_parent, has_trace
+GROUP BY svc, ip, has_parent, has_trace, behind_gateway, forwarded
 """
 
 

@@ -3555,7 +3555,8 @@
                 "missing_or_invalid_ip",
                 "settings_unavailable",
                 "legacy_input",
-                "incomplete_ip_counts"
+                "incomplete_ip_counts",
+                "untraced_ingress_estimate"
               ],
               "type": "string"
             },

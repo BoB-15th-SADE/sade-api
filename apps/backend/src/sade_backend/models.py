@@ -1254,7 +1254,7 @@ class ClientOrigin(Model):
     ips_truncated: bool | None
     complete: bool
     reasons: list[Literal[
-        "ambiguous_partner", "missing_or_invalid_ip", "settings_unavailable", "legacy_input", "incomplete_ip_counts",
+        "ambiguous_partner", "missing_or_invalid_ip", "settings_unavailable", "legacy_input", "incomplete_ip_counts", "untraced_ingress_estimate",
     ]]
     ip_snapshot: ClientIpSnapshot | None = None
 
