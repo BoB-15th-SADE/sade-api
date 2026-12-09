@@ -929,6 +929,75 @@ app.listen(3000);
     assert {(verb, path) for _, verb, path in routes if path} == {('GET', '/active'), ('GET', '/new')}
 
 
+def test_entity_relation_and_reused_query_builders_keep_their_database_operations():
+    files = {
+        "package.json": json.dumps({"name": "catalog", "dependencies": {"express": "4", "typeorm": "0.3", "kysely": "0.27"}}),
+        "app.js": """
+const app = require('express')();
+const { BaseEntity, DataSource } = require('typeorm');
+class User extends BaseEntity {}
+const ds = new DataSource({type:'postgres'});
+const { Kysely } = require('kysely');
+const db = new Kysely({});
+function base() { return db.selectFrom('events').selectAll(); }
+app.get('/users', async (req,res) => {
+  const user = await User.findOneBy({id:1});
+  await user.save();
+  const users = await User.find();
+  users.remove();
+  await ds.createQueryBuilder().relation(User, 'tags').of(1).add(2);
+  await ds.createQueryBuilder().relation(User, 'tags').of(1).loadMany();
+  let query = db.selectFrom('person').selectAll();
+  if (req.query.active) query = query.where('active', '=', true);
+  await query.execute();
+  await base().where('id', '=', 1).execute();
+  res.end();
+});
+app.listen(3000);
+""",
+    }
+    edges = [e["database"] for e in _scan(files)["code_flow.json"]["edges"]
+             if e["kind"] == "database_access" and e.get("entry_api")]
+    assert sorted((e["operation"], [t["name"] for t in e["tables"] or []]) for e in edges) == [
+        ("read", ["User"]), ("read", ["User"]), ("read", ["User"]), ("read", ["events"]),
+        ("read", ["person"]), ("write", ["User"]), ("write", ["User"])]
+
+
+def test_query_results_do_not_become_database_operations():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "catalog", "scripts": {"start": "node app.js"},
+                                    "dependencies": {"express": "4", "typeorm": "0.3", "@prisma/client": "5", "kysely": "0.27"}}),
+        "app.js": """
+const app = require('express')();
+const { DataSource } = require('typeorm');
+class Article {}
+const repo = new DataSource({type:'postgres'}).getRepository(Article);
+const { PrismaClient, Prisma } = require('@prisma/client');
+const client = new PrismaClient();
+const { Kysely } = require('kysely');
+const db = new Kysely({});
+app.get('/articles', async (req,res) => {
+  const articles = await repo.createQueryBuilder('a').where('a.id > 0').getMany();
+  articles.push({});
+  await repo.createQueryBuilder('a').delete().where('a.id = 1').execute();
+  await repo.find();
+  await client.$queryRawUnsafe('select 1').then(rows => rows.reduce((a,b) => a+b, 0));
+  const users = await client.user.findMany();
+  users.map(x => x.id).filter(Boolean);
+  Prisma.join([]);
+  const item = await db.selectFrom('asset').selectAll().executeTakeFirst();
+  res.send(item.path.toUpperCase());
+});
+app.listen(3000);
+""",
+    })
+    edges = [edge for edge in artifacts["code_flow.json"]["edges"] if edge["kind"] == "database_access"
+             and edge.get("entry_api")]
+    assert sorted((e["database"]["operation"], [t["name"] for t in e["database"]["tables"] or []]) for e in edges) == [
+        ("read", []), ("read", ["Article"]), ("read", ["Article"]), ("read", ["asset"]), ("read", ["user"]),
+        ("write", ["Article"])]
+
+
 def test_promise_continuations_do_not_create_extra_flow_edges():
     files = {'package.json': json.dumps({'name': 'library', 'dependencies': {'express': '4', 'sequelize': '6'}}),
              'app.js': """
