@@ -47,6 +47,14 @@ READS = re.compile(r"\b(?:Header|Cookie|Query)\s*\(|\.(?:headers|cookies)\b")
 CREDENTIAL = re.compile(r"\.(?:headers|cookies|user)\b|authori[sz]ation|token|credential|api_?key|session",
                         re.IGNORECASE)
 RESPONSE_HEADER_WRITE = re.compile(r"\b\w+\.headers\s*\[[^\]\n]*\]\s*=(?!=)")
+# one header read by a literal key (request.headers.get("accept-language")); no credential when the key is a standard
+# header that carries none (PLAIN_HEADERS, _credential_text)
+KEY_READ = re.compile(r"""\.headers\s*(?:\.get\(\s*|\[\s*)(["'])([^"'\n]*)\1""")
+# standard request headers (RFC 9110, de facto proxy headers) that carry no credential
+PLAIN_HEADERS = {"accept", "accept-language", "accept-encoding", "accept-charset", "user-agent", "content-type",
+                 "content-length", "content-encoding", "host", "origin", "referer", "x-forwarded-for",
+                 "x-forwarded-proto", "x-forwarded-host", "x-real-ip", "x-request-id", "cache-control", "if-none-match",
+                 "if-modified-since", "range", "connection", "upgrade", "dnt"}
 PRESENT_TEST = re.compile(r"^\(?\s*(\w+)(?:\s+is\s+not\s+None)?\s*\)?$")
 NONE_TEST = re.compile(r"^\(?\s*(?:not\s+(\w+)|(\w+)\s+is\s+None)\s*\)?$")
 QUIET = {"CORSMiddleware", "GZipMiddleware", "TrustedHostMiddleware", "HTTPSRedirectMiddleware", "SessionMiddleware"}
@@ -114,12 +122,43 @@ STATUS_NAME = re.compile(r"HTTP_40[13]_\w*|UNAUTHORI[SZ]ED|FORBIDDEN", re.IGNORE
 SUCCESS = re.compile(r"[123]\d\d|(?:\w+\.)*HTTP_[123]\d\d_\w*")
 SCOPE_KEY = re.compile(r"""["'](?:session|headers|cookies|user|auth|principal|state|identity|claims|token)["']""")
 # a library function the request is commonly handed to that decides nothing about access
+# a comment to the end of its line (no quote after the #, so not one inside a string)
+COMMENT = re.compile(r"#[^\n'\"]*$", re.MULTILINE)
+# a block that answers or hands the request on (and skips what follows it)
+PASSES_ON = re.compile(r"\breturn\b|\bcall_next\b|\bself\.app\s*\(|\braise\b")
+# a path read from the ASGI scope (scope["type"] says http or websocket, no path)
+SCOPE_PATH = re.compile(r"""scope(?:\[|\.get\()\s*["'](?:path|raw_path|root_path)["']""")
 HARMLESS = {"TemplateResponse", "url_for", "url_path_for", "isinstance", "getattr", "hasattr", "id", "repr", "str"}
 
 
 def secret_named(text: str) -> bool:
     """A name or a key that says it holds a credential (SECRET_WORD); accessToken reads as access_token."""
     return bool(SECRET_WORD.search(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text).lower()))
+
+
+def _credential_text(text: str) -> str:
+    """Code with what reads no credential taken out: a comment, a header it sets on its response, and a standard header
+    it reads that carries no credential (accept-language)."""
+    text = RESPONSE_HEADER_WRITE.sub("", COMMENT.sub("", text))
+    return KEY_READ.sub(lambda found: "" if found.group(2).lower() in PLAIN_HEADERS else found.group(0), text)
+
+
+def _plain_key(module, node) -> bool:
+    """`request.headers.get("accept-language")` / `request.headers["user-agent"]`: one standard header that carries no
+    credential (PLAIN_HEADERS), which no access check is made of. Any other key (x-user, x-admin-key) may be one."""
+    if module.text(node.child_by_field_name("attribute")) != "headers":
+        return False
+    parent = node.parent
+    if parent is not None and parent.type == "attribute" and \
+            module.text(parent.child_by_field_name("attribute")) in ("get", "getlist") and \
+            parent.parent is not None and parent.parent.type == "call":
+        given = arguments(parent.parent)[0]
+        key = given[0] if given else None
+    elif parent is not None and parent.type == "subscript" and parent.child_by_field_name("value") == node:
+        key = parent.child_by_field_name("subscript")
+    else:
+        return False
+    return key is not None and key.type == "string" and module.text(key).strip("\"'").lower() in PLAIN_HEADERS
 
 
 def touches(values, module, function, depth: int = 0, seen: set | None = None) -> str | None:
@@ -174,7 +213,8 @@ def _touch(values, module, node, requests) -> str | None:
     if node.type == "attribute":
         receiver = module.text(node.child_by_field_name("object"))
         if REQUEST_STATE.fullmatch(module.text(node.child_by_field_name("attribute"))) and (
-                receiver in requests or REQUEST_NAMES.fullmatch(receiver.rsplit(".", 1)[-1])):
+                receiver in requests or REQUEST_NAMES.fullmatch(receiver.rsplit(".", 1)[-1])) and \
+                not _plain_key(module, node):
             return f"reads {text}"
     if node.type in ("subscript", "call") and re.match(r"[\w.]*\bscope\b", text) and SCOPE_KEY.search(text[:80]):
         return f"reads {text[:60]}"
@@ -241,6 +281,13 @@ def _called(values, module, callee):
     return method if isinstance(method, tuple) else None
 
 
+def _enclosing_function(node):
+    node = node.parent
+    while node is not None and node.type not in ("function_definition", "lambda"):
+        node = node.parent
+    return node
+
+
 def dependency_sites(values, module, node, unread: list | None = None, depth: int = 0):
     """(module, Depends(x) / Security(x) call) inside an expression (a default, an Annotated[...] or a dependencies=
     list), following a name bound to one or to a list of them (USER = Depends(verify); common = [Depends(a)]).
@@ -263,6 +310,18 @@ def dependency_sites(values, module, node, unread: list | None = None, depth: in
     if node.type == "call" and values.external(module, node.child_by_field_name("function")) in DEPENDS:
         yield module, node
         return
+    callee = node.child_by_field_name("function") if node.type == "call" else None
+    found = values.resolve(module, callee) if callee is not None and callee.type in ("identifier", "attribute") and \
+        depth < DEPTH else None
+    if found and found[0] == "function":
+        # `def require(perm): return Depends(RequirePermission(perm))`, used as dependencies=[require(Perm.X)]
+        body = found[2].child_by_field_name("body") or found[2]
+        returns = [item for item in walk(body) if item.type == "return_statement" and
+                   _enclosing_function(item) == found[2]]
+        if len(returns) == 1 and returns[0].named_children and returns[0].named_children[0].type == "call" and \
+                values.external(found[1], returns[0].named_children[0].child_by_field_name("function")) in DEPENDS:
+            yield found[1], returns[0].named_children[0]
+            return
     if unread is not None:
         unread.append(f"{module.path}:{module.line(node)}: dependencies {safe_text(module.text(node))[:80]} is not "
                       "read")
@@ -927,6 +986,21 @@ def _unconditional(function, branch) -> bool:
 MIDDLEWARE_ENTRY = {"class": ("dispatch", "__call__"), "backend": ("authenticate",)}
 
 
+def _class_named(values, module, node):
+    """values.resolve, and a class written in the function the name is used in (`def configure(app): class
+    Guard(BaseHTTPMiddleware): ...; app.add_middleware(Guard)`)."""
+    found = values.resolve(module, node)
+    scope = _enclosing_function(node) if not found and node.type == "identifier" else None
+    while scope is not None and scope.type == "function_definition":
+        local = next((item for item in walk(scope.child_by_field_name("body") or scope)
+                      if item.type == "class_definition" and _enclosing_function(item) == scope and
+                      module.text(item.child_by_field_name("name")) == module.text(node)), None)
+        if local is not None:
+            return "class", module, local
+        scope = _enclosing_function(scope)
+    return found
+
+
 def project_function(values, kind, module, node):
     """(module, function) a project middleware runs per request: the decorated function, its class's dispatch /
     __call__, or a project AuthenticationBackend's authenticate (kind "backend", AuthenticationMiddleware(backend=));
@@ -937,7 +1011,7 @@ def project_function(values, kind, module, node):
         node = node.child_by_field_name("function")
     if node is None or values.external(module, node) is not None or node.type not in ("identifier", "attribute"):
         return None
-    target = values.resolve(module, node)
+    target = _class_named(values, module, node)
     if not (target and target[0] == "class"):
         return None
     function = next((item for name in MIDDLEWARE_ENTRY[kind] for item in walk(target[2])
@@ -958,7 +1032,8 @@ def middleware(values, kind, module, node, site) -> Middleware:
                 return Middleware(site, short)
             return Middleware(site, short, authentication=True) if short == AUTHENTICATION else \
                 Middleware(site, short, unknown=f"middleware {short} at {site['file']}:{site['line']} is not read")
-        target = values.resolve(module, node) if node is not None and node.type in ("identifier", "attribute") else None
+        target = _class_named(values, module, node) if node is not None and \
+            node.type in ("identifier", "attribute") else None
         if not (target and target[0] == "class"):
             return Middleware(site, safe_text(module.text(node))[:80] if node is not None else "?",
                               unknown=f"middleware at {site['file']}:{site['line']} is not read")
@@ -977,7 +1052,7 @@ def middleware(values, kind, module, node, site) -> Middleware:
         target = values.resolve_name(module, name) if re.fullmatch(r"[A-Za-z_]\w*", name) else None
         return target[1].text(target[2]) if target and target[0] == "assign" else None
     # a header the middleware sets on its response (`resp.headers["x-app"] = "1"`) is no credential it reads
-    read = RESPONSE_HEADER_WRITE.sub("", module.text(node))
+    read = _credential_text(module.text(node))
     for statement in (node.child_by_field_name("body") or node).named_children:
         text = module.text(statement)
         handed = _handed(values, module, statement, requests, nexts)
@@ -999,13 +1074,16 @@ def middleware(values, kind, module, node, site) -> Middleware:
             nested = [module.text(item.child_by_field_name("condition")) for item in walk(statement)
                       if item.type in ("if_statement", "elif_clause")]
             if REJECT.search(text) and any(PATH_WORD.search(item) for item in nested) or \
-                    "url.path" in condition or "scope[" in condition:
-                # a rejection only on some paths, which are not read: not a check of every route
+                    ("url.path" in condition or SCOPE_PATH.search(condition)) and \
+                    (REJECT.search(text) or PASSES_ON.search(block)):
+                # a rejection only on some paths, which are not read, or a way around the rest on them: not a check
+                # of every route (a block that only rewrites the path, scope["path"] = "/static" + ..., is neither)
                 found.unknown = found.unknown or f"middleware {found.name} at {site['file']}:{site['line']} " \
                     "decides by a path condition that is not a literal"
                 continue
         # a rejection by a middleware reading no credential (an IP block list) is no authentication
-        if REJECT.search(text) and found.everywhere is None and                 (CREDENTIAL.search(read) or handed and handed[0] == "reject"):
+        if REJECT.search(text) and found.everywhere is None and \
+                (CREDENTIAL.search(read) or handed and handed[0] == "reject"):
             found.everywhere = {**_site(module, statement), "kind": _kind(text)}
     found.verifies = found.verifies or any(
         item.type == "call" and values.external(module, item.child_by_field_name("function")) in VERIFY
@@ -1055,6 +1133,28 @@ def _instance_method(values, module, callee):
     return (cls[1], method) if method is not None else None
 
 
+def _local_response(values, module, name) -> bool:
+    """Whether a name is given, in its function, only a library response (`response = JSONResponse(...)`): calling it
+    sends that response, whose status is read where it is built."""
+    scope = name.parent
+    while scope is not None and scope.type != "function_definition":
+        scope = scope.parent
+    given = [item.child_by_field_name("right") for item in walk(scope) if item.type == "assignment" and
+             module.text(item.child_by_field_name("left")) == module.text(name)] if scope is not None else []
+
+    def response(item) -> bool:
+        callee = item.child_by_field_name("function") if item is not None and item.type == "call" else None
+        if callee is None:
+            return False
+        if (values.external(module, callee) or "").endswith("Response"):
+            return True
+        made = _called(values, module, callee)          # self._response_by_accepted_type(...) -> HTMLResponse
+        returns = made[1].child_by_field_name("return_type") if made is not None else None
+        return returns is not None and all(re.search(r"Response$", part.strip())
+                                           for part in made[0].text(returns).split("|"))
+    return bool(given) and all(response(item) for item in given)
+
+
 def _handed(values, module, node, requests: set, nexts: set, depth: int = 0, project_only: bool = False):
     """What the calls in node that are handed the request do (a middleware delegating its check, `await
     check(request)`): ("reject", "401" / "403", verifies) when a project function on the way rejects; ("unknown", why)
@@ -1074,6 +1174,12 @@ def _handed(values, module, node, requests: set, nexts: set, depth: int = 0, pro
         external = values.external(module, callee)
         target = values.resolve(module, callee) if external is None and callee.type in ("identifier", "attribute") \
             else None
+        if not (target and target[0] == "function") and callee.type == "attribute" and \
+                module.text(callee.child_by_field_name("object")) in ("self", "cls"):
+            method = _called(values, module, callee)            # await self._reject(scope, receive, send)
+            target = ("function", *method) if method is not None else target
+        if callee.type == "identifier" and _local_response(values, module, callee):
+            continue          # `response = JSONResponse(..., status_code=413); await response(scope, receive, send)`
         if project_only and not (target and target[0] == "function") and depth < DEPTH:
             # a handler hands the request to libraries all the time (templates, limits): an object built by a
             # library class is skipped; a project class's method (auth.verify(request)) is followed; what is not
@@ -1102,7 +1208,7 @@ def _handed(values, module, node, requests: set, nexts: set, depth: int = 0, pro
         deeper = _handed(values, owner, body, inner_names, set(), depth + 1, project_only)
         if deeper and deeper[0] == "reject":
             return deeper
-        if deeper or CREDENTIAL.search(RESPONSE_HEADER_WRITE.sub("", owner.text(body))):
+        if deeper or CREDENTIAL.search(_credential_text(owner.text(body))):
             unknown = unknown or (deeper[1] if deeper else f"hands the request to {text}, which reads a credential "
                                                              "and rejects nothing the scan read")
     return ("unknown", unknown) if unknown else None
@@ -1138,7 +1244,7 @@ def route_class(values, module, node, site) -> Middleware | None:
                 _exception_status(values, owner, rejects[0])) if rejects else handed[1]
         return Middleware(site, text, everywhere={**_site(owner, rejects[0] if rejects else method), "kind": kind},
                           verifies=verifies or bool(handed and handed[2]))
-    if handed or CREDENTIAL.search(RESPONSE_HEADER_WRITE.sub("", owner.text(method))):
+    if handed or CREDENTIAL.search(_credential_text(owner.text(method))):
         return Middleware(site, text, unknown=f"route class {text} at {site['file']}:{site['line']} "
                                               + (handed[1] if handed else "reads a credential and rejects nothing the "
                                                                           "scan read"))
