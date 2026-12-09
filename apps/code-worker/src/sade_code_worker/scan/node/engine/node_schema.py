@@ -312,9 +312,17 @@ class NodeSchemas:
         if tt == 'lookup_type':
             base, key = t.named_children[0], t.named_children[-1]
             bs = self.deref(self.ts(base, f, tv, depth + 1))
-            k = string_value(key.named_children[0], src) if key.type == 'literal_type' and key.named_children else None
-            if k is not None and k in (bs.get('properties') or {}): return copy.deepcopy(bs['properties'][k])
             if key.type == 'predefined_type' and text(key, src) == 'number' and bs.get('type') == 'array': return bs.get('items') or {}
+            members = self.flatten(key, 'union_type') if key.type == 'union_type' else [key]
+            keys = [string_value(m.named_children[0], src) if m.type == 'literal_type' and m.named_children else None
+                    for m in members]
+            props = bs.get('properties') or {}
+            # Read literal keys before schema conversion can discard undefined/void alternatives.
+            if keys and all(isinstance(k, str) and k in props for k in keys):
+                schemas = []
+                for k in keys:
+                    if props[k] not in schemas: schemas.append(copy.deepcopy(props[k]))
+                return schemas[0] if len(schemas) == 1 else {'anyOf': schemas}
             return unknown('indexed-access-type', 'Indexed access type ' + text(t, src)[:80] + ' not resolved.')
         if tt == 'index_type_query':
             bs = self.deref(self.ts(t.named_children[0], f, tv, depth + 1))
