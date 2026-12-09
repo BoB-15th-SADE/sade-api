@@ -310,6 +310,8 @@ class PrivacySink(Model):
     target: str | None = None
     # database: the table written or read.
     table: str | None = None
+    # database: the column bound to this value, when the write can be traced to a named column.
+    column: str | None = None
     operation: str | None = None
     # database: the client or repository the code calls (redis, drizzle, a repository class ...), and the database
     # node the call is linked to, by name or host. http: the client library (axios, nodemailer ...).

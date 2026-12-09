@@ -184,6 +184,11 @@ class Marker:
 
 
 REQUEST, RESPONSE, HOST, HANDLER = Marker("request"), Marker("response"), Marker("host"), Marker("handler")
+NEXT_REQUEST, NEXT_JSON = Marker("next_request"), Marker("next_json")
+POSTGRES_IDENTIFIER = r'(?:[a-zA-Z_][a-zA-Z_0-9$]*|"[a-zA-Z_][a-zA-Z_0-9$]*")'
+POSTGRES_INSERT = re.compile(
+    rf'\s*INSERT\s+INTO\s+(?P<table>{POSTGRES_IDENTIFIER}(?:\.{POSTGRES_IDENTIFIER})?)\s*'
+    r'\((?P<columns>[^()]+)\)\s+VALUES\s*\((?P<values>[^()]+)\)\s*;?\s*', re.IGNORECASE | re.ASCII)
 # request members that hold the URL: it carries the path and query parameters
 URL_PROPS = {"url", "originalUrl", "path", "baseUrl"}
 # rxjs operators: those that hand each value on unchanged, those whose callback's result replaces it
@@ -223,6 +228,9 @@ class _Review:
             if item == REQUEST:
                 out |= self.request_part(name, node, file)
                 continue
+            if item == NEXT_REQUEST and name in {"body", "url", "nextUrl", "headers", "cookies"}:
+                self.touched = True
+                self.unresolved.add("request_fields_partial")
             if isinstance(item, Marker):
                 continue
             if isinstance(item, Bag) and item.outer:
@@ -293,6 +301,12 @@ class _Review:
             return frozenset()
         self.tick()
         t, src = node.type, frame.file.src
+        if t == "await_expression" and self.framework == "nextjs":
+            values = self.value(next((child for child in node.named_children if child.type != "comment"), None), frame)
+            if NEXT_JSON in values:
+                self.touched = True
+                return (values - {NEXT_JSON}) | self.request_part("body", node, frame.file.rel)
+            return values
         if t in ("parenthesized_expression", "await_expression", "as_expression", "non_null_expression",
                  "satisfies_expression", "type_assertion", "spread_element"):
             return frozenset().union(*(self.value(child, frame) for child in node.named_children)) if node.named_children else frozenset()
@@ -548,10 +562,15 @@ class _Review:
             handled = self.framework_call(method, args, receiver, node, frame)
             if handled is not None:
                 return handled
+        if self.framework == "nextjs" and method == "query":
+            library = self.e.library(fn, frame)
+            if library and library[0] == "pg":
+                self.next_postgres_query(args, node, frame)
+                return frozenset()
         values = [self.value(arg, frame) for arg in args]
         carried = frozenset().union(*values) if values else frozenset()
         site = (frame.file.rel, line_of(node))
-        sink = self.e.sinks.get(site)
+        sink = self.e.sinks.get(site) if self.framework != "nextjs" else None
         if sink is not None:
             self.record(self.flatten(carried, node, frame.file.rel), sink, frame, node)
             return frozenset()
@@ -697,7 +716,10 @@ class _Review:
         if carried or receiver:
             live = self.e.live_sink(node, frame)
             if live is not None:                       # a database / HTTP call code_flow did not reach from this API
-                self.record(self.flatten(carried | receiver, node, frame.file.rel), live, frame, node)
+                if self.framework == "nextjs" and live["kind"] == "database":
+                    self.unresolved.add("database_value_flow_unresolved")
+                else:
+                    self.record(self.flatten(carried | receiver, node, frame.file.rel), live, frame, node)
                 return frozenset()
         if implementations == [] and carried:
             self.unresolved.add("call_target_unresolved")
@@ -852,10 +874,43 @@ class _Review:
             current = parent
         return False
 
+    def next_postgres_query(self, args, node, frame):
+        """Map a literal INSERT's $n bindings to the values in its inline parameter array."""
+        query = string_value(args[0], frame.file.src) if len(args) == 2 else None
+        match = POSTGRES_INSERT.fullmatch(query) if query and len(query) <= 4000 else None
+        if match and args[1].type == "array":
+            columns = [part.strip() for part in match["columns"].split(",")]
+            placeholders = [part.strip() for part in match["values"].split(",")]
+            parts = [child for child in args[1].children[1:-1] if child.type != "comment"]
+            elements = parts[::2]
+            numbered = [re.fullmatch(r"\$([1-9][0-9]{0,5})", part) for part in placeholders]
+            if (len(columns) == len(numbered) and all(numbered)
+                    and all(re.fullmatch(POSTGRES_IDENTIFIER, column) for column in columns)
+                    and all(child.is_named and child.type != "spread_element" for child in elements)
+                    and all(child.type == "," for child in parts[1::2])):
+                positions = [int(part[1]) - 1 for part in numbered]
+                if set(positions) == set(range(len(elements))):
+                    table = ".".join(_postgres_name(part) for part in match["table"].split("."))
+                    values = [self.value(element, frame) for element in elements]
+                    for column, position in zip(columns, positions):
+                        sink = {"kind": "database", "operation": "write", "repository": "pg", "system": "postgresql",
+                                "table": table, "column": _postgres_name(column)}
+                        self.record(self.flatten(values[position], node, frame.file.rel), sink, frame, node)
+                    return
+        values = [self.value(arg, frame) for arg in args]
+        if any(values):
+            self.unresolved.add("database_value_flow_unresolved")
+
     def framework_call(self, method: str, args: list, receiver: frozenset, node, frame) -> frozenset | None:
         """A method of a framework object (request, response, Nest context, CallHandler); None: not one of those."""
         src = frame.file.src
         out = set()
+        if NEXT_REQUEST in receiver:
+            if method == "json" and not args:
+                out.add(NEXT_JSON)
+            elif method in {"arrayBuffer", "blob", "formData", "text"}:
+                self.touched = True
+                self.unresolved.add("request_fields_partial")
         if HOST in receiver:
             if method in ("switchToHttp", "switchToRpc", "switchToWs"):
                 out.add(HOST)
@@ -1626,6 +1681,8 @@ class _Review:
             if not isinstance(trace, Trace):
                 continue
             key = (trace.field, trace.file, trace.line, sink["kind"], frame.file.rel, line_of(node))
+            if sink.get("column"):
+                key += (sink.get("table"), sink["column"])
             if len(self.findings) >= MAX_FINDINGS and key not in self.findings:
                 self.unresolved.add("finding_limit")
                 return
@@ -3077,9 +3134,10 @@ class NodePrivacy:
     # ---------- per API ----------
     def run(self, entry: dict | None, handler: FuncV | None, api: dict, path: tuple = ((), ())) -> dict:
         """path: (functions on the request path besides the handler, reasons some of it cannot be followed)."""
-        if handler is None or handler.node is None or api["code"].get("framework") == "nextjs":
-            return {"status": "not_analyzed", "findings": [], "unresolved": []}
         framework = api["code"].get("framework")
+        if (handler is None or handler.node is None
+                or framework == "nextjs" and (api["code"].get("next_route") or {}).get("router") == "pages"):
+            return {"status": "not_analyzed", "findings": [], "unresolved": []}
         review = _Review(self, framework)
         review.api = api
         self._values.clear()
@@ -3162,7 +3220,10 @@ class NodePrivacy:
         src = handler.file.src
         params = param_patterns(handler.node)
         seeded = False
-        if framework == "nestjs":
+        if framework == "nextjs":
+            if params and params[0][1] is not None and params[0][1].type == "identifier":
+                frame.vars[text(params[0][1], src)] = frozenset({NEXT_REQUEST})
+        elif framework == "nestjs":
             for _, pattern, _, _, decorators in params:
                 if pattern is None:
                     continue
@@ -3220,6 +3281,10 @@ class NodePrivacy:
                          "responses, databases and outbound HTTP calls in source. Per-API status and what was not read "
                          "are in each API's code.privacy_taint. Not runtime proof.",
                 "flows": self.flows, "truncated": len(self.flows) >= MAX_SCAN_FLOWS}
+
+
+def _postgres_name(identifier: str) -> str:
+    return identifier[1:-1] if identifier.startswith('"') else identifier.lower()
 
 
 def _query_keys(handler: FuncV | None) -> set | None:
