@@ -1,0 +1,9 @@
+# Express authentication patterns
+
+Goal: Extend the existing evidence and OpenAPI contracts with three source-backed patterns, in three independently tested commits.
+
+1. Session login redirects: extend `engine/next_auth.py:express_rejection` to recognize completed, returned redirects to literal local login paths. Test session predicates, normal and status-first redirect signatures, and public/conditional/next-before-guard counterexamples in `test_node_express_patterns.py`. Keep the session transport unresolved. Run Express/Next/contracts regressions, then commit `feat: Express 세션 검사 후 로그인 리다이렉트 인증 판정 지원`.
+2. Cookie JWT extraction: extend `engine/express_auth.py:library_policy` for a statically resolved `express-jwt` getToken function that only returns one named cookie from its request argument. Accept direct reads and a single return block; leave fallback tokens, computed keys, mutation, extra calls and incomplete options unknown. Test required/optional modes and cookie OpenAPI schemes, then commit `feat: Express 쿠키 기반 JWT 토큰 추출과 OpenAPI 인증 표현 지원`.
+3. Passport callbacks: recognize the `passport.authenticate(strategy, callback)(req,res,next)` wrapper and follow the callback's error/user rejection and next dispatch. Only conclude required when missing user/error paths end before dispatch; keep unread wrappers, callbacks with an earlier dispatch, and unproven paths unknown. Preserve optional access and OpenAPI uncertainty. Add public-pipeline regressions, review and run Node/Next/Spring/priority/baseline tests, then commit `feat: Passport 커스텀 콜백의 인증 실패 처리와 요청 진행 흐름 분석`.
+
+Use the existing symbolic evaluator and schema fields. Add failing tests before implementation, run `.venv/bin/python -m pytest -q <paths> --tb=short`, and check `git diff --check` before committing. Work on the user-selected `feat/express` branch; do not push.

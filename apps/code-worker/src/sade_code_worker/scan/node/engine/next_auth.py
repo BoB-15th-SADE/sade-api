@@ -830,10 +830,21 @@ def express_rejection(node, frame, *, complete=True):
     if function is None or function.type != "member_expression":
         return None
     method = text(function.child_by_field_name("property"), src)
-    if method not in {"end", "send", "json", "jsonp", "sendStatus"} and (complete or method != "status"):
+    if method not in {"end", "send", "json", "jsonp", "sendStatus", "redirect"} and (complete or method != "status"):
         return None
     name = text(function, src)
     if not any(name.startswith(r + ".") for r in frame.res):
+        return None
+    if method == "redirect":
+        if text(function.child_by_field_name("object"), src) not in frame.res:
+            return None
+        arguments = expression.child_by_field_name("arguments")
+        args = [arg for arg in arguments.named_children if arg.type != "comment"] if arguments is not None else []
+        if len(args) == 2 and text(args[0], src) in {"301", "302", "303", "307", "308"}:
+            args = args[1:]
+        destination = string_value(args[0], src) if len(args) == 1 else None
+        if destination and re.match(r"^/(?:login|sign-in|signin)(?:[/?#]|$)", destination):
+            return "credential_check"
         return None
     if method in {"sendStatus", "status"}:
         args = expression.child_by_field_name("arguments")
