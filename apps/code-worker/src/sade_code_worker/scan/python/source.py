@@ -286,7 +286,12 @@ class Values:
             base = self.resolve(module, node.child_by_field_name("object"), depth + 1)
             attribute = module.text(node.child_by_field_name("attribute"))
             if base and base[0] == "module":
-                return self.resolve_name(base[1], attribute, depth + 1)
+                found = self.resolve_name(base[1], attribute, depth + 1)
+                if found is None and f"{base[1].name}.{attribute}" in self.modules:
+                    # a package's submodule (`import pkg.api as api; api.flows.router`): an attribute of the package
+                    # once it is imported, as a package that loads its submodules lazily (__getattr__) gives it
+                    return "module", self.modules[f"{base[1].name}.{attribute}"]
+                return found
             if base and base[0] == "external":
                 return "external", base[1] + (f".{base[2]}" if base[2] else ""), attribute
         return None

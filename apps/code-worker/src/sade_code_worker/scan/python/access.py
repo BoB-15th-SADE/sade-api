@@ -437,7 +437,9 @@ def _reach(values, module, target, scope, found: Found, depth, declared_at) -> N
     for name, annotation, default in parameters(owner, function):
         names.add(name)
         if READS.search(owner.text(default)) or READS.search(owner.text(annotation)):
-            found.reads.append(_site(owner, default if default is not None else annotation))
+            # a Header() / Cookie() parameter named like a credential (x_token, authorization), or not
+            found.reads.append({**_site(owner, default if default is not None else annotation),
+                                "named": bool(CREDENTIAL_NAME.search(name))})
     _checks(values, owner, function, names, found, depth)
     touched = touches(values, owner, function)
     if touched:
@@ -1182,7 +1184,11 @@ def judgement(found: Found, middleware_: list, path: str | None, where: str, ind
             required.append((item.name, {"file": hit["file"], "line": hit["line"]}, hit["kind"], "route_class"))
             guarded = guarded or item.verifies
     auto = any(auto_error for _, auto_error, *_ in found.schemes)
-    checked = bool(found.rejects) and bool(found.schemes or found.reads)
+    # A3: a rejection with a credential read; one with another status than 401 / 403 counts only when what is read is a
+    # credential (x_token: 400 in the FastAPI docs), not another header (a 400 on a malformed API-version header)
+    checked = bool(found.rejects) and bool(found.schemes or found.reads) and (
+        any(site["kind"] != "other" for site in found.rejects) or bool(found.schemes) or
+        any(site.get("named", True) for site in found.reads))
     verified = bool(found.verified) or bool(found.reads) and bool(found.rejects) or guarded or \
         bool(found.schemes) and any(site.get("verifies") for site in found.rejects)
     # a dependency rejecting a request without the credential (`if not token: raise 401`) makes the route

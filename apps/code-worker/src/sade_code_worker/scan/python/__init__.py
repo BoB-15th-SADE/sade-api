@@ -541,8 +541,8 @@ def _init_passes(values: Values, module: Module, call, overridden: str, scope) -
     """(prefix, (module, dependencies= node) | None) a router subclass's own __init__ hands to super().__init__
     (`def __init__(self, prefix="", **kw): super().__init__(prefix=prefix, dependencies=[...], **kw)`); None when
     the class that overrides __init__ is not the one called, or what it hands on is not read."""
-    found = values.resolve(module, call.child_by_field_name("function"))
-    if not (found and found[0] == "class" and found[1].text(found[2].child_by_field_name("name")) == overridden):
+    found = _class_of(values, module, call.child_by_field_name("function"))
+    if not (found and found[1].text(found[2].child_by_field_name("name")) == overridden):
         return None
     owner, init = found[1], access._method(found[1], found[2], "__init__")
     if init is None:
@@ -555,8 +555,8 @@ def _init_passes(values: Values, module: Module, call, overridden: str, scope) -
     for item in (init.child_by_field_name("parameters") or init).named_children:
         name = item.child_by_field_name("name") if item.type in ("default_parameter", "typed_default_parameter") \
             else item.named_children[0] if item.type == "typed_parameter" else item
-        if item.type == "dictionary_splat_pattern":
-            splat = True
+        if item.type == "dictionary_splat_pattern" or name is not None and name.type == "dictionary_splat_pattern":
+            splat = True                                   # **kwargs, or **kwargs: Any
         elif name is not None and name.type == "identifier":
             names.append(owner.text(name))
             if item.child_by_field_name("value") is not None:
@@ -591,14 +591,35 @@ def _init_passes(values: Values, module: Module, call, overridden: str, scope) -
     return prefix, dependencies
 
 
+def _class_of(values: Values, module: Module, callee):
+    """("class", module, class_definition) a callee names: a project class, or the class a project factory defines
+    in its body and returns (`APIRouter = make_router_class(Route)`); None otherwise."""
+    found = values.resolve(module, callee) if callee is not None and callee.type in ("identifier", "attribute") \
+        else None
+    if found and found[0] == "assign" and found[2].type == "call" and \
+            found[2].child_by_field_name("function").type in ("identifier", "attribute"):
+        factory = values.resolve(found[1], found[2].child_by_field_name("function"))
+        body = factory[2].child_by_field_name("body") if factory and factory[0] == "function" else None
+        if body is not None:
+            owner = factory[1]
+            classes = {owner.text(item.child_by_field_name("name")): item for item in body.named_children
+                       if item.type == "class_definition"}
+            returns = [item for item in walk(body) if item.type == "return_statement" and
+                       _enclosing_def(item) == factory[2]]
+            if len(returns) == 1 and returns[0].named_children and \
+                    owner.text(returns[0].named_children[0]) in classes:
+                return "class", owner, classes[owner.text(returns[0].named_children[0])]
+    return found if found and found[0] == "class" else None
+
+
 def _app_class(values: Values, module: Module, callee, depth: int = 0) -> tuple[str | None, str | None]:
     """(app | router, a project class on the way that defines __init__) for FastAPI() / APIRouter() / Starlette()
     or a project subclass of one (any depth); (None, None) otherwise."""
     kind = APP_CLASSES.get(values.external(module, callee) or "") if callee is not None else None
     if kind is not None or callee is None or callee.type not in ("identifier", "attribute") or depth > 6:
         return kind, None
-    found = values.resolve(module, callee)
-    if not (found and found[0] == "class"):
+    found = _class_of(values, module, callee)
+    if found is None:
         return None, None
     owner, cls = found[1], found[2]
     bases = cls.child_by_field_name("superclasses")
@@ -645,21 +666,31 @@ def _objects_of(project: Project, values: Values, objects: dict, module: Module,
     current = node.parent
     while current is not None and current.type != "function_definition":
         if current.type == "for_statement" and module.text(current.child_by_field_name("left")) == name:
-            items = current.child_by_field_name("right")
+            items, owner = current.child_by_field_name("right"), module
+            if items is not None and items.type in ("identifier", "attribute"):
+                # `for router in ROUTERS:` over a module constant ROUTERS = (a.router, b.router)
+                found = values.resolve(module, items)
+                if found and found[0] == "assign" and found[2].type in ("list", "tuple"):
+                    owner, items = found[1], found[2]
             for item in items.named_children if items is not None and items.type in ("list", "tuple") else ():
-                out += _objects_of(project, values, objects, module, item, depth + 1)
+                out += _objects_of(project, values, objects, owner, item, depth + 1)
             return out
         current = current.parent
     if current is None:
         return []
-    names = [item[0] for item in parameters(module, current)]
+    listed = parameters(module, current)
+    names = [item[0] for item in listed]
     if name not in names:
         return []
     position = names.index(name)
+    default = listed[position][2]                      # def create_app(router: APIRouter = api_router)
     for caller, call in _callers(project, values, module, current):
         positional, keywords = arguments(call)
         argument = positional[position] if position < len(positional) else keywords.get(name)
-        out += _objects_of(project, values, objects, caller, argument, depth + 1)
+        if argument is None and default is not None:
+            out += _objects_of(project, values, objects, module, default, depth + 1)
+        else:
+            out += _objects_of(project, values, objects, caller, argument, depth + 1)
     return out
 
 
@@ -724,7 +755,7 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
                     wrapped, options = arguments(item)
                     _middleware(project, values, module, item, wrapped[0] if wrapped else None, options, [obj.key])
                 else:      # A8: a middleware list not read is no proof that nothing guards the app (access unknown)
-                    project.middleware.append(("class", module, item, module.site(item), obj.key))
+                    project.middleware.append(("class", module, item, _registered_at(module, item), obj.key))
         if obj.kind == "app" and keywords.get("routes") is not None and keywords["routes"].type == "list":
             for item in keywords["routes"].named_children:
                 _starlette(project, values, objects, obj.module, item, obj.key, service, ledger, pending, mounted,
@@ -922,7 +953,7 @@ def _decorated(project, values, objects, module, node, pending, issues) -> None:
         receiver = function.child_by_field_name("object")
         if verb == "middleware":                       # @app.middleware("http"): reads every request of that app
             for app in _apps(project, values, objects, module, receiver):
-                project.middleware.append(("function", module, definition, module.site(decorator), app))
+                project.middleware.append(("function", module, definition, _registered_at(module, decorator), app))
         if verb not in HTTP_METHODS and verb not in ("api_route", "route"):
             continue
         owners = _objects_of(project, values, objects, module, receiver)
@@ -1016,8 +1047,8 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
         outer = arguments(node.parent)[0]
         target = _endpoint(values, module, outer[0] if outer else None)
         for app in _apps(project, values, objects, module, receiver):
-            project.middleware.append(("function", *target, module.site(node), app) if target else
-                                      ("class", module, outer[0] if outer else None, module.site(node), app))
+            project.middleware.append(("function", *target, _registered_at(module, node), app) if target else
+                                      ("class", module, outer[0] if outer else None, _registered_at(module, node), app))
     elif verb == "add_middleware":
         _middleware(project, values, module, node, positional[0] if positional else None, keywords,
                     _apps(project, values, objects, module, receiver))
@@ -1224,11 +1255,11 @@ def _middleware(project, values, module, node, cls, keywords, apps) -> None:
         if name.rsplit(".", 1)[-1] == "BaseHTTPMiddleware" else None
     for app in apps:
         if dispatch is not None:
-            project.middleware.append(("function", *dispatch, module.site(node), app))
+            project.middleware.append(("function", *dispatch, _registered_at(module, node), app))
         elif name.rsplit(".", 1)[-1] not in PLAIN_MIDDLEWARE:
-            project.middleware.append(("class", module, cls, module.site(node), app))
+            project.middleware.append(("class", module, cls, _registered_at(module, node), app))
         if name.rsplit(".", 1)[-1] == "AuthenticationMiddleware" and keywords.get("backend") is not None:
-            project.middleware.append(("backend", module, keywords["backend"], module.site(node), app))
+            project.middleware.append(("backend", module, keywords["backend"], _registered_at(module, node), app))
 
 
 # callables an app is handed to that are no middleware: serverless adapters and test clients
@@ -1277,12 +1308,24 @@ def _wrapper(project, values, objects, module, node) -> None:
         return                                         # OAuthManager(app): no __call__, so no ASGI app; it wraps nothing
     for obj in _objects_of(project, values, objects, module, wrapped):
         if obj.kind == "app":
-            project.middleware.append(("class", module, callee, module.site(node), obj.key))
+            project.middleware.append(("class", module, callee, _registered_at(module, node), obj.key))
 
 
 def _apps(project, values, objects, module, receiver) -> list:
     """Keys of the app objects a middleware is registered on; [None] when none is resolved."""
     return [obj.key for obj in _objects_of(project, values, objects, module, receiver)] or [None]
+
+
+def _registered_at(module, node) -> dict:
+    """The site of a middleware registration; "when" holds the condition of an if-statement it is added under
+    (`if settings.AUTH: app.add_middleware(...)`): it runs only in some configurations."""
+    site, current = module.site(node), node.parent
+    while current is not None and current.type not in ("function_definition", "class_definition", "module"):
+        if current.type == "if_statement":
+            site["when"] = safe_text(module.text(current.child_by_field_name("condition")))[:80]
+            break
+        current = current.parent
+    return site
 
 
 def applied_middleware(project, computed) -> tuple[list, list]:
@@ -1330,7 +1373,15 @@ def _access(project, route, computed, module, function, index):
     holder = (declaring.route_class_module or declaring.module) if declaring is not None else None
     wrapped = access.route_class(values, holder, declaring.route_class, holder.site(declaring.route_class)) \
         if declaring is not None and declaring.route_class is not None and route.id not in project.starlette else None
-    middleware = ([wrapped] if wrapped is not None else []) + [access.middleware(values, *item) for item in applied] + \
+    read = [access.middleware(values, *item) for item in applied]
+    for item, (*_, site) in zip(read, applied):
+        # added only under `if <setting>:`: whether it checks the route depends on the deployment's configuration
+        if site.get("when") and (item.everywhere or item.when or item.authentication):
+            reason = f"middleware {item.name} at {site['file']}:{site['line']} is added only when {site['when']}, " \
+                "a configuration the scan does not know"
+            item.unknown = f"{reason}; {item.unknown}" if item.unknown else reason
+            item.everywhere, item.when, item.authentication = None, [], False
+    middleware = ([wrapped] if wrapped is not None else []) + read + \
         [access.Middleware(site, "?", unknown=f"middleware at {site['file']}:{site['line']} is added to an app the "
                                              "scan did not resolve") for _, _, _, site in unplaced]
     return access.judgement(found, middleware, computed.raw, f"{module.path}:{module.line(function)}", index)
