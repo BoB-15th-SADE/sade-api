@@ -152,7 +152,7 @@ def person_context(owner, peers):
 
 def root_name_owner(declaration):
     target = declaration.target
-    if not is_root_body_name(target['location'], target['path']):
+    if not is_root_body_name(target['location'], target.get('path')):
         return None
     if declaration.owner_model:
         # Recognize DTO wrappers, but keep UserPreferences distinct from UserSummary.
