@@ -543,23 +543,37 @@ class NodeSchemas:
         t = node.type
         argschemas = [self.ts(x, use_file or df, tv, depth + 1) for x in args] if args else []
         params = self.type_params(node, df)
-        env = TypeEnvironment(dict(zip(params, argschemas)),
-                              {p: (arg, use_file or df, tv) for p, arg in zip(params, args or [])})
-        for p in params: env.setdefault(p, unknown('unbound-type-parameter ' + p))
+        env = TypeEnvironment({p: unknown('unbound-type-parameter ' + p) for p in params}, {})
+        tp = node.child_by_field_name('type_parameters')
+        parameters = [c for c in tp.named_children if c.type == 'type_parameter'] if tp is not None else []
+        for i, (p, parameter) in enumerate(zip(params, parameters)):
+            if i < len(args):
+                env[p] = argschemas[i]
+                env.sources[p] = (args[i], use_file or df, tv)
+                continue
+            default = parameter.child_by_field_name('value')
+            if default is not None and default.named_children:
+                value = default.named_children[-1]
+                # Defaults see earlier bindings only; later assignments must not alter their source scope.
+                prior = TypeEnvironment(dict(env), dict(env.sources))
+                env[p] = self.ts(value, df, prior, depth + 1)
+                env.sources[p] = (value, df, prior)
         if t == 'enum_declaration':
             return self.enum_schema(node, df)
         if t == 'interface_declaration':
-            if params and argschemas:
+            if env.sources:
                 return self.interface_inline(node, df, env, depth)
             return self.component_for(node, df, lambda: self.interface_inline(node, df, env, depth))
         if t == 'type_alias_declaration':
             value = node.child_by_field_name('value')
-            if value is not None and value.type in ('object_type', 'intersection_type') and not (params and argschemas):
+            if value is not None and value.type in ('object_type', 'intersection_type') and not env.sources:
                 return self.component_for(node, df, lambda: self.ts(value, df, env, depth + 1))
             return self.ts(value, df, env, depth + 1)
         if t in CLASS_TYPES:
-            if params and argschemas:
+            if env.sources:
                 return self.class_inline(node, df, env, depth)
+            if params:
+                return self.component_for(node, df, lambda: self.class_inline(node, df, env, depth))
             return self.class_ref(node, df)
         if t == 'variable_declarator':
             # `export const UserSchema = z.object(...)` used as a type via z.infer, or a const object enum

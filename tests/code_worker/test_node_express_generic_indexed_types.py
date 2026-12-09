@@ -16,6 +16,9 @@ from .test_node_express_indexed_types import assert_selected_types, assert_unres
     ("Forward<UserKey>", "type Forward<Key extends keyof User> = Selected<Key>;"),
     ("Generic<UserKey>", "type Generic<K extends keyof User> = User[K | 'id'];"),
     ("Generic<UserKey>", "import type {Generic} from './generic';"),
+    ("Value", "type Value<T = User, K extends keyof T = keyof T> = T[K];"),
+    ("Value<User>", "type Value<T = User, K extends keyof T = keyof T> = T[K];"),
+    ("Value", "type Value<T = User, U = T, K extends keyof U = keyof U> = U[K];"),
 ])
 def test_generic_keys_reach_requests_responses_and_openapi(expression, declarations):
     assert_selected_types(indexed_artifacts(expression, declarations, {
@@ -25,6 +28,11 @@ def test_generic_keys_reach_requests_responses_and_openapi(expression, declarati
 
 @pytest.mark.parametrize(("expression", "declarations", "expected"), [
     ("Selected<'id'>", "", {"type": "number"}),
+    ("Generic", "type Generic<K extends keyof User = 'id'> = User[K];", {"type": "number"}),
+    ("Value<User, 'id'>", "type Value<T = User, K extends keyof T = keyof T> = T[K];", {"type": "number"}),
+    ("Value<{id: number}>", "type Value<T = User, K extends keyof T = keyof T> = T[K];", {"type": "number"}),
+    ("Generic", "type Generic<T = 'id', K = T> = User[K];", {"type": "number"}),
+    ("Forward<'email'>", "type Generic<K = 'id'> = User[K]; type Forward<K> = Generic;", {"type": "number"}),
     ("Selected<'email'>", "", {"type": ["string", "null"]}),
     ("Generic<'email'>", "type Key = 'id'; type Generic<Key extends keyof User> = User[Key];",
      {"type": ["string", "null"]}),
@@ -61,7 +69,13 @@ def test_generic_key_arguments_do_not_drop_unresolved_alternatives(expression):
     ("Generic<Model>", "interface Model {id: number; [key: string]: number | string} type Generic<T> = T[keyof T];"),
     ("Generic<Model>", "interface Base {[key: string]: number | string} interface Model extends Base {id: number} type Generic<T> = T[keyof T];"),
     ("Generic<Model>", "interface Model extends Missing {id: number} type Generic<T> = T[keyof T];"),
-    ("Generic", "type Generic<K extends keyof User = 'id'> = User[K];"),
+    ("Generic", "type Generic<K extends keyof User> = User[K];"),
+    ("Generic", "type Generic<T, K extends keyof T = keyof T> = T[K];"),
+    ("Generic", "type Generic<K = 'id' | undefined> = User[K];"),
+    ("Generic", "type Generic<K = UnknownKey> = User[K];"),
+    ("Generic", "type Generic<K = string> = User[K];"),
+    ("Generic", "type K = 'id'; type Generic<K = K> = User[K];"),
+    ("Generic", "type Later = 'id'; type Generic<K = Later, Later = 'id'> = User[K];"),
 ])
 def test_forwarded_or_unbound_generic_keys_remain_conservative(expression, declarations):
     assert_unresolved(indexed_artifacts(expression, declarations))
@@ -83,3 +97,60 @@ def test_generic_interface_and_class_fields_keep_original_key_arguments(declarat
                 {"type": "number"}, {"type": ["string", "null"]}], key=str)
         else:
             assert selected == {"state": "unresolved"}
+
+
+@pytest.mark.parametrize("declarations", [
+    "type Generic<T = User, K = keyof T> = {selected: T[K]};",
+    "interface Generic<T = User, K = keyof T> {selected: T[K]}",
+    "class Generic<T = User, K = keyof T> {selected!: T[K]}",
+])
+@pytest.mark.parametrize("expression", ["Generic", "Generic<User, 'id'>"])
+def test_defaulted_alias_interface_and_class_fields(declarations, expression):
+    artifacts = indexed_artifacts(expression, declarations)
+    fields = rows(artifacts)["/items"]["fields"]
+    for schema in (fields["request"]["body"]["content"][0]["schema"],
+                   fields["responses"][0]["body"]["content"][0]["schema"]):
+        selected = schema["properties"]["value"]["properties"]["selected"]
+        if expression == "Generic":
+            assert sorted(selected["anyOf"], key=str) == sorted([
+                {"type": "number"}, {"type": ["string", "null"]}], key=str)
+        else:
+            assert selected == {"type": "number"}
+    operation = artifacts["OpenAPI/api.json"]["paths"]["/items"]["post"]
+    assert operation["requestBody"]["content"]["application/json"]["schema"] == fields["request"]["body"]["content"][0]["schema"]
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"] == fields["responses"][0]["body"]["content"][0]["schema"]
+
+
+def test_defaults_resolve_in_declaration_scope_across_files():
+    artifacts = indexed_artifacts("Forward<'id'>", """
+import type {Generic} from './generic';
+type Key = 'id';
+interface Model {id: number}
+type Forward<Key> = Generic;
+""", {
+        "generic.ts": """
+import type {User} from './types';
+type Key = 'email';
+interface Model {email: string}
+export type Generic<T = Model, K = keyof T, Selected = Key> = User[K | Selected];
+""",
+    })
+    fields = rows(artifacts)["/items"]["fields"]
+    for schema in (fields["request"]["body"]["content"][0]["schema"],
+                   fields["responses"][0]["body"]["content"][0]["schema"]):
+        assert schema["properties"]["value"] == {"type": ["string", "null"]}
+
+
+@pytest.mark.parametrize("declaration", [
+    "type Generic<K extends keyof User> = {selected: User[K]};",
+    "interface Generic<K extends keyof User> {selected: User[K]}",
+    "class Generic<K extends keyof User> {selected!: User[K]}",
+])
+def test_unbound_parameters_shadow_outer_names_without_using_constraints(declaration):
+    artifacts = indexed_artifacts("Generic", "type K = 'id'; " + declaration)
+    fields = rows(artifacts)["/items"]["fields"]
+    for schema in (fields["request"]["body"]["content"][0]["schema"],
+                   fields["responses"][0]["body"]["content"][0]["schema"]):
+        assert schema["properties"]["value"] == {"$ref": "#/$defs/Generic"}
+    component = artifacts["OpenAPI/api.json"]["components"]["schemas"]["Generic"]
+    assert component["properties"]["selected"] == {"x-sade-unknown": "unresolved"}
