@@ -17,7 +17,7 @@ from .node_index import NodeIndex, text, line_of, string_value, module_export_na
 from .node_eval import Evaluator, Ctx, Const, ObjV, ArrV, FuncV, CallV, ExtV, package_name
 from .node_schema import NodeSchemas, unknown, sanitize
 from .node_handler import HandlerAnalyzer, HandlerFacts
-from .next_auth import auth_evidence
+from .next_auth import auth_evidence, rejection
 from .node_express import ExpressBuilder, parse_doc, name_words, words_name
 from .node_nest import NestBuilder
 from .budget import DEFAULT_TIMEOUT_SECONDS
@@ -1123,19 +1123,67 @@ class NodeAdapter:
             binding = self.ix.lookup(f, n, text(n, src))
             return binding.node.id if binding else None
 
-        def unwrap(n):
+        def unwrap(n, *, keep_await=False):
             while n is not None and n.type in ('await_expression', 'parenthesized_expression', 'as_expression', 'non_null_expression', 'satisfies_expression'):
+                if keep_await and n.type == 'await_expression': break
                 n = n.named_children[0] if n.named_children else None
             return n
+
+        request_binding = self.ix.lookup(f, body, req) if req else None
 
         def req_call(n):
             """`req.json()` / `req.formData()` / `req.text()` -> 'json' | 'formData' | 'text' | None"""
             n = unwrap(n)
             if n is None or n.type != 'call_expression' or req is None: return None
-            ft = text(n.child_by_field_name('function'), src).replace(' ', '')
-            for kind in ('json', 'formData', 'text', 'arrayBuffer', 'blob'):
-                if ft == req + '.' + kind: return kind
-            return None
+            fn = n.child_by_field_name('function')
+            if fn is None or fn.type != 'member_expression': return None
+            receiver = fn.child_by_field_name('object')
+            if text(receiver, src) != req or (request_binding and binding_id(receiver) != request_binding.node.id):
+                return None
+            kind = text(fn.child_by_field_name('property'), src)
+            return kind if kind in ('json', 'formData', 'text', 'arrayBuffer', 'blob') else None
+
+        def is_body_value(n):
+            n = unwrap(n, keep_await=True)
+            return binding_id(n) in body_vars or (n is not None and n.type == 'await_expression' and req_call(n) == 'json')
+
+        def json_field(n):
+            if n is None or n.type not in ('member_expression', 'subscript_expression'):
+                return None
+            if not is_body_value(n.child_by_field_name('object')):
+                return None
+            prop = n.child_by_field_name('property')
+            return text(prop, src) if prop is not None else string_value(n.child_by_field_name('index'), src)
+
+        # A leading validation guard establishes the accepted input type only if every
+        # mismatched value is rejected. A conditional check or an earlier return cannot do that.
+        def read_input_guard(statement):
+            if (statement.type != 'if_statement'
+                    or rejection(statement.child_by_field_name('consequence'), frame) not in ('400', '422')):
+                return
+            terms = [statement.child_by_field_name('condition')]
+            while terms:
+                term = unwrap(terms.pop())
+                if term is None or term.type != 'binary_expression': continue
+                left, right = term.child_by_field_name('left'), term.child_by_field_name('right')
+                operator = text(term.child_by_field_name('operator'), src)
+                if operator == '||':
+                    terms.extend((left, right))
+                    continue
+                expected = string_value(right, src)
+                if (operator != '!==' or expected not in ('string', 'number', 'boolean') or left is None
+                        or left.type != 'unary_expression' or left.children[0].type != 'typeof'):
+                    continue
+                value = left.child_by_field_name('argument')
+                if value is not None and value.type == 'identifier':
+                    binding = self.ix.lookup(f, value, text(value, src))
+                    if (not binding or binding.kind != 'var' or binding.node.parent.children[0].type != 'const'
+                            or binding.node.child_by_field_name('name').type != 'identifier'):
+                        continue
+                    value = binding.node.child_by_field_name('value')
+                field = json_field(unwrap(value))
+                if field:
+                    ha.body_field(facts, field, {'type': expected}, False, f.evidence(term, 'request-json-type-guard'))
 
         stack = [body]
         while stack:
@@ -1160,11 +1208,9 @@ class NodeAdapter:
                 elif kind == 'formData' and pattern is not None and pattern.type == 'identifier':
                     form_vars.add(text(pattern, src))
                     facts.__dict__['multipart'] = True
-            if n.type in ('member_expression', 'subscript_expression') and binding_id(n.child_by_field_name('object')) in body_vars:
-                prop = n.child_by_field_name('property')
-                field = text(prop, src) if prop is not None else string_value(n.child_by_field_name('index'), src)
-                if field:
-                    ha.body_field(facts, field, {}, False, f.evidence(n, 'request-json-field'))
+            field = json_field(n)
+            if field:
+                ha.body_field(facts, field, {}, False, f.evidence(n, 'request-json-field'))
             if n.type == 'call_expression':
                 fn = n.child_by_field_name('function')
                 ft = text(fn, src)
@@ -1252,6 +1298,12 @@ class NodeAdapter:
                     ha.add_response(facts, status, media, {'type': 'string'} if media else None, f.evidence(n, 'next-response'), 'new ' + ct, {})
             elif n.type == 'throw_statement' and n.named_children:
                 ha.error_response(n.named_children[0], frame, facts, 'throw')
+
+        if body.type == 'statement_block' and frame.depth == 0:
+            declarations = ('comment', 'lexical_declaration', 'variable_declaration')
+            first = next((stmt for stmt in body.named_children if stmt.type not in declarations), None)
+            if first is not None:
+                read_input_guard(first)
 
     # ---------- blind spots ----------
     def package_deps(self, d):
