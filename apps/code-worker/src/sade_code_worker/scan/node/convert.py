@@ -115,9 +115,13 @@ def type_node(schema: Any, depth: int = 0) -> dict:
 
 
 def _composition_type(result: dict) -> dict:
-    """code-worker's validator wants a `type` beside anyOf / oneOf / allOf: the union of the alternatives' types,
+    """For inline alternatives keep the existing projection: the union of the alternatives' types,
     with the array / object shape of the first such alternative; unresolved when an alternative has no type."""
     children = [child for key in ("allOf", "anyOf", "oneOf") for child in result.get(key, [])]
+    # A reference constrains the type through its definition. Preserve the alternatives
+    # instead of guessing object (a referenced definition can also describe a scalar).
+    if any("$ref" in child for child in children):
+        return result
     types: list[str] = []
     for child in children:
         kind = child.get("type")
