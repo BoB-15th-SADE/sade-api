@@ -3297,6 +3297,10 @@ def _postgres_write_bindings(query: str) -> tuple[str, list[tuple[str, int]], se
         return table, writes, {position for _, position in writes}
     if not re.match(r"\s*UPDATE\s", query, re.IGNORECASE):
         return None
+    # Separate compact positional parameters so SQLGlot cannot read them as a dollar-quoted tag.
+    # Normalize only queries whose characters rule out quoted text, comments and dollar-bearing identifiers.
+    if re.fullmatch(r"(?:(?<![\w$])\$[1-9][0-9]*\b|[a-zA-Z0-9_\s,.=<>!();])+", query):
+        query = re.sub(r"(\$[1-9][0-9]*)\b", r"\1 ", query)
     try:
         statements = parse(query, read="postgres")
     except (ParseError, TokenError, RecursionError):
