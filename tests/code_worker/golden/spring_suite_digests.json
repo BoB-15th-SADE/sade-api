@@ -2364,7 +2364,7 @@
   "scan:1d10a94998cdc131f6ebad0c4962e335716701502dffb16ce147df1b2b3a5e6c"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[flows]": [
-  "scan:dee0ed89ec4b50208029fb7c5334d87de6fe7e1d615cc57f75323b6179803233"
+  "scan:2d11b0840c5fcde10a57b3f2912a0ee09cc94937a27bc0055fa9997b7f94f375"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[mixed]": [
   "analyze:41bdc41bed8ce417d33b3d9c558fa16c3a34eb4f023933bcbd7dff6e2cc312bd",
@@ -2377,7 +2377,7 @@
   "scan:5b67028f6092bd01ee61a409fbd95ebad3ae8988b1eb1478f315e10fe9ff4822"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[privacy_express]": [
-  "scan:a5d728332d07cfaf87b5ee471ce7a3e5123ae00bb40962f1b4fd8573a86ca542"
+  "scan:b86a9f6e63b7bbe18401770f2144d00567b5a48e2dba615e47a48218ad87ceb9"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[privacy_nest]": [
   "scan:d858dc76155cb277f9804675f7126dd7f55761acb82e64bf19eae318d1b66b7a"
@@ -2404,7 +2404,7 @@
   "scan:1d10a94998cdc131f6ebad0c4962e335716701502dffb16ce147df1b2b3a5e6c"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[flows]": [
-  "scan:dee0ed89ec4b50208029fb7c5334d87de6fe7e1d615cc57f75323b6179803233"
+  "scan:2d11b0840c5fcde10a57b3f2912a0ee09cc94937a27bc0055fa9997b7f94f375"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[mixed]": [
   "analyze:41bdc41bed8ce417d33b3d9c558fa16c3a34eb4f023933bcbd7dff6e2cc312bd",
@@ -2417,7 +2417,7 @@
   "scan:5b67028f6092bd01ee61a409fbd95ebad3ae8988b1eb1478f315e10fe9ff4822"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[privacy_express]": [
-  "scan:a5d728332d07cfaf87b5ee471ce7a3e5123ae00bb40962f1b4fd8573a86ca542"
+  "scan:b86a9f6e63b7bbe18401770f2144d00567b5a48e2dba615e47a48218ad87ceb9"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[privacy_nest]": [
   "scan:d858dc76155cb277f9804675f7126dd7f55761acb82e64bf19eae318d1b66b7a"
@@ -2713,7 +2713,7 @@
   "scan:a1fbb73f583fb485bea96c463b2e393c0834792b3df77393574d0bb1ceff500c"
  ],
  "tests/code_worker/test_node_privacy.py::test_express_values_reach_log_database_http_and_response": [
-  "scan:b10e4308972220f411478746d504d86a6ba9596cf2bec298be6979d8f5e302a4"
+  "scan:1846725b09579bb44b220ce6acc463181c7da457e01b6c4d01f122eb93bc8c80"
  ],
  "tests/code_worker/test_node_privacy.py::test_fastify_hook_not_written_inline_keeps_the_reason_everywhere": [
   "scan:a8304b8f6d287d6485f534308a1571cfad7361b0c1629ccb96693fa5e13ac5c7"
@@ -2798,7 +2798,7 @@
   "scan:38ab3b9ad541c47d0266834bbe1cca5979e46584a3d7961ea5728a4f86534908"
  ],
  "tests/code_worker/test_node_privacy.py::test_what_is_not_followed_makes_the_result_partial": [
-  "scan:b10e4308972220f411478746d504d86a6ba9596cf2bec298be6979d8f5e302a4"
+  "scan:1846725b09579bb44b220ce6acc463181c7da457e01b6c4d01f122eb93bc8c80"
  ],
  "tests/code_worker/test_node_privacy.py::test_writes_to_a_parameter_object_reach_the_callers_argument": [
   "scan:aa5ec09123a4a8057e4a173dfc9562eeca375707490c2213b2bcf0fe1b8755be"
@@ -2807,7 +2807,7 @@
   "scan:849feff046e42ef9dcaa3f0bea0023a25d6eae5986ab5f94502c59537608f4c0"
  ],
  "tests/code_worker/test_node_scan.py::test_a_call_to_another_scanned_service_is_linked_to_its_api": [
-  "scan:12fd21b0c43b868aa339911eddc113ccce72bdf3f371a1ae8f68c8b1c44c7de4"
+  "scan:00c855b63623df932ac8b7fa3afeaddb2b9f406e478176228a18730c8e469e9e"
  ],
  "tests/code_worker/test_node_scan.py::test_a_library_package_below_the_service_still_gives_its_connection": [
   "scan:491e63ce7701713a5ea8af98b1c59e2d962d54e3545f1c43dca5a3187af921a1"
@@ -2858,7 +2858,7 @@
   "scan:be24291887f7e395d03d4577038cd494a044f9ee2cb22f70b30c614e45703bcc"
  ],
  "tests/code_worker/test_node_scan.py::test_flows_follow_injected_services_to_databases_and_http": [
-  "scan:dee0ed89ec4b50208029fb7c5334d87de6fe7e1d615cc57f75323b6179803233"
+  "scan:2d11b0840c5fcde10a57b3f2912a0ee09cc94937a27bc0055fa9997b7f94f375"
  ],
  "tests/code_worker/test_node_scan.py::test_legacy_controller_dirs_respects_locked_loader_and_compilation_boundaries": [
   "scan:e470f2c4ce5927e2138ebf050f239c459b94309aec261cb7c2ab61ce79dea254",
@@ -2974,7 +2974,7 @@
   "scan:46876b524e067445230936fbecbf72faaaec7dadf8fe4ff403637280c57d0791"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_member_overwritten_with_a_hash_before_saving_is_not_the_password": [
-  "scan:9696723ce194290fce226c72b6d84d1c721029bbb716f00705771beceff39720"
+  "scan:c18ef69ecdcc2ea0561a046c268094620950f6d76818d488167a66b4c1ae7207"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_nest_catch_all_filter_logs_what_the_handler_threw": [
   "scan:0524e632354892bd10fc2ece8ee783074780994034584e29d6a3568aa0f73ce0"
