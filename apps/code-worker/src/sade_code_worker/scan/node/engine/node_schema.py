@@ -1170,10 +1170,15 @@ class NodeSchemas:
                     if o is not None:
                         s.update(self.zod_object(o, depth))
             elif name in ('extend', 'merge', 'augment') and args:
-                o = self._obj_arg(args[0], ctx)
-                more = self.zod_object(o, depth) if o is not None else self.deref(self._zod_arg(args[0], ctx, depth))
+                more = self._zod_extension(args[0], ctx, depth)
                 s.setdefault('properties', {}).update(more.get('properties') or {})
-                if more.get('required'): s['required'] = list(dict.fromkeys((s.get('required') or []) + more['required']))
+                if 'properties' not in more or 'additionalProperties' in more:
+                    s['additionalProperties'] = more.get('additionalProperties', unknown('schema-extension'))
+                # Extension fields override the base field, including its optionality.
+                required = [key for key in s.get('required', []) if key not in (more.get('properties') or {})]
+                required.extend(more.get('required') or [])
+                if required: s['required'] = required
+                else: s.pop('required', None)
             elif name in ('pick', 'omit') and args:
                 o = self._obj_arg(args[0], ctx)
                 keys = list(o.props) if o is not None else []
@@ -1256,6 +1261,17 @@ class NodeSchemas:
                 s.update(inner)
         if not optional: s['x-required'] = True
         return s
+
+    def _zod_extension(self, node, ctx, depth):
+        value = self.ev.deref(self.ev.ev(node, ctx))
+        if isinstance(value, ObjV):
+            return self.zod_object(value, depth)
+        if isinstance(value, MemberV) and value.prop == 'shape':
+            schema = value.base
+            if depth < 24 and isinstance(schema, CallV) and self.library_of(schema) == 'zod':
+                return self.chain_schema(schema.node, schema.ctx, depth + 1)
+            return unknown('schema-extension')
+        return self.deref(self._zod_arg(node, ctx, depth))
 
     def _zod_arg(self, node, ctx, depth):
         v = self.ev.ev(node, ctx)
