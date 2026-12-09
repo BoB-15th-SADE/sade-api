@@ -898,6 +898,40 @@ app.listen(3000);
     assert {(verb, path) for _, verb, path in routes if path} == {('GET', '/active'), ('GET', '/new')}
 
 
+def test_entity_relation_and_reused_query_builders_keep_their_database_operations():
+    files = {
+        "package.json": json.dumps({"name": "catalog", "dependencies": {"express": "4", "typeorm": "0.3", "kysely": "0.27"}}),
+        "app.js": """
+const app = require('express')();
+const { BaseEntity, DataSource } = require('typeorm');
+class User extends BaseEntity {}
+const ds = new DataSource({type:'postgres'});
+const { Kysely } = require('kysely');
+const db = new Kysely({});
+function base() { return db.selectFrom('events').selectAll(); }
+app.get('/users', async (req,res) => {
+  const user = await User.findOneBy({id:1});
+  await user.save();
+  const users = await User.find();
+  users.remove();
+  await ds.createQueryBuilder().relation(User, 'tags').of(1).add(2);
+  await ds.createQueryBuilder().relation(User, 'tags').of(1).loadMany();
+  let query = db.selectFrom('person').selectAll();
+  if (req.query.active) query = query.where('active', '=', true);
+  await query.execute();
+  await base().where('id', '=', 1).execute();
+  res.end();
+});
+app.listen(3000);
+""",
+    }
+    edges = [e["database"] for e in _scan(files)["code_flow.json"]["edges"]
+             if e["kind"] == "database_access" and e.get("entry_api")]
+    assert sorted((e["operation"], [t["name"] for t in e["tables"] or []]) for e in edges) == [
+        ("read", ["User"]), ("read", ["User"]), ("read", ["User"]), ("read", ["events"]),
+        ("read", ["person"]), ("write", ["User"]), ("write", ["User"])]
+
+
 def test_query_results_do_not_become_database_operations():
     artifacts = _scan({
         "package.json": json.dumps({"name": "catalog", "scripts": {"start": "node app.js"},
