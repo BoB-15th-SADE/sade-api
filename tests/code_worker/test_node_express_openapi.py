@@ -51,14 +51,16 @@ app.get('/items',(req,res)=>{
     assert "security" not in operation
 
 
-def test_custom_token_extraction_does_not_assume_the_default_bearer_transport():
+def test_custom_cookie_token_extraction_uses_cookie_security_instead_of_bearer():
     artifact = scan("""
 const {expressjwt:jwt}=require('express-jwt');
 app.get('/items',jwt({getToken:req=>req.cookies.token}),(req,res)=>res.json({ok:true}));
 """)
     operation = artifact["OpenAPI/api.json"]["paths"]["/items"]["get"]
-    assert "security" not in operation
-    assert not artifact["OpenAPI/api.json"].get("components",{}).get("securitySchemes")
+    assert operation["security"] == [{"CookieAuth1": []}]
+    assert artifact["OpenAPI/api.json"]["components"]["securitySchemes"] == {
+        "CookieAuth1": {"type": "apiKey", "in": "cookie", "name": "token"},
+    }
 
 
 @pytest.mark.parametrize("chain", ["other(),jwt({})", "jwt({}),other()"])

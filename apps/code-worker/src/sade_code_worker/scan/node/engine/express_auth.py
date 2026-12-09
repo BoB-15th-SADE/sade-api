@@ -1,13 +1,52 @@
 """Express authentication evidence from ordered middleware and source-backed guards."""
 
+import re
+
 from .next_auth import auth_evidence as source_evidence
 from .node_eval import ArrV, CallV, Const, ExtV, FuncV, ObjV
+from .node_index import param_patterns, string_value, text
 
 
 # These packages parse, validate or decorate a request without requiring a login.
 NEUTRAL = {"express", "body-parser", "cookie-parser", "express-session", "cors", "helmet", "compression",
            "express-validator", "express-validator/check", "celebrate", "multer", "morgan", "pino-http",
            "express-rate-limit", "express-slow-down"}
+
+
+def cookie_extractor(value):
+    """A pure extractor returning one literal cookie of its request argument."""
+    if not isinstance(value, FuncV):
+        return None
+    if value.node.type.startswith("generator_") or any(child.type == "*" for child in value.node.children):
+        return None
+    params = param_patterns(value.node)
+    request = params[0][1] if params and params[0][0] == 0 else None
+    if len(params) != 1 or request is None or request.type != "identifier" or params[0][3] is not None:
+        return None
+    body = value.node.child_by_field_name("body")
+    if body is not None and body.type == "statement_block":
+        statements = [child for child in body.named_children if child.type != "comment"]
+        if len(statements) != 1 or statements[0].type != "return_statement":
+            return None
+        expressions = [child for child in statements[0].named_children if child.type != "comment"]
+        body = expressions[0] if len(expressions) == 1 else None
+    while body is not None and body.type == "parenthesized_expression" and body.named_children:
+        body = body.named_children[0]
+
+    def member(node):
+        if node is not None and node.type == "member_expression":
+            return node.child_by_field_name("object"), text(node.child_by_field_name("property"), value.file.src)
+        if node is not None and node.type == "subscript_expression":
+            return node.child_by_field_name("object"), string_value(node.child_by_field_name("index"), value.file.src)
+        return None, None
+
+    cookies, name = member(body)
+    root, location = member(cookies)
+    if root is not None and root.type == "identifier" and text(root, value.file.src) == text(request, value.file.src) and (
+            location in {"cookies", "signedCookies"} and isinstance(name, str)
+            and re.fullmatch(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+", name)):
+        return {"type": "apiKey", "in": "cookie", "name": name}
+    return None
 
 
 def library_policy(builder, descriptor):
@@ -52,10 +91,15 @@ def library_policy(builder, descriptor):
         key = "credentialsRequired" if module == "express-jwt" else "authRequired"
         required = option(0, key, True)
         options = builder.ev.deref(builder.ev.ev(args[0], value.ctx)) if args else None
+        scheme = {"type": "http", "scheme": "bearer"}
         if isinstance(options, ObjV) and "getToken" in options.props:
-            return result  # the custom reader determines both transport and missing-credential behaviour
+            if module != "express-jwt":
+                return result
+            scheme = cookie_extractor(builder.ev.deref(builder.ev.obj_get(options, "getToken")))
+            if scheme is None:
+                return result
         if required is not None:
-            result = {"mode": "required" if required else "optional", "scheme": {"type": "http", "scheme": "bearer"}}
+            result = {"mode": "required" if required else "optional", "scheme": scheme}
         return result
     if module == "passport" and path == ("authenticate",) and args:
         strategy = builder.ev.deref(builder.ev.ev(args[0], value.ctx))
@@ -94,6 +138,8 @@ def analyze(builder, handler, middleware):
         descriptor["authentication_policy"] = policy
         descriptor["authentication_mode"] = mode
         descriptor["optional"] = mode == "optional"
+        if (scheme := policy.get("scheme", {})).get("in") == "cookie":
+            descriptor["scheme"], descriptor["cookie_name"] = "cookieAuth", scheme["name"]
         if mode != "anonymous" and descriptor.get("evidence"):
             location = descriptor["evidence"]
             declarations.append({"name": descriptor["name"], "values": descriptor.get("values") or [],
