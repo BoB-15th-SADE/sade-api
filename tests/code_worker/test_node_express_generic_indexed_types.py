@@ -117,7 +117,11 @@ def test_defaulted_alias_interface_and_class_fields(declarations, expression):
         else:
             assert selected == {"type": "number"}
     operation = artifacts["OpenAPI/api.json"]["paths"]["/items"]["post"]
-    assert operation["requestBody"]["content"]["application/json"]["schema"] == fields["request"]["body"]["content"][0]["schema"]
+    request = fields["request"]["body"]["content"][0]["schema"]
+    value = {**request["properties"]["value"], "required": ["selected"]}
+    assert operation["requestBody"]["content"]["application/json"]["schema"] == {
+        **request, "properties": {"value": value}, "required": ["value"],
+    }
     assert operation["responses"]["200"]["content"]["application/json"]["schema"] == fields["responses"][0]["body"]["content"][0]["schema"]
 
 

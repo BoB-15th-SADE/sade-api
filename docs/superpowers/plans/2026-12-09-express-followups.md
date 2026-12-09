@@ -38,8 +38,10 @@ Completed: 126 focused and 600 regression tests passed; spec and correctness rev
 
 ## 3. Validation schema syntax
 
+Implemented and verified: 57 focused/contracts and 631 regression tests. Express now reuses existing request_schemas metadata to preserve OpenAPI required; Inventory contract remains unchanged. Static computed masks are accepted only when the existing evaluator resolves their finite boolean values.
+
 - [ ] Add `tests/code_worker/test_node_express_validation_shapes.py`.
-- [ ] Modify `node_schema.py` Zod object modifiers.
+- [ ] Modify `node_schema.py` Zod object modifiers and `scan/node/convert.py` existing request schema metadata handoff.
 - [ ] Support finite boolean masks for `.partial({name:true})` and `.required({name:true})`, preserving other fields' required state; reject incomplete/dynamic masks conservatively. Preserve no-argument forms.
 - Regression: `z.object({id:z.string(),email:z.string()}).partial({email:true})` must keep id required. A mask targeting an unknown field must not erase requirements.
 - [ ] Run focused validation + Node contracts, review, commit `feat: Express 검증 스키마 분석 지원 문법 확대`.
@@ -49,7 +51,7 @@ Completed: 126 focused and 600 regression tests passed; spec and correctness rev
 - [ ] Extend the public validation-shape tests.
 - [ ] Modify `node_express.py` / `node_handler.py` only at the source schema handoff.
 - [ ] Reproduce a missed imported/source wrapper around a validation schema; follow the actual returned middleware parameter binding and request location. Existing direct `validate(schema)` and segmented objects should not be reimplemented. Do not assign body/query from a helper name alone.
-- Regression source: a helper forwarding a schema and explicit request location through another project helper must expose the declared fields in the correct body/query location; an opaque external forwarding function must not become confirmed validation.
+- Reproduced regression source: `function parseData(schema,data){return schema.parse(data)}; app.post('/items',(req,res)=>res.json(parseData(schema,req.body)));` leaves the body unresolved. Follow argument provenance and known source schema bindings for body/query; an opaque external forwarding function must not become confirmed validation.
 - [ ] Run validation and Node contracts, review, commit `feat: Express 공통 검증 헬퍼의 요청 스키마 전달 흐름 분석`.
 
 ## 5. Validation input/output types

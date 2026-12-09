@@ -1315,10 +1315,23 @@ class NodeSchemas:
                 keep = [k for k in props if (k in keys) == (name == 'pick')]
                 s['properties'] = {k: props[k] for k in keep}
                 if s.get('required'): s['required'] = [r for r in s['required'] if r in keep]
-            elif name == 'partial':
-                s.pop('required', None)
-            elif name == 'required' and s.get('properties'):
-                s['required'] = list(s['properties'])
+            elif name in ('partial', 'required'):
+                props = s.get('properties') or {}
+                selected = set(props)
+                if args:
+                    mask = self._obj_arg(args[0], ctx)
+                    if mask is None or not mask.complete or mask.spreads or any(k not in props for k in mask.props):
+                        s = unknown('validation-mask-unresolved'); continue
+                    selected = set()
+                    for key in mask.props:
+                        value = self.ev.deref(self.ev.obj_get(mask, key))
+                        if not isinstance(value, Const) or type(value.value) is not bool:
+                            s = unknown('validation-mask-unresolved'); break
+                        if value.value: selected.add(key)
+                    if s.get('x-sade-unknown') == 'validation-mask-unresolved': continue
+                required = set(s.get('required') or [])
+                required = required - selected if name == 'partial' else required | selected
+                s['required'] = [k for k in props if k in required]
             elif name == 'array':
                 if 'type' in s and s.get('type') != 'array':
                     s = {'type': 'array', 'items': s}

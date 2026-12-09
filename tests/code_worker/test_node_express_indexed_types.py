@@ -40,7 +40,7 @@ def assert_selected_types(artifacts):
         actual = schema["properties"]["value"]
         assert sorted(actual["anyOf"], key=str) == sorted(selected["anyOf"], key=str)
     operation = artifacts["OpenAPI/api.json"]["paths"]["/items"]["post"]
-    assert operation["requestBody"]["content"]["application/json"]["schema"] == request
+    assert operation["requestBody"]["content"]["application/json"]["schema"] == {**request, "required": ["value"]}
     assert operation["responses"]["200"]["content"]["application/json"]["schema"] == response
     assert fields["response_evidence"][0]["responses"] == fields["responses"]
 
