@@ -520,8 +520,15 @@ def _checks(values, module, function, names, found: Found, depth, helper=False) 
             elif depth < DEPTH and callee is not None and callee.type in ("identifier", "attribute"):
                 target = values.resolve(module, callee)        # a helper, and the helpers it calls
                 if target and target[0] == "function" and target[2] != function:
+                    swallowed = _swallowed(module, item, function)
+                    into = Found() if swallowed else found
                     _checks(values, target[1], target[2], {name for name, *_ in parameters(target[1], target[2])},
-                            found, depth + 1, helper=True)
+                            into, depth + 1, helper=True)
+                    if swallowed:          # `try: return get_user(token) except Exception: return None`
+                        found.verified += into.verified
+                        found.skipped.append(_site(module, item))
+        elif item.type == "raise_statement" and _swallowed(module, item, function):
+            continue                       # raised into an except clause that lets the request go on
         elif item.type == "raise_statement" and (REJECT_ANY.search(module.text(item)) or
                                                  _exception_status(values, module, item)):
             kind = _kind(module.text(item)) if REJECT_ANY.search(module.text(item)) else \
@@ -536,6 +543,27 @@ def _checks(values, module, function, names, found: Found, depth, helper=False) 
             found.reads.append(_site(module, item))
         elif not helper and item.type in ("if_statement", "conditional_expression"):
             _none_branch(module, item, names, found)
+
+
+BROAD_EXCEPTIONS = re.compile(r"(?:\w+\.)?(?:Exception|BaseException|HTTPException)")
+
+
+def _swallowed(module, node, function) -> bool:
+    """Whether node runs in a try body whose except clause catches every rejection (bare, Exception, HTTPException)
+    and raises nothing: whatever the node rejects with, the request goes on."""
+    current = node
+    while current is not None and current != function:
+        parent = current.parent
+        if parent is not None and parent.type == "try_statement" and current == parent.child_by_field_name("body"):
+            for clause in parent.named_children:
+                if clause.type != "except_clause":
+                    continue
+                caught = [child for child in clause.named_children if child.type != "block"]
+                broad = not caught or BROAD_EXCEPTIONS.fullmatch(module.text(caught[0]).split(" as ")[0].strip())
+                if broad and not any(item.type == "raise_statement" for item in walk(clause)):
+                    return True
+        current = parent
+    return False
 
 
 STATUS_FIELDS = {"code", "status_code", "status", "http_status"}
@@ -683,6 +711,30 @@ CREDENTIAL_NAME = re.compile(r"\.user\b|authori[sz]ation|token|credential|api[_-
 LOGIN_FORM = re.compile(r"\bOAuth2PasswordRequestForm\w*\b")
 
 
+def _password_form(values, module, annotation) -> bool:
+    """Whether a parameter's type is a project class taking a password: a login form of its own
+    (`data: CredentialsRequestForm = Depends()`, its __init__ taking `password: str = Form(...)`), or a model with a
+    password field."""
+    node = annotation.named_children[0] if annotation.type == "type" and annotation.named_children else annotation
+    if node.type in ("subscript", "generic_type") and module.text(node).split("[", 1)[0].endswith("Annotated"):
+        inner = [item for item in walk(node) if item.type in ("identifier", "attribute") and item.parent != node
+                 and not module.text(item).endswith("Annotated")]
+        node = inner[0] if inner else node                   # Annotated[LoginForm, Depends()]
+    found = values.resolve(module, node) if node.type in ("identifier", "attribute") else None
+    if not (found and found[0] == "class"):
+        return False
+    owner, cls = found[1], found[2]
+    for item in (cls.child_by_field_name("body") or cls).named_children:
+        if item.type == "function_definition" and owner.text(item.child_by_field_name("name")) == "__init__" and \
+                any(name in ("password", "passwd") for name, *_ in parameters(owner, item)):
+            return True
+        if item.type == "expression_statement" and item.named_children and \
+                item.named_children[0].type == "assignment" and \
+                owner.text(item.named_children[0].child_by_field_name("left")) in ("password", "passwd"):
+            return True
+    return False
+
+
 def _credential_parameter(values, module, name, annotation, default) -> bool:
     """A handler parameter that is a credential: named like one, a Header / Cookie of a credential name, Security(),
     or Depends() on a fastapi.security scheme."""
@@ -759,7 +811,8 @@ def handler_checks(values, module, function, found: Found) -> None:
     login = any(name in ("password", "passwd") or any(node is not None and LOGIN_FORM.search(module.text(node))
                                                       for node in (annotation, default))
                 for name, annotation, default in listed) or any(
-        re.search(rf"\b{re.escape(name)}\.password\b", module.text(body)) for name, *_ in listed)
+        re.search(rf"\b{re.escape(name)}\.password\b", module.text(body)) for name, *_ in listed) or any(
+        _password_form(values, module, annotation) for _, annotation, _ in listed if annotation is not None)
     answers = set()                                  # "file:line" of a login's answer to a wrong password
     for item in walk(body):
         if not _handler_rejection(module, item):

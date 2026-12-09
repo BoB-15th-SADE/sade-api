@@ -36,6 +36,7 @@ class Module:
     classes: dict[str, Node] = field(default_factory=dict)        # module-level class name -> class_definition
     reassigned: set[str] = field(default_factory=set)             # module names given differing values more than once
     local_imports: dict[int, dict] = field(default_factory=dict)  # function start byte -> alias -> binding (None: unknown)
+    stars: list[str] = field(default_factory=list)                # modules of `from x import *`, in order
 
     def text(self, node: Node | None) -> str:
         return node.text.decode("utf-8", "replace") if node is not None else ""
@@ -86,6 +87,8 @@ def parse(path: str, text: str, name: str) -> Module:
         elif node.type == "import_from_statement":
             origin = node.child_by_field_name("module_name")
             target = _absolute(module, origin, package)
+            if any(item.type == "wildcard_import" for item in node.named_children):
+                module.stars.append(target)
             for item in node.children_by_field_name("name"):
                 if item.type == "aliased_import":
                     module.imports[module.text(item.child_by_field_name("alias"))] = (
@@ -242,6 +245,14 @@ _FORMAT_FIELD = re.compile(r"\{\{|\}\}|\{([^{}]*)\}")
 _PERCENT_FIELD = re.compile(r"%%|%(?:\([^)]*\))?[-+ #0]*\d*(?:\.\d+)?[sdirfxXeEgGc]")
 
 
+def _exported(module: Module, name: str) -> bool:
+    """Whether `from module import *` binds name: listed in a literal __all__, else any name not starting with _."""
+    listed = module.assigns.get("__all__")
+    if listed is not None and listed.type in ("list", "tuple"):
+        return any(item.type == "string" and module.text(item).strip("\"'") == name for item in listed.named_children)
+    return not name.startswith("_")
+
+
 class Values:
     """Static values of expressions, across the project's modules (by dotted name). files: the scanned files, for the
     configuration files (YAML / JSON / TOML / INI) the code loads by a literal path."""
@@ -259,9 +270,15 @@ class Values:
         for kind, table in (("assign", module.assigns), ("function", module.functions), ("class", module.classes)):
             if name in table:
                 return kind, module, table[name]
-        if name not in module.imports:
-            return None
-        return self._imported(*module.imports[name], depth)
+        if name in module.imports:
+            return self._imported(*module.imports[name], depth)
+        for target in reversed(module.stars):           # `from .dependencies import *`: a later one shadows
+            source = self.modules.get(target)
+            if source is not None and _exported(source, name):
+                found = self.resolve_name(source, name, depth + 1)
+                if found is not None:
+                    return found
+        return None
 
     def _imported(self, target: str, attribute: str | None, depth: int):
         """resolve_name of what `import target` / `from target import attribute` binds."""
