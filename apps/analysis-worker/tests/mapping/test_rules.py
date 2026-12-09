@@ -843,6 +843,18 @@ def test_6_sensitive_states():
 # ---- chapter 7: auth ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("last_name,last_args,expected", [
+    ("AuthGuard", ["jwt"], "declared"), ("RolesGuard", ["jwt"], "unknown"),
+    ("AuthGuard", ["local"], "unknown"),
+])
+def test_alternative_controllers_compare_guard_policy(last_name, last_args, expected):
+    refs = [code_api("s", "POST", "/upload", access=[{"name": name, "arguments": args,
+                    "source": {"file": f"controller{i}.ts", "line": i + 1}}])
+            for i, (name, args) in enumerate([("AuthGuard", ["jwt"]), ("AuthGuard", ["jwt"]), (last_name, last_args)])]
+    inv, _ = run(code_inventory=inventory(*refs))
+    assert apis(inv)["s:POST:/upload"]["sade.access"]["auth"]["code"] == expected
+
+
 def test_7_auth_from_code_and_spec():
     access = [{"name": "Secured", "arguments": [], "source": {"file": None, "line": None}}]
     inv, _ = run(
@@ -2411,4 +2423,3 @@ def test_auth_observations_of_logs_reach_the_api_usage_only_when_observed():
     found = apis(inv)
     assert found["shop:GET:/api/orders/{}"]["sade.usage"]["auth_observed"] == {"credential": 3, "none": 2}
     assert "auth_observed" not in found["shop:GET:/health"]["sade.usage"]
-
