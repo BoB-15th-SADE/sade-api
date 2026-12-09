@@ -48,6 +48,8 @@ Implemented and verified: 57 focused/contracts and 631 regression tests. Express
 
 ## 4. Common validation helpers
 
+Implemented and verified: 81 focused/contracts and 655 regression tests. Source body/query argument provenance is limited to three helper calls. Actual library methods and source middleware locations take precedence; detached, reassigned, spread and bound callables do not establish request validation. FuncV.is_bound is private evaluator provenance, not an output schema field.
+
 - [ ] Extend the public validation-shape tests.
 - [ ] Modify `node_express.py` / `node_handler.py` only at the source schema handoff.
 - [ ] Reproduce a missed imported/source wrapper around a validation schema; follow the actual returned middleware parameter binding and request location. Existing direct `validate(schema)` and segmented objects should not be reimplemented. Do not assign body/query from a helper name alone.

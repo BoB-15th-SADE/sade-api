@@ -919,7 +919,16 @@ class ExpressBuilder:
             elif lib == 'celebrate':
                 self.celebrate(v, facts)
                 facts.__dict__['validated_by'] = facts.__dict__.get('validated_by', set()) | {'celebrate'}
+        mf = None
+        fv = d.get('func')
+        if isinstance(fv, FuncV) and kind not in ('infrastructure',):
+            try:
+                mf = self.ha.analyze(fv, label='middleware')
+            except RecursionError:
+                pass
         for loc, schema, ev, origin in d.get('schemas') or []:
+            if mf is not None and origin in mf.validation_origins:
+                continue  # The validator call supplies the location of a source factory's schema.
             if loc is None:
                 if not self.ha.segmented(schema, facts, ev, origin): pass
             elif loc == 'body': self.ha.body_schema(schema, facts, ev, origin)
@@ -931,18 +940,15 @@ class ExpressBuilder:
             st = '302' if d.get('failure_redirect') else '401'
             facts.responses.append({'status': st, 'media_type': None if st == '302' else 'text/plain', 'schema': None if st == '302' else {'type': 'string'},
                                     'evidence': [d['evidence']], 'origin': d['library'] + ' rejects unauthenticated requests', 'reachability': 'possible'})
-        fv = d.get('func')
-        if isinstance(fv, FuncV) and kind not in ('infrastructure',):
-            mf = HandlerFacts()
-            try:
-                self.ha.analyze(fv, mf, label='middleware')
-            except RecursionError:
-                return
+        if mf is not None:
             for key, p in mf.params.items():
                 if key[0] == 'header' and (key[1] in ('authorization', 'cookie', 'host', 'origin', 'referer', 'user-agent', 'via', 'forwarded',
                                                       'x-real-ip', 'if-modified-since', 'if-none-match', 'accept', 'accept-language') or
                                            key[1].startswith('x-forwarded-')): continue
-                if key not in facts.params:
+                if p['x-sade-binding'] in mf.validation_origins:
+                    for ev in p['x-sade-evidence']:
+                        self.ha.add_param(facts, *key, p['schema'], ev, p['x-sade-binding'], required=p['required'], strong=True)
+                elif key not in facts.params:
                     p = dict(p); p['x-sade-binding'] = p['x-sade-binding'] + ' (middleware ' + d['name'][:40] + ')'
                     facts.params[key] = p
             for r in mf.responses:

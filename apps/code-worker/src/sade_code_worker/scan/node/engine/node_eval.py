@@ -5,7 +5,7 @@ user classes, static array loops and callbacks are followed with bound arguments
 express() / express.Router() / Router() can be tracked across files (require / import / module.exports / class fields).
 Values it cannot determine stay Unknown with a reason; registrations with unknown paths are reported, never invented.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import itertools
 import json
 import posixpath
@@ -158,6 +158,7 @@ class FuncV(Val):
     this: object = None
     name: str = ''
     cls: object = None
+    is_bound: bool = False
 
 
 @dataclass(eq=False)
@@ -1714,7 +1715,7 @@ class Evaluator:
                 return ArrV(items, node, base.complete)
             if isinstance(base, FuncV) and callee.prop in ('call', 'apply', 'bind'):
                 vals = self.arg_values(args, ctx)
-                if callee.prop == 'bind': return base
+                if callee.prop == 'bind': return replace(base, is_bound=True)
                 rest = vals[1:] if callee.prop == 'call' else (vals[1].items if len(vals) > 1 and isinstance(vals[1], ArrV) else [])
                 return self.call_func(FuncV(base.node, base.file, base.env, vals[0] if vals else None, base.name, base.cls), rest, node, ctx)
         self.side_effect_args(args, ctx, callee)

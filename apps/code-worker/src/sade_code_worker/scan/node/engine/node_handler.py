@@ -11,7 +11,7 @@ import re
 
 from .node_index import text, line_of, string_value, param_patterns, pattern_names, FUNCTION_TYPES
 from .node_eval import (Ctx, Const, Unknown, ObjV, ArrV, FuncV, ExtV, ClassV, InstV, CallV, MemberV, is_unknown, activate)
-from .node_schema import unknown, nullable, merge_object, OBJECT_ID, decorators_of, decorator_parts
+from .node_schema import unknown, nullable, merge_object, OBJECT_ID, VALIDATOR_LIBS, decorators_of, decorator_parts
 
 STATUS_NAMES = {'CONTINUE': 100, 'SWITCHING_PROTOCOLS': 101, 'OK': 200, 'CREATED': 201, 'ACCEPTED': 202,
                 'NON_AUTHORITATIVE_INFORMATION': 203, 'NO_CONTENT': 204, 'RESET_CONTENT': 205, 'PARTIAL_CONTENT': 206,
@@ -66,6 +66,12 @@ MULTER_FILE = {'fieldname': {'type': 'string'}, 'originalname': {'type': 'string
 SHORT_MEDIA = {'json': 'application/json', 'html': 'text/html', 'text': 'text/plain', 'txt': 'text/plain', 'xml': 'application/xml',
                'csv': 'text/csv', 'pdf': 'application/pdf', 'js': 'application/javascript', 'png': 'image/png', 'bin': 'application/octet-stream'}
 REQ_LOCATIONS = {'params': 'path', 'query': 'query', 'body': 'body', 'headers': 'header', 'cookies': 'cookie', 'signedCookies': 'cookie'}
+VALIDATION_METHODS = {
+    'joi': {'validate', 'validateAsync'},
+    'zod': {'parse', 'safeParse', 'parseAsync', 'safeParseAsync'},
+    'yup': {'validate', 'validateSync', 'isValid', 'isValidSync', 'cast'},
+}
+SCHEMA_METHODS = set().union(*VALIDATION_METHODS.values())
 
 
 def merge_nested(a, b, depth=0):
@@ -115,6 +121,8 @@ class Frame:
     parent: object = None
     depth: int = 0
     label: str = ''
+    validation_writes: set = field(default_factory=set)
+    validation_detached: bool = False
 
 
 @dataclass
@@ -129,6 +137,7 @@ class HandlerFacts:
     query_whole: bool = False
     uses_user: bool = False
     typed_response: object = None
+    validation_origins: set = field(default_factory=set)
 
 
 class HandlerAnalyzer:
@@ -254,14 +263,17 @@ class HandlerAnalyzer:
         return cur
 
     # ---------- body walk ----------
-    def walk(self, root, frame, facts):
+    def walk(self, root, frame, facts, *, validation_only=False):
         stack = [root]
         skip = frame.__dict__.get('skip')
         while stack:
             n = stack.pop()
             if skip and n.id in skip: continue
             t = n.type
-            if t == 'member_expression' or t == 'subscript_expression':
+            if validation_only:
+                if t in FUNCTION_TYPES: continue
+                if t == 'call_expression': self.call(n, frame, facts, validation_only=True)
+            elif t == 'member_expression' or t == 'subscript_expression':
                 if self.request_member(n, frame, facts): continue
             elif t == 'call_expression':
                 self.call(n, frame, facts)
@@ -276,13 +288,11 @@ class HandlerAnalyzer:
                 self.cast(n, frame, facts)
             stack.extend(reversed(n.named_children))
 
-    def req_root(self, node, frame):
-        """`req.<loc>...` -> (loc, [names after loc], chain nodes) | None."""
+    def req_root(self, node, frame, *, follow_arguments=False):
+        """Return the location and member path under `req`, optionally through helper arguments."""
         names = []
         cur = node
-        chain = []
         while cur is not None and cur.type in ('member_expression', 'subscript_expression', 'non_null_expression', 'parenthesized_expression'):
-            chain.append(cur)
             if cur.type == 'member_expression':
                 names.insert(0, text(cur.child_by_field_name('property'), frame.file.src))
                 cur = cur.child_by_field_name('object')
@@ -296,9 +306,16 @@ class HandlerAnalyzer:
         if cur is None: return None
         if cur.type == 'identifier':
             name = text(cur, frame.file.src)
+            if follow_arguments and self.own_param(cur, frame):
+                if name in frame.validation_writes: return None
+                arg = frame.subst.get(name)
+                if arg is not None and arg[1] is not frame:  # defaults do not inherit request provenance
+                    if names: return None
+                    origin = self.req_root(*arg, follow_arguments=True)
+                    return origin if origin in (['body'], ['query']) else None
             if name in frame.req and self.own_param(cur, frame):
                 return names
-            if name in frame.aliases:
+            if name in frame.aliases and (not follow_arguments or names):
                 return [frame.aliases[name]] + names
         return None
 
@@ -515,11 +532,22 @@ class HandlerAnalyzer:
         self.add_param(facts, where, name, s, ev, 'destructured req.' + loc)
 
     # ---------- calls inside the handler ----------
-    def call(self, n, frame, facts):
+    def call(self, n, frame, facts, *, validation_only=False):
         f = frame.file
         fn = n.child_by_field_name('function')
         if fn is None: return
         args = self.ev.args_of(n)
+        method = text(fn.child_by_field_name('property') if fn.type == 'member_expression' else fn, f.src)
+        if args and fn.type == 'member_expression' and method in SCHEMA_METHODS:
+            if self.validation_call(fn.child_by_field_name('object'), args[0], method, n, frame, facts): return
+        if method == 'validate' and len(args) >= 2 and self.req_root(args[0], frame, follow_arguments=True) is not None:
+            # Joi.validate(input, schema) and its destructured equivalent.
+            callee = self.ev.deref(self.ev.ev(fn, frame.ctx))
+            if isinstance(callee, ExtV) and VALIDATOR_LIBS.get(callee.module) == 'joi' and callee.path[-1:] == ('validate',):
+                if self.validation_call(args[1], args[0], method, n, frame, facts): return
+        if validation_only:
+            self.follow_validation_helper(n, fn, args, frame, facts)
+            return
         if fn.type == 'member_expression':
             obj = fn.child_by_field_name('object')
             prop = text(fn.child_by_field_name('property'), f.src)
@@ -536,9 +564,6 @@ class HandlerAnalyzer:
                 p = string_value(args[0], f.src)
                 if p: self.add_param(facts, 'query', p, {'type': 'string'}, f.evidence(n, 'req.param'), 'req.param')
                 return
-            # validation: schema.validate(req.body) / parse / safeParse / validateAsync
-            if prop in ('validate', 'validateAsync', 'parse', 'safeParse', 'parseAsync', 'safeParseAsync', 'validateSync', 'isValid', 'cast') and args:
-                if self.validation_call(obj, args, n, frame, facts): return
             if self.is_res_chain(n, frame):
                 self.response_chain(n, frame, facts)
                 return
@@ -574,50 +599,71 @@ class HandlerAnalyzer:
                 return
             if name in ('validationResult',) and args:
                 facts.diagnostics.append({'code': 'EXPRESS_VALIDATOR_RESULT', 'message': 'Handler checks express-validator results.'})
-            if name == 'validate' and len(args) >= 2 and frame.depth == 0:
-                # Joi.validate(req.body, schema) legacy form
-                names = self.req_root(args[0], frame) if args[0].type in ('member_expression',) else None
-                if names: self.validation_call(args[1], args[:1], n, frame, facts)
-        # helpers that receive `res` (sendResponse(res, 200, data))
+        # Helpers that receive `res` (sendResponse(res, 200, data)) can also validate the request.
         if frame.res and frame.depth < 3 and any(a.type == 'identifier' and text(a, f.src) in frame.res for a in args):
-            self.res_helper(n, fn, args, frame, facts)
-        elif frame.res and frame.depth < 3 and fn.type == 'member_expression' and \
-                text(fn.child_by_field_name('property'), f.src) in ('send', 'respond', 'sendResponse', 'json', 'toResponse', 'reply') and \
-                any(a.type == 'identifier' and text(a, f.src) in frame.res for a in args):
-            self.res_helper(n, fn, args, frame, facts)
+            self.source_helper(n, fn, args, frame, facts)
+        else:
+            self.follow_validation_helper(n, fn, args, frame, facts)
 
-    def validation_call(self, obj, args, n, frame, facts):
-        f = frame.file
-        target = args[0]
-        while target.type in ('parenthesized_expression', 'as_expression', 'spread_element'):
+    def follow_validation_helper(self, n, fn, args, frame, facts):
+        if frame.depth < 3 and any(self.req_root(a, frame, follow_arguments=True) in (['body'], ['query']) for a in args) and self.validation_scope(n, frame):
+            self.source_helper(n, fn, args, frame, facts, validation_only=True)
+
+    def validation_scope(self, node, frame):
+        if frame.validation_detached: return False
+        while node is not None and node != frame.func:
+            if node.type in FUNCTION_TYPES: return False
+            node = node.parent
+        return True
+
+    def validation_call(self, obj, target, method, n, frame, facts):
+        while target.type in ('parenthesized_expression', 'as_expression'):
             target = target.named_children[0]
-        names = self.req_root(target, frame) if target.type in ('member_expression', 'subscript_expression') else None
-        whole_req = target.type == 'identifier' and text(target, f.src) in frame.req
+        names = self.req_root(target, frame, follow_arguments=True)
+        whole_req = names == []
         if target.type == 'object':
             names = None
             for c in target.named_children:
                 if c.type == 'spread_element' and c.named_children:
                     names = self.req_root(c.named_children[0], frame)
-        if names is None and not whole_req: return False
-        val = self.ev.ev(obj, frame.ctx)
+        if names is None or not self.validation_scope(n, frame): return False
+        obj, schema_frame = self.validation_schema_argument(obj, frame)
+        if obj is None: return False
+        val = self.ev.ev(obj, schema_frame.ctx)
         lib = self.sc.library_of(val) if isinstance(val, CallV) else None
-        if lib not in ('joi', 'zod', 'yup'):
-            if obj.type in ('call_expression', 'member_expression') and self.sc.library_of(CallV(obj, f, frame.ctx, None)) in ('joi', 'zod', 'yup'):
-                schema = self.sc.chain_schema(obj, frame.ctx)
-            else:
-                return False
-        else:
-            schema = self.sc.chain_schema(val.node, val.ctx)
-        schema = self.sc.strip_required_markers(copy.deepcopy(schema))
-        ev = f.evidence(n, 'validation-' + (lib or 'schema'))
+        if lib not in VALIDATION_METHODS and obj.type in ('call_expression', 'member_expression'):
+            val = CallV(obj, schema_frame.file, schema_frame.ctx, None)
+            lib = self.sc.library_of(val)
+        if method not in VALIDATION_METHODS.get(lib, ()): return False
+        if frame.depth:
+            root, _, _, _ = self.sc.chain(val.node, val.ctx)
+            if not isinstance(root, ExtV) or VALIDATOR_LIBS.get(root.module) != lib: return False
+        where = REQ_LOCATIONS.get(names[0]) if names else None
+        if not whole_req and where is None: return False
+        schema = self.sc.strip_required_markers(copy.deepcopy(self.sc.chain_schema(val.node, val.ctx)))
+        origin = 'validation-' + lib
+        ev = frame.file.evidence(n, origin)
+        facts.validation_origins.add(origin)
         if whole_req:
-            self.segmented(schema, facts, ev, 'validation-' + (lib or 'schema'))
-            return True
-        loc = names[0] if names else 'body'
-        where = REQ_LOCATIONS.get(loc)
-        if where == 'body': self.body_schema(schema, facts, ev, 'validation-' + (lib or 'schema'))
-        elif where: self.location_schema(schema, where, facts, ev, 'validation-' + (lib or 'schema'))
+            self.segmented(schema, facts, ev, origin)
+        elif where == 'body':
+            self.body_schema(schema, facts, ev, origin)
+        else:
+            self.location_schema(schema, where, facts, ev, origin)
         return True
+
+    def validation_schema_argument(self, node, frame):
+        seen = set()
+        while node.type == 'identifier' and self.own_param(node, frame):
+            name = text(node, frame.file.src)
+            key = (id(frame), name)
+            if key in seen or name in frame.validation_writes:
+                return None, frame
+            seen.add(key)
+            arg = frame.subst.get(name)
+            if arg is None: break
+            node, frame = arg
+        return node, frame
 
     def segmented(self, schema, facts, ev, origin):
         """{body: ..., query: ..., params: ...} validation schemas (zod / Joi request-segment objects)."""
@@ -859,20 +905,30 @@ class HandlerAnalyzer:
             annotate(item, node, frame)
         facts.responses.append(item)
 
-    def res_helper(self, n, fn, args, frame, facts):
-        """A function receiving `res` (helper / response utility): analyse its body with its parameters bound."""
+    def source_helper(self, n, fn, args, frame, facts, *, validation_only=False):
+        """Analyse a source helper with its actual arguments bound to its parameters."""
         f = frame.file
+        has_spread = any(a.type == 'spread_element' for a in args)
+        if validation_only and has_spread: return
         callee = self.ev.ev(fn, frame.ctx)
         callee = self.ev.deref(callee)
         if not isinstance(callee, FuncV):
             if isinstance(callee, MemberV) and isinstance(callee.base, InstV) and isinstance(callee.base.cls, ClassV):
                 callee = self.ev.inst_member(callee.base, callee.prop, None)
             if not isinstance(callee, FuncV):
-                facts.diagnostics.append({'code': 'RESPONSE_HELPER_UNRESOLVED', 'message': 'res is passed to `' + text(fn, f.src)[:60] + '`, which is not resolvable from source.', 'line': line_of(n)})
+                if not validation_only:
+                    facts.diagnostics.append({'code': 'RESPONSE_HELPER_UNRESOLVED', 'message': 'res is passed to `' + text(fn, f.src)[:60] + '`, which is not resolvable from source.', 'line': line_of(n)})
                 return
+        if validation_only:
+            if callee.is_bound: return
+            ancestor = frame
+            while ancestor is not None:
+                if callee.file is ancestor.file and callee.node == ancestor.func: return
+                ancestor = ancestor.parent
         sub = Frame(callee.file, callee.node, Ctx(callee.file, dict(callee.env), callee.this, 1), parent=frame, depth=frame.depth + 1,
                     label='helper ' + (callee.name or ''))
-        if self.response_evidence:
+        sub.validation_detached = has_spread or callee.is_bound or not self.validation_scope(n, frame)
+        if self.response_evidence and not validation_only:
             sub.response_call_site = (n, frame)
         for i, pattern, tnode, default, decs in param_patterns(callee.node):
             if pattern is None or pattern.type != 'identifier': continue
@@ -893,9 +949,41 @@ class HandlerAnalyzer:
                 if isinstance(inst, InstV): sub.ctx = Ctx(callee.file, dict(callee.env), inst, 1); sub.instance_args = (obj, frame)
         before = len(facts.responses)
         body = callee.node.child_by_field_name('body')
-        if body is not None: self.walk(body, sub, facts)
+        if body is not None:
+            sub.validation_writes = self.validation_writes(body, sub)
+            self.walk(body, sub, facts, validation_only=validation_only)
         for r in facts.responses[before:]:
             r['origin'] = r['origin'] + ' via ' + (callee.name or text(fn, f.src)[:40])
+
+    def validation_writes(self, body, frame):
+        """A write may break a parameter's provenance on any path through a helper."""
+        names = set()
+        stack = [body]
+        while stack:
+            node = stack.pop()
+            target = None
+            if node.type in ('assignment_expression', 'augmented_assignment_expression', 'for_in_statement'):
+                target = node.child_by_field_name('left')
+            elif node.type == 'update_expression' or (node.type == 'unary_expression' and
+                    text(node.child_by_field_name('operator'), frame.file.src) == 'delete'):
+                target = node.child_by_field_name('argument')
+            if target is not None:
+                pending = [target]
+                while pending:
+                    target = pending.pop()
+                    if target is None: continue
+                    if target.type in ('member_expression', 'subscript_expression'):
+                        pending.append(target.child_by_field_name('object'))
+                    elif target.type in ('assignment_pattern', 'object_assignment_pattern'):
+                        pending.append(target.child_by_field_name('left'))
+                    elif target.type == 'pair_pattern':
+                        pending.append(target.child_by_field_name('value'))
+                    elif target.type in ('object_pattern', 'array_pattern', 'rest_pattern', 'parenthesized_expression'):
+                        pending.extend(target.named_children)
+                    elif target.type in ('identifier', 'shorthand_property_identifier_pattern') and self.own_param(target, frame):
+                        names.add(text(target, frame.file.src))
+            stack.extend(node.named_children)
+        return names
 
     # ---------- errors ----------
     def error_response(self, node, frame, facts, how):
