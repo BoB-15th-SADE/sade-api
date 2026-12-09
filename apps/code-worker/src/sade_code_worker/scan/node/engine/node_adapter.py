@@ -18,11 +18,11 @@ from .node_eval import Evaluator, Ctx, Const, EnvDefault, ObjV, ArrV, FuncV, Cal
 from .node_schema import NodeSchemas, unknown, sanitize
 from .node_handler import HandlerAnalyzer, HandlerFacts
 from .next_auth import auth_evidence
-from .next_rewrites import attach_next_rewrites
 from .node_express import ExpressBuilder, parse_doc, name_words, words_name
 from .node_nest import NestBuilder
 from .budget import DEFAULT_TIMEOUT_SECONDS
 from .source_io import read_bytes, to_utf8
+from .next_rewrites import attach_next_rewrites
 
 NEXT_METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 def framework_of(spec):
