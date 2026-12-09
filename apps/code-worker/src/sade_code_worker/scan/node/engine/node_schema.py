@@ -142,6 +142,7 @@ class NodeSchemas:
         self.components = {}
         self.names = {}             # (rel, node id) / ('prisma', name) / ('model', key) -> component name
         self.building = set()
+        self.augmented_interfaces = None
         self.prisma_models, self.prisma_enums = {}, {}
         self.prisma_files = {}
         self._parse_prisma()
@@ -339,6 +340,8 @@ class NodeSchemas:
             return [key] if isinstance(key, str) else None
         if t.type == 'parenthesized_type' and len(children) == 1:
             return self.index_keys(children[0], f, tv, depth + 1)
+        if t.type == 'index_type_query' and len(children) == 1:
+            return self.declared_keys(children[0], f, tv, depth + 1)
         if t.type == 'union_type':
             out = []
             for child in children:
@@ -353,6 +356,79 @@ class NodeSchemas:
                 if node.type == 'type_alias_declaration' and node.child_by_field_name('type_parameters') is None:
                     return self.index_keys(node.child_by_field_name('value'), df, tv, depth + 1)
         return None
+
+    def declared_keys(self, t, f, tv, depth):
+        """Closed source object keys; merged schemas can lose open index signatures."""
+        if t is None or depth > 14: return None
+        children = [c for c in t.named_children if c.type != 'comment']
+        if t.type == 'parenthesized_type' and len(children) == 1:
+            return self.declared_keys(children[0], f, tv, depth + 1)
+        if t.type in ('object_type', 'interface_body'):
+            keys = []
+            for member in children:
+                if member.type != 'property_signature': return None
+                name = member.child_by_field_name('name')
+                if name is None or name.type not in ('property_identifier', 'identifier', 'string'): return None
+                key = string_value(name, f.src) if name.type == 'string' else text(name, f.src)
+                if key in keys: return None
+                keys.append(key)
+            return keys
+        if t.type == 'type_identifier' and text(t, f.src) not in tv:
+            found = self.find_type(f, t, text(t, f.src))
+            if found is not None and found[0] != 'external':
+                node, df = found
+                return self.declared_keys(node, df, tv, depth + 1)
+        if t.type == 'type_alias_declaration' and t.child_by_field_name('type_parameters') is None:
+            return self.declared_keys(t.child_by_field_name('value'), f, tv, depth + 1)
+        if t.type == 'interface_declaration' and t.child_by_field_name('type_parameters') is None:
+            if self.interface_augmented(t, f): return None
+            wrappers = ('export_statement', 'ambient_declaration')
+            scope = t.parent
+            while scope is not None and scope.type in wrappers: scope = scope.parent
+            siblings = []
+            for child in scope.named_children if scope is not None else []:
+                while child.type in wrappers and child.named_children: child = child.named_children[-1]
+                siblings.append(child)
+            name = text(t.child_by_field_name('name'), f.src)
+            if sum(c.type in ('interface_declaration', 'class_declaration') and
+                   text(c.child_by_field_name('name'), f.src) == name for c in siblings) != 1:
+                return None
+            parts = [t.child_by_field_name('body')]
+            for child in children:
+                if child.type == 'extends_type_clause':
+                    parts += [c for c in child.named_children if c.type != 'comment']
+        elif t.type == 'intersection_type':
+            parts = children
+        else:
+            return None
+        keys = []
+        for part in parts:
+            selected = self.declared_keys(part, f, tv, depth + 1)
+            if selected is None or any(key in keys for key in selected): return None
+            keys += selected
+        return keys
+
+    def interface_augmented(self, node, f):
+        if self.augmented_interfaces is None:
+            self.augmented_interfaces = set()
+            wrappers = ('export_statement', 'ambient_declaration')
+            for source in self.ix.files.values():
+                for declaration in source.root.named_children:
+                    while declaration.type in wrappers and declaration.named_children:
+                        declaration = declaration.named_children[-1]
+                    if declaration.type != 'module': continue
+                    spec = string_value(declaration.child_by_field_name('name'), source.src)
+                    target = self.ix.resolve_module(source.rel, spec) if spec is not None else None
+                    if target is None: continue
+                    body = declaration.child_by_field_name('body')
+                    for member in body.named_children if body is not None else []:
+                        while member.type in wrappers and member.named_children: member = member.named_children[-1]
+                        if member.type != 'interface_declaration': continue
+                        name = text(member.child_by_field_name('name'), source.src)
+                        found = self.export_decl(self.ix.files[target], name, set())
+                        if found is not None and found[0] != 'external':
+                            self.augmented_interfaces.add((found[1].rel, found[0].start_byte))
+        return (f.rel, node.start_byte) in self.augmented_interfaces
 
     def flatten(self, t, kind):
         out = []

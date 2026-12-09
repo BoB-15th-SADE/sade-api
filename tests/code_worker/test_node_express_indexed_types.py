@@ -64,7 +64,7 @@ def test_index_keys_follow_source_aliases_and_reexports(declarations):
 @pytest.mark.parametrize("expression", [
     "User['id' | 'missing']", "User[string]", "User['id' | string]", "User[UnknownKey]",
     "User['id' | undefined]", "User['id' | void]", "Selected<'id' | undefined>",
-    "User[keyof User]", "Selected<UserKey>",
+    "Selected<UserKey>",
     "({id: number} & Record<string, number | string>)[keyof ({id: number} & Record<string, number | string>)]",
     "{id: number; [key: string]: number | string}[keyof {id: number; [key: string]: number | string}]",
 ])
@@ -88,7 +88,6 @@ def assert_unresolved(artifacts):
     "type Key = UserKey | 'missing';",
     "type Key = Missing;",
     "type Key = Other; type Other = Key;",
-    "type Key = keyof User;",
     "type Key<T = 'id'> = 'id' | 'email';",
     "import type {Key} from 'external-types';",
 ])
