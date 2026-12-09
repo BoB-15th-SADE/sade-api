@@ -7,8 +7,8 @@ import copy
 import hashlib
 import re
 
-from .node_index import text, line_of, string_value, param_patterns, CLASS_TYPES, FUNCTION_TYPES
-from .node_eval import (Ctx, Const, Unknown, ObjV, ArrV, FuncV, ExtV, ClassV, InstV, MemberV, CallV, BudgetExceeded)
+from .node_index import text, line_of, string_value, param_patterns, pattern_names, CLASS_TYPES, FUNCTION_TYPES
+from .node_eval import (Ctx, Const, Unknown, ObjV, ArrV, FuncV, ExtV, ClassV, InstV, MemberV, CallV, BudgetExceeded, activate)
 from .node_schema import unknown, merge_object, decorators_of, decorator_parts
 from .node_handler import HandlerAnalyzer, HandlerFacts, Frame
 from .node_express import express_path, join_path, parse_doc, name_words, AUTH_READ
@@ -48,6 +48,16 @@ PUBLIC_KEY = re.compile(r'public|anonym|skip_?(?:auth|jwt|guard)|no_?auth|allow_
 PUBLIC_OPTION = re.compile(r'\b(?:public|isPublic|anonymous|allowAnonymous|skipAuth)\s*:\s*true\b')
 # a guard / middleware rejects a request without credentials: 401, or a missing request user
 REJECTS = re.compile(r'UnauthorizedException|HttpStatus\.UNAUTHORIZED|StatusCodes\.UNAUTHORIZED|\b401\b|isAuthenticated\s*\(')
+# passport strategies of an OAuth / OIDC / SAML sign-in (package -> its default strategy name): AuthGuard('google') sends
+# a request without a credential to the provider's sign-in page and takes it back on the callback; it demands no
+# credential of its own, as Spring's oauth2Login endpoints (security_rules._filter_authentication)
+LOGIN_REDIRECT_STRATEGIES = {
+    'passport-google-oauth20': 'google', 'passport-google-oauth2': 'google', 'passport-google-oauth': 'google',
+    'passport-github': 'github', 'passport-github2': 'github', 'passport-gitlab2': 'gitlab', 'passport-facebook': 'facebook',
+    'passport-twitter': 'twitter', 'passport-apple': 'apple', 'passport-discord': 'discord', 'passport-microsoft': 'microsoft',
+    'passport-linkedin-oauth2': 'linkedin', 'passport-kakao': 'kakao', 'passport-naver': 'naver', 'passport-naver-v2': 'naver',
+    'passport-auth0': 'auth0', 'passport-oauth2': 'oauth2', 'passport-openidconnect': 'openidconnect', 'openid-client': 'oidc',
+    'passport-saml': 'saml', '@node-saml/passport-saml': 'saml'}
 
 
 def route_matches(pattern, tail):
@@ -534,6 +544,27 @@ class NestBuilder:
         self._public = names
         return names
 
+    def login_redirect_strategies(self):
+        """Names of the project's passport strategies built on an OAuth / OIDC / SAML login package:
+        `class GoogleStrategy extends PassportStrategy(Strategy, 'google')` with Strategy from passport-google-oauth20."""
+        if getattr(self, '_redirects', None) is not None: return self._redirects
+        self._redirects = set()
+        for f in self.ix.files.values():
+            if b'PassportStrategy' not in f.src: continue
+            src = f.src.decode('utf-8', 'replace')
+            imported = {}
+            for m in re.finditer(r"""import\s*(?:type\s+)?\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]""", src):
+                for part in m.group(1).split(','):
+                    names = part.replace('type ', '').split(' as ')
+                    if names[0].strip(): imported[names[-1].strip()] = m.group(2)
+            for m in re.finditer(r"""import\s*\*\s*as\s+(\w+)\s+from\s*['"]([^'"]+)['"]""", src):
+                imported[m.group(1)] = m.group(2)
+            for m in re.finditer(r"""PassportStrategy\(\s*([\w$.]+)\s*(?:,\s*['"`]([^'"`]+)['"`])?""", src):
+                package = imported.get(m.group(1).split('.')[0])
+                if package in LOGIN_REDIRECT_STRATEGIES:
+                    self._redirects.add(m.group(2) or LOGIN_REDIRECT_STRATEGIES[package])
+        return self._redirects
+
     def opens_route(self, dname, dargs, src):
         """The decorator makes the route public: @Public(), or an option-form decorator given `{ public: true }`."""
         if dname in self.public_decorators(): return True
@@ -846,7 +877,7 @@ class NestBuilder:
         fv = FuncV(m, mf, {}, inst, mname, inst.cls)
         self.a.handler_funcs[op['id']] = fv      # code-worker: the handler, where flows and privacy start
         facts = HandlerFacts()
-        res_param = self.params(op, m, mf, mdict, facts, path)
+        res_param = self.params(op, m, mf, mdict, facts, path, fv)
         self.request_body(op, facts, mdict, mf)
         self.responses(op, m, mf, fv, mdict, class_decs, verb, res_param, facts, cfg)
         self.documentation(op, m, mf, mdict)
@@ -873,7 +904,7 @@ class NestBuilder:
         return op
 
     # ---------- parameters ----------
-    def params(self, op, m, f, mdict, facts, path):
+    def params(self, op, m, f, mdict, facts, path, fv=None):
         src = f.src
         names = re.findall(r'\{([^{}]+)\}', path)
         params = {}
@@ -910,8 +941,17 @@ class NestBuilder:
                         if dflt is not None: s = {**s, 'default': dflt}; req = False
                         params[('query', key)] = self.pentry(key, 'query', req, s, ev, '@Query')
                     else:
-                        for k, ps, req in self.dto_props(tnode, f):
+                        props = self.dto_props(tnode, f)
+                        for k, ps, req in props:
                             params[('query', k)] = self.pentry(k, 'query', req, ps, ev, '@Query() dto')
+                        if not props and pattern is not None:
+                            # no DTO says which keys: the ones the code reads off the whole query object
+                            keys, complete = self.query_keys(fv, pattern, pname)
+                            for k, kev in keys.items():
+                                params.setdefault(('query', k), self.pentry(k, 'query', False, {'type': 'string'}, kev, '@Query() read'))
+                            if not complete:
+                                op['diagnostics'].append({'code': 'DYNAMIC_QUERY', 'at': '/fields/request/parameters', 'message': '@Query() ' + pname[:40] +
+                                                          ' has no type and is passed on where its keys are not read; accepted query parameters may be missing.'})
                 elif dname == 'Headers':
                     if key is not None:
                         params[('header', key.lower())] = self.pentry(key.lower(), 'header', False, self.param_schema(tnode, f, pipes), ev, '@Headers')
@@ -976,6 +1016,58 @@ class NestBuilder:
                 op['parameters'].insert(0, {'name': nm, 'in': 'path', 'required': True, 'schema': schema, 'x-sade-evidence': [op['source']],
                                             'x-sade-binding': 'route-path-segment'})
         return res_param
+
+    def query_keys(self, fv, pattern, pname, depth=0, seen=()):
+        """Keys read off a whole @Query() object with no DTO: `query.tag`, `query['tag']`, `const { tag } = query`, in the
+        handler and the project functions it hands the object to (articleService.findAll(query)). (keys, complete):
+        incomplete when the object goes where its reads are not followed (an unresolved call, a spread, a return)."""
+        keys = {}
+        if pattern.type == 'object_pattern':      # @Query() { tag, limit }
+            return {path[0]: fv.file.evidence(nn, 'nest-query-read') for _, path, _, nn in pattern_names(pattern, fv.file.src) if path},                 not any(c.type == 'rest_pattern' for c in pattern.named_children)
+        if fv is None or pattern.type != 'identifier' or fv.node.id in seen: return keys, fv is not None and fv.node.id in seen
+        f, body = fv.file, fv.node.child_by_field_name('body')
+        if body is None: return keys, False
+        ctx, complete, stack = Ctx(f, activate(fv.env, f, fv.node), fv.this, 1), True, [body]
+        while stack:
+            n = stack.pop()
+            if n.type in FUNCTION_TYPES and any(text(pt, f.src) == pname for _, pt, *_ in param_patterns(n) if pt is not None):
+                continue          # an inner function's own parameter of the same name: rows.map((query) => query.id)
+            stack.extend(n.named_children)
+            if n.type == 'shorthand_property_identifier' and text(n, f.src) == pname:
+                complete = False  # passed on inside an object: this.s.find({ query })
+                continue
+            if n.type != 'identifier' or text(n, f.src) != pname: continue
+            p = n.parent
+            while p.type in ('as_expression', 'non_null_expression', 'satisfies_expression', 'parenthesized_expression'):
+                n, p = p, p.parent    # (query as any).tag, query!.tag
+            if p.type == 'member_expression' and p.child_by_field_name('object') == n:
+                if p.parent.type == 'call_expression' and p.parent.child_by_field_name('function') == p:
+                    continue      # a method of the object (query.hasOwnProperty('tag')), not a key
+                keys.setdefault(text(p.child_by_field_name('property'), f.src), f.evidence(p, 'nest-query-read'))
+            elif p.type == 'subscript_expression' and p.child_by_field_name('object') == n:
+                k = string_value(p.child_by_field_name('index'), f.src)
+                if k is None: complete = False
+                else: keys.setdefault(k, f.evidence(p, 'nest-query-read'))
+            elif p.type == 'variable_declarator' and p.child_by_field_name('value') == n:
+                target = p.child_by_field_name('name')
+                if target is not None and target.type == 'object_pattern':
+                    more, done = self.query_keys(fv, target, pname)
+                    for k, kev in more.items(): keys.setdefault(k, kev)
+                    complete = complete and done
+                else: complete = False
+            elif p.type == 'arguments':
+                callee = self.ev.deref(self.ev.ev(p.parent.child_by_field_name('function'), ctx))
+                at = [c.id for c in p.named_children].index(n.id)
+                target = next((pt for i, pt, *_ in param_patterns(callee.node) if i == at), None) if isinstance(callee, FuncV) else None
+                if target is None or depth >= 3:
+                    complete = False
+                    continue
+                more, done = self.query_keys(callee, target, text(target, callee.file.src), depth + 1, seen + (fv.node.id,))
+                for k, kev in more.items(): keys.setdefault(k, kev)
+                complete = complete and done
+            elif p.type in ('spread_element', 'return_statement', 'assignment_expression', 'pair', 'array', 'arrow_function'):
+                complete = False
+        return keys, complete
 
     def pentry(self, name, where, required, schema, ev, binding):
         return {'name': name, 'in': where, 'required': bool(required) or where == 'path', 'schema': schema or {'type': 'string'},
@@ -1289,7 +1381,7 @@ class NestBuilder:
             name = text(node, src)
             v = self.val(node, f)
         w = {'name': name[:120], 'kind': 'other', 'values': [], 'evidence': ev}
-        strategy = None
+        strategy, checks = None, False
         m = re.match(r'(?:new\s+)?AuthGuard\s*\(\s*([^)]*)\)', name)
         if m:
             strategy = m.group(1).strip(' \'"[]')
@@ -1301,6 +1393,11 @@ class NestBuilder:
             if hm: strategy = hm.group(1).strip(' \'"[]')
             body = text(v.node, v.file.src)
             w['_src'] = v.file.src
+            # a canActivate of its own that reads the caller's credential asks for one, whatever strategy it extends;
+            # handleRequest is left out: OAuth callbacks throw UnauthorizedException there when the provider refuses
+            checks = any(c.type == 'method_definition' and text(c.child_by_field_name('name'), v.file.src) == 'canActivate'
+                         and re.search(r'authorization|Bearer|jwt\.verify|\breq(?:uest)?\.user\b', text(c, v.file.src), re.I)
+                         for c in (v.node.child_by_field_name('body') or v.node).named_children)
             if strategy is None:
                 if re.search(r'x-api-key|api-key|apikey', body, re.I):
                     w['scheme'] = 'apiKey'
@@ -1316,8 +1413,13 @@ class NestBuilder:
                     w['kind'] = 'authorization'
                 elif REJECTS.search(body):
                     w['kind'] = 'authentication'
+        if not m and not isinstance(node, str) and node.type == 'call_expression':
+            strategy = self.factory_strategy(node, f) or strategy
         if strategy is not None:
             w['values'] = [s.strip(' \'"') for s in strategy.split(',') if s.strip(' \'"')]
+            if w['values'] and not checks and all(s in self.login_redirect_strategies() for s in w['values']):
+                w['kind'] = 'login-redirect'
+                return w
             if any('jwt' in s or s == 'bearer' for s in w['values']) or not w['values']: w['scheme'] = 'bearerAuth'
             elif any(s in ('basic',) for s in w['values']): w['scheme'] = 'basicAuth'
             elif any('api' in s.lower() for s in w['values']): w['scheme'] = 'apiKey'
@@ -1329,6 +1431,17 @@ class NestBuilder:
             # "...Guard" alone is every guard (ReadOnlyModeGuard, OidcEnabledGuard): not a sign of authentication
             elif re.search(r'auth|jwt|token|session|apikey|api_key', name, re.I) or w.get('scheme'): w['kind'] = 'authentication'
         return w
+
+    def factory_strategy(self, node, f):
+        """The strategy of a guard factory called with it: `OAuthCallbackGuard('google')` whose function builds
+        `class … extends AuthGuard(strategy)` from its own parameter `strategy`."""
+        fn = self.ev.deref(self.val(node.child_by_field_name('function'), f))
+        if not isinstance(fn, FuncV): return None
+        hm = re.search(r'extends\s+AuthGuard\s*\(\s*([A-Za-z_$][\w$]*)\s*\)', text(fn.node, fn.file.src))
+        names = [text(p, fn.file.src) if p is not None else '' for _, p, *_ in param_patterns(fn.node)]
+        args = self.ev.args_of(node)
+        if not hm or hm.group(1) not in names or names.index(hm.group(1)) >= len(args): return None
+        return string_value(args[names.index(hm.group(1))], f.src)
 
     def access(self, op, f, cls, mdecs, cdecs, cfg, service, mf=None, route=None):
         mf = mf or f
@@ -1411,6 +1524,16 @@ class NestBuilder:
                 'checks': []}
         active = [w for w in wrappers if not w.get('skipped_by_public_decorator')]
         guards = [w for w in active if not w['name'].startswith('@') and w['kind'] in ('authentication', 'authorization')]
+        redirects = [w for w in active if w['kind'] == 'login-redirect']
+        if redirects and not guards and 'auth_evidence' not in op:
+            # an OAuth / OIDC sign-in route (start or callback) and no guard asking for a credential: anyone reaches it
+            op['auth_evidence'] = {
+                'mode': 'anonymous', 'conditions': [],
+                'declarations': [{'name': re.match(r'(?:new\s+)?([\w$.]*)', w['name']).group(1) or w['name'],
+                                  'values': [str(x) for x in w.get('values') or []],
+                                  'source': {'file': w['evidence']['file'], 'line': w['evidence']['line']}}
+                                 for w in redirects if (w.get('evidence') or {}).get('file') and (w.get('evidence') or {}).get('line')],
+                'checks': []}
         roles_declared = any(w['kind'] == 'authorization' and w['name'].startswith('@') for w in active)
         authn = bool(guards)
         authz = any(w['kind'] == 'authorization' for w in guards) or (roles_declared and authn)

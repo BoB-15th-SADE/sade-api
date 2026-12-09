@@ -191,13 +191,23 @@ def access(op: dict) -> tuple[list[dict], list[dict]]:
             continue
         name = str(wrapper.get("name") or "middleware")[:200]
         values = [str(value) for value in wrapper.get("values") or [] if str(value)]
-        item = {"name": name, "arguments": values or _call_arguments(name), "source": source}
+        item = {"name": _declared_name(name), "arguments": values or _call_arguments(name), "source": source}
         declarations.append({**item, "scope": scopes.get(wrapper.get("scope"), "route_class"), "declared_at": source})
         # NestJS: a guard counts once it is classified as access control (node_nest.guard_info); an unclassified guard
         # (read-only mode, impersonation, feature flag) or a public decorator is declared but does not demand a credential
         if (kind in NEST_ACCESS_KINDS if framework == "nestjs" else wrapper.get("basis") in {"library", "source"}):
             confirmed.append(item)
     return confirmed, declarations
+
+
+def _declared_name(name: str) -> str:
+    """The declaration's name alone, as the other languages give it: its arguments go to `arguments`, and the `@` of a
+    decorator is the reader's to add (@Roles -> Roles, AuthGuard('jwt') -> AuthGuard, new AuthGuard() -> AuthGuard)."""
+    call = re.match(r"@?(?:new\s+)?([A-Za-z_$][\w$.]*)\s*(?:\(|$)", name)
+    # an inline function (async (req) => …, function (req) {…}) is not a call: its text stays its name
+    if call is None or "=>" in name or call.group(1) in ("async", "function"):
+        return name
+    return call.group(1)
 
 
 def _call_arguments(name: str) -> list[str] | None:
