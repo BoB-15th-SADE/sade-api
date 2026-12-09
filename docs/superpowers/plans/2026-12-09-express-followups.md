@@ -30,67 +30,69 @@ Use the same command on final state. Snapshot differences require manual explana
 
 Completed: 126 focused and 600 regression tests passed; spec and correctness reviews approved.
 
-- [ ] Tests: `tests/code_worker/test_node_express_generic_indexed_types.py`.
-- [ ] Modify `scan/node/engine/node_schema.py` under `apps/code-worker/src/sade_code_worker`.
-- [ ] Bind omitted defaults in declaration scope and in parameter order; explicit arguments win. Retain original default AST and earlier parameter bindings. Constraints are not defaults; unknown/unbound/cyclic defaults remain unknown.
+- [x] Tests: `tests/code_worker/test_node_express_generic_indexed_types.py`.
+- [x] Modify `scan/node/engine/node_schema.py` under `apps/code-worker/src/sade_code_worker`.
+- [x] Bind omitted defaults in declaration scope and in parameter order; explicit arguments win. Retain original default AST and earlier parameter bindings. Constraints are not defaults; unknown/unbound/cyclic defaults remain unknown.
 - Regression source: `type Value<T = User, K extends keyof T = keyof T> = T[K]`; `Value` must include number and nullable string. `Value<User, 'id'>` must be number. `K = 'id' | undefined` must not silently narrow.
-- [ ] Run focused generic/indexed/keyof tests, review, commit `fix: TypeScript 생략된 타입 인자에 제네릭 기본값 적용`.
+- [x] Run focused generic/indexed/keyof tests, review, commit `fix: TypeScript 생략된 타입 인자에 제네릭 기본값 적용`.
 
 ## 3. Validation schema syntax
 
 Implemented and verified: 57 focused/contracts and 631 regression tests. Express now reuses existing request_schemas metadata to preserve OpenAPI required; Inventory contract remains unchanged. Static computed masks are accepted only when the existing evaluator resolves their finite boolean values.
 
-- [ ] Add `tests/code_worker/test_node_express_validation_shapes.py`.
-- [ ] Modify `node_schema.py` Zod object modifiers and `scan/node/convert.py` existing request schema metadata handoff.
-- [ ] Support finite boolean masks for `.partial({name:true})` and `.required({name:true})`, preserving other fields' required state; reject incomplete/dynamic masks conservatively. Preserve no-argument forms.
+- [x] Add `tests/code_worker/test_node_express_validation_shapes.py`.
+- [x] Modify `node_schema.py` Zod object modifiers and `scan/node/convert.py` existing request schema metadata handoff.
+- [x] Support finite boolean masks for `.partial({name:true})` and `.required({name:true})`, preserving other fields' required state; reject incomplete/dynamic masks conservatively. Preserve no-argument forms.
 - Regression: `z.object({id:z.string(),email:z.string()}).partial({email:true})` must keep id required. A mask targeting an unknown field must not erase requirements.
-- [ ] Run focused validation + Node contracts, review, commit `feat: Express 검증 스키마 분석 지원 문법 확대`.
+- [x] Run focused validation + Node contracts, review, commit `feat: Express 검증 스키마 분석 지원 문법 확대`.
 
 ## 4. Common validation helpers
 
 Implemented and verified: 81 focused/contracts and 655 regression tests. Source body/query argument provenance is limited to three helper calls. Actual library methods and source middleware locations take precedence; detached, reassigned, spread and bound callables do not establish request validation. FuncV.is_bound is private evaluator provenance, not an output schema field.
 
-- [ ] Extend the public validation-shape tests.
-- [ ] Modify `node_express.py` / `node_handler.py` only at the source schema handoff.
-- [ ] Reproduce a missed imported/source wrapper around a validation schema; follow the actual returned middleware parameter binding and request location. Existing direct `validate(schema)` and segmented objects should not be reimplemented. Do not assign body/query from a helper name alone.
+- [x] Extend the public validation-shape tests.
+- [x] Modify `node_express.py` / `node_handler.py` only at the source schema handoff.
+- [x] Reproduce a missed imported/source wrapper around a validation schema; follow the actual returned middleware parameter binding and request location. Existing direct `validate(schema)` and segmented objects should not be reimplemented. Do not assign body/query from a helper name alone.
 - Reproduced regression source: `function parseData(schema,data){return schema.parse(data)}; app.post('/items',(req,res)=>res.json(parseData(schema,req.body)));` leaves the body unresolved. Follow argument provenance and known source schema bindings for body/query; an opaque external forwarding function must not become confirmed validation.
-- [ ] Run validation and Node contracts, review, commit `feat: Express 공통 검증 헬퍼의 요청 스키마 전달 흐름 분석`.
+- [x] Run validation and Node contracts, review, commit `feat: Express 공통 검증 헬퍼의 요청 스키마 전달 흐름 분석`.
 
 ## 5. Validation input/output types
 
 Implemented and verified: 58 public direction cases, 89 focused/contracts and 718 Node/Next/IR/scan-sensitive tests. Explicit Express directions and genuine Zod type utilities preserve legacy defaults elsewhere. Awaited consumption is propagated per expression, including native Promise.all and ternary results; unsupported factory receivers, promises, bindings and parser mutations cannot confirm parsed response data.
 
-- [ ] Add direction-specific regression fixtures in the validation tests.
-- [ ] Modify schema/parser handoffs to distinguish known input/output for Zod transform/pipe/coercion. Support source-provable transforms first; unknown callbacks retain unknown output, never the untransformed type as confirmed output.
+- [x] Add direction-specific regression fixtures in the validation tests.
+- [x] Modify schema/parser handoffs to distinguish known input/output for Zod transform/pipe/coercion. Support source-provable transforms first; unknown callbacks retain unknown output, never the untransformed type as confirmed output.
 - Regression: `z.string().transform(v => v.length)` keeps string input and produces numeric output when used by parse then response. Side-effecting or opaque transform callbacks remain unknown output.
-- [ ] Verify request, response, evidence and OpenAPI; run schema regressions, review, commit `fix: 검증 스키마 변환 전후의 요청·응답 타입 구분`.
+- [x] Verify request, response, evidence and OpenAPI; run schema regressions, review, commit `fix: 검증 스키마 변환 전후의 요청·응답 타입 구분`.
 
 ## 6. Passport registrations and extractors
 
 Implemented and verified: 193 focused auth/contracts and 790 Node/Next/IR/sensitive tests. Direct top-level registrations use constructor-time extractor snapshots and actual Passport receiver/package identity; cross-file registrations require unconditional source load evidence. Mutations and copied uncertain arrays cannot establish transport. Callback control-flow proof remains independent of unavailable transport details. No secret option values are exported.
 
-- [ ] Add `tests/code_worker/test_node_express_passport_strategies.py`.
-- [ ] Add a bounded registration model alongside `express_auth.py`, using the evaluator/index rather than regex-only matching.
-- [ ] Connect `passport.use(name?, new JwtStrategy({jwtFromRequest: extractor}, verify))` to `authenticate(name)`. Confirm strategy package, same Passport instance, registration ambiguity/order, supported header/cookie extractors and alternate extractor OR semantics. Unsupported/dynamic extractors produce no invented scheme. Existing bare jwt-name behavior remains unchanged without registration proof.
+- [x] Add `tests/code_worker/test_node_express_passport_strategies.py`.
+- [x] Add a bounded registration model alongside `express_auth.py`, using the evaluator/index rather than regex-only matching.
+- [x] Connect `passport.use(name?, new JwtStrategy({jwtFromRequest: extractor}, verify))` to `authenticate(name)`. Confirm strategy package, same Passport instance, registration ambiguity/order, supported header/cookie extractors and alternate extractor OR semantics. Unsupported/dynamic extractors produce no invented scheme. Existing bare jwt-name behavior remains unchanged without registration proof.
 - Regression: custom strategy name with fromAuthHeaderAsBearerToken produces Bearer; pure cookie extractor produces cookie apiKey; alternatives produce OR; conflicting registrations remain unresolved.
-- [ ] Run Express auth/OpenAPI tests, review, commit `feat: Passport 전략 설정과 토큰 추출기를 OpenAPI 인증 방식에 반영`.
+- [x] Run Express auth/OpenAPI tests, review, commit `feat: Passport 전략 설정과 토큰 추출기를 OpenAPI 인증 방식에 반영`.
 
 ## 7. Authentication error forwarding
 
 Implemented and verified: 122 targeted Passport tests and 813 broad Node/Next/IR/sensitive tests. Private operation error contexts conservatively cover route, mount and chain registrations; only proven terminal/forwarding synchronous handlers close an error path. Reassigned bindings and truncated array membership cannot prove closure. Public response/privacy metadata stays separate.
 
-- [ ] Extend `test_node_express_passport_callback.py`.
-- [ ] Modify `passport_callback.py` and the error middleware handoff.
-- [ ] Model returned `next(err)` as an error transition, confirming rejection only when every applicable ordered error handler prevents normal continuation. Terminal response/default Express error behavior may be used when proven; a handler calling `next()` must not become mandatory authentication.
+- [x] Extend `test_node_express_passport_callback.py`.
+- [x] Modify `passport_callback.py` and the error middleware handoff.
+- [x] Model returned `next(err)` as an error transition, confirming rejection only when every applicable ordered error handler prevents normal continuation. Terminal response/default Express error behavior may be used when proven; a handler calling `next()` must not become mandatory authentication.
 - Regression callback: `if(err) return next(err); if(!user) return res.sendStatus(401); next();`; terminal rejection and swallowing-error variants must differ conservatively.
-- [ ] Run callback/auth tests, review, commit `feat: Express 인증 콜백의 오류 전달과 오류 처리 흐름 분석`.
+- [x] Run callback/auth tests, review, commit `feat: Express 인증 콜백의 오류 전달과 오류 처리 흐름 분석`.
 
 ## 8. Passport login callbacks
 
-- [ ] Extend callback tests and `passport_callback.py`.
-- [ ] Follow `req.logIn(user, callback)` / `req.login` success and failure branches; no success before completion, no acceptance of unread callback effects.
+Implemented and verified: 238 focused authentication/contracts and 859 Node/Next/IR/sensitive tests. Login completion owns success, and a private registration context separates error closure from stale or unproven wrapper identity. Optional missing-user dispatch remains optional; premature dispatch and unsupported callback effects stay unknown.
+
+- [x] Extend callback tests and `passport_callback.py`.
+- [x] Follow `req.logIn(user, callback)` / `req.login` success and failure branches; no success before completion, no acceptance of unread callback effects.
 - Regression: user missing =>401, login failure=>terminal error, login success=>next. Calling next before completion stays unknown.
-- [ ] Run callback/auth tests, review, commit `feat: Passport 로그인 콜백의 인증 성공·실패 흐름 분석`.
+- [x] Run callback/auth tests, review, commit `feat: Passport 로그인 콜백의 인증 성공·실패 흐름 분석`.
 
 ## 9. Authentication source helpers and async callbacks
 

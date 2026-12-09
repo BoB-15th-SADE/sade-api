@@ -7,6 +7,7 @@ bodies. Dynamic paths are reported as unresolved routes; nothing is invented.
 import copy
 import hashlib
 import re
+from dataclasses import dataclass
 
 from .node_index import text, line_of, string_value, param_patterns
 from .node_eval import (Ctx, Const, Unknown, ObjV, ArrV, FuncV, ModuleV, ExtV, ClassV, InstV, CallV, MemberV, RouterV, why,
@@ -170,6 +171,12 @@ def words_name(method, path):
     return name
 
 
+@dataclass(frozen=True)
+class AuthRegistrationContext:
+    handlers: tuple | None = ()
+    uncertain_wrappers: frozenset = frozenset()
+
+
 class ExpressBuilder:
     def __init__(self, adapter):
         self.a = adapter
@@ -217,7 +224,7 @@ class ExpressBuilder:
                         ') is not mounted by any scanned app.use(); paths are relative to the router.'}
             if self.ir is not None: self.ir.root(r, service, r.kind)
             try:
-                ops += self.walk(r, '', [], ([], []), (), service, note, r)
+                ops += self.walk(r, '', [], ([], AuthRegistrationContext()), (), service, note, r)
             except Exception as exc:            # one bad router must not abort the scan
                 self.error_diag(exc, r.file, r.node, 'router walk')
         return ops
@@ -437,15 +444,25 @@ class ExpressBuilder:
 
     def auth_error_context(self, inherited, registrations):
         """All possible error handlers on this mount chain, or None for an unread layer."""
-        if inherited is None:
-            return None
-        handlers = list(inherited)
+        closed = inherited.handlers is not None
+        handlers = list(inherited.handlers or ())
+        uncertain = set(inherited.uncertain_wrappers)
 
-        def collect(value, depth):
+        def collect(value, depth, untrusted):
             value = self.ev.deref(value)
             if isinstance(value, ArrV):
-                return (depth < 6 and value.complete and not getattr(value, 'membership_mutated', False)
-                        and all(collect(item, depth + 1) for item in value.items))
+                if depth >= 6:
+                    return False
+                untrusted = untrusted or not value.complete or getattr(value, 'membership_mutated', False)
+                known = not untrusted
+                for item in value.items:
+                    if not collect(item, depth + 1, untrusted):
+                        known = False
+                return known
+            if untrusted:
+                if isinstance(value, FuncV):
+                    uncertain.add((value.file.rel, value.node.id))
+                return False
             if isinstance(value, FuncV):
                 params = param_patterns(value.node)
                 # Express tests Function.length, which stops at the first default or rest.
@@ -468,10 +485,10 @@ class ExpressBuilder:
 
         from .passport_strategies import reassigned_binding
         for event in registrations:
-            if any(reassigned_binding(self.ev, node, event['ctx']) or not collect(value, 0)
-                   for node, value in event['args']):
-                return None
-        return handlers
+            for node, value in event['args']:
+                if not collect(value, 0, reassigned_binding(self.ev, node, event['ctx'])):
+                    closed = False
+        return AuthRegistrationContext(tuple(handlers) if closed else None, frozenset(uncertain))
 
     def error_handler_info(self, fv, e):
         facts = HandlerFacts()
@@ -953,6 +970,9 @@ class ExpressBuilder:
         for d in mws:
             self.apply_middleware(d, facts, op)
         response_handlers, auth_errors = errs
+        if fv is not None and op.get('handler_wrappers'):
+            # handler_of can expose an argument without proving the registered factory invokes it.
+            auth_errors = AuthRegistrationContext(auth_errors.handlers, auth_errors.uncertain_wrappers | {(fv.file.rel, fv.node.id)})
         self.assemble(op, facts, path, verb, response_handlers)
         self.required_upload(op, fv, facts)
         self.parser_media(op, mws, verb)
