@@ -62,7 +62,8 @@ def rejection(node, frame):
     return None
 
 
-def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, route=None):
+def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, route=None, *, express=False,
+                  express_middleware=False):
     """`wrapped_by`: callee of the exported call whose function argument is the handler (`export const GET = auth(...)`).
     `open_path`: no wrapper or middleware on the route's path is left unread, so "anonymous" may be concluded.
     `route`: (method, path) of the operation, for conditions that compare the request's method and path to a static list."""
@@ -73,6 +74,7 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
     # `opaque`: something reached may decide access but is not read (an unresolved helper, a header or cookie read, a cut
     # budget, a 401/403). It only blocks "anonymous". `deep` also walks nested functions for that conclusion.
     opaque = deep = False
+    express_opaque = False
     seen = {}
     throwing = {}  # inspect key -> the function throws when the credential is missing or invalid
 
@@ -137,6 +139,8 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
             return THROWN.get(path[-1]) if module == "next/navigation" and len(path) == 1 else None
 
         def denial(node):
+            if express and not throw_only:
+                return express_rejection(node, frame)
             return thrown(node) if throw_only else rejection(node, frame) or thrown(node)
 
         def falsy_return(node):
@@ -204,6 +208,11 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
             sub.req = {text(p, target.file.src) for i, p, *_ in param_patterns(target.node)
                        if p is not None and p.type == "identifier" and i < len(args)
                        and text(args[i], src) in frame.req}
+            if express:
+                for kind in ("res", "nxt"):
+                    setattr(sub, kind, {text(p, target.file.src) for i, p, *_ in param_patterns(target.node)
+                                      if p is not None and p.type == "identifier" and i < len(args)
+                                      and text(args[i], src) in getattr(frame, kind)})
             # Constant arguments, so a helper's `if (flag) throw error` is decided for this call.
             sub.args = {text(p, target.file.src): value for i, p, *_ in param_patterns(target.node)
                         if p is not None and p.type == "identifier" and i < len(args)
@@ -362,9 +371,17 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
             if node.type == "identifier":
                 binding = adapter.ix.lookup(fv.file, node, text(node, src))
                 return aliases.get(binding.node.id) if binding else None
+            if express and node.type == "subscript_expression":
+                obj, key = node.child_by_field_name("object"), node.child_by_field_name("index")
+                if string_value(key, src) == "authorization" and any(text(obj, src) == r + ".headers" for r in frame.req):
+                    return "authorization_header"
             if node.type == "member_expression":
                 obj = node.child_by_field_name("object")
                 prop = text(node.child_by_field_name("property"), src)
+                if express and prop in {"user", "auth"} and text(obj, src) in frame.req:
+                    return "session_or_token"
+                if express and prop == "user" and any(text(obj, src) == r + ".session" for r in frame.req):
+                    return "session_or_token"
                 if prop == "authorization" and any(text(obj, src) == r + ".headers" for r in frame.req):
                     return "authorization_header"
                 if any(text(obj, src) == r + ".cookies" for r in frame.req) and CREDENTIAL_COOKIE.search(prop):
@@ -389,10 +406,19 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                     call_roles[node.id] = summary["roles"]
                     return summary["origin"]
             args = adapter.ev.args_of(node)
+            if express and fn.type == "member_expression" and text(fn.child_by_field_name("object"), src) in frame.req:
+                prop = text(fn.child_by_field_name("property"), src)
+                if prop == "isAuthenticated":
+                    return "session_or_token"
+                name = string_value(args[0], src) if args else None
+                if prop in {"get", "header"} and isinstance(name, str) and name.lower() not in PLAIN_HEADERS:
+                    return "authorization_header" if name.lower() == "authorization" else "request_header"
             if args and fn.type == "member_expression":
                 receiver = text(fn.child_by_field_name("object"), src)
                 prop = text(fn.child_by_field_name("property"), src)
                 name = string_value(args[0], src)
+                if express and prop in {"get", "header"} and receiver in frame.req and isinstance(name, str) and name.lower() == "authorization":
+                    return "authorization_header"
                 if prop == "get" and isinstance(name, str):
                     if name.lower() == "authorization" and any(receiver == r + ".headers" for r in frame.req):
                         return "authorization_header"
@@ -473,8 +499,18 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                 checks.add((*where, "401"))
                 required = True
 
+        def guarded_response(node):
+            parent = node.parent
+            while parent is not None and parent != body:
+                if parent.type == "if_statement" and missing_credential(parent.child_by_field_name("condition")):
+                    branch = parent.child_by_field_name("consequence")
+                    if branch is not None and branch.start_byte <= node.start_byte < branch.end_byte and express_rejection(branch, frame):
+                        return True
+                parent = parent.parent
+            return False
+
         def walk(n, linear):
-            nonlocal required, uncertain_use, opaque
+            nonlocal required, uncertain_use, opaque, express_opaque
             if n is None or n.id in skip or n.type in NESTED and not deep:
                 return
             if n.type in NESTED:
@@ -497,9 +533,15 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                         linear = False
                     if child.type in ("try_statement", "switch_statement", "for_statement", "while_statement"):
                         linear = False
+                    if express and any(text(call.child_by_field_name("function"), src) in frame.nxt
+                                       for call in own_nodes(child, "call_expression")):
+                        linear = False
                 return
             if n.type == "variable_declarator":
                 value = n.child_by_field_name("value")
+                pattern = n.child_by_field_name("name")
+                if express and pattern is not None and pattern.type == "identifier" and text(value, src) in frame.nxt:
+                    frame.nxt.add(text(pattern, src))
                 origin = credential(value)
                 if origin and n.parent.type == "lexical_declaration" and n.parent.children[0].type == "const":
                     aliases[n.id] = origin
@@ -520,6 +562,9 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                 origin = missing_credential(test)
                 consequence = n.child_by_field_name("consequence")
                 denied = denial(consequence)
+                if express and origin and not denied and (rejection(consequence, frame) in {"401", "403"}
+                                                         or express_rejection(consequence, frame, complete=False)):
+                    express_opaque = True
                 if denied and "process.env" in text(test, src):
                     opaque = True
                 if origin and denied in {"401", "403", "credential_check"}:
@@ -567,6 +612,22 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                 origin = credential(n)
                 callee = adapter.ev.ev(n.child_by_field_name("function"), frame.ctx) if n.type == "call_expression" else None
                 module, path = export_path(callee)
+                if express and n.type == "member_expression" and text(n.child_by_field_name("object"), src) in frame.req:
+                    if text(n.child_by_field_name("property"), src) in {"session", "signedCookies"}:
+                        opaque = True
+                if express and n.type == "call_expression":
+                    fn = n.child_by_field_name("function")
+                    if express_middleware and not required and fn is not None and fn.type == "member_expression":
+                        name = text(fn, src)
+                        if any(name.startswith(r + ".") for r in frame.res) and text(
+                                fn.child_by_field_name("property"), src) in {"send", "json", "jsonp", "end", "redirect", "render", "sendStatus"}:
+                            if not guarded_response(n):
+                                express_opaque = True
+                    if fn is not None and fn.type == "member_expression" and text(fn.child_by_field_name("object"), src) in frame.req:
+                        if text(fn.child_by_field_name("property"), src) in {"get", "header"}:
+                            args = adapter.ev.args_of(n)
+                            if not args or string_value(args[0], src) is None:
+                                express_opaque = True
                 if module == "@clerk/nextjs/server" and path[-2:] == ("auth", "protect"):
                     checks.add((fv.file.rel, line_of(n), "credential_check"))
                     sources.add("session_or_token")
@@ -588,6 +649,10 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                         thrown_by(whole)
                 elif n.type == "call_expression":
                     target = adapter.ev.deref(callee)
+                    if express and text(n.child_by_field_name("function"), src) in frame.nxt:
+                        if adapter.ev.args_of(n):
+                            express_opaque = True
+                        return
                     if isinstance(target, FuncV):
                         # A helper's returned denial is effective only when the caller returns it. A thrown one
                         # (redirect(), notFound()) is also effective when the caller awaits it as a statement.
@@ -595,6 +660,8 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                             n.parent.type == "await_expression" and n.parent.parent is not None
                             and n.parent.parent.type == "expression_statement")
                         effective = True if n.parent.type == "return_statement" else "throw" if statement else False
+                        if express and effective is not True and any(text(arg, src) in frame.nxt for arg in adapter.ev.args_of(n)):
+                            express_opaque = True
                         sub = helper_frame(target, n)
                         inspect(target, sub, set(), depth + 1, (effective if mandatory is True else "throw" if effective and mandatory else False) if linear else False)
                         if whole and linear and any(
@@ -603,6 +670,8 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                             thrown_by(whole)
                     elif unresolved(n, callee):
                         opaque = True
+                        if express:
+                            express_opaque = True
             for child in n.named_children:
                 walk(child, linear and n.type not in ("catch_clause", "ternary_expression", "switch_statement",
                                                        "for_statement", "while_statement", "binary_expression"))
@@ -702,7 +771,7 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
         for fv, skip in functions:
             if isinstance(fv, FuncV):
                 inspect(fv, entry_frame(fv), skip, 0, True)
-        return sources or checks or authorization or uncertain_use or opaque
+        return sources or checks or authorization or uncertain_use or opaque or express_opaque
 
     found = run()
     ambiguous = uncertain_use or authorization or "token_verification" in sources or any(
@@ -712,6 +781,8 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                 "declarations": [{"name": name, "values": [], "source": {"file": f, "line": line}}
                                  for (f, line), name in sorted(ends.items())],
                 "checks": [{"file": f, "line": line, "kind": kind} for f, line, kind in sorted(checks)]}
+    if express and express_opaque:
+        evidence["mode"] = "unknown"
     authorization_rows = list(authorization.values())
     # A wrong "anonymous" is worse than "unknown": it needs the handler read, nothing found in it, in nested callbacks,
     # in the helpers they call or on the rest of the path, and no helper left unread.
@@ -721,3 +792,52 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
         if not run():
             evidence["mode"] = "anonymous"
     return evidence, authorization_rows
+
+
+def express_rejection(node, frame, *, complete=True):
+    """Only a returned, completed response blocks Express's next handler."""
+    if node is None:
+        return None
+    src = frame.file.src
+    statements = [x for x in node.named_children if x.type != "comment"] if node.type == "statement_block" else [node]
+    if not statements or statements[-1].type != "return_statement":
+        return None
+    # Calling next inside the rejecting branch has already handed control on.
+    stack = list(statements)
+    dispatch = set(frame.nxt)
+    nodes = []
+    while stack:
+        cur = stack.pop()
+        if cur.type in NESTED:
+            continue
+        nodes.append(cur)
+        stack.extend(cur.named_children)
+    for _ in range(8):
+        before = set(dispatch)
+        for cur in nodes:
+            if cur.type == "variable_declarator" and text(cur.child_by_field_name("value"), src) in dispatch:
+                dispatch.add(text(cur.child_by_field_name("name"), src))
+        if before == dispatch:
+            break
+    if any(cur.type == "call_expression" and text(cur.child_by_field_name("function"), src) in dispatch for cur in nodes):
+        return None
+    returned = statements[-1]
+    expression = returned.named_children[0] if returned.named_children else (
+        statements[-2].named_children[0] if len(statements) > 1 and statements[-2].type == "expression_statement" else None)
+    if expression is None or expression.type != "call_expression":
+        return None
+    function = expression.child_by_field_name("function")
+    if function is None or function.type != "member_expression":
+        return None
+    method = text(function.child_by_field_name("property"), src)
+    if method not in {"end", "send", "json", "jsonp", "sendStatus"} and (complete or method != "status"):
+        return None
+    name = text(function, src)
+    if not any(name.startswith(r + ".") for r in frame.res):
+        return None
+    if method in {"sendStatus", "status"}:
+        args = expression.child_by_field_name("arguments")
+        value = text(args.named_children[0], src) if args is not None and args.named_children else ""
+        return value if value in {"401", "403"} else None
+    match = re.search(r"\.status\s*\(\s*(401|403)\s*\)", name)
+    return match[1] if match else None

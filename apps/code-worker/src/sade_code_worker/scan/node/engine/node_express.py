@@ -453,7 +453,8 @@ class ExpressBuilder:
         f = ctx.file
         v = self.ev.deref(v) if isinstance(v, ModuleV) else v
         label = text(node, f.src)[:120] if node is not None else '?'
-        d = {'name': re.sub(r'\s+', ' ', label), 'kind': 'other', 'values': [], 'evidence': f.evidence(node, 'route-middleware') if node is not None else None}
+        d = {'name': re.sub(r'\s+', ' ', label), 'kind': 'other', 'values': [], 'value': v,
+             'evidence': f.evidence(node, 'route-middleware') if node is not None else None}
         if isinstance(v, FuncV) and len(param_patterns(v.node)) == 4:
             d['error_handler'] = True
             return d
@@ -882,6 +883,8 @@ class ExpressBuilder:
         if not op.get('tags'): op['tags'], op['tag_origin'] = ['default'], 'fallback'
         op.setdefault('access', {'authentication_declared': False, 'authorization_declared': False, 'rate_limited': False, 'requirements': [],
                                  'wrappers': [], 'basis': 'Access analysis did not complete for this operation.'})
+        op.setdefault('auth_evidence', {'mode': 'unknown', 'conditions': ['express_analysis_incomplete'],
+                                        'declarations': [], 'checks': []})
         return op
 
     def fill(self, op, e, hnode, hval, fv, mws, errs, path, verb, router):
@@ -902,6 +905,8 @@ class ExpressBuilder:
         self.documentation(op, fv, e, hnode)
         self.tags(op, fv, e, router)
         self.access(op, mws, service)
+        from .express_auth import analyze
+        op['auth_evidence'] = analyze(self, fv, mws)
         self.a.middleware_descs[op['id']] = (list(mws), list(errs))   # code-worker: privacy follows them too
 
     # ---------- middleware effects ----------
