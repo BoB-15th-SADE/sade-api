@@ -104,6 +104,9 @@ export interface CsvUpload {
   older_than_retention?: number | null;
   // 12-06: rows not found in ClickHouse after the send (CsvSent.rows_unconfirmed). null: uploaded before it was kept.
   rows_unconfirmed?: number | null;
+  // 12-09: the service.name values the upload still has stored, most rows first ('' when the lines had none). null:
+  // cancelled, or ClickHouse did not answer.
+  services?: { name: string; rows: number }[] | null;
 }
 
 export type StoredSource = 'csv' | 'syslog' | 'kafka';

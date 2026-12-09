@@ -130,19 +130,35 @@ def record_upload(conn, *, file_name: str, profile: str, since: str, until: str,
     return int(row[0]) if row else None
 
 
-def uploads(conn, limit: int = UPLOADS_SHOWN) -> list[dict]:
+SERVICES_SHOWN = 3
+UPLOAD_SERVICES_SQL = (f"SELECT `service.name` AS name, count() AS rows FROM logs FINAL WHERE {UPLOAD_WHERE}"
+                       f" GROUP BY name ORDER BY rows DESC, name LIMIT {SERVICES_SHOWN + 1}")
+
+
+def uploads(conn, limit: int = UPLOADS_SHOWN, cfg=None) -> list[dict]:
     """The newest uploads, cancelled ones too. rows_already_sent, rows_empty, older_than_retention and
-    rows_unconfirmed are None on uploads stored before they were kept."""
+    rows_unconfirmed are None on uploads stored before they were kept. With cfg, `services` is the service.name
+    values an upload still has stored, most rows first ('' when the lines had none): every file of one kind is
+    often named access.log, and the name is what tells them apart. None when cancelled or ClickHouse cannot answer."""
     tables(conn)
     rows = conn.execute(
         """SELECT id, file_name, rows_in_file, rows_stored, time_mapped, created_at, deleted_at, deleted_rows,
-                  rows_already_sent, rows_empty, older_than_retention, rows_unconfirmed
+                  rows_already_sent, rows_empty, older_than_retention, rows_unconfirmed, since, until
            FROM ops.log_csv_upload ORDER BY created_at DESC, id DESC LIMIT %s""", (limit,)).fetchall()
     return [{"id": i, "file_name": f, "rows_in_file": n, "rows_stored": s, "time_mapped": tm,
              "created_at": c.isoformat(), "deleted_at": d.isoformat() if d else None, "deleted_rows": dr,
              "rows_already_sent": already, "rows_empty": empty, "older_than_retention": older,
-             "rows_unconfirmed": unconfirmed}
-            for i, f, n, s, tm, c, d, dr, already, empty, older, unconfirmed in rows]
+             "rows_unconfirmed": unconfirmed,
+             "services": None if d or cfg is None else _upload_services(since, until, cfg)}
+            for i, f, n, s, tm, c, d, dr, already, empty, older, unconfirmed, since, until in rows]
+
+
+def _upload_services(since: str, until: str, cfg) -> list[dict] | None:
+    try:
+        found = clickhouse.query(UPLOAD_SERVICES_SQL, {"since": since, "until": until}, cfg=cfg)
+    except (urllib.error.URLError, TimeoutError, ConnectionError):
+        return None
+    return [{"name": row["name"], "rows": int(row["rows"])} for row in found]
 
 
 def upload_summary(conn) -> dict:

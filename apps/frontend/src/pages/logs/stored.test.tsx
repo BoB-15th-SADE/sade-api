@@ -193,8 +193,8 @@ describe('CSV upload counts', { timeout: 20_000 }, () => {
     const gateway = screen.getByText('gateway.csv').closest('tr')!;
     expect(within(gateway).getByText('3')).toBeInTheDocument();
     expect(within(gateway).getByText('2 empty')).toBeInTheDocument();
-    // an upload from before the counts were kept shows a dash, not 0
-    expect(within(screen.getByText('old.csv').closest('tr')!).getByText('—')).toBeInTheDocument();
+    // an upload from before the counts were kept shows a dash, not 0 (a cancelled one has no service names either)
+    expect(within(screen.getByText('old.csv').closest('tr')!).getAllByText('—')).toHaveLength(2);
   });
 
   it('still lists uploads from a backend without the summary', async () => {

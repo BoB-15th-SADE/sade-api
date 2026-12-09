@@ -927,8 +927,9 @@ ARRIVED_LINES = ("SELECT uniqExact(`service.name`, `@timestamp`, content_hash) A
 
 @router.get("/csv/uploads")
 def csv_uploads():
+    cfg = settings_module.load()
     with db.connect() as conn:
-        return {"uploads": log_store.uploads(conn), "summary": log_store.upload_summary(conn)}
+        return {"uploads": log_store.uploads(conn, cfg=cfg), "summary": log_store.upload_summary(conn)}
 
 
 @router.delete("/csv/uploads/{upload_id}")

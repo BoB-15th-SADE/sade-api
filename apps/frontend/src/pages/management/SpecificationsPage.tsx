@@ -88,6 +88,8 @@ function SameServiceSuggestion({ service }: { service: string }) {
 
 function SpecificationBody({ item, onClose, onRenamed }: { item: Specification; onClose: () => void; onRenamed: (service: string) => void }) {
   const t = useT(), converted = item.conversion_status === 'converted';
+  // Service, Source and Status stay English elsewhere (menu words); here they label a spec's own facts, as the table's headers.
+  const { lang } = useLang(), label = (name: string) => lang === 'ko' ? koUploadHeaders[name] ?? t(name) : t(name);
   const doc = useManagement<Json>(`/specs/${item.spec_id}${converted ? '/converted' : ''}`);
   const rename = useManagementWrite<{ service: string }>('PATCH', `/specs/${item.spec_id}/service`);
   const [editing, setEditing] = useState(false), [service, setService] = useState(item.service);
@@ -104,7 +106,7 @@ function SpecificationBody({ item, onClose, onRenamed }: { item: Specification; 
   return <Editor title="Specification details" onClose={onClose}>
     <div className="mb-4 grid gap-4">
       <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm">
-        <dt className="text-muted-foreground">{t('Service')}</dt><dd className="font-medium">{editing ?
+        <dt className="text-muted-foreground">{label('Service')}</dt><dd className="font-medium">{editing ?
           <form className="flex flex-wrap items-center gap-2" onSubmit={saveService}>
             <Input className="w-auto min-w-40 flex-1" aria-label={t('Service name')} value={service} maxLength={128} onChange={e => setService(e.target.value)} required />
             <div className="flex gap-2"><Button type="submit" size="sm" disabled={!service.trim() || service.trim() === item.service || rename.isPending}>{t('Save service name')}</Button>
@@ -113,8 +115,8 @@ function SpecificationBody({ item, onClose, onRenamed }: { item: Specification; 
           </form> : <div className="flex flex-wrap items-center gap-2"><span>{item.service}</span>{item.source === 'upload' &&
             <Button type="button" size="icon-sm" variant="ghost" aria-label={t('Edit service name')} title={t('Edit service name')} onClick={() => setEditing(true)}><Pencil className="size-4" /></Button>}</div>}</dd>
         <dt className="text-muted-foreground">{t('Version')}</dt><dd>{item.info.version} <span className="text-xs text-muted-foreground">OpenAPI {item.openapi}</span></dd>
-        <dt className="text-muted-foreground">{t('Source')}</dt><dd><Origin item={item} /></dd>
-        <dt className="text-muted-foreground">{t('Status')}</dt><dd><Status item={item} /></dd>
+        <dt className="text-muted-foreground">{label('Source')}</dt><dd><Origin item={item} /></dd>
+        <dt className="text-muted-foreground">{label('Status')}</dt><dd><Status item={item} /></dd>
         {item.original_sha256 && <><dt className="text-muted-foreground">SHA-256</dt><dd className="font-mono text-xs [overflow-wrap:anywhere]">{item.original_sha256}</dd></>}
       </dl>
       <div className="flex flex-wrap gap-x-4 gap-y-2"><Download href={`/api/v1/specs/${item.spec_id}`} name={`${item.service}-${item.original_sha256 ? 'original' : 'openapi'}.json`} />{converted && <Download href={`/api/v1/specs/${item.spec_id}/converted`} name={`${item.service}-sade.json`} />}</div>

@@ -382,6 +382,11 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
           workflow.mutate(target);
         }}>{t('Generate CI workflow')}</Button> : null}
         <Button disabled={busy || !selectedCount || Object.values(selected).some(b => !b.trim())} onClick={() => void scanSelected()}>{t(submitting ? 'Requesting…' : 'Scan selected')}</Button></div></div>
+      {/* The two build buttons are named by what they make, not what it is for: say both, before anyone clicks. */}
+      {(!source.authenticated || ownerUrl) && <p className="m-0 grid gap-0.5 text-xs text-muted-foreground" data-ci-help="">
+        <span>{t('Generate CI workflow: a GitHub Actions file to add to the selected repository. Each build and deploy then records which APIs the built app really registers. Spring Boot (Maven) and npm repositories only.')}</span>
+        {source.authenticated && <span>{t('Deployment evidence settings: read that deploy record when the repository is scanned, so APIs in code that are not deployed are told apart. Off by default.')}</span>}
+      </p>}
       <AnimatePresence initial={false}>{!!queued && <motion.div key="queued" className="overflow-hidden" {...reveal}><Note>{t('Scan requests queued')}: {queued}</Note></motion.div>}{batchError && <motion.div key="error" className="overflow-hidden" {...reveal}><Note error>{batchError}</Note></motion.div>}</AnimatePresence>
     </div>
     {repos.isLoading ? <Loading /> : repos.error ? <ErrorState error={repos.error} what="repositories" onRetry={() => void repos.refetch()} message={!source.authenticated && repos.error instanceof ApiError && repos.error.problem.detail === 'GitHub API returned HTTP 403' ? 'GitHub의 비인증 REST API는 요청 IP당 시간당 60회로 제한됩니다.' : undefined} /> : !rows.length ? <Empty title="No repositories" text={ownerUrl ? 'No repositories are available for this organization or user.' : source.authenticated ? 'This token cannot read any repository. Grant it access in GitHub and refresh.' : 'Enter a public repository URL to choose a branch.'} /> :

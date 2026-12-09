@@ -128,6 +128,12 @@
   "Pages Router"
  ],
  "exact": {
+  "Generate CI workflow: a GitHub Actions file to add to the selected repository. Each build and deploy then records which APIs the built app really registers. Spring Boot (Maven) and npm repositories only.": "CI 워크플로 생성: 선택한 저장소에 넣을 GitHub Actions 파일을 만듭니다. 넣으면 빌드와 배포 때마다 실제로 만들어진 앱이 등록하는 API를 기록합니다. Spring Boot(Maven), npm 저장소만 됩니다.",
+  "Deployment evidence settings: read that deploy record when the repository is scanned, so APIs in code that are not deployed are told apart. Off by default.": "배포 근거 설정: 저장소를 스캔할 때 그 배포 기록을 함께 읽어, 코드에는 있지만 배포되지 않은 API를 구분합니다. 기본은 꺼져 있습니다.",
+  "None stored": "저장된 행 없음",
+  "No service name": "서비스 이름 없음",
+  "and more": "외 더 있음",
+  "A service name rule analyzes these rows as {service}. The stored rows keep the name they were sent with.": "서비스 이름 규칙에 따라 이 행들은 {service}(으)로 분석합니다. 저장된 로그는 보낼 때의 이름을 그대로 둡니다.",
   "Latest scan": "최신 스캔",
   "Scan selection for {repo}": "{repo} 스캔 선택",
   "Gateway rules for {repo}": "{repo} 게이트웨이 규칙",
