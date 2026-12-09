@@ -22,7 +22,8 @@ SOURCE_EXT = {'.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'js', '.ts': 'ts'
 RESOLVE_EXT = ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.d.ts')
 EXCLUDED_DIRS = {'node_modules', 'dist', 'build', 'coverage', 'out', '.next', '.nuxt', '.output', '.svelte-kit',
                  'bower_components', 'jspm_packages', '.turbo', '.cache', '.yarn', '.pnpm-store', 'tmp', 'temp',
-                 '.serverless', '.aws-sam', 'cdk.out', 'storybook-static', 'public', 'static', 'assets', 'vendor'}
+                 '.serverless', '.aws-sam', 'cdk.out', 'storybook-static', 'vendor'}
+PACKAGE_STATIC_DIRS = {'public', 'static', 'assets'}
 TEST_DIRS = {'test', 'tests', '__tests__', '__mocks__', 'e2e', 'spec', 'specs', 'cypress', 'playwright', 'test-utils',
              '__fixtures__', 'testing'}
 # Test harness folders kept next to a package.json (nestjs/nest integration/): only at a package root, where they
@@ -266,6 +267,9 @@ class NodeIndex:
             return False
         if name.startswith('.') and name not in ('.',): return True
         if name in self.excluded: return True
+        if name in PACKAGE_STATIC_DIRS and path is not None:
+            return ((path.parent == self.root or (path.parent / 'package.json').is_file())
+                    and not (path / 'package.json').is_file())
         if not self.include_tests and name in TEST_DIRS:
             # code-worker: a folder with its own package.json is a workspace package (libs/spec), not a test folder
             return not (path is not None and (path / 'package.json').is_file())
@@ -372,6 +376,17 @@ class NodeIndex:
         self._load_tsconfigs()
 
     # ---------- file-level index ----------
+    def parse_config(self, rel, source):
+        """Index config exports without treating the config as application code."""
+        path = self.root / rel
+        language = SOURCE_EXT[path.suffix]
+        tree = self._parsers[language].parse(source)
+        if tree.root_node.has_error:
+            return None
+        file = NodeFile(rel, path, source, language, tree)
+        self._index_file(file)
+        return file
+
     def _index_file(self, f):
         src = f.src
         for stmt in f.root.named_children:

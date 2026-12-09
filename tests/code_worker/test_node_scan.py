@@ -272,10 +272,11 @@ def test_express_access_keeps_only_evidence_based_controls():
     apis = _apis(_scan(EXPRESS))
     post = apis[("orders", "POST", "/api/orders")]["code"]
     # passport.authenticate is an authentication library; requireAdmin is only a name
-    assert [item["name"] for item in post["access"]] == ["passport.authenticate('jwt', { session: false })"]
+    # the name alone, as the other languages give it; its strategy is in the arguments
+    assert [item["name"] for item in post["access"]] == ["passport.authenticate"]
     assert post["access"][0]["arguments"] == ["jwt"]
     declared = [item["name"] for item in post["access_declarations"]["items"]]
-    assert declared == ["passport.authenticate('jwt', { session: false })", "requireAdmin"]
+    assert declared == ["passport.authenticate", "requireAdmin"]
     # checkToken reads the Authorization header itself
     get = apis[("orders", "GET", "/api/orders/{id}")]["code"]
     assert [item["name"] for item in get["access"]] == ["checkToken"]
@@ -353,7 +354,7 @@ def test_nest_module_graph_decides_registered_controllers():
                for issue in issues)
     cats = apis[("catalog", "GET", "/api/cats/{id}")]["code"]
     assert cats["framework"] == "nestjs" and cats["language"] == "typescript"
-    assert [item["name"] for item in cats["access"]] == ["AuthGuard('jwt')"]
+    assert [(item["name"], item["arguments"]) for item in cats["access"]] == [("AuthGuard", ["jwt"])]
 
 
 def test_nest_entrypoint_binds_prefixes_to_their_own_application_instances():
@@ -934,6 +935,22 @@ app.listen(3000);
                        ('/tenants/{tenant}/items', '/tenant')}
     files['app.js'] = script.replace('next();', "req.params.tenant = 'default'; next();")
     assert ('/items', '/tenant') in paths()
+
+
+def test_nested_asset_directories_can_own_mounted_routes():
+    folders = ("public", "assets", "static")
+    files = {"package.json": json.dumps({"name": "catalog", "scripts": {"start": "node app.js"},
+                                         "dependencies": {"express": "4"}}),
+             "app.js": "const app = require('express')();\n" + "\n".join(
+                 f"app.use('/{name}', require('./src/{name}/routes'));" for name in folders
+             ) + "\napp.listen(3000);"}
+    for name in folders:
+        files[f"src/{name}/routes.js"] = ("const router = require('express').Router();"
+                                         "router.get('/items', (req, res) => res.end()); module.exports = router;")
+    files["app.js"] += "\napp.use('/static-copy', require('./public/routes'));"
+    files["public/routes.js"] = files["src/public/routes.js"]
+    files["src/public/unused.js"] = files["src/public/routes.js"].replace("/items", "/unused")
+    assert set(_apis(_scan(files))) == {("catalog", "GET", f"/{name}/items") for name in folders}
 
 
 def test_a_package_root_integration_folder_is_test_code_but_src_integration_is_source():

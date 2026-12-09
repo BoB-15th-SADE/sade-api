@@ -3,6 +3,61 @@ import json
 from tests.code_worker.test_next_app_router import package, scan
 
 
+def test_next_inline_json_fields_require_an_awaited_request_body():
+    [row] = scan({"package.json": package("web"), "app/inquiries/route.ts": """
+export async function POST(req: Request) {
+  const email = (await req.json()).email;
+  const phone = ((await req.json()) as Record<string, unknown>)['phone'];
+  req.json().then(console.log);
+  (await fetch('/other')).status;
+  (await req.json())[dynamicKey];
+  { const req = new Response('{}'); (await req.json()).other; }
+  return Response.json({ok: true});
+}"""})["code_inventory.json"]["apis"]
+    schema = row["fields"]["request"]["body"]["content"][0]["schema"]
+    assert set(schema.get("properties", {})) == {"email", "phone"}
+
+
+def test_next_authorization_header_compared_with_a_string():
+    header = "req.headers.get('Authorization')"
+    cases = {
+        "token": (f"!token || {header} !== 'Bearer ' + token", True),
+        "reverse": (f"`Bearer ${{token}}` !== {header}", True),
+        "nullable": (f"{header} !== req.headers.get('x-token')", False),
+        "conditional": (f"debug && {header} !== 'token'", False),
+        "unrelated": ("req.headers.get('x-name') !== 'staff'", False),
+        "fallback": (f"({header} || 'public') !== 'public'", False),
+    }
+    files = {"package.json": package("web")}
+    for name, (condition, _) in cases.items():
+        files[f"app/{name}/route.ts"] = (
+            "export function GET(req) { const token = process.env.QA_TOKEN;"
+            f"if ({condition}) return new Response(null, {{status: 401}});"
+            "return Response.json({ok: true}); }")
+    rows = scan(files)["code_inventory.json"]["apis"]
+    required = {row["path"] for row in rows if row["code"]["auth_evidence"]["mode"] == "required"}
+    assert required == {"/" + name for name, (_, mandatory) in cases.items() if mandatory}
+
+
+def test_next_request_type_comes_from_a_rejecting_input_guard():
+    cases = {
+        "guard": ("", "typeof value !== 'string' || !value.includes('@')", 400, "string"),
+        "conditional": ("", "flag && typeof value !== 'string'", 400, None),
+        "fallback": ("if (preview) return Response.json({});", "typeof value !== 'string'", 422, None),
+        "accepts": ("", "typeof value !== 'string'", 200, None),
+    }
+    files = {"package.json": package("web")}
+    for name, (prefix, condition, status, _) in cases.items():
+        files[f"app/{name}/route.ts"] = (
+            "export async function POST(req){ const value=(await req.json()).email;"
+            f"{prefix} if ({condition}) return Response.json({{}}, {{status:{status}}});"
+            "return Response.json({ok:true}); }")
+    rows = scan(files)["code_inventory.json"]["apis"]
+    actual = {row["path"]: row["fields"]["request"]["body"]["content"][0]["schema"]["properties"]["email"].get("type")
+              for row in rows}
+    assert actual == {"/" + name: expected for name, (*_, expected) in cases.items()}
+
+
 def test_next_browser_calls_are_not_service_flows_and_documents_keep_their_model():
     result = scan({
         "package.json": package("web"),
@@ -47,7 +102,8 @@ export function respond(data){return Response.json(data)}""",
     request = rows["POST"]["fields"]["request"]
     assert set(request["body"]["content"][0]["schema"]["properties"]) == {"name", "title"}
     assert [p["name"] for p in request["parameters"]] == ["x-context"]
-    assert all(a["code"]["privacy_taint"]["status"] == "not_analyzed" for a in rows.values())
+    assert rows["POST"]["code"]["privacy_taint"]["status"] == "partial"
+    assert all(rows[method]["code"]["privacy_taint"]["status"] == "not_analyzed" for method in ("GET", "PUT"))
     assert "name" in json.dumps(rows["POST"]["fields"]["responses"])
 
 
@@ -65,6 +121,59 @@ if (req.method !== 'GET') return res.status(200).end(); return res.end();}""",
                  })["code_inventory.json"]["apis"]
     assert {(a["method"], a["path"]) for a in rows} == {
         ("PATCH", "/api/a"), ("GET", "/api/b"), ("*", "/api/c"), ("GET", "/a")}
+
+
+def test_next_app_json_request_values_follow_postgres_insert_bindings():
+    result = scan({
+        "package.json": package("web"),
+        "lib/inquiries.ts": """import { Pool } from 'pg';
+const pool = new Pool();
+export async function save(email, title) {
+  await pool.query('INSERT INTO inquiry (title, contact_email, backup_email) VALUES ($2,$1,$1)', [email, title]);
+}
+export async function saveTitle(title) {
+  await pool.query('INSERT INTO inquiry (title) VALUES ($1)', [title]);
+}
+export async function saveUnknown(email) {
+  await pool.query('INSERT INTO inquiry (contact_email) SELECT $1', [email]);
+}""",
+        "app/store/route.ts": """import {save} from '../../lib/inquiries';
+export async function POST(request: Request) {
+  const payload = await request.json();
+  const email = payload.email;
+  await save(email, 'ticket');
+  return Response.json({ok: true});
+}""",
+        "app/validate/route.ts": """import {saveTitle} from '../../lib/inquiries';
+export async function POST(request: Request) {
+  const {email, title}: {email: string; title: string} = await request.json();
+  if (typeof email !== 'string' || !email.includes('@')) return Response.json({}, {status: 400});
+  await saveTitle(title);
+  return Response.json({ok: true});
+}""",
+        "app/unknown/route.ts": """import {saveUnknown} from '../../lib/inquiries';
+export async function POST(request: Request) {
+  const {email} = await request.json();
+  await saveUnknown(email);
+  return Response.json({ok: true});
+}""",
+        "app/foreign/route.ts": """import {save} from '../../lib/inquiries';
+export async function POST(request: Request) {
+  const {email} = await new Response('{}').json();
+  await save(email, 'ticket');
+  return Response.json({ok: true});
+}""",
+    })
+    by_route = {a["path"]: a["code"]["privacy_taint"] for a in result["code_inventory.json"]["apis"]}
+    found = by_route["/store"]["findings"]
+    assert {(row["source"]["field"], row["sink"]["table"], row["sink"]["column"]) for row in found} == {
+        ("email", "inquiry", "contact_email"), ("email", "inquiry", "backup_email")}
+    assert all(row["sink"]["file"] == "lib/inquiries.ts" and row["via"] for row in found)
+    assert by_route["/validate"] == {"status": "complete", "findings": [], "unresolved": []}
+    assert by_route["/unknown"]["status"] == "partial"
+    assert not by_route["/unknown"]["findings"]
+    assert not by_route["/foreign"]["findings"]
+    assert {item["entry_api"]["path"] for item in result["code_flow.json"]["privacy_flows"]["flows"]} == {"/store"}
 
 
 def test_next_middleware_auth_requires_matching_route_and_real_denial():

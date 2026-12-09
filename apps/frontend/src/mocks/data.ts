@@ -444,7 +444,7 @@ function build(row: Row): ApiDetail {
     },
     // models.api_state for the mock rows: every mock service has a spec, code and logs.
     state: {
-      value: row.reason === 'not_called' ? 'zombie' : row.status === 'shadow' || (row.status === 'not_in_spec' && row.reason === 'ok') ? 'shadow' : null,
+      value: row.reason === 'not_called' || row.reason === 'route_not_found' ? 'zombie' : row.status === 'shadow' || (row.status === 'not_in_spec' && row.reason === 'ok') ? 'shadow' : null,
       missing: [...(row.sources.includes('s') ? [] : ['spec' as const]), ...(row.sources.includes('c') ? [] : ['code' as const]),
         ...(row.reason === 'no_logs_for_service' ? ['log' as const] : [])],
       days: null,

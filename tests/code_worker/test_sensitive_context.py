@@ -264,3 +264,17 @@ def test_context_decisions_keep_source_paths_and_reach_mapper_without_business_n
     result, _ = build_results(MappingInputs('local-context', code_inventory=bundle['inventory'],
         code_flow=bundle['flow'], code_sensitive=payload))
     assert set(result['sade.apis'][0]['sade.sensitive_labels']) >= {'name', 'address', 'phone', 'password'}
+
+
+@pytest.mark.parametrize("field,type_id", [
+    ("authToken", "access_token"), ("auth_token", "access_token"),
+    ("sessionToken", "session_cookie"), ("session_token", "session_cookie"),
+])
+def test_explicit_credential_token_aliases(field, type_id):
+    assert labels(decision((field,))) == {type_id}
+
+
+def test_token_suffix_alone_is_not_a_credential():
+    assert decision(("token",))["state"] == "unresolved"
+    for field in ("page_token", "csrfToken", "device_token", "pushToken"):
+        assert not labels(decision((field,)))

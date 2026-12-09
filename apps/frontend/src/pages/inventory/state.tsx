@@ -25,13 +25,14 @@ export interface StateNote {
 const MISSING: Record<'spec' | 'code', string> = { spec: 'Not in the spec', code: 'Not in the code' };
 
 // The two lines of the hover note, or null when a dash has nothing to say (found everywhere it should be).
-export function stateNote(a: Pick<ApiListItem, 'state' | 'sources'>): StateNote | null {
+export function stateNote(a: Pick<ApiListItem, 'state' | 'sources'> & Partial<Pick<ApiListItem, 'usage'>>): StateNote | null {
   const { value, missing, days, basis } = a.state;
   const gaps = (['spec', 'code'] as const).filter(place => missing.includes(place));
   const what: Phrase[] = gaps.map(place => [MISSING[place]]);
   if (value === 'zombie') {
     // Never called: no number of days, only that no call was ever seen. Called before: days since that call.
-    what.push(days === null ? ['No call records'] : ['Last call {n} days ago', { n: days }]);
+    what.push(a.usage?.reason === 'route_not_found' ? ['Only 404 or 405 responses were observed.']
+      : days === null ? ['No call records'] : ['Last call {n} days ago', { n: days }]);
     const todo = gaps.includes('code') ? 'Check whether to remove it from the spec'
       : gaps.includes('spec') ? 'Check whether to remove it from the code' : 'Check whether this API is still used';
     return { what, todo };
@@ -83,7 +84,7 @@ export function StateCell({ a }: { a: ApiListItem }) {
 }
 
 // API details: the same state and note, written out instead of on hover.
-export function StateDetail({ api }: { api: Pick<ApiListItem, 'state' | 'sources'> }) {
+export function StateDetail({ api }: { api: Pick<ApiListItem, 'state' | 'sources'> & Partial<Pick<ApiListItem, 'usage'>> }) {
   const t = useInventoryT();
   const note = stateNote(api);
   const value = api.state.value;

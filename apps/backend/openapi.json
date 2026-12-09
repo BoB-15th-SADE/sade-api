@@ -7930,6 +7930,13 @@
       },
       "NextRoute": {
         "properties": {
+          "aliases": {
+            "items": {
+              "$ref": "#/components/schemas/NextRouteAlias"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "automatic_methods": {
             "items": {
               "enum": [
@@ -7980,6 +7987,29 @@
           "automatic_methods"
         ],
         "title": "NextRoute",
+        "type": "object"
+      },
+      "NextRouteAlias": {
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "file",
+          "line"
+        ],
+        "title": "NextRouteAlias",
         "type": "object"
       },
       "OpenApiDocumentView": {
@@ -10006,6 +10036,17 @@
               }
             ],
             "title": "Call"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
           },
           "database": {
             "anyOf": [
@@ -15178,6 +15219,7 @@
           },
           "reason": {
             "enum": [
+              "route_not_found",
               "ok",
               "no_logs_for_service",
               "not_called",
@@ -15239,6 +15281,7 @@
           },
           "reason": {
             "enum": [
+              "route_not_found",
               "ok",
               "no_logs_for_service",
               "not_called",
@@ -16974,7 +17017,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
+                  "pattern": "^(ok|not_called|route_not_found|no_logs_for_service|undetermined)(,(ok|not_called|route_not_found|no_logs_for_service|undetermined))*$",
                   "type": "string"
                 },
                 {
@@ -17560,7 +17603,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
+                  "pattern": "^(ok|not_called|route_not_found|no_logs_for_service|undetermined)(,(ok|not_called|route_not_found|no_logs_for_service|undetermined))*$",
                   "type": "string"
                 },
                 {

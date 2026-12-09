@@ -3,7 +3,7 @@ Every row is a fact from code, spec or logs; nothing is guessed from the tables 
 
 from sade_backend import api_ref
 from sade_backend.dev.fake_results import fake_apis, fake_flow
-from sade_backend.models import ApiDetail, DbAccess, PrivacyTaint
+from sade_backend.models import ApiDetail, DbAccess, NextRoute, PrivacyTaint
 from sade_backend.services import data_flows, flow as flows
 
 HISTORY = {"first_found_at": None, "last_found_at": None, "first_called_at": None, "last_called_at": None,
@@ -84,6 +84,29 @@ def test_a_table_is_a_store_only_when_code_traces_the_value_into_it():
         [("audit_log", ["write"]), ("session", ["read"]), ("users", ["write"])]]
     logged = _rows(result, "email", "log")
     assert [(r.field, r.target, r.file) for r in logged] == [("email", "log.info", "UserService.java")]
+
+
+def test_nextjs_column_traces_supply_one_request_field_when_the_schema_lacks_it():
+    signup = next(a for a in _apis() if a.api_key == "user-service:POST:/api/users")
+    signup.code.next_route = NextRoute(handler_resolved=True, automatic_methods=[])
+    original_fields = signup.fields
+    signup.fields = []
+    signup.sensitive_labels = []
+    signup.code.privacy_taint = PrivacyTaint.model_validate({"status": "complete", "unresolved": [], "findings": [
+        {"source": {"field": "email", "file": "app/api/users/route.ts", "line": 2, "types": ["email"]},
+         "sink": {"kind": "database", "file": "repository.ts", "line": 3, "table": "users",
+                  "column": column, "operation": "write"}, "via": []}
+        for column in ("work_email", "backup_email")]})
+    graph = flows.Graph.from_payload(fake_flow())
+
+    result = data_flows.analyze(graph, [signup])
+    received = _rows(result, "email", "collect")
+    assert [(r.field, r.part, r.direction, r.file, r.evidence) for r in received] == [
+        ("email", "body", "request", "app/api/users/route.ts", ["code"])]
+    assert {r.sink.column for r in _rows(result, "email", "store")} == {"work_email", "backup_email"}
+
+    signup.fields = original_fields
+    assert len(_rows(data_flows.analyze(graph, [signup]), "email", "collect")) == 1
 
 
 def test_sql_statement_access_keeps_insert_target_and_select_source_separate():

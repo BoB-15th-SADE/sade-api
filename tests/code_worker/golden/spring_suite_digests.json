@@ -2188,7 +2188,7 @@
   "scan:5343ca2a06b38123efdd3a64660926b0648ceb03c4353fd1f49e08c9060d767a"
  ],
  "tests/code_worker/test_next_app_router.py::test_app_directory_precedence_extensions_methods_and_registration": [
-  "scan:30ec8d1acff3a7d31c474f2fbed130166a0d43d404d5bf3b2e3eaa702cd05016"
+  "scan:cd2056b27605dffe970b5761ef2336ce1fe60a2319327209a0d9a09c455a079c"
  ],
  "tests/code_worker/test_next_app_router.py::test_custom_module_extension_is_opt_in": [
   "scan:017464ff8e059090583dc1e935cca0ad42e940295c773c6391db70ca30a380af"
@@ -2212,7 +2212,7 @@
   "scan:258af26af99268763c99f576d63f9d40105bd47fb40cfd81ee0e3dea3f38a19e"
  ],
  "tests/code_worker/test_next_app_router.py::test_pages_method_branches_keep_their_own_calls_and_source_locations": [
-  "scan:1ebbff0046658ada8b7c61b47759f07c79a26a574688d91e0718aa9884afa59c"
+  "scan:d3e7a348623338037081684a4f808f58cf3d292aeed0ec4f9e1573e2a827c488"
  ],
  "tests/code_worker/test_next_app_router.py::test_pages_root_precedence_and_methodless_routes": [
   "scan:b17385baee4a2bc3ed38f49ea48278a08ca00a8ea144a1a84db9af4b5f73042c"
@@ -2220,8 +2220,11 @@
  "tests/code_worker/test_next_app_router.py::test_workspace_handler_picker_preserves_export_and_implementation_sites": [
   "scan:f96c970587ea7db10e3b3093809ddb2b83978fe12735acbecaa6a8f96eaa00a7"
  ],
+ "tests/code_worker/test_next_handler_evidence.py::test_next_app_json_request_values_follow_postgres_insert_bindings": [
+  "scan:2c783cc9fc1aa020b0a7b1a92d05e4b3a8c1baaa7bce8ce105d3f9ac6b5a1f5d"
+ ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_auth_and_request_fields_follow_source_and_preserve_uncertainty": [
-  "scan:d826bd0e0061a9de751dcac9a8663cda473adff760d95564f63e680aa62f6af3"
+  "scan:6c844e3360fc4911acc41d660f0472f924582a412f1f515548bb8067be6416f5"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_boolean_and_throwing_auth_helpers_require_credentials": [
   "scan:695889ca794f1d41f6dff1629e081af13573e66705bcab5d42924eb4f177d7ad"
@@ -2230,13 +2233,13 @@
   "scan:a66a315df8d89ca02e6b493af59349a55b4d695826e275e073608d884485acdc"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_middleware_auth_requires_matching_route_and_real_denial": [
-  "scan:c4f3a97d5c6905ab021cd6ea30189b6858d0f594ece3859477c7b1560817d872"
+  "scan:4f19141573f48516043d7f97ec541d9f0fbce32ee3fd50a5e21a9273e29dbce4"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_records_explicit_access_checks_with_source": [
   "scan:b71a83d4c6d8a66356005528bd0c5e3d4b2f75d0f4451c40e95192a6ea964997"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_next_schema_binding_through_wrapper_and_imported_schema": [
-  "scan:c281414fc1faca83177a6ef8c1afec31aa6c78a7de1201cf79984d3cbf4f37d9"
+  "scan:2cc85081488a6d69a59c493d10048a6a2ebdaa8c365713e32ca6cd5bb5916ef5"
  ],
  "tests/code_worker/test_next_handler_evidence.py::test_pages_captured_method_list_requires_an_actual_guard": [
   "scan:e66f3f3994ba8060f1aa422233eb0107caf909b2e4c6b9b9ead40c53d90dbbb8"
@@ -2343,7 +2346,7 @@
   "scan:0e7348ffaf617e30df32eba87332c45d5aa951ccaedffc96e06032b3285af991"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[express]": [
-  "scan:4d8c3360960b231a2d255547d553f7114919d5c9f9eb8e12e68131b6e5732779"
+  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[fastify_factories]": [
   "scan:0b2cf6674b5d1d1b6dd4ae90a7a7dd138e9527c671e7a9e860d945ac0041fa2b"
@@ -2365,10 +2368,10 @@
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[mixed]": [
   "analyze:41bdc41bed8ce417d33b3d9c558fa16c3a34eb4f023933bcbd7dff6e2cc312bd",
-  "scan:6ff2641d7740766f08e168edf14be68993eab2af0b3772a832908035348dfbee"
+  "scan:33bc5c6ef3880ac8891569c4d8ccd1fe16c4b05eda72aeaeb5a62cfe33609527"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[nest]": [
-  "scan:98a0ebbd3f5863f39833ce4d5c5d33fc3333b2b0b4cdf6c92bcbaeb3231b80f3"
+  "scan:3e1005f877a68143d2f88e390dc6f896e729253e90399d7471a4d893d3657298"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[no_response]": [
   "scan:5b67028f6092bd01ee61a409fbd95ebad3ae8988b1eb1478f315e10fe9ff4822"
@@ -2383,7 +2386,7 @@
   "scan:fa17270d9e8ad1c027d040ca1078993261d17f9e760ab29eecdbc88362a55b20"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[express]": [
-  "scan:4d8c3360960b231a2d255547d553f7114919d5c9f9eb8e12e68131b6e5732779"
+  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[fastify_factories]": [
   "scan:0b2cf6674b5d1d1b6dd4ae90a7a7dd138e9527c671e7a9e860d945ac0041fa2b"
@@ -2405,10 +2408,10 @@
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[mixed]": [
   "analyze:41bdc41bed8ce417d33b3d9c558fa16c3a34eb4f023933bcbd7dff6e2cc312bd",
-  "scan:6ff2641d7740766f08e168edf14be68993eab2af0b3772a832908035348dfbee"
+  "scan:33bc5c6ef3880ac8891569c4d8ccd1fe16c4b05eda72aeaeb5a62cfe33609527"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[nest]": [
-  "scan:98a0ebbd3f5863f39833ce4d5c5d33fc3333b2b0b4cdf6c92bcbaeb3231b80f3"
+  "scan:3e1005f877a68143d2f88e390dc6f896e729253e90399d7471a4d893d3657298"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[no_response]": [
   "scan:5b67028f6092bd01ee61a409fbd95ebad3ae8988b1eb1478f315e10fe9ff4822"
@@ -2757,7 +2760,7 @@
   "scan:0e147c6a6c1e3696474f1f57157e5457b16187f3172f8efde8ceba1ae1ef7b0e"
  ],
  "tests/code_worker/test_node_privacy.py::test_nest_guards_and_pipes_of_the_app_keep_the_result_partial": [
-  "scan:8176278c214fca54daa4b2c1cba1e0b1c1aafa043c3e1baf3cf9919542b844b6",
+  "scan:1087feddb4ae6d39bfab7f98a343275308e3adf1c6c9fcabf21833a51befbc88",
   "scan:6f3722351ea0c64f25ec47ea22c87db3abb09b0ce90eb164edb5542f37a2b493",
   "scan:9d3dc07dc739d4f1a137c6295ba89d12271f3bbc348adb5b91533c1b4ced705c",
   "scan:1f94eace1b7b31e2ca8c8f1f1711a01c47e5732b3b5de0163cbe016dc870f249",
@@ -2830,17 +2833,17 @@
   "scan:eae367f82562b81204aacbb82e5175291e63c3a9f17a397a5bc04be74da9b65e"
  ],
  "tests/code_worker/test_node_scan.py::test_compose_environment_beats_the_code_default_for_a_mount_prefix": [
-  "scan:28bc7c89b1d7335bedcbaede7cb17d3b243c8bbfbd98b4b7df5c1d08a28c5ae3"
+  "scan:09719bf06948b07145ba29c065995efc973620b7544694d38388dd490e86e14e"
  ],
  "tests/code_worker/test_node_scan.py::test_config_service_prefix_reads_register_as_and_the_deployment": [
   "scan:315d3b664fb193e8796ce359f2e9181bc544c92455533ec2da90649a8c02350f",
   "scan:1cb69914dca2480f4fc83fbe76e5eaff6b93bc3e60125a8ef7e42a4d1106b548"
  ],
  "tests/code_worker/test_node_scan.py::test_express_access_keeps_only_evidence_based_controls": [
-  "scan:4d8c3360960b231a2d255547d553f7114919d5c9f9eb8e12e68131b6e5732779"
+  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
  ],
  "tests/code_worker/test_node_scan.py::test_express_api_rows_contract_and_language_fields": [
-  "scan:4d8c3360960b231a2d255547d553f7114919d5c9f9eb8e12e68131b6e5732779"
+  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
  ],
  "tests/code_worker/test_node_scan.py::test_express_proxy_middleware_is_a_gateway_route": [
   "scan:46c6b56786bc49ff3c208ef3da4c39735606f10096655e7e9fc6260e830fa812"
@@ -2866,8 +2869,8 @@
   "scan:d6323eb3a91bc369902b85af8d3020f9f3116b3f5a30f7857a1ff2900fbfd089"
  ],
  "tests/code_worker/test_node_scan.py::test_library_documentation_apis_need_a_runtime_dependency": [
-  "scan:9d4e692757be90611635d3cebbe88a26119aa9ede6c8e58dc042290e4bac2d7f",
-  "scan:8dc0142637d9d5ec31fbf810dae7d1fdc727d5e38efe621729bf5c5e9bb4c228"
+  "scan:747391e7940810d506292300ba71985c87e2c6dabce48d3603e1c875c28fb97a",
+  "scan:0c041c5c4d868cf18d08d076f36c4c374c1de2815b20f4cdac89be44cb87d0bd"
  ],
  "tests/code_worker/test_node_scan.py::test_mongodb_access_with_an_environment_address_keeps_its_database_kind": [
   "scan:ef8f835dadcc6554a25215ddb72dd3cc9e6c09a1870443feb294b573e853a5d8"
@@ -2878,13 +2881,13 @@
  "tests/code_worker/test_node_scan.py::test_monorepo_with_spring_and_node_keeps_the_spring_rows_unchanged": [
   "scan:d22e09f63b33ee4457fc0421f8c0bccfbe919d32f2d3254ef5e642e4c4f0e760",
   "analyze:41bdc41bed8ce417d33b3d9c558fa16c3a34eb4f023933bcbd7dff6e2cc312bd",
-  "scan:6ff2641d7740766f08e168edf14be68993eab2af0b3772a832908035348dfbee"
+  "scan:33bc5c6ef3880ac8891569c4d8ccd1fe16c4b05eda72aeaeb5a62cfe33609527"
  ],
  "tests/code_worker/test_node_scan.py::test_nest_controllers_spread_from_an_aliased_esm_import": [
   "scan:f74ae59b8710525262df2e8c960687991e2365eb972380f92ee2f65008737eff"
  ],
  "tests/code_worker/test_node_scan.py::test_nest_entrypoint_binds_prefixes_to_their_own_application_instances": [
-  "scan:a67b5b7547371d9b5aec1f3df4aeeacab8f5980a938484a121de5f775780bf5e"
+  "scan:084e55501fdcafabae054c1b0e09df28ff2dc2b2e7f4c0e956eddd002529a160"
  ],
  "tests/code_worker/test_node_scan.py::test_nest_factory_call_with_type_arguments_is_the_application": [
   "scan:512931a04b25998551cee50d0d5e26c8ea842be146ac80a8088249de577b4ebb"
@@ -2893,7 +2896,7 @@
   "scan:585151dffd6af5c9121002c84d75a6e674e901a270b3e0838f33ca02c0aeb07e"
  ],
  "tests/code_worker/test_node_scan.py::test_nest_module_graph_decides_registered_controllers": [
-  "scan:98a0ebbd3f5863f39833ce4d5c5d33fc3333b2b0b4cdf6c92bcbaeb3231b80f3"
+  "scan:3e1005f877a68143d2f88e390dc6f896e729253e90399d7471a4d893d3657298"
  ],
  "tests/code_worker/test_node_scan.py::test_nest_modules_from_a_spread_array_and_an_unread_import_keep_their_apis": [
   "scan:bb3ed1036a0b20fe594fd7a7cac364b7d9a346600ac247377c7e429f19c45b31"
@@ -2922,9 +2925,9 @@
  ],
  "tests/code_worker/test_node_scan.py::test_spring_profile_request_does_not_override_a_node_environment_or_hide_an_unmatched_service": [
   "analyze:c269aea843a0669df3600d4352abace22ded0280fbfcb30b5485d15255c2a70c",
-  "scan:84363e8f80292237714cc258b15e4c8ad07db725ba532da5a8b94d74bfa87380",
-  "scan:4a28cfc284b2d48fe0caa46621f91dff472d38884d7aa844b8eb154d2e668feb",
-  "scan:757dcefd086d5afee9240f39c3d9daf19615d8330871164a695097dbebf576d2"
+  "scan:c5b44c5c4f72cb181d85af20802de9928e79932c9fc8b681099b3bd4124fe2ba",
+  "scan:2d330b9ce6fd5601e48472b1e081de66e336a8602764067ef0170c949fd4b621",
+  "scan:e3abdc712ed8f142ce9e239cd16e1f01efeeebe77722fe78f250c14114789d61"
  ],
  "tests/code_worker/test_node_scan.py::test_unsupported_framework_is_reported_not_silent": [
   "scan:bb0048653d7ecd4489182d18d4dd7a19270abedbfe08acbe41e2eaecd54ff25f"
@@ -2986,10 +2989,10 @@
   "scan:a6b3bd3961e33e432aa9b9c6c1dbd4d97c55a9382914e423f855e0b8e9f7f116"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_nest_guard_built_by_a_factory_is_read": [
-  "scan:12914284f97170bb19c67f2287f0086f4488e36763435d4c35643ea78dad69e3"
+  "scan:5a571901bdb0023214f4b4991762d3724cb595dea267d9613c8f3dddfa3e91bf"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_nest_guard_in_source_hands_the_request_to_a_helper_that_logs": [
-  "scan:9ec958d038e234c942bcac027e0a0f3a05e94b79c7f62527cb48d6e388b008e5"
+  "scan:65baa6af05564ef7b7ea8c5fb577d439a8245cb0cd46bf89f32398ffb91c84dd"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_nest_service_typed_with_an_interface_reaches_every_implementation": [
   "scan:9914b2d89dc7aa5b7506cf2e7751bbb42979c269841c22f13a5e871f33e89275"

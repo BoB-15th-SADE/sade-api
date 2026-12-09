@@ -217,9 +217,9 @@ transforms:
       
       if out."http.request.method" == null && out."url.path" == null && out."destination.address" == null && out."trace.id" == null && out."span.id" == null && out."sade.traceparent" == null { abort "not_http" }
       
-      # sade.detections: sensitive rules sha256:10fe92cb73dc963c (sade_common.sensitive; log_detection.vrl_lines, as CSV uploads)
+      # sade.detections: sensitive rules sha256:ab4a58dbcbe3e933 (sade_common.sensitive; log_detection.vrl_lines, as CSV uploads)
       found = {}
-      dnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passport": ["passport"], "passportno": ["passport"], "passportnumber": ["passport"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"]}
+      dnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "authtoken": ["access_token"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passport": ["passport"], "passportno": ["passport"], "passportnumber": ["passport"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "sessiontoken": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"]}
       for_each([out."http.request.body.content", out."http.response.body.content"]) -> |_b, dbody| {
         dtext = if is_string(dbody) { string!(dbody) } else { "" }
         if strip_whitespace(dtext) != "" {
@@ -304,7 +304,7 @@ transforms:
       out."url.scheme" = get(f, ["url.scheme"]) ?? null
       pcov = {"request_body": "not_available", "response_body": "not_available", "path": "not_available", "query": "not_available"}
       pmarks = {"request": [], "response": []}
-      pnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passport": ["passport"], "passportno": ["passport"], "passportnumber": ["passport"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"]}
+      pnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "authtoken": ["access_token"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passport": ["passport"], "passportno": ["passport"], "passportnumber": ["passport"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "sessiontoken": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"]}
       pcredentials = ["access_token", "api_key", "password", "refresh_token", "secret", "session_cookie"]
       pscheme = "unknown"
       purl = to_string(out."url.path") ?? ""
@@ -639,9 +639,9 @@ transforms:
       
       if out."http.request.method" == null && out."url.path" == null && out."destination.address" == null && out."trace.id" == null && out."span.id" == null && out."sade.traceparent" == null { abort "not_http" }
       
-      # sade.detections: sensitive rules sha256:dd755cd547171091 (sade_common.sensitive; log_detection.vrl_lines, as CSV uploads)
+      # sade.detections: sensitive rules sha256:01f7b01f8ea5a15e (sade_common.sensitive; log_detection.vrl_lines, as CSV uploads)
       found = {}
-      dnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email", "secret"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "internalcode": ["secret"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"], "xsignature": ["secret"]}
+      dnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "authtoken": ["access_token"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email", "secret"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "internalcode": ["secret"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "sessiontoken": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"], "xsignature": ["secret"]}
       for_each([out."http.request.body.content", out."http.response.body.content"]) -> |_b, dbody| {
         dtext = if is_string(dbody) { string!(dbody) } else { "" }
         if strip_whitespace(dtext) != "" {
@@ -729,7 +729,7 @@ transforms:
       out."url.scheme" = get(f, ["url.scheme"]) ?? null
       pcov = {"request_body": "not_available", "response_body": "not_available", "path": "not_available", "query": "not_available"}
       pmarks = {"request": [], "response": []}
-      pnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email", "secret"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "internalcode": ["secret"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"], "xsignature": ["secret"]}
+      pnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "authtoken": ["access_token"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email", "secret"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "internalcode": ["secret"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "sessiontoken": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"], "xsignature": ["secret"]}
       pcredentials = ["access_token", "api_key", "password", "refresh_token", "secret", "session_cookie"]
       pscheme = "unknown"
       purl = to_string(out."url.path") ?? ""
@@ -1494,190 +1494,210 @@ tests:
       - insert_at: builtin_mapping
         type: vrl
         source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/159\\\", \\\"request_body\\\": \\\"{\\\\\\\"bearerToken\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 160: field 'token'
+      # 160: field 'authToken'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/160\\\", \\\"request_body\\\": \\\"{\\\\\\\"token\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 161: field 'accessTokenExpiry'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/160\\\", \\\"request_body\\\": \\\"{\\\\\\\"authToken\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 161: field 'auth_token'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/161\\\", \\\"request_body\\\": \\\"{\\\\\\\"accessTokenExpiry\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 162: value 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/161\\\", \\\"request_body\\\": \\\"{\\\\\\\"auth_token\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 162: field 'token'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/162\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 163: value 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/162\\\", \\\"request_body\\\": \\\"{\\\\\\\"token\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 163: field 'accessTokenExpiry'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/163\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 164: value 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/163\\\", \\\"request_body\\\": \\\"{\\\\\\\"accessTokenExpiry\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 164: field 'page_token'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/164\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 165: value 'xeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/164\\\", \\\"request_body\\\": \\\"{\\\\\\\"page_token\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 165: value 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/165\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"xeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 166: value 'abc.def.ghi'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/165\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 166: value 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/166\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"abc.def.ghi\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 167: field 'refresh_token'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/166\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 167: value 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/167\\\", \\\"request_body\\\": \\\"{\\\\\\\"refresh_token\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 168: field 'refreshToken'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/167\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 168: value 'xeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/168\\\", \\\"request_body\\\": \\\"{\\\\\\\"refreshToken\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 169: field 'RENEWAL_TOKEN'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/168\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"xeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 169: value 'abc.def.ghi'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/169\\\", \\\"request_body\\\": \\\"{\\\\\\\"RENEWAL_TOKEN\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 170: field 'refresh'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/169\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"abc.def.ghi\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 170: field 'refresh_token'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/170\\\", \\\"request_body\\\": \\\"{\\\\\\\"refresh\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 171: field 'refreshInterval'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/170\\\", \\\"request_body\\\": \\\"{\\\\\\\"refresh_token\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 171: field 'refreshToken'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/171\\\", \\\"request_body\\\": \\\"{\\\\\\\"refreshInterval\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 172: field 'api_key'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/171\\\", \\\"request_body\\\": \\\"{\\\\\\\"refreshToken\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 172: field 'RENEWAL_TOKEN'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/172\\\", \\\"request_body\\\": \\\"{\\\\\\\"api_key\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 173: field 'apiKey'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/172\\\", \\\"request_body\\\": \\\"{\\\\\\\"RENEWAL_TOKEN\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 173: field 'refresh'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/173\\\", \\\"request_body\\\": \\\"{\\\\\\\"apiKey\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 174: field 'APIKEY'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/173\\\", \\\"request_body\\\": \\\"{\\\\\\\"refresh\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 174: field 'refreshInterval'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/174\\\", \\\"request_body\\\": \\\"{\\\\\\\"APIKEY\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 175: field 'x-api-key'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/174\\\", \\\"request_body\\\": \\\"{\\\\\\\"refreshInterval\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 175: field 'api_key'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/175\\\", \\\"request_body\\\": \\\"{\\\\\\\"x-api-key\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 176: field 'X_APIKEY'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/175\\\", \\\"request_body\\\": \\\"{\\\\\\\"api_key\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 176: field 'apiKey'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/176\\\", \\\"request_body\\\": \\\"{\\\\\\\"X_APIKEY\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 177: field 'clientApiKey'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/176\\\", \\\"request_body\\\": \\\"{\\\\\\\"apiKey\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 177: field 'APIKEY'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/177\\\", \\\"request_body\\\": \\\"{\\\\\\\"clientApiKey\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 178: field 'apiVersion'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/177\\\", \\\"request_body\\\": \\\"{\\\\\\\"APIKEY\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 178: field 'x-api-key'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/178\\\", \\\"request_body\\\": \\\"{\\\\\\\"apiVersion\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 179: field 'keyId'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/178\\\", \\\"request_body\\\": \\\"{\\\\\\\"x-api-key\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 179: field 'X_APIKEY'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/179\\\", \\\"request_body\\\": \\\"{\\\\\\\"keyId\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 180: field 'session_id'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/179\\\", \\\"request_body\\\": \\\"{\\\\\\\"X_APIKEY\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 180: field 'clientApiKey'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/180\\\", \\\"request_body\\\": \\\"{\\\\\\\"session_id\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 181: field 'sessionId'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/180\\\", \\\"request_body\\\": \\\"{\\\\\\\"clientApiKey\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 181: field 'apiVersion'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/181\\\", \\\"request_body\\\": \\\"{\\\\\\\"sessionId\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 182: field 'JSESSIONID'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/181\\\", \\\"request_body\\\": \\\"{\\\\\\\"apiVersion\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 182: field 'keyId'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/182\\\", \\\"request_body\\\": \\\"{\\\\\\\"JSESSIONID\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 183: field 'PHPSESSID'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/182\\\", \\\"request_body\\\": \\\"{\\\\\\\"keyId\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 183: field 'session_id'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/183\\\", \\\"request_body\\\": \\\"{\\\\\\\"PHPSESSID\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 184: field 'connect.sid'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/183\\\", \\\"request_body\\\": \\\"{\\\\\\\"session_id\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 184: field 'sessionId'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/184\\\", \\\"request_body\\\": \\\"{\\\\\\\"connect.sid\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 185: field 'asp_net_sessionid'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/184\\\", \\\"request_body\\\": \\\"{\\\\\\\"sessionId\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 185: field 'JSESSIONID'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/185\\\", \\\"request_body\\\": \\\"{\\\\\\\"asp_net_sessionid\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 186: field 'session-cookie'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/185\\\", \\\"request_body\\\": \\\"{\\\\\\\"JSESSIONID\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 186: field 'PHPSESSID'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/186\\\", \\\"request_body\\\": \\\"{\\\\\\\"session-cookie\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 187: field 'session'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/186\\\", \\\"request_body\\\": \\\"{\\\\\\\"PHPSESSID\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 187: field 'connect.sid'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/187\\\", \\\"request_body\\\": \\\"{\\\\\\\"session\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 188: field 'sessionTimeout'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/187\\\", \\\"request_body\\\": \\\"{\\\\\\\"connect.sid\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 188: field 'asp_net_sessionid'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/188\\\", \\\"request_body\\\": \\\"{\\\\\\\"sessionTimeout\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 189: field 'secret'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/188\\\", \\\"request_body\\\": \\\"{\\\\\\\"asp_net_sessionid\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 189: field 'session-cookie'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/189\\\", \\\"request_body\\\": \\\"{\\\\\\\"secret\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 190: field 'clientSecret'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/189\\\", \\\"request_body\\\": \\\"{\\\\\\\"session-cookie\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 190: field 'sessionToken'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/190\\\", \\\"request_body\\\": \\\"{\\\\\\\"clientSecret\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 191: field 'SECRET_KEY'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/190\\\", \\\"request_body\\\": \\\"{\\\\\\\"sessionToken\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 191: field 'session_token'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/191\\\", \\\"request_body\\\": \\\"{\\\\\\\"SECRET_KEY\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 192: field 'signing-secret'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/191\\\", \\\"request_body\\\": \\\"{\\\\\\\"session_token\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 192: field 'session'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/192\\\", \\\"request_body\\\": \\\"{\\\\\\\"signing-secret\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 193: field 'privateKey'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/192\\\", \\\"request_body\\\": \\\"{\\\\\\\"session\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 193: field 'sessionTimeout'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/193\\\", \\\"request_body\\\": \\\"{\\\\\\\"privateKey\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 194: field 'signingkey'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/193\\\", \\\"request_body\\\": \\\"{\\\\\\\"sessionTimeout\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 194: field 'secret'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/194\\\", \\\"request_body\\\": \\\"{\\\\\\\"signingkey\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 195: field 'secretary'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/194\\\", \\\"request_body\\\": \\\"{\\\\\\\"secret\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 195: field 'clientSecret'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/195\\\", \\\"request_body\\\": \\\"{\\\\\\\"secretary\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 196: field 'publicKey'
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/195\\\", \\\"request_body\\\": \\\"{\\\\\\\"clientSecret\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 196: field 'SECRET_KEY'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/196\\\", \\\"request_body\\\": \\\"{\\\\\\\"publicKey\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 197: nested object and array
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/196\\\", \\\"request_body\\\": \\\"{\\\\\\\"SECRET_KEY\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 197: field 'signing-secret'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/197\\\", \\\"request_body\\\": \\\"{\\\\\\\"user\\\\\\\": {\\\\\\\"contacts\\\\\\\": [{\\\\\\\"phoneNumber\\\\\\\": \\\\\\\"-\\\\\\\"}, {\\\\\\\"email\\\\\\\": \\\\\\\"-\\\\\\\"}]}}\\\"}\"; .timestamp = now()"
-      # 198: a value deep in an array
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/197\\\", \\\"request_body\\\": \\\"{\\\\\\\"signing-secret\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 198: field 'privateKey'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/198\\\", \\\"request_body\\\": \\\"[[{\\\\\\\"memo\\\\\\\": \\\\\\\"kim@example.com\\\\\\\"}]]\\\"}\"; .timestamp = now()"
-      # 199: a phone number as a JSON number is not a phone
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/198\\\", \\\"request_body\\\": \\\"{\\\\\\\"privateKey\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 199: field 'signingkey'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/199\\\", \\\"request_body\\\": \\\"{\\\\\\\"n\\\\\\\": 1588}\\\"}\"; .timestamp = now()"
-      # 200: a body that is not JSON is one text value
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/199\\\", \\\"request_body\\\": \\\"{\\\\\\\"signingkey\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 200: field 'secretary'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/200\\\", \\\"request_body\\\": \\\"call 02-123-4567 or mail kim@example.com\\\"}\"; .timestamp = now()"
-      # 201: an escaped quote inside a value
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/200\\\", \\\"request_body\\\": \\\"{\\\\\\\"secretary\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 201: field 'publicKey'
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/201\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"say \\\\\\\\\\\\\\\"kim@example.com\\\\\\\\\\\\\\\"\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 202: a key with an escaped character
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/201\\\", \\\"request_body\\\": \\\"{\\\\\\\"publicKey\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 202: nested object and array
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/202\\\", \\\"request_body\\\": \\\"{\\\\\\\"password\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 203: both values and names
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/202\\\", \\\"request_body\\\": \\\"{\\\\\\\"user\\\\\\\": {\\\\\\\"contacts\\\\\\\": [{\\\\\\\"phoneNumber\\\\\\\": \\\\\\\"-\\\\\\\"}, {\\\\\\\"email\\\\\\\": \\\\\\\"-\\\\\\\"}]}}\\\"}\"; .timestamp = now()"
+      # 203: a value deep in an array
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/203\\\", \\\"request_body\\\": \\\"{\\\\\\\"cardNo\\\\\\\": \\\\\\\"4111 1111 1111 1111\\\\\\\", \\\\\\\"rrn\\\\\\\": \\\\\\\"900101-1234567\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 204: nothing sensitive
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/203\\\", \\\"request_body\\\": \\\"[[{\\\\\\\"memo\\\\\\\": \\\\\\\"kim@example.com\\\\\\\"}]]\\\"}\"; .timestamp = now()"
+      # 204: a phone number as a JSON number is not a phone
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/204\\\", \\\"request_body\\\": \\\"{\\\\\\\"orderId\\\\\\\": 123, \\\\\\\"items\\\\\\\": [1, 2], \\\\\\\"ok\\\\\\\": true, \\\\\\\"note\\\\\\\": null}\\\"}\"; .timestamp = now()"
-      # 205: two resident numbers one character apart, the first not a real date
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/204\\\", \\\"request_body\\\": \\\"{\\\\\\\"n\\\\\\\": 1588}\\\"}\"; .timestamp = now()"
+      # 205: a body that is not JSON is one text value
       - insert_at: builtin_mapping
         type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/205\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"901301-1234567 900101-1234567\\\\\\\"}\\\"}\"; .timestamp = now()"
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/205\\\", \\\"request_body\\\": \\\"call 02-123-4567 or mail kim@example.com\\\"}\"; .timestamp = now()"
+      # 206: an escaped quote inside a value
+      - insert_at: builtin_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/206\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"say \\\\\\\\\\\\\\\"kim@example.com\\\\\\\\\\\\\\\"\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 207: a key with an escaped character
+      - insert_at: builtin_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/207\\\", \\\"request_body\\\": \\\"{\\\\\\\"password\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 208: both values and names
+      - insert_at: builtin_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/208\\\", \\\"request_body\\\": \\\"{\\\\\\\"cardNo\\\\\\\": \\\\\\\"4111 1111 1111 1111\\\\\\\", \\\\\\\"rrn\\\\\\\": \\\\\\\"900101-1234567\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 209: nothing sensitive
+      - insert_at: builtin_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/209\\\", \\\"request_body\\\": \\\"{\\\\\\\"orderId\\\\\\\": 123, \\\\\\\"items\\\\\\\": [1, 2], \\\\\\\"ok\\\\\\\": true, \\\\\\\"note\\\\\\\": null}\\\"}\"; .timestamp = now()"
+      # 210: two resident numbers one character apart, the first not a real date
+      - insert_at: builtin_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/210\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"901301-1234567 900101-1234567\\\\\\\"}\\\"}\"; .timestamp = now()"
     outputs:
       - extract_from: builtin_mapping
         conditions:
@@ -2000,35 +2020,35 @@ tests:
           - type: vrl
             source: "get!(., [\"url.path\"]) == \"/c/159\" && get!(., [\"sade.detections\"]) == [\"access_token\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/160\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/160\" && get!(., [\"sade.detections\"]) == [\"access_token\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/161\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/161\" && get!(., [\"sade.detections\"]) == [\"access_token\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/162\" && get!(., [\"sade.detections\"]) == [\"access_token\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/162\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/163\" && get!(., [\"sade.detections\"]) == [\"access_token\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/163\" && !exists(.\"sade.detections\")"
           - type: vrl
             source: "get!(., [\"url.path\"]) == \"/c/164\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/165\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/165\" && get!(., [\"sade.detections\"]) == [\"access_token\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/166\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/166\" && get!(., [\"sade.detections\"]) == [\"access_token\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/167\" && get!(., [\"sade.detections\"]) == [\"refresh_token\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/167\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/168\" && get!(., [\"sade.detections\"]) == [\"refresh_token\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/168\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/169\" && get!(., [\"sade.detections\"]) == [\"refresh_token\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/169\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/170\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/170\" && get!(., [\"sade.detections\"]) == [\"refresh_token\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/171\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/171\" && get!(., [\"sade.detections\"]) == [\"refresh_token\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/172\" && get!(., [\"sade.detections\"]) == [\"api_key\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/172\" && get!(., [\"sade.detections\"]) == [\"refresh_token\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/173\" && get!(., [\"sade.detections\"]) == [\"api_key\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/173\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/174\" && get!(., [\"sade.detections\"]) == [\"api_key\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/174\" && !exists(.\"sade.detections\")"
           - type: vrl
             source: "get!(., [\"url.path\"]) == \"/c/175\" && get!(., [\"sade.detections\"]) == [\"api_key\"]"
           - type: vrl
@@ -2036,15 +2056,15 @@ tests:
           - type: vrl
             source: "get!(., [\"url.path\"]) == \"/c/177\" && get!(., [\"sade.detections\"]) == [\"api_key\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/178\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/178\" && get!(., [\"sade.detections\"]) == [\"api_key\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/179\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/179\" && get!(., [\"sade.detections\"]) == [\"api_key\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/180\" && get!(., [\"sade.detections\"]) == [\"session_cookie\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/180\" && get!(., [\"sade.detections\"]) == [\"api_key\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/181\" && get!(., [\"sade.detections\"]) == [\"session_cookie\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/181\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/182\" && get!(., [\"sade.detections\"]) == [\"session_cookie\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/182\" && !exists(.\"sade.detections\")"
           - type: vrl
             source: "get!(., [\"url.path\"]) == \"/c/183\" && get!(., [\"sade.detections\"]) == [\"session_cookie\"]"
           - type: vrl
@@ -2054,106 +2074,116 @@ tests:
           - type: vrl
             source: "get!(., [\"url.path\"]) == \"/c/186\" && get!(., [\"sade.detections\"]) == [\"session_cookie\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/187\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/187\" && get!(., [\"sade.detections\"]) == [\"session_cookie\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/188\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/188\" && get!(., [\"sade.detections\"]) == [\"session_cookie\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/189\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/189\" && get!(., [\"sade.detections\"]) == [\"session_cookie\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/190\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/190\" && get!(., [\"sade.detections\"]) == [\"session_cookie\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/191\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/191\" && get!(., [\"sade.detections\"]) == [\"session_cookie\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/192\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/192\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/193\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/193\" && !exists(.\"sade.detections\")"
           - type: vrl
             source: "get!(., [\"url.path\"]) == \"/c/194\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/195\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/195\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/196\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/196\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/197\" && get!(., [\"sade.detections\"]) == [\"email\", \"phone\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/197\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/198\" && get!(., [\"sade.detections\"]) == [\"email\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/198\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/199\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/199\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/200\" && get!(., [\"sade.detections\"]) == [\"email\", \"phone\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/200\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/201\" && get!(., [\"sade.detections\"]) == [\"email\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/201\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/202\" && get!(., [\"sade.detections\"]) == [\"password\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/202\" && get!(., [\"sade.detections\"]) == [\"email\", \"phone\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/203\" && get!(., [\"sade.detections\"]) == [\"card_number\", \"rrn\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/203\" && get!(., [\"sade.detections\"]) == [\"email\"]"
           - type: vrl
             source: "get!(., [\"url.path\"]) == \"/c/204\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/205\" && !exists(.\"sade.detections\")"
-
-  - name: custom cases
-    inputs:
-      # 206: field 'internal_code'
-      - insert_at: custom_mapping
-        type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/206\\\", \\\"request_body\\\": \\\"{\\\\\\\"internal_code\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 207: field 'X-Signature'
-      - insert_at: custom_mapping
-        type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/207\\\", \\\"request_body\\\": \\\"{\\\\\\\"X-Signature\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 208: field 'email'
-      - insert_at: custom_mapping
-        type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/208\\\", \\\"request_body\\\": \\\"{\\\\\\\"email\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 209: field 'passportNo'
-      - insert_at: custom_mapping
-        type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/209\\\", \\\"request_body\\\": \\\"{\\\\\\\"passportNo\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 210: field 'dl'
-      - insert_at: custom_mapping
-        type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/210\\\", \\\"request_body\\\": \\\"{\\\\\\\"dl\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 211: value '123-45-678901'
-      - insert_at: custom_mapping
-        type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/211\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"123-45-678901\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 212: value 'acct 123-45-678901'
-      - insert_at: custom_mapping
-        type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/212\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"acct 123-45-678901\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 213: value 'ACC1234'
-      - insert_at: custom_mapping
-        type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/213\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"ACC1234\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 214: value "O'Brien-12"
-      - insert_at: custom_mapping
-        type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/214\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"O'Brien-12\\\\\\\"}\\\"}\"; .timestamp = now()"
-      # 215: value 'kim@example.com'
-      - insert_at: custom_mapping
-        type: vrl
-        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/215\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"kim@example.com\\\\\\\"}\\\"}\"; .timestamp = now()"
-    outputs:
-      - extract_from: custom_mapping
-        conditions:
+            source: "get!(., [\"url.path\"]) == \"/c/205\" && get!(., [\"sade.detections\"]) == [\"email\", \"phone\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/206\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/206\" && get!(., [\"sade.detections\"]) == [\"email\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/207\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/207\" && get!(., [\"sade.detections\"]) == [\"password\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/208\" && get!(., [\"sade.detections\"]) == [\"email\", \"secret\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/208\" && get!(., [\"sade.detections\"]) == [\"card_number\", \"rrn\"]"
           - type: vrl
             source: "get!(., [\"url.path\"]) == \"/c/209\" && !exists(.\"sade.detections\")"
           - type: vrl
             source: "get!(., [\"url.path\"]) == \"/c/210\" && !exists(.\"sade.detections\")"
+
+  - name: custom cases
+    inputs:
+      # 211: field 'internal_code'
+      - insert_at: custom_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/211\\\", \\\"request_body\\\": \\\"{\\\\\\\"internal_code\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 212: field 'X-Signature'
+      - insert_at: custom_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/212\\\", \\\"request_body\\\": \\\"{\\\\\\\"X-Signature\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 213: field 'email'
+      - insert_at: custom_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/213\\\", \\\"request_body\\\": \\\"{\\\\\\\"email\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 214: field 'passportNo'
+      - insert_at: custom_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/214\\\", \\\"request_body\\\": \\\"{\\\\\\\"passportNo\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 215: field 'dl'
+      - insert_at: custom_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/215\\\", \\\"request_body\\\": \\\"{\\\\\\\"dl\\\\\\\": \\\\\\\"-\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 216: value '123-45-678901'
+      - insert_at: custom_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/216\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"123-45-678901\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 217: value 'acct 123-45-678901'
+      - insert_at: custom_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/217\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"acct 123-45-678901\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 218: value 'ACC1234'
+      - insert_at: custom_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/218\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"ACC1234\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 219: value "O'Brien-12"
+      - insert_at: custom_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/219\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"O'Brien-12\\\\\\\"}\\\"}\"; .timestamp = now()"
+      # 220: value 'kim@example.com'
+      - insert_at: custom_mapping
+        type: vrl
+        source: ".message = \"{\\\"service\\\": \\\"s\\\", \\\"method\\\": \\\"POST\\\", \\\"path\\\": \\\"/c/220\\\", \\\"request_body\\\": \\\"{\\\\\\\"memo\\\\\\\": \\\\\\\"kim@example.com\\\\\\\"}\\\"}\"; .timestamp = now()"
+    outputs:
+      - extract_from: custom_mapping
+        conditions:
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/211\" && get!(., [\"sade.detections\"]) == [\"account_number\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/211\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/212\" && !exists(.\"sade.detections\")"
+            source: "get!(., [\"url.path\"]) == \"/c/212\" && get!(., [\"sade.detections\"]) == [\"secret\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/213\" && get!(., [\"sade.detections\"]) == [\"account_number\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/213\" && get!(., [\"sade.detections\"]) == [\"email\", \"secret\"]"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/214\" && get!(., [\"sade.detections\"]) == [\"name\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/214\" && !exists(.\"sade.detections\")"
           - type: vrl
-            source: "get!(., [\"url.path\"]) == \"/c/215\" && get!(., [\"sade.detections\"]) == [\"email\"]"
+            source: "get!(., [\"url.path\"]) == \"/c/215\" && !exists(.\"sade.detections\")"
+          - type: vrl
+            source: "get!(., [\"url.path\"]) == \"/c/216\" && get!(., [\"sade.detections\"]) == [\"account_number\"]"
+          - type: vrl
+            source: "get!(., [\"url.path\"]) == \"/c/217\" && !exists(.\"sade.detections\")"
+          - type: vrl
+            source: "get!(., [\"url.path\"]) == \"/c/218\" && get!(., [\"sade.detections\"]) == [\"account_number\"]"
+          - type: vrl
+            source: "get!(., [\"url.path\"]) == \"/c/219\" && get!(., [\"sade.detections\"]) == [\"name\"]"
+          - type: vrl
+            source: "get!(., [\"url.path\"]) == \"/c/220\" && get!(., [\"sade.detections\"]) == [\"email\"]"

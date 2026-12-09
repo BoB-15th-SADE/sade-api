@@ -170,9 +170,10 @@ export function placeOfSink(s: Sink, api: ApiInfo): Place {
     const same = JSON.stringify([label.text, label.vars ?? {}]);
     if (s.sink.kind === 'database') {
       const db = String(label.vars?.db ?? 'DB');
-      const table = label.vars?.table != null ? String(label.vars.table) : null;
+      const table = s.sink.table?.trim();
+      const column = s.sink.column?.trim();
       const op = label.text.startsWith('Read') ? LOOKUP : STORE;
-      return table ? named(JSON.stringify([db, table]), { text: '{db} table {table}', vars: { db, table } }, { notes: [op] })
+      return table ? named(JSON.stringify([db, table]), { text: '{db} table {table}', vars: { db, table } }, { notes: [op], raw: column ? [column] : [] })
         : { ...base, id: `${s.kind}:${JSON.stringify([db, null])}`, title: db, label: null, notes: [op] };
     }
     if (s.sink.kind === 'log') return named(same, { text: label.text, vars: label.vars }, { raw: at ? [at] : [] });

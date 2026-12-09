@@ -3135,6 +3135,8 @@ export interface components {
     };
     /** NextRoute */
     NextRoute: {
+      /** Aliases */
+      aliases?: components["schemas"]["NextRouteAlias"][];
       /** Automatic Methods */
       automatic_methods: ("HEAD" | "OPTIONS")[];
       /** Catch All */
@@ -3152,6 +3154,15 @@ export interface components {
        * @enum {string}
        */
       router?: "pages" | "app";
+    };
+    /** NextRouteAlias */
+    NextRouteAlias: {
+      /** File */
+      file: string;
+      /** Line */
+      line: number;
+      /** Path */
+      path: string;
     };
     /**
      * OpenApiDocumentView
@@ -3704,6 +3715,8 @@ export interface components {
     PrivacySink: {
       /** Call */
       call?: string | null;
+      /** Column */
+      column?: string | null;
       /** Database */
       database?: string | null;
       /** File */
@@ -5247,7 +5260,7 @@ export interface components {
        * Reason
        * @enum {string}
        */
-      reason: "ok" | "no_logs_for_service" | "not_called" | "undetermined";
+      reason: "route_not_found" | "ok" | "no_logs_for_service" | "not_called" | "undetermined";
       /** Status Counts */
       status_counts: {
         [key: string]: number;
@@ -5265,7 +5278,7 @@ export interface components {
        * Reason
        * @enum {string}
        */
-      reason: "ok" | "no_logs_for_service" | "not_called" | "undetermined";
+      reason: "route_not_found" | "ok" | "no_logs_for_service" | "not_called" | "undetermined";
       /** Undetermined */
       undetermined?: ("same_name_repositories" | "language_analysis_failed") | null;
     };

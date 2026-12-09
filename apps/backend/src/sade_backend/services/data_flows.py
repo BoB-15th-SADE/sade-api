@@ -155,11 +155,15 @@ def analyze(graph: flows.Graph, apis: list[ApiDetail]) -> DataFlows:
         base = {"service": api.service, "method": api.method, "path": api.path_template, "api_ref": api.api_ref,
                 "file": code.file if code else None, "line": code.line if code else None,
                 "node_ids": node_ids, "edge_ids": edge_ids, "target": None, "part": None, "tables": [], "outside": []}
+        request_types: set[tuple[str, str]] = set()
         for f in api.fields:
             evidence = [name for name in ("code", "spec", "log") if getattr(f.sensitive_from, name)]
+            field = ".".join(f.field_path) or f.name
             for lb in f.sensitive.labels:
+                if f.direction == "request":
+                    request_types.add((_label(lb), field))
                 add(lb, kind="collect" if f.direction == "request" else "respond", evidence=evidence,
-                    field=".".join(f.field_path) or f.name, direction=f.direction,
+                    field=field, direction=f.direction,
                     **{**base, "part": f.part, "tables": tables, "outside": sorted(outside_of.get(api.api_key, ()))})
         # A type the API's logs found only in a value (a JWT, an email address): no field and no direction is known.
         # It is listed as collected, the API taking part in it, so every type Inventory lists for the API is here.
@@ -180,6 +184,13 @@ def analyze(graph: flows.Graph, apis: list[ApiDetail]) -> DataFlows:
                     lit_nodes, lit_edges = db_lights(api, {table} if table else set())
                     add(lb, kind="store", **{**traced, "target": table, "evidence": [] if sink.guessed else ["code"],
                                              "node_ids": lit_nodes, "edge_ids": lit_edges})
+                    # A Next.js JSON field can reach a column even when its declared type was not resolved.
+                    key = (lb, trace.source.field)
+                    if table and sink.column and code.next_route and code.next_route.router == "app" and key not in request_types:
+                        request_types.add(key)
+                        add(lb, kind="collect", evidence=["code"], field=trace.source.field, direction="request",
+                            **{**base, "part": "body", "file": trace.source.file, "line": trace.source.line,
+                               "tables": tables, "outside": sorted(outside_of.get(api.api_key, ()))})
                 elif sink.kind == "log":
                     add(lb, kind="log", **{**traced, "target": sink.call or sink.function})
                 elif sink.kind == "http" and sink.target and sink.target not in services:

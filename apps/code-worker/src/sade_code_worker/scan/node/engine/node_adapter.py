@@ -14,14 +14,15 @@ from pathlib import Path
 import yaml
 
 from .node_index import NodeIndex, text, line_of, string_value, module_export_name, param_patterns, pattern_names
-from .node_eval import Evaluator, Ctx, Const, ObjV, ArrV, FuncV, CallV, ExtV, package_name
+from .node_eval import Evaluator, Ctx, Const, EnvDefault, ObjV, ArrV, FuncV, CallV, ExtV, BudgetExceeded, package_name
 from .node_schema import NodeSchemas, unknown, sanitize
 from .node_handler import HandlerAnalyzer, HandlerFacts
-from .next_auth import auth_evidence
+from .next_auth import auth_evidence, rejection
 from .node_express import ExpressBuilder, parse_doc, name_words, words_name
 from .node_nest import NestBuilder
 from .budget import DEFAULT_TIMEOUT_SECONDS
 from .source_io import read_bytes, to_utf8
+from .next_rewrites import attach_next_rewrites
 
 NEXT_METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 def framework_of(spec):
@@ -325,6 +326,7 @@ class NodeAdapter:
                 for op in ops:
                     if op['_next_pkg'] == pkg: op['_next_auth_unread'] = True
                 self._next_diagnostics.append({'code': 'ANALYSIS_ERROR', 'file': rel, 'message': 'Next.js middleware analysis failed: ' + type(exc).__name__})
+        package_operations = {}
         for op in ops:
             handler = self.handler_funcs.get(op['id'])
             scope = self.pages_flow_scopes.get((handler.file.rel, handler.node.id, op['method'])) if handler else None
@@ -349,12 +351,16 @@ class NodeAdapter:
                 evidence['declarations'].append(declaration)
                 evidence['checks'] = sorted(evidence['checks'] + [dict(declaration['source'], kind='credential_check')],
                                             key=lambda c: (c['file'], c['line'], c['kind']))
-            base = base_paths.get(op.pop('_next_pkg'))
+            pkg = op.pop('_next_pkg')
+            base = base_paths[pkg]
             if base: self.apply_base_path(op, base)
+            package_operations.setdefault(pkg, []).append(op)
+        for pkg, operations in package_operations.items():
+            attach_next_rewrites(self, pkg, operations, base_paths[pkg])
         return ops
 
     def next_config_src(self, pkg):
-        """(rel, source without comments) of next.config.{js,mjs,cjs,ts}, or None."""
+        """(rel, source text for legacy patterns, UTF-8 source) of the selected Next.js config."""
         cache = self.__dict__.setdefault('_next_config', {})
         if pkg in cache: return cache[pkg]
         cache[pkg] = None
@@ -365,18 +371,58 @@ class NodeAdapter:
             data = read_bytes(path, rel, self.ix.diagnostics)
             if data is None: return None
             self.ix.manifest[rel] = hashlib.sha256(data).hexdigest()
-            src = to_utf8(data, rel, self.ix.diagnostics, forced=self.config.get('source_encoding')).decode('utf-8', 'replace')
+            source = to_utf8(data, rel, self.ix.diagnostics, forced=self.config.get('source_encoding'))
+            src = source.decode('utf-8', 'replace')
             src = re.sub(r'/\*.*?\*/', '', src, flags=re.S)
             src = re.sub(r'(?m)^\s*//.*$', '', src)
-            cache[pkg] = (rel, src)
+            cache[pkg] = (rel, src, source)
             break
         return cache[pkg]
+
+    def next_config_object(self, rel, source):
+        """The actual exported config, if its property layout can be resolved safely."""
+        cache = self.__dict__.setdefault('_next_config_objects', {})
+        if rel not in cache:
+            cache[rel] = None
+            file = self.ix.parse_config(rel, source)
+            if file is not None:
+                try:
+                    self.ev.begin_unit()
+                    entry = file.es_exports.get('default')
+                    exported = self.ev.export_entry(file, entry, {(rel, 'default')}) if entry else self.ev.module_value(file)
+                    value = self.ev.deref(exported)
+                    if (isinstance(value, ObjV) and value.node is not None and value.node.type == 'object'
+                            and value.complete and not value.spreads):
+                        cache[rel] = value
+                except (BudgetExceeded, RecursionError):
+                    pass
+        return cache[rel]
+
+    def next_config_value(self, obj, name):
+        self.ev.begin_unit()
+        try:
+            return self.ev.deref(self.ev.obj_get(obj, name))
+        except (BudgetExceeded, RecursionError):
+            return None
 
     def next_page_extensions(self, pkg):
         """next.config `pageExtensions: ['page.tsx', 'api.ts']` -> regex alternation of route file extensions; None: Next.js default."""
         cfg = self.next_config_src(pkg)
         if cfg is None: return None
-        rel, src = cfg
+        rel, src, source = cfg
+        obj = self.next_config_object(rel, source)
+        if obj is not None:
+            node = obj.props.get('pageExtensions')
+            if node is None: return None
+            value = self.next_config_value(obj, 'pageExtensions')
+            if isinstance(value, ArrV) and value.complete and value.items and all(
+                    type(item) is Const and isinstance(item.value, str) and item.value.strip('.') for item in value.items):
+                suffixes = sorted((item.value for item in value.items), key=len, reverse=True)
+                return '|'.join(re.escape(suffix.strip('.')) for suffix in suffixes)
+            self._next_diagnostics.append({
+                'code': 'NEXT_PAGE_EXTENSIONS_DYNAMIC', 'file': obj.file.rel, 'line': line_of(node),
+                'message': 'next.config pageExtensions is not a static list; route files are matched with the Next.js default extensions.'})
+            return None
         m = re.search(r'\bpageExtensions\s*:\s*(\[[^\]]*\]|[^,}\n]+)', src)
         if m is None: return None
         line = src[:m.start()].count('\n') + 1
@@ -393,7 +439,30 @@ class NodeAdapter:
         """`basePath` of next.config.{js,mjs,cjs,ts}: every route of the app is served under it (an empty result: none)."""
         cfg = self.next_config_src(pkg)
         if cfg is not None:
-            rel, src = cfg
+            rel, src, source = cfg
+            obj = self.next_config_object(rel, source)
+            if obj is not None:
+                node = obj.props.get('basePath')
+                if node is None: return None
+                if not hasattr(node, 'type'): return None
+                origin = node.parent if node.parent is not None and node.parent.type == 'pair' else node
+                rel, line = obj.file.rel, line_of(origin)
+                value = self.next_config_value(obj, 'basePath')
+                if type(value) is Const and isinstance(value.value, str):
+                    prefix = value.value.strip()
+                    return {'value': prefix, 'file': rel, 'line': line} if prefix not in ('', '/') else None
+                expr = text(node, obj.file.src).strip()[:80]
+                if isinstance(value, EnvDefault) and isinstance(value.value, str) and 'next_app_roots' not in self.config:
+                    self._next_diagnostics.append({
+                        'code': 'NEXT_BASE_PATH_FROM_ENV_DEFAULT', 'file': rel, 'line': line,
+                        'message': 'next.config basePath depends on the environment (' + expr + '); the source default '
+                                   + value.value + ' is used for every Next.js route.'})
+                    return {'value': value.value, 'file': rel, 'line': line} if value.value not in ('', '/') else None
+                self._next_diagnostics.append({
+                    'code': 'NEXT_BASE_PATH_DYNAMIC', 'file': rel, 'line': line,
+                    'message': 'next.config basePath is not a static string (' + expr + '); Next.js routes are listed '
+                               'without it, so their real paths carry an unknown prefix.'})
+                return None
             m = re.search(r'''\bbasePath\s*:\s*(['"`])([^'"`$]*)\1\s*(?=[,}])''', src)
             if m:
                 value = m.group(2).strip()
@@ -449,7 +518,8 @@ class NodeAdapter:
         if optional: op['optional_segments'] = optional
         names = re.findall(r'\{([^{}]+)\}', path)
         for n in names:
-            op['parameters'].append({'name': n, 'in': 'path', 'required': True, 'schema': {'type': 'string'}, 'x-sade-evidence': [op['source']],
+            schema = {'type': 'array', 'items': {'type': 'string'}} if wildcard and n == wildcard['parameter'] else {'type': 'string'}
+            op['parameters'].append({'name': n, 'in': 'path', 'required': True, 'schema': schema, 'x-sade-evidence': [op['source']],
                                      'x-sade-binding': 'file-route-segment'})
         for (where, n), p in sorted(facts.params.items()):
             if where == 'path': continue
@@ -1123,19 +1193,124 @@ class NodeAdapter:
             binding = self.ix.lookup(f, n, text(n, src))
             return binding.node.id if binding else None
 
-        def unwrap(n):
+        def unwrap(n, *, keep_await=False):
             while n is not None and n.type in ('await_expression', 'parenthesized_expression', 'as_expression', 'non_null_expression', 'satisfies_expression'):
+                if keep_await and n.type == 'await_expression': break
                 n = n.named_children[0] if n.named_children else None
             return n
+
+        request_binding = self.ix.lookup(f, body, req) if req else None
 
         def req_call(n):
             """`req.json()` / `req.formData()` / `req.text()` -> 'json' | 'formData' | 'text' | None"""
             n = unwrap(n)
             if n is None or n.type != 'call_expression' or req is None: return None
-            ft = text(n.child_by_field_name('function'), src).replace(' ', '')
-            for kind in ('json', 'formData', 'text', 'arrayBuffer', 'blob'):
-                if ft == req + '.' + kind: return kind
+            fn = n.child_by_field_name('function')
+            if fn is None or fn.type != 'member_expression': return None
+            receiver = fn.child_by_field_name('object')
+            if text(receiver, src) != req or (request_binding and binding_id(receiver) != request_binding.node.id):
+                return None
+            kind = text(fn.child_by_field_name('property'), src)
+            return kind if kind in ('json', 'formData', 'text', 'arrayBuffer', 'blob') else None
+
+        def is_body_value(n):
+            n = unwrap(n, keep_await=True)
+            return binding_id(n) in body_vars or (n is not None and n.type == 'await_expression' and req_call(n) == 'json')
+
+        def json_field(n):
+            if n is None or n.type not in ('member_expression', 'subscript_expression'):
+                return None
+            if not is_body_value(n.child_by_field_name('object')):
+                return None
+            prop = n.child_by_field_name('property')
+            return text(prop, src) if prop is not None else string_value(n.child_by_field_name('index'), src)
+
+        # A leading validation guard establishes the accepted input type only if every
+        # mismatched value is rejected. A conditional check or an earlier return cannot do that.
+        def read_input_guard(statement):
+            if (statement.type != 'if_statement'
+                    or rejection(statement.child_by_field_name('consequence'), frame) not in ('400', '422')):
+                return
+            terms = [statement.child_by_field_name('condition')]
+            while terms:
+                term = unwrap(terms.pop())
+                if term is None or term.type != 'binary_expression': continue
+                left, right = term.child_by_field_name('left'), term.child_by_field_name('right')
+                operator = text(term.child_by_field_name('operator'), src)
+                if operator == '||':
+                    terms.extend((left, right))
+                    continue
+                expected = string_value(right, src)
+                if (operator != '!==' or expected not in ('string', 'number', 'boolean') or left is None
+                        or left.type != 'unary_expression' or left.children[0].type != 'typeof'):
+                    continue
+                value = left.child_by_field_name('argument')
+                if value is not None and value.type == 'identifier':
+                    binding = self.ix.lookup(f, value, text(value, src))
+                    if (not binding or binding.kind != 'var' or binding.node.parent.children[0].type != 'const'
+                            or binding.node.child_by_field_name('name').type != 'identifier'):
+                        continue
+                    value = binding.node.child_by_field_name('value')
+                field = json_field(unwrap(value))
+                if field:
+                    ha.body_field(facts, field, {'type': expected}, False, f.evidence(term, 'request-json-type-guard'))
+
+        def form_read(n):
+            if n is None or n.type != 'call_expression': return None
+            fn = n.child_by_field_name('function')
+            if fn is None or fn.type != 'member_expression': return None
+            if binding_id(fn.child_by_field_name('object')) not in form_vars: return None
+            method = text(fn.child_by_field_name('property'), src)
+            args = self.ev.args_of(n)
+            field = string_value(args[0], src) if args and method in ('get', 'getAll') else None
+            return (field, method) if field else None
+
+        def invalid_file_array(test):
+            # A true OR term suffices to reject the request. An AND term may allow non-file values.
+            test = unwrap(test)
+            if test is None: return None
+            if test.type == 'binary_expression' and text(test.child_by_field_name('operator'), src) == '||':
+                return invalid_file_array(test.child_by_field_name('left')) or invalid_file_array(test.child_by_field_name('right'))
+            if test.type != 'call_expression': return None
+            fn = test.child_by_field_name('function')
+            args = self.ev.args_of(test)
+            if fn is None or fn.type != 'member_expression' or text(fn.child_by_field_name('property'), src) != 'some' or len(args) != 1:
+                return None
+            callback = args[0]
+            if callback.type not in ('arrow_function', 'function_expression'): return None
+            params = param_patterns(callback)
+            if not params or params[0][1] is None or params[0][1].type != 'identifier': return None
+            check = callback.child_by_field_name('body')
+            if check is not None and check.type == 'statement_block':
+                statements = [child for child in check.named_children if child.type != 'comment']
+                check = statements[0].named_children[0] if len(statements) == 1 and statements[0].type == 'return_statement' and statements[0].named_children else None
+            check = unwrap(check)
+            if check is None or check.type != 'unary_expression' or check.children[0].type != '!': return None
+            check = unwrap(check.child_by_field_name('argument'))
+            if check is None or check.type != 'binary_expression' or text(check.child_by_field_name('operator'), src) != 'instanceof':
+                return None
+            left, right = check.child_by_field_name('left'), check.child_by_field_name('right')
+            if (text(left, src) == text(params[0][1], src) and right is not None and text(right, src) == 'File'
+                    and self.ix.lookup(f, right, 'File') is None):
+                return binding_id(fn.child_by_field_name('object'))
             return None
+
+        def record_file_guard(n):
+            # Restrict the proof to an immediate validation after reading the array.
+            if n.parent != body or rejection(n.child_by_field_name('consequence'), frame) not in ('400', '422'):
+                return
+            previous = n.prev_named_sibling
+            while previous is not None and previous.type == 'comment':
+                previous = previous.prev_named_sibling
+            if previous is None or previous.type != 'lexical_declaration' or previous.children[0].type != 'const':
+                return
+            array = invalid_file_array(n.child_by_field_name('condition'))
+            for declaration in previous.named_children:
+                if declaration.id != array: continue
+                read = form_read(unwrap(declaration.child_by_field_name('value')))
+                if read and read[1] == 'getAll':
+                    facts.files[read[0]] = ({'type': 'array', 'items': {'type': 'string', 'format': 'binary'}},
+                                           f.evidence(n, 'formData.file-validation'))
 
         stack = [body]
         while stack:
@@ -1158,13 +1333,11 @@ class NodeAdapter:
                     ta = n.child_by_field_name('type')
                     if ta is not None: ha.body_schema(self.schemas.ts(ta, f), facts, f.evidence(n, 'ts-annotated-variable'), 'ts-annotated-variable')
                 elif kind == 'formData' and pattern is not None and pattern.type == 'identifier':
-                    form_vars.add(text(pattern, src))
+                    form_vars.add(n.id)
                     facts.__dict__['multipart'] = True
-            if n.type in ('member_expression', 'subscript_expression') and binding_id(n.child_by_field_name('object')) in body_vars:
-                prop = n.child_by_field_name('property')
-                field = text(prop, src) if prop is not None else string_value(n.child_by_field_name('index'), src)
-                if field:
-                    ha.body_field(facts, field, {}, False, f.evidence(n, 'request-json-field'))
+            field = json_field(n)
+            if field:
+                ha.body_field(facts, field, {}, False, f.evidence(n, 'request-json-field'))
             if n.type == 'call_expression':
                 fn = n.child_by_field_name('function')
                 ft = text(fn, src)
@@ -1185,16 +1358,14 @@ class NodeAdapter:
                     if kind == 'formData': facts.__dict__['multipart'] = True
                     elif kind == 'text': facts.__dict__['body_media'] = 'text/plain'
                     elif kind in ('arrayBuffer', 'blob'): facts.__dict__['body_media'] = 'application/octet-stream'
-                elif fn is not None and fn.type == 'member_expression' and text(fn.child_by_field_name('object'), src) in form_vars and \
-                        text(fn.child_by_field_name('property'), src) in ('get', 'getAll') and args:
-                    k = string_value(args[0], src)
-                    if k:
-                        p = n.parent
-                        while p is not None and p.type in ('parenthesized_expression', 'non_null_expression'): p = p.parent
-                        cast = text(p.named_children[-1], src) if p is not None and p.type == 'as_expression' else ''
-                        s = {'type': 'string', 'format': 'binary'} if re.search(r'\b(File|Blob)\b', cast) else {'type': 'string'}
-                        if text(fn.child_by_field_name('property'), src) == 'getAll': s = {'type': 'array', 'items': s}
-                        facts.files.setdefault(k, (s, f.evidence(n, 'formData.get')))
+                elif read := form_read(n):
+                    k, method = read
+                    p = n.parent
+                    while p is not None and p.type in ('parenthesized_expression', 'non_null_expression'): p = p.parent
+                    cast = text(p.named_children[-1], src) if p is not None and p.type == 'as_expression' else ''
+                    s = {'type': 'string', 'format': 'binary'} if re.search(r'\b(File|Blob)\b', cast) else {'type': 'string'}
+                    if method == 'getAll': s = {'type': 'array', 'items': s}
+                    facts.files.setdefault(k, (s, f.evidence(n, 'formData.get')))
                 elif re.search(r'(NextResponse|Response)\.json$', ft) and args:
                     status = 200
                     if len(args) > 1:
@@ -1252,6 +1423,14 @@ class NodeAdapter:
                     ha.add_response(facts, status, media, {'type': 'string'} if media else None, f.evidence(n, 'next-response'), 'new ' + ct, {})
             elif n.type == 'throw_statement' and n.named_children:
                 ha.error_response(n.named_children[0], frame, facts, 'throw')
+            elif n.type == 'if_statement':
+                record_file_guard(n)
+
+        if body.type == 'statement_block' and frame.depth == 0:
+            declarations = ('comment', 'lexical_declaration', 'variable_declaration')
+            first = next((stmt for stmt in body.named_children if stmt.type not in declarations), None)
+            if first is not None:
+                read_input_guard(first)
 
     # ---------- blind spots ----------
     def package_deps(self, d):
