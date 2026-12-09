@@ -170,14 +170,19 @@ class DatabaseFinder:
         return found
 
     def _prisma(self, path: str, content: str) -> list[Database]:
-        match = re.search(r"datasource\s+\w+\s*\{([^}]*)\}", content)
+        # Ignore line comments without stripping // inside quoted connection URLs. Keep source offsets.
+        content = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*',
+                         lambda token: " " * len(token[0]) if token[0].startswith("//") else token[0], content)
+        match = re.search(r"(?m)^[ \t]*(datasource)\s+\w+\s*\{([^}]*)\}", content)
         if not match:
             return []
         line = content.count("\n", 0, match.start()) + 1
+        column = match.start(1) - content.rfind("\n", 0, match.start(1))
+        connection_id = f"{path}:{line}:{column}"
         evidence = {"file": path, "line": line}
-        provider = re.search(r'provider\s*=\s*"([^"]+)"', match.group(1))
+        provider = re.search(r'\bprovider\s*=\s*"([^"]+)"', match.group(2))
         system = SCHEMES.get(provider.group(1), provider.group(1)) if provider else None
-        url = re.search(r'url\s*=\s*(?:env\(\s*"([^"]+)"\s*\)|"([^"]+)")', match.group(1))
+        url = re.search(r'\burl\s*=\s*(?:env\(\s*"([^"]+)"\s*\)|"([^"]+)")', match.group(2))
         value = None
         if url and url.group(2):
             value = url.group(2)
@@ -187,9 +192,10 @@ class DatabaseFinder:
                 evidence = {"file": source["file"], "line": source.get("line")}
         if value is None:
             return [Database("prisma", None, evidence, f"Prisma datasource url env(\"{url.group(1) if url else '?'}\") "
-                                                       f"is not set in the deployment configuration")]
+                                                       f"is not set in the deployment configuration", connection_id)]
         scheme, host, port, name = _from_url(value, system)
-        return [Database("prisma", _node(scheme or system, host, port, name, evidence), evidence)]
+        return [Database("prisma", _node(scheme or system, host, port, name, evidence), evidence,
+                         connection_id=connection_id)]
 
     def for_creator(self, creator, depth=0) -> Database | None:
         if depth >= 12:

@@ -656,6 +656,36 @@ FLOWS = {
 }
 
 
+def test_prisma_sources_follow_their_selected_workspace():
+    files = ["api/prisma/schema/datasource.prisma", "api/prisma/schema/models.prisma",
+             "web/prisma/schema.prisma", "api/node_modules/shared/schema.prisma"]
+    assert node_sources.source_paths(files, None, {"api"}, {"api", "web"}) == files[:2]
+
+
+def test_both_source_readers_feed_split_prisma_schema_to_flow(tmp_path):
+    from zipfile import ZipFile
+    from sade_code_worker.upload_source_reader import UploadSourceReader
+
+    files = dict(FLOWS)
+    schema = files.pop("prisma/schema.prisma")
+    files["prisma/schema/database.prisma"] = schema
+    files["prisma/schema/models.prisma"] = "model User {\n id String @id\n}"
+    archive = tmp_path / "project.zip"
+    with ZipFile(archive, "w") as zip_file:
+        for name, content in files.items():
+            zip_file.writestr(name, content)
+    for reader in (UploadSourceReader(archive),
+                   GitHubSourceReader("https://ghe.example.com/api/v3", "token", client=_Tree(files))):
+        try:
+            snapshot = reader.read("a/b", "a" * 40)
+        finally:
+            reader.close()
+        assert {"prisma/schema/database.prisma", "prisma/schema/models.prisma"} <= snapshot.node_paths
+        flow = scan_snapshot(snapshot, "scan-1")["code_flow.json"]
+        edge = next(e for e in flow["edges"] if e.get("entry_api") and e.get("database", {}).get("tables") == [{"name": "user"}])
+        assert flow["nodes"][edge["to"]]["host"] == "pg"
+
+
 def test_flows_follow_injected_services_to_databases_and_http():
     flow = _scan(FLOWS)["code_flow.json"]
     by_line = {(edge["evidence"][0]["file"], edge["evidence"][0]["line"]): edge for edge in flow["edges"]}

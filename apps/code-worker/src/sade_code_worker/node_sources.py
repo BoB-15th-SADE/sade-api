@@ -239,7 +239,7 @@ def source_paths(paths: Iterable[str], scan_root: str | None, chosen: set[str], 
         if package not in chosen:
             continue
         relative = path[len(package) + 1:] if package != "." else path
-        if name.endswith(SOURCE_EXT):
+        if name.endswith((*SOURCE_EXT, ".prisma")):
             sources.append(path)
         elif relative.startswith("config/") and name.endswith(CONFIG_EXT):
             sources.append(path)
