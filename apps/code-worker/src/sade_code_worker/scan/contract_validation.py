@@ -50,8 +50,13 @@ def _shape(value, where: str, defs: dict) -> list[tuple[object, str, object]]:
         return []
     typ = value.get("type")
     valid = {"string", "integer", "number", "boolean", "object", "array", "null"}
-    _require(typ in valid if isinstance(typ, str) else
-             isinstance(typ, list) and bool(typ) and all(t in valid for t in typ), where + "/type")
+    if "type" not in value:
+        # The inventory contract allows standalone compositions, including nullable references.
+        _require(any(value.get(key) for key in ("anyOf", "oneOf", "allOf"))
+                 and not any(key in value for key in ("properties", "additionalProperties", "items")), where + "/type")
+    else:
+        _require(typ in valid if isinstance(typ, str) else
+                 isinstance(typ, list) and bool(typ) and all(t in valid for t in typ), where + "/type")
     properties = _dict(value.get("properties", {}), where + "/properties")
     children = [(properties, name, where + "/properties/" + name) for name in properties]
     if "items" in value:
