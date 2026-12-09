@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 
 from .node_index import NodeIndex, text, line_of, string_value, module_export_name, param_patterns, pattern_names
-from .node_eval import Evaluator, Ctx, Const, ObjV, ArrV, FuncV, CallV, ExtV, package_name
+from .node_eval import Evaluator, Ctx, Const, EnvDefault, ObjV, ArrV, FuncV, CallV, ExtV, BudgetExceeded, package_name
 from .node_schema import NodeSchemas, unknown, sanitize
 from .node_handler import HandlerAnalyzer, HandlerFacts
 from .next_auth import auth_evidence
@@ -354,7 +354,7 @@ class NodeAdapter:
         return ops
 
     def next_config_src(self, pkg):
-        """(rel, source without comments) of next.config.{js,mjs,cjs,ts}, or None."""
+        """(rel, source text for legacy patterns, UTF-8 source) of the selected Next.js config."""
         cache = self.__dict__.setdefault('_next_config', {})
         if pkg in cache: return cache[pkg]
         cache[pkg] = None
@@ -365,18 +365,58 @@ class NodeAdapter:
             data = read_bytes(path, rel, self.ix.diagnostics)
             if data is None: return None
             self.ix.manifest[rel] = hashlib.sha256(data).hexdigest()
-            src = to_utf8(data, rel, self.ix.diagnostics, forced=self.config.get('source_encoding')).decode('utf-8', 'replace')
+            source = to_utf8(data, rel, self.ix.diagnostics, forced=self.config.get('source_encoding'))
+            src = source.decode('utf-8', 'replace')
             src = re.sub(r'/\*.*?\*/', '', src, flags=re.S)
             src = re.sub(r'(?m)^\s*//.*$', '', src)
-            cache[pkg] = (rel, src)
+            cache[pkg] = (rel, src, source)
             break
         return cache[pkg]
+
+    def next_config_object(self, rel, source):
+        """The actual exported config, if its property layout can be resolved safely."""
+        cache = self.__dict__.setdefault('_next_config_objects', {})
+        if rel not in cache:
+            cache[rel] = None
+            file = self.ix.parse_config(rel, source)
+            if file is not None:
+                try:
+                    self.ev.begin_unit()
+                    entry = file.es_exports.get('default')
+                    exported = self.ev.export_entry(file, entry, {(rel, 'default')}) if entry else self.ev.module_value(file)
+                    value = self.ev.deref(exported)
+                    if (isinstance(value, ObjV) and value.node is not None and value.node.type == 'object'
+                            and value.complete and not value.spreads):
+                        cache[rel] = value
+                except (BudgetExceeded, RecursionError):
+                    pass
+        return cache[rel]
+
+    def next_config_value(self, obj, name):
+        self.ev.begin_unit()
+        try:
+            return self.ev.deref(self.ev.obj_get(obj, name))
+        except (BudgetExceeded, RecursionError):
+            return None
 
     def next_page_extensions(self, pkg):
         """next.config `pageExtensions: ['page.tsx', 'api.ts']` -> regex alternation of route file extensions; None: Next.js default."""
         cfg = self.next_config_src(pkg)
         if cfg is None: return None
-        rel, src = cfg
+        rel, src, source = cfg
+        obj = self.next_config_object(rel, source)
+        if obj is not None:
+            node = obj.props.get('pageExtensions')
+            if node is None: return None
+            value = self.next_config_value(obj, 'pageExtensions')
+            if isinstance(value, ArrV) and value.complete and value.items and all(
+                    type(item) is Const and isinstance(item.value, str) and item.value.strip('.') for item in value.items):
+                suffixes = sorted((item.value for item in value.items), key=len, reverse=True)
+                return '|'.join(re.escape(suffix.strip('.')) for suffix in suffixes)
+            self._next_diagnostics.append({
+                'code': 'NEXT_PAGE_EXTENSIONS_DYNAMIC', 'file': obj.file.rel, 'line': line_of(node),
+                'message': 'next.config pageExtensions is not a static list; route files are matched with the Next.js default extensions.'})
+            return None
         m = re.search(r'\bpageExtensions\s*:\s*(\[[^\]]*\]|[^,}\n]+)', src)
         if m is None: return None
         line = src[:m.start()].count('\n') + 1
@@ -393,7 +433,30 @@ class NodeAdapter:
         """`basePath` of next.config.{js,mjs,cjs,ts}: every route of the app is served under it (an empty result: none)."""
         cfg = self.next_config_src(pkg)
         if cfg is not None:
-            rel, src = cfg
+            rel, src, source = cfg
+            obj = self.next_config_object(rel, source)
+            if obj is not None:
+                node = obj.props.get('basePath')
+                if node is None: return None
+                if not hasattr(node, 'type'): return None
+                origin = node.parent if node.parent is not None and node.parent.type == 'pair' else node
+                rel, line = obj.file.rel, line_of(origin)
+                value = self.next_config_value(obj, 'basePath')
+                if type(value) is Const and isinstance(value.value, str):
+                    prefix = value.value.strip()
+                    return {'value': prefix, 'file': rel, 'line': line} if prefix not in ('', '/') else None
+                expr = text(node, obj.file.src).strip()[:80]
+                if isinstance(value, EnvDefault) and isinstance(value.value, str) and 'next_app_roots' not in self.config:
+                    self._next_diagnostics.append({
+                        'code': 'NEXT_BASE_PATH_FROM_ENV_DEFAULT', 'file': rel, 'line': line,
+                        'message': 'next.config basePath depends on the environment (' + expr + '); the source default '
+                                   + value.value + ' is used for every Next.js route.'})
+                    return {'value': value.value, 'file': rel, 'line': line} if value.value not in ('', '/') else None
+                self._next_diagnostics.append({
+                    'code': 'NEXT_BASE_PATH_DYNAMIC', 'file': rel, 'line': line,
+                    'message': 'next.config basePath is not a static string (' + expr + '); Next.js routes are listed '
+                               'without it, so their real paths carry an unknown prefix.'})
+                return None
             m = re.search(r'''\bbasePath\s*:\s*(['"`])([^'"`$]*)\1\s*(?=[,}])''', src)
             if m:
                 value = m.group(2).strip()

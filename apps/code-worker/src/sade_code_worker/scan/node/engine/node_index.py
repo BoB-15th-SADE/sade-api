@@ -372,6 +372,17 @@ class NodeIndex:
         self._load_tsconfigs()
 
     # ---------- file-level index ----------
+    def parse_config(self, rel, source):
+        """Index config exports without treating the config as application code."""
+        path = self.root / rel
+        language = SOURCE_EXT[path.suffix]
+        tree = self._parsers[language].parse(source)
+        if tree.root_node.has_error:
+            return None
+        file = NodeFile(rel, path, source, language, tree)
+        self._index_file(file)
+        return file
+
     def _index_file(self, f):
         src = f.src
         for stmt in f.root.named_children:
