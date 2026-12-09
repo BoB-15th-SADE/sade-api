@@ -22,7 +22,7 @@ from pydantic import (
 ApiStatus = Literal["documented", "not_in_spec", "shadow", "unknown"]
 Auth = Literal["declared", "not_declared", "unknown"]
 SensitiveState = Literal["analyzed", "not_analyzed", "value_unavailable"]
-UsageReason = Literal["ok", "no_logs_for_service", "not_called", "undetermined"]
+UsageReason = Literal["route_not_found", "ok", "no_logs_for_service", "not_called", "undetermined"]
 # undetermined: the logs cannot tell whether this API was called. same_name_repositories: several scanned repositories
 # declare this method and path under the service name the logs carry (reason undetermined).
 # language_analysis_failed: a language analysis of the repository failed (LANGUAGE_ANALYSIS_FAILED), so whether its code
@@ -464,7 +464,7 @@ def _time(value: Any) -> datetime | None:
 def api_state(status: str, sources: dict[str, bool], usage: dict[str, Any], history: dict[str, Any],
               service_sources: dict[str, Any] | None) -> dict[str, Any]:
     """`state` of an API from where it was found and whether its service's logs call it (12-06 meeting).
-    zombie: in the spec or code, the service has logs, and no stored log calls it. shadow: called, and missing from
+    zombie: no calls in collected logs, or a spec-only route absent from scanned code with only 404/405 responses. shadow: called, and missing from
     what the service declares (in the code but not the spec of a service with a spec, or in neither: sade.status
     shadow). Same rule as services.results.STATE_SQL. `missing` lists the places the service has (spec, code) that
     this API is not in, and `log` when the service has no logs; `basis` false: a log-only API of a service with
@@ -472,7 +472,7 @@ def api_state(status: str, sources: dict[str, bool], usage: dict[str, Any], hist
     days from that last call to its service's last call; null when no call of it was ever seen."""
     reason = usage.get("reason")
     service = service_sources or {}
-    if reason == "not_called":
+    if reason in ("not_called", "route_not_found"):
         value = "zombie"
     elif status == "shadow" or (status == "not_in_spec" and reason == "ok"):
         value = "shadow"
@@ -482,7 +482,7 @@ def api_state(status: str, sources: dict[str, bool], usage: dict[str, Any], hist
     if reason == "no_logs_for_service":
         missing.append("log")
     days = None
-    if value == "zombie":
+    if reason == "not_called":
         last, called = _time(history.get("service_last_called_at")), _time(history.get("last_called_at"))
         days = (last - called).days if last and called and last >= called else None
     basis = bool(sources.get("spec") or sources.get("code") or service.get("spec") or service.get("code"))

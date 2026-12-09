@@ -309,8 +309,8 @@ function Facts({ api, runId, narrow }: { api: ApiDetail; runId: string | null; n
         ? <a title={location} className={cn('underline decoration-input underline-offset-[3px] hover:decoration-foreground', mono)} href={fileUrl} target="_blank" rel="noreferrer noopener">{location}</a>
         : <span className={mono} title={location}>{location}</span> : <Dash why={code ? 'File not recorded' : 'Not in the code'} />}</Fact>
       <Fact icon={Activity} label="Calls">
-        {usage.reason === 'ok' || usage.reason === 'not_called'
-          ? <span className="tabular-nums">{usage.reason === 'ok' ? t(usage.calls === 1 ? '1 call' : '{n} calls', { n: usage.calls.toLocaleString('en-US') }) : t(USAGE_EMPTY.not_called.label)}</span>
+        {usage.reason === 'ok' || usage.reason === 'route_not_found' || usage.reason === 'not_called'
+          ? <span className="tabular-nums">{usage.reason !== 'not_called' ? t(usage.calls === 1 ? '1 call' : '{n} calls', { n: usage.calls.toLocaleString('en-US') }) : t(USAGE_EMPTY.not_called.label)}</span>
           : <Dash why={USAGE_EMPTY[usage.reason].hint} />}
         {usage.last_seen && <span className="ml-2 text-[12.5px] text-muted-foreground">{t('Last call')} <Time value={usage.last_seen} why="Not recorded" /></span>}
       </Fact>

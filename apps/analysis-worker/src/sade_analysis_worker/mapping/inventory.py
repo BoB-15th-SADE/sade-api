@@ -1002,7 +1002,13 @@ class InventoryBuilder:
             template = entry.log_template
 
         if entry.usage.calls > 0:
-            reason = "ok"
+            statuses = entry.usage.status_counts
+            missed = (entry.spec and not entry.codes and self.names.has(entry.group, "code")
+                      and entry.group not in (self._language_failed or ()) and entry.key not in self._undetermined
+                      and all(entry.usage is not via for via in entry.forwarded.values())
+                      and set(statuses) <= {"404", "405"}
+                      and sum(statuses.values()) == entry.usage.calls)
+            reason = "route_not_found" if missed else "ok"
         elif entry.key in self._undetermined:
             reason = "undetermined"
         elif not self.names.has(entry.group, "log") and entry.group not in self._log_resolved:

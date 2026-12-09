@@ -155,6 +155,7 @@
   "Birth date validation": "생년월일 유효성 검증",
   "Keep the named capture group c.": "이름이 c인 캡처 그룹을 유지하세요.",
   "Keep the named capture groups y, m, d and g.": "이름이 y, m, d, g인 캡처 그룹을 유지하세요.",
+  "Only 404 or 405 responses were observed.": "404 또는 405 응답만 관측됨",
   "No call records": "호출 기록 없음",
   "Last call {n} days ago": "마지막 호출 후 {n}일",
   "HTTP method": "메서드",

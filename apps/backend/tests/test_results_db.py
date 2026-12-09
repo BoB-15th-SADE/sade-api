@@ -726,3 +726,19 @@ def test_history_tells_called_not_called_and_unknown(client, conn):
         with conn.transaction():
             conn.execute("DELETE FROM ops.api_history WHERE api_key = ANY(%s)", (keys,))
             conn.execute("DELETE FROM result.run WHERE run_id = %s", (run_id,))
+
+
+def test_failed_spec_route_is_searchable_without_losing_attempts(client, conn):
+    run_id = f"test-usage-{uuid.uuid4().hex[:8]}"
+    row = api("user-service", "GET", "/retired", status="documented", sources="spec+log",
+              calls=7, reason="route_not_found")
+    row["sade.usage"]["status_counts"] = {"404": 7}
+    with conn.transaction():
+        insert_run(conn, run_id, [row], fake_services(), latest=False)
+    try:
+        items, _ = all_pages(client, run_id, state="zombie", usage="route_not_found")
+        item, = items
+        assert item["usage"]["calls"] == 7 and item["state"]["value"] == "zombie"
+        assert all_pages(client, run_id, usage="not_called")[0] == []
+    finally:
+        conn.execute("DELETE FROM result.run WHERE run_id = %s", (run_id,))
