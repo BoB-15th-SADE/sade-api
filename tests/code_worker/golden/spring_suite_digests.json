@@ -2346,7 +2346,7 @@
   "scan:0e7348ffaf617e30df32eba87332c45d5aa951ccaedffc96e06032b3285af991"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[express]": [
-  "scan:4d8c3360960b231a2d255547d553f7114919d5c9f9eb8e12e68131b6e5732779"
+  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[fastify_factories]": [
   "scan:0b2cf6674b5d1d1b6dd4ae90a7a7dd138e9527c671e7a9e860d945ac0041fa2b"
@@ -2368,10 +2368,10 @@
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[mixed]": [
   "analyze:41bdc41bed8ce417d33b3d9c558fa16c3a34eb4f023933bcbd7dff6e2cc312bd",
-  "scan:6ff2641d7740766f08e168edf14be68993eab2af0b3772a832908035348dfbee"
+  "scan:33bc5c6ef3880ac8891569c4d8ccd1fe16c4b05eda72aeaeb5a62cfe33609527"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[nest]": [
-  "scan:98a0ebbd3f5863f39833ce4d5c5d33fc3333b2b0b4cdf6c92bcbaeb3231b80f3"
+  "scan:3e1005f877a68143d2f88e390dc6f896e729253e90399d7471a4d893d3657298"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[no_response]": [
   "scan:5b67028f6092bd01ee61a409fbd95ebad3ae8988b1eb1478f315e10fe9ff4822"
@@ -2386,7 +2386,7 @@
   "scan:fa17270d9e8ad1c027d040ca1078993261d17f9e760ab29eecdbc88362a55b20"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[express]": [
-  "scan:4d8c3360960b231a2d255547d553f7114919d5c9f9eb8e12e68131b6e5732779"
+  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[fastify_factories]": [
   "scan:0b2cf6674b5d1d1b6dd4ae90a7a7dd138e9527c671e7a9e860d945ac0041fa2b"
@@ -2408,10 +2408,10 @@
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[mixed]": [
   "analyze:41bdc41bed8ce417d33b3d9c558fa16c3a34eb4f023933bcbd7dff6e2cc312bd",
-  "scan:6ff2641d7740766f08e168edf14be68993eab2af0b3772a832908035348dfbee"
+  "scan:33bc5c6ef3880ac8891569c4d8ccd1fe16c4b05eda72aeaeb5a62cfe33609527"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[nest]": [
-  "scan:98a0ebbd3f5863f39833ce4d5c5d33fc3333b2b0b4cdf6c92bcbaeb3231b80f3"
+  "scan:3e1005f877a68143d2f88e390dc6f896e729253e90399d7471a4d893d3657298"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[no_response]": [
   "scan:5b67028f6092bd01ee61a409fbd95ebad3ae8988b1eb1478f315e10fe9ff4822"
@@ -2760,7 +2760,7 @@
   "scan:0e147c6a6c1e3696474f1f57157e5457b16187f3172f8efde8ceba1ae1ef7b0e"
  ],
  "tests/code_worker/test_node_privacy.py::test_nest_guards_and_pipes_of_the_app_keep_the_result_partial": [
-  "scan:8176278c214fca54daa4b2c1cba1e0b1c1aafa043c3e1baf3cf9919542b844b6",
+  "scan:1087feddb4ae6d39bfab7f98a343275308e3adf1c6c9fcabf21833a51befbc88",
   "scan:6f3722351ea0c64f25ec47ea22c87db3abb09b0ce90eb164edb5542f37a2b493",
   "scan:9d3dc07dc739d4f1a137c6295ba89d12271f3bbc348adb5b91533c1b4ced705c",
   "scan:1f94eace1b7b31e2ca8c8f1f1711a01c47e5732b3b5de0163cbe016dc870f249",
@@ -2833,17 +2833,17 @@
   "scan:eae367f82562b81204aacbb82e5175291e63c3a9f17a397a5bc04be74da9b65e"
  ],
  "tests/code_worker/test_node_scan.py::test_compose_environment_beats_the_code_default_for_a_mount_prefix": [
-  "scan:28bc7c89b1d7335bedcbaede7cb17d3b243c8bbfbd98b4b7df5c1d08a28c5ae3"
+  "scan:09719bf06948b07145ba29c065995efc973620b7544694d38388dd490e86e14e"
  ],
  "tests/code_worker/test_node_scan.py::test_config_service_prefix_reads_register_as_and_the_deployment": [
   "scan:315d3b664fb193e8796ce359f2e9181bc544c92455533ec2da90649a8c02350f",
   "scan:1cb69914dca2480f4fc83fbe76e5eaff6b93bc3e60125a8ef7e42a4d1106b548"
  ],
  "tests/code_worker/test_node_scan.py::test_express_access_keeps_only_evidence_based_controls": [
-  "scan:4d8c3360960b231a2d255547d553f7114919d5c9f9eb8e12e68131b6e5732779"
+  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
  ],
  "tests/code_worker/test_node_scan.py::test_express_api_rows_contract_and_language_fields": [
-  "scan:4d8c3360960b231a2d255547d553f7114919d5c9f9eb8e12e68131b6e5732779"
+  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
  ],
  "tests/code_worker/test_node_scan.py::test_express_proxy_middleware_is_a_gateway_route": [
   "scan:46c6b56786bc49ff3c208ef3da4c39735606f10096655e7e9fc6260e830fa812"
@@ -2869,8 +2869,8 @@
   "scan:d6323eb3a91bc369902b85af8d3020f9f3116b3f5a30f7857a1ff2900fbfd089"
  ],
  "tests/code_worker/test_node_scan.py::test_library_documentation_apis_need_a_runtime_dependency": [
-  "scan:9d4e692757be90611635d3cebbe88a26119aa9ede6c8e58dc042290e4bac2d7f",
-  "scan:8dc0142637d9d5ec31fbf810dae7d1fdc727d5e38efe621729bf5c5e9bb4c228"
+  "scan:747391e7940810d506292300ba71985c87e2c6dabce48d3603e1c875c28fb97a",
+  "scan:0c041c5c4d868cf18d08d076f36c4c374c1de2815b20f4cdac89be44cb87d0bd"
  ],
  "tests/code_worker/test_node_scan.py::test_mongodb_access_with_an_environment_address_keeps_its_database_kind": [
   "scan:ef8f835dadcc6554a25215ddb72dd3cc9e6c09a1870443feb294b573e853a5d8"
@@ -2881,13 +2881,13 @@
  "tests/code_worker/test_node_scan.py::test_monorepo_with_spring_and_node_keeps_the_spring_rows_unchanged": [
   "scan:d22e09f63b33ee4457fc0421f8c0bccfbe919d32f2d3254ef5e642e4c4f0e760",
   "analyze:41bdc41bed8ce417d33b3d9c558fa16c3a34eb4f023933bcbd7dff6e2cc312bd",
-  "scan:6ff2641d7740766f08e168edf14be68993eab2af0b3772a832908035348dfbee"
+  "scan:33bc5c6ef3880ac8891569c4d8ccd1fe16c4b05eda72aeaeb5a62cfe33609527"
  ],
  "tests/code_worker/test_node_scan.py::test_nest_controllers_spread_from_an_aliased_esm_import": [
   "scan:f74ae59b8710525262df2e8c960687991e2365eb972380f92ee2f65008737eff"
  ],
  "tests/code_worker/test_node_scan.py::test_nest_entrypoint_binds_prefixes_to_their_own_application_instances": [
-  "scan:a67b5b7547371d9b5aec1f3df4aeeacab8f5980a938484a121de5f775780bf5e"
+  "scan:084e55501fdcafabae054c1b0e09df28ff2dc2b2e7f4c0e956eddd002529a160"
  ],
  "tests/code_worker/test_node_scan.py::test_nest_factory_call_with_type_arguments_is_the_application": [
   "scan:512931a04b25998551cee50d0d5e26c8ea842be146ac80a8088249de577b4ebb"
@@ -2896,7 +2896,7 @@
   "scan:585151dffd6af5c9121002c84d75a6e674e901a270b3e0838f33ca02c0aeb07e"
  ],
  "tests/code_worker/test_node_scan.py::test_nest_module_graph_decides_registered_controllers": [
-  "scan:98a0ebbd3f5863f39833ce4d5c5d33fc3333b2b0b4cdf6c92bcbaeb3231b80f3"
+  "scan:3e1005f877a68143d2f88e390dc6f896e729253e90399d7471a4d893d3657298"
  ],
  "tests/code_worker/test_node_scan.py::test_nest_modules_from_a_spread_array_and_an_unread_import_keep_their_apis": [
   "scan:bb3ed1036a0b20fe594fd7a7cac364b7d9a346600ac247377c7e429f19c45b31"
@@ -2925,9 +2925,9 @@
  ],
  "tests/code_worker/test_node_scan.py::test_spring_profile_request_does_not_override_a_node_environment_or_hide_an_unmatched_service": [
   "analyze:c269aea843a0669df3600d4352abace22ded0280fbfcb30b5485d15255c2a70c",
-  "scan:84363e8f80292237714cc258b15e4c8ad07db725ba532da5a8b94d74bfa87380",
-  "scan:4a28cfc284b2d48fe0caa46621f91dff472d38884d7aa844b8eb154d2e668feb",
-  "scan:757dcefd086d5afee9240f39c3d9daf19615d8330871164a695097dbebf576d2"
+  "scan:c5b44c5c4f72cb181d85af20802de9928e79932c9fc8b681099b3bd4124fe2ba",
+  "scan:2d330b9ce6fd5601e48472b1e081de66e336a8602764067ef0170c949fd4b621",
+  "scan:e3abdc712ed8f142ce9e239cd16e1f01efeeebe77722fe78f250c14114789d61"
  ],
  "tests/code_worker/test_node_scan.py::test_unsupported_framework_is_reported_not_silent": [
   "scan:bb0048653d7ecd4489182d18d4dd7a19270abedbfe08acbe41e2eaecd54ff25f"
@@ -2989,7 +2989,7 @@
   "scan:a6b3bd3961e33e432aa9b9c6c1dbd4d97c55a9382914e423f855e0b8e9f7f116"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_nest_guard_built_by_a_factory_is_read": [
-  "scan:a1f4a43e4d553593a0ba2d0fb99f04febc9995e8ec89d70bc68627c754279e39"
+  "scan:5a571901bdb0023214f4b4991762d3724cb595dea267d9613c8f3dddfa3e91bf"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_nest_guard_in_source_hands_the_request_to_a_helper_that_logs": [
   "scan:65baa6af05564ef7b7ea8c5fb577d439a8245cb0cd46bf89f32398ffb91c84dd"

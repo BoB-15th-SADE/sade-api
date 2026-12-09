@@ -204,3 +204,132 @@ def test_route_patterns():
     assert not route_matches("articles/:slug", "/articles/feed/extra")
     assert route_matches("*", "/anything/at/all") and route_matches("(.*)", "/x")
     assert not route_matches("user", "/users")
+
+
+def _module(*controllers):
+    return ("import { Module } from '@nestjs/common';\n"
+            f"import {{ {', '.join(controllers)} }} from './auth.controller';\n"
+            f"@Module({{ controllers: [{', '.join(controllers)}] }})\nexport class AppModule {{}}\n")
+
+
+OAUTH = {
+    "src/main.ts": _main(),
+    "src/google.strategy.ts": (
+        "import { Injectable } from '@nestjs/common';\nimport { PassportStrategy } from '@nestjs/passport';\n"
+        "import { Profile, Strategy } from 'passport-google-oauth20';\n"
+        "@Injectable()\nexport class GoogleStrategy extends PassportStrategy(Strategy, 'google') {\n"
+        "  constructor() { super({ clientID: 'id', clientSecret: 's', callbackURL: '/auth/google/callback' }); }\n"
+        "  validate(token: string, refresh: string, profile: Profile) { return profile; }\n}\n"),
+    "src/jwt.strategy.ts": (
+        "import { Injectable } from '@nestjs/common';\nimport { PassportStrategy } from '@nestjs/passport';\n"
+        "import { ExtractJwt, Strategy } from 'passport-jwt';\n"
+        "@Injectable()\nexport class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {\n"
+        "  constructor() { super({ jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(), secretOrKey: 's' }); }\n"
+        "  validate(payload: any) { return payload; }\n}\n"),
+    "src/auth.controller.ts": (
+        "import { Controller, Get, Req, UseGuards } from '@nestjs/common';\nimport { AuthGuard } from '@nestjs/passport';\n"
+        "import { OAuthCallbackGuard } from './oauth-callback.guard';\n"
+        "@Controller('auth')\nexport class AuthController {\n"
+        "  @Get('google')\n  @UseGuards(AuthGuard('google'))\n  start() {}\n"
+        "  @Get('google/callback')\n  @UseGuards(AuthGuard('google'))\n  callback(@Req() req) { return req.user; }\n"
+        "  @Get('google/return')\n  @UseGuards(OAuthCallbackGuard('google'))\n  back(@Req() req) { return req.user; }\n"
+        "  @Get('link-google')\n  @UseGuards(AuthGuard('jwt'), AuthGuard('google'))\n  link() {}\n"
+        "  @Get('me')\n  @UseGuards(AuthGuard('jwt'))\n  me(@Req() req) { return req.user; }\n}\n"),
+    "src/oauth-callback.guard.ts": (
+        "import { mixin, Type } from '@nestjs/common';\nimport { AuthGuard, IAuthGuard } from '@nestjs/passport';\n"
+        "export function OAuthCallbackGuard(strategy: string): Type<IAuthGuard> {\n"
+        "  class OAuthCallbackGuardMixin extends AuthGuard(strategy) {\n"
+        "    handleRequest(error: Error | null, user: any) { return user; }\n  }\n"
+        "  return mixin(OAuthCallbackGuardMixin);\n}\n"),
+    "src/app.module.ts": _module("AuthController"),
+}
+
+
+def test_an_oauth_sign_in_route_is_reached_without_a_credential():
+    apis = _apis(OAUTH)
+    for path, guard in (("/auth/google", "AuthGuard"), ("/auth/google/callback", "AuthGuard"),
+                        ("/auth/google/return", "OAuthCallbackGuard")):
+        code = apis[("GET", path)]["code"]
+        # the guard sends the request to Google and back: it asks no credential of its own (as Spring's oauth2Login),
+        # also when a guard factory builds it on AuthGuard(strategy) from the strategy it is given
+        assert code["access"] == [] and code["auth_evidence"]["mode"] == "anonymous", path
+        assert [d["values"] for d in code["auth_evidence"]["declarations"]] == [["google"]], path
+        assert _names(apis[("GET", path)], "access_declarations") == [guard], path
+    # a JWT guard on the same route still demands a token; the plain JWT route is unchanged
+    for path in ("/auth/link-google", "/auth/me"):
+        code = apis[("GET", path)]["code"]
+        assert _names(apis[("GET", path)]) == ["AuthGuard"] and code["access"][0]["arguments"] == ["jwt"], path
+        assert "auth_evidence" not in code or code["auth_evidence"]["mode"] != "anonymous"
+
+
+def test_access_names_carry_no_arguments_or_decorator_sign():
+    files = {
+        "src/main.ts": _main(),
+        "src/auth.controller.ts": (
+            "import { Controller, Get, SetMetadata, UseGuards } from '@nestjs/common';\n"
+            "import { AuthGuard } from '@nestjs/passport';\nimport { RolesGuard } from './roles.guard';\n"
+            "export const Roles = (...roles: string[]) => SetMetadata('roles', roles);\n"
+            "@Controller('admin')\nexport class AuthController {\n"
+            "  @Get()\n  @Roles('admin')\n  @UseGuards(AuthGuard('jwt'), RolesGuard)\n  list() { return []; }\n}\n"),
+        "src/roles.guard.ts": (
+            "import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';\n"
+            "@Injectable()\nexport class RolesGuard implements CanActivate {\n"
+            "  canActivate(context: ExecutionContext) {\n    const req = context.switchToHttp().getRequest();\n"
+            "    return req.user.roles.includes('admin');\n  }\n}\n"),
+        "src/app.module.ts": _module("AuthController"),
+    }
+    access = _apis(files)[("GET", "/admin")]["code"]["access"]
+    # the reader shows "@AuthGuard(jwt)": the name alone, its arguments apart (as Spring's PreAuthorize / hasRole)
+    assert {(item["name"], tuple(item["arguments"])) for item in access} == {
+        ("Roles", ("admin",)), ("AuthGuard", ("jwt",)), ("RolesGuard", ())}
+
+
+QUERY = {
+    "src/main.ts": _main(),
+    "src/article.service.ts": (
+        "import { Injectable } from '@nestjs/common';\n@Injectable()\nexport class ArticleService {\n"
+        "  async findAll(query): Promise<any[]> {\n    const out = [];\n    if ('tag' in query) out.push(query.tag);\n"
+        "    if (query.author) out.push(query.author);\n    const { limit, offset } = query;\n"
+        "    return out.slice(offset, limit);\n  }\n}\n"),
+    "src/auth.controller.ts": (
+        "import { Controller, Get, Query } from '@nestjs/common';\nimport { ArticleService } from './article.service';\n"
+        "@Controller('articles')\nexport class ArticleController {\n"
+        "  constructor(private readonly articleService: ArticleService) {}\n"
+        "  @Get()\n  async findAll(@Query() query) {\n    return this.articleService.findAll(query);\n  }\n"
+        "  @Get('feed')\n  async feed(@Query() q) {\n    return [q['page']];\n  }\n"
+        "  @Get('raw')\n  async raw(@Query() q) {\n    return fetchAll(q);\n  }\n}\n"
+        "declare function fetchAll(q: any): any[];\n"),
+    "src/app.module.ts": (
+        "import { Module } from '@nestjs/common';\nimport { ArticleController } from './auth.controller';\n"
+        "import { ArticleService } from './article.service';\n"
+        "@Module({ controllers: [ArticleController], providers: [ArticleService] })\nexport class AppModule {}\n"),
+}
+
+
+def test_keys_of_an_untyped_query_are_read_where_they_are_used():
+    files = {"package.json": json.dumps({"name": "shop", "dependencies": {"@nestjs/core": "10", "@nestjs/common": "10"}}), **QUERY}
+    inventory = scan_snapshot(SourceSnapshot("acme/shop", "https://github.com/acme/shop", "a" * 40, None, files),
+                              "scan-1")["code_inventory.json"]
+    found = {}
+    for index, api in enumerate(inventory["apis"]):
+        partial = [i for i in inventory["scan"]["issues"]
+                   if i["code"] == "PARAMETERS_PARTIAL" and i["at"].startswith(f"/apis/{index}/")]
+        found[api["path"]] = (sorted(p["name"] for p in api["fields"]["request"]["parameters"] if p["in"] == "query"),
+                              bool(partial))
+    # handed to the service: its reads are the query's keys ('tag' in query is a check, not a read)
+    assert found["/articles"] == (["author", "limit", "offset", "tag"], False)
+    assert found["/articles/feed"] == (["page"], False)
+    # handed to a function the scan cannot read: the keys are not all known, and the API says so
+    assert found["/articles/raw"] == ([], True)
+
+
+def test_declared_names():
+    from sade_code_worker.scan.node.convert import _declared_name
+    assert _declared_name("@Roles") == "Roles"
+    assert _declared_name("AuthGuard('jwt')") == "AuthGuard"
+    assert _declared_name("new AuthGuard()") == "AuthGuard"
+    assert _declared_name("passport.authenticate('jwt', { session: false })") == "passport.authenticate"
+    assert _declared_name("requireAuth") == "requireAuth"
+    # an inline function is not a call: its text stays its name
+    for inline in ("async (r, out) => { r.headers.authorization }", "(req, res, next) => next()", "(inline function)"):
+        assert _declared_name(inline) == inline
