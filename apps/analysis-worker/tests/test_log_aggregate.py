@@ -637,3 +637,18 @@ def test_auth_observations_are_summed_per_api_and_absent_without_them():
     assert found["/api/orders/{id}"]["sade.status_counts"] == {"200": 3, "401": 2}
     assert "sade.auth_observed" not in found["/health"]
 
+
+def test_untraced_ingress_retains_only_the_unmatched_count_without_guessing_ips():
+    services = ("one", "two", "three")
+    hosts = [{"service": s, "hosts": []} for s in services]
+    incoming = [("two", "one", 1008), ("three", "one", 84), ("one", "two", 1008), ("three", "two", 168)]
+    egress = [{"src": src, "dst": dst, "port": 80, "n": n} for src, dst, n in incoming]
+    entries = [{"svc": s, "ip": "203.0.113.1", "n": n, "has_trace": False, "has_parent": False}
+               for s, n in zip(services, [521657, 214074, 50])]
+    doc = aggregate.flow("j", WINDOW, hosts, egress, [], entries)
+    clients = {r["to"]: r for r in doc["sade.clients"]}
+    for s, expected in [("one", 520565), ("two", 212898)]:
+        row = clients[s]
+        assert row["count"] == row["estimated_count"] == row["unattributed_count"] == expected
+        assert row["ip_counts"] == [] and row["ips"] == []
+    assert clients["three"]["count"] == 50 and "estimated_count" not in clients["three"]

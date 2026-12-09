@@ -2679,6 +2679,7 @@
   "DB table": "DB 테이블",
   "Table/API links are mapping evidence, not query traces.": "테이블과 API 연결은 매핑 근거이며 쿼리 실행 경로가 아닙니다.",
   "Several Partner names match.": "여러 협력사 이름에 일치합니다.",
+  "Estimated from incoming requests after subtracting observed service calls.": "전체 수신 요청에서 관측된 서비스 간 호출을 뺀 추정치입니다.",
   "Some source IPs are missing or invalid.": "일부 출처 IP가 누락됐거나 유효하지 않습니다.",
   "Historical settings are unavailable.": "당시 설정을 확인할 수 없습니다.",
   "Legacy aggregate, scope unseparated.": "기존 집계, 출처 범위 미분리",
