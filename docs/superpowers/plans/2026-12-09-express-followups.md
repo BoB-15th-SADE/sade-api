@@ -105,11 +105,13 @@ Implemented and verified: 255 focused authentication/contracts and 881 Node/Next
 
 ## 10. Static route registration patterns
 
-- [ ] Add `tests/code_worker/test_node_express_registration_patterns.py`.
-- [ ] Extend bounded evaluation in `node_eval.py` for finite route tables registered through Array.reduce (with a known initial accumulator). Existing Object.entries/keys, literal concatenation, for-of and common array callbacks already work; do not reimplement them.
+Implemented and verified: 47 public registration tests and 928 Node/Next/IR/sensitive tests. Finite literal tables (including static source imports/aliases) reduce into directly created Express routers using source callbacks with linear registration/return bodies. Source-origin checks reject factory-produced promises in all three roles. Unsupported callbacks are not speculatively replayed; unresolved mounts reuse existing diagnostics. Generic function interpretation and baselines remain unchanged.
+
+- [x] Add `tests/code_worker/test_node_express_registration_patterns.py`.
+- [x] Extend bounded evaluation in `node_eval.py` for finite route tables registered through Array.reduce (with a known initial accumulator). Existing Object.entries/keys, literal concatenation, for-of and common array callbacks already work; do not reimplement them.
 - [x] Preserve incomplete membership when the existing array_iter 200-item budget truncates map/filter results. Moved forward and fixed as a Task 7 safety dependency: filtered error handlers and a 201-item strategy array must not lose a recovery/anonymous path. Public regressions pass.
 - Regression: finite method/path/handler table must register only declared routes; unknown entries/loop bounds remain unresolved with no fabricated route.
-- [ ] Run Express routing and IR baselines, review, commit `feat: Express 설정 참조와 라우트 등록 패턴 분석 확대`.
+- [x] Run Express routing and IR baselines, review, commit `feat: Express 설정 참조와 라우트 등록 패턴 분석 확대`.
 
 ## 11. Captured Express deployment routes
 

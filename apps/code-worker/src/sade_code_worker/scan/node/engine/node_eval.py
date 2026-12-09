@@ -19,6 +19,7 @@ ROUTER_METHODS = set(HTTP_VERBS) | {'use', 'route', 'param'}
 EXPRESS_MODULES = {'express', 'express-promise-router', 'express-async-router'}
 MAX_DEPTH = 14
 MAX_STEPS = 400_000
+MAX_ARRAY_ITERATIONS = 200
 UNIT_STEPS = 150_000          # per-operation analysis budget after the registration pass
 APP_PARAM = r'(app|server|application|api|express(App)?)'
 ROUTER_PARAM = r'(router|routes?|r|apiRouter|v\d+Router)'
@@ -111,6 +112,10 @@ class EnvValue(Const):
 class Unknown(Val):
     reason: str = 'unknown'
     node: object = None
+
+
+class UnresolvedArrayReduce(Unknown):
+    """An unresolved reduction whose result may be used as an Express mount."""
 
 
 @dataclass(eq=False)
@@ -1186,11 +1191,15 @@ class Evaluator:
             return self.new(node, ctx)
         if t == 'assignment_expression':
             return self.assign(node, ctx)
-        if t == 'augmented_assignment_expression':
-            return Unknown('augmented assignment')
+        if t in ('augmented_assignment_expression', 'update_expression'):
+            target = node.child_by_field_name('left' if t == 'augmented_assignment_expression' else 'argument')
+            self.mark_unmodelled_write(target, ctx, binding=True)
+            return Unknown(t, node)
         if t == 'unary_expression':
             operator = node.child_by_field_name('operator')
             op = text(operator, src)
+            if op == 'delete':
+                self.mark_unmodelled_write(node.child_by_field_name('argument'), ctx)
             if op == 'void':
                 self.ev(node.child_by_field_name('argument'), ctx)
                 return Const(None)
@@ -1671,6 +1680,10 @@ class Evaluator:
                 if key else None
             if found is not None:
                 return found
+        if (isinstance(callee, MemberV) and callee.prop == 'reduce'
+                or isinstance(callee, ExtV) and callee.path[-1:] == ('reduce',)):
+            receiver = fn.child_by_field_name('object')
+            return self.array_reduce(callee.base if isinstance(callee, MemberV) else None, receiver, args, node, ctx)
         if isinstance(callee, ExtV):
             return self.ext_call(callee, node, args, ctx)
         if isinstance(callee, FuncV):
@@ -1700,7 +1713,8 @@ class Evaluator:
                  and base.callee.module == 'global'
                  and ((base.callee.path == ('Set',) and callee.prop in {'add', 'delete', 'clear'})
                       or (base.callee.path == ('Map',) and callee.prop in {'set', 'delete', 'clear'})))
-                    or (isinstance(base, ArrV) and callee.prop in {'pop', 'push', 'shift', 'splice', 'unshift', 'fill', 'copyWithin'})):
+                    or (isinstance(base, ArrV) and callee.prop in {'pop', 'push', 'shift', 'splice', 'unshift', 'fill',
+                                                                'copyWithin', 'reverse', 'sort'})):
                 base.membership_mutated = True
                 if isinstance(base, ArrV):
                     base.complete = False
@@ -1873,7 +1887,7 @@ class Evaluator:
         cb = self.ev(args[0], ctx) if args else None
         if not isinstance(cb, FuncV): return MemberV(arr, op)
         results = []
-        for i, item in enumerate(arr.items[:200]):
+        for i, item in enumerate(arr.items[:MAX_ARRAY_ITERATIONS]):
             results.append(self.call_func(cb, [item, Const(i)], args[0], ctx, memo=False))
         complete = arr.complete and len(results) == len(arr.items)
         if op in ('map', 'flatMap'):
@@ -1895,6 +1909,205 @@ class Evaluator:
             if not complete:
                 return ArrV(arr.items, args[0], False)
         return arr
+
+    def array_reduce(self, arr, receiver, args, node, ctx):
+        from .passport_strategies import reassigned_binding
+
+        callback_node = self.unwrap_parentheses(args[0]) if args else None
+        definitions = self.reduce_definitions(callback_node, ctx.file, callback=True)
+        if (not isinstance(arr, ArrV) or not arr.complete or len(arr.items) > MAX_ARRAY_ITERATIONS
+                or reassigned_binding(self, receiver, ctx)
+                or any(not isinstance(self.deref(item), (Const, ObjV, ArrV, FuncV, RouterV)) for item in arr.items)):
+            return UnresolvedArrayReduce('Array.reduce receiver is not a complete static array of at most 200 items', node)
+        array_file = getattr(arr, 'file', None)
+        if (array_file is None or (array_file.rel, arr.node.id) not in self.reduce_definitions(receiver, ctx.file)
+                or not self.simple_reduce_value(arr.node)):
+            return UnresolvedArrayReduce('Array.reduce receiver does not resolve to a static array literal', node)
+        if len(args) != 2 or any(arg.type == 'spread_element' for arg in args):
+            return UnresolvedArrayReduce('Array.reduce requires an explicit initial Router', node)
+        if (not definitions or callback_node.type not in
+                FUNCTION_TYPES | {'identifier', 'member_expression', 'subscript_expression'}):
+            return UnresolvedArrayReduce('Array.reduce callback is not a supported synchronous source function', node)
+        callback = self.deref(self.ev(callback_node, ctx))
+        if not isinstance(callback, FuncV):
+            return UnresolvedArrayReduce('Array.reduce callback is not a supported synchronous source function', node)
+        callback_key = (callback.file.rel, callback.node.id)
+        self.interpreted.add(callback_key)
+        if callback_key not in definitions or reassigned_binding(self, callback_node, ctx) or not self.simple_reducer(callback):
+            return UnresolvedArrayReduce('Array.reduce callback is not a supported synchronous source function', node)
+        factory_node = self.reduce_initial_factory(args[1], ctx)
+        if (factory_node is None or reassigned_binding(self, args[1], ctx)
+                or reassigned_binding(self, factory_node, ctx)):
+            return UnresolvedArrayReduce('Array.reduce initial value is not a known Router', node)
+        factory = self.deref(self.ev(factory_node, ctx))
+        if (not isinstance(factory, ExtV) or factory.module not in EXPRESS_MODULES
+                or factory.path not in ((), ('Router',), ('default',), ('default', 'Router'))):
+            return UnresolvedArrayReduce('Array.reduce initial value is not a known Router', node)
+        accumulator = self.deref(self.ev(args[1], ctx))
+        if not isinstance(accumulator, RouterV):
+            return UnresolvedArrayReduce('Array.reduce initial value is not a known Router', node)
+        for index, item in enumerate(arr.items):
+            if not arr.complete:
+                return UnresolvedArrayReduce('Array.reduce source array was modified', node)
+            result = self.call_func(callback, [accumulator, item, Const(index), arr], node, ctx, memo=False)
+            accumulator = self.deref(result)
+            if not isinstance(accumulator, RouterV):
+                return UnresolvedArrayReduce('Array.reduce callback does not return a known Router', node)
+        return accumulator
+
+    def reduce_initial_factory(self, node, ctx):
+        """Find the direct Express constructor behind a possible chain of local Router aliases."""
+        for _ in range(16):
+            node = self.unwrap_parentheses(node)
+            if node is None: break
+            if node.type == 'call_expression': return node.child_by_field_name('function')
+            if node.type == 'new_expression': return node.child_by_field_name('constructor')
+            if node.type != 'identifier': break
+            binding = self.ix.lookup(ctx.file, node, text(node, ctx.file.src))
+            if binding is None or binding.kind != 'var' or binding.path: break
+            node = binding.node.child_by_field_name('value')
+        return None
+
+    @staticmethod
+    def unwrap_parentheses(node):
+        while node is not None and node.type == 'parenthesized_expression':
+            node = next((child for child in node.named_children if child.type != 'comment'), None)
+        return node
+
+    def reduce_definitions(self, node, f, *, callback=False):
+        """Find literal source definitions without interpreting a factory or choosing a branch."""
+        pending, seen, definitions = [(f, node, (), True)], set(), set()
+
+        def push_binding(binding, path, direct):
+            if binding is None: return
+            if binding.kind == 'import':
+                mode = 'require' if binding.imported == 'cjs' else 'import'
+                prefix = () if binding.imported in ('*', 'cjs') else (binding.imported,)
+                push_module(binding.file, binding.spec, mode, prefix + path, direct)
+            elif binding.kind == 'decl':
+                pending.append((binding.file, binding.node, path, direct))
+            elif binding.kind == 'var':
+                pending.append((binding.file, binding.node.child_by_field_name('value'), binding.path + path, direct))
+
+        def push_module(source, spec, mode, path, direct):
+            rel = self.ix.resolve_module(source.rel, spec, mode) if spec else None
+            if rel is None: return
+            module = self.ix.files[rel]
+            if path:
+                name, rest = path[0], path[1:]
+                export = module.es_exports.get(name)
+                if export and export[0] == 'local':
+                    local = self.ix.scope_names(module, module.root).get(export[1])
+                    if local is not None and local.kind in ('var', 'decl'):
+                        push_binding(local, rest, direct)
+                elif export and export[0] == 'node':
+                    pending.append((module, export[1], rest, direct))
+                elif name in module.cjs_props:
+                    pending.append((module, module.cjs_props[name], rest, direct))
+                elif module.cjs_whole is not None:
+                    pending.append((module, module.cjs_whole, rest if name == 'default' else path, direct))
+            elif module.cjs_whole is not None:
+                pending.append((module, module.cjs_whole, (), direct))
+
+        while pending:
+            source, candidate, path, direct = pending.pop()
+            if candidate is None or len(path) > 8 or (not direct and not callback): continue
+            key = source.rel, candidate.id, path, direct
+            if key in seen: continue
+            seen.add(key)
+            self.tick()
+            src = source.src
+            if callback and candidate.type in FUNCTION_TYPES and not path:
+                key = (source.rel, candidate.id)
+                self.interpreted.add(key)
+                if direct: definitions.add(key)
+            elif not callback and candidate.type == 'array' and not path:
+                definitions.add((source.rel, candidate.id))
+            elif candidate.type in ('identifier', 'shorthand_property_identifier'):
+                push_binding(self.ix.lookup(source, candidate, text(candidate, src)), path, direct)
+            elif candidate.type in ('member_expression', 'subscript_expression'):
+                prop = candidate.child_by_field_name('property')
+                index = candidate.child_by_field_name('index')
+                name = text(prop, src) if prop is not None else string_value(index, src)
+                receiver = candidate.child_by_field_name('object')
+                pending.append((source, receiver, (name,) + path, direct and name is not None))
+            elif candidate.type == 'object':
+                for member in candidate.named_children:
+                    name = member.child_by_field_name('key') or member.child_by_field_name('name') or member
+                    value = member.child_by_field_name('value') if member.type == 'pair' else member
+                    if not path or path[0] is None or (string_value(name, src) or text(name, src)) == path[0]:
+                        pending.append((source, value, path[1:], direct and bool(path)))
+            elif candidate.type == 'call_expression':
+                args = self.args_of(candidate)
+                fn = candidate.child_by_field_name('function')
+                if (fn is not None and fn.type == 'identifier' and text(fn, src) == 'require'
+                        and len(args) == 1 and self.is_require(source, fn)):
+                    push_module(source, string_value(args[0], src), 'require', path, direct)
+                else:
+                    pending.extend((source, arg, (), False) for arg in args)
+                    if fn is not None and fn.type == 'member_expression' and text(fn.child_by_field_name('property'), src) == 'bind':
+                        pending.append((source, fn.child_by_field_name('object'), path, False))
+            elif candidate.type in ('parenthesized_expression', 'as_expression', 'non_null_expression'):
+                pending.extend((source, child, path, direct) for child in candidate.named_children)
+            elif candidate.type in ('binary_expression', 'ternary_expression', 'spread_element', 'array'):
+                pending.extend((source, child, path, False) for child in candidate.named_children)
+        return definitions
+
+    def simple_reducer(self, callback):
+        # The registration interpreter visits both arms of unsupported control flow. Only linear reducers
+        # with an explicit result on the supplied Router are safe to replay with concrete arguments.
+        if callback.is_bound or any(child.type in ('async', '*') for child in callback.node.children):
+            return False
+        params = param_patterns(callback.node)
+        if not params or params[0][1] is None or params[0][1].type != 'identifier':
+            return False
+        src = callback.file.src
+        for _, pattern, _, default, _ in params:
+            if (pattern is None or default is not None or pattern.type == 'rest_pattern'
+                    or any(d is not None or '...' in path for _, path, d, _ in pattern_names(pattern, src))):
+                return False
+        name = text(params[0][1], src)
+        body = callback.node.child_by_field_name('body')
+        if body is None: return False
+        if body.type == 'statement_block':
+            statements = [child for child in body.named_children if child.type != 'comment']
+            if not statements or statements[-1].type != 'return_statement': return False
+            for statement in statements[:-1]:
+                if statement.type in ('lexical_declaration', 'variable_declaration'):
+                    if not self.simple_reduce_value(statement): return False
+                elif statement.type == 'expression_statement':
+                    if not self.reducer_method(statement.named_children[0], name, src): return False
+                else:
+                    return False
+            body = next((child for child in statements[-1].named_children if child.type != 'comment'), None)
+        body = self.unwrap_parentheses(body)
+        return body is not None and (body.type == 'identifier' and text(body, src) == name
+                                     or self.reducer_method(body, name, src))
+
+    def reducer_method(self, node, accumulator, src):
+        node = self.unwrap_parentheses(node)
+        if node is None or node.type != 'call_expression': return False
+        function = node.child_by_field_name('function')
+        if function is None or function.type not in ('member_expression', 'subscript_expression'): return False
+        receiver = function.child_by_field_name('object')
+        prop = function.child_by_field_name('property')
+        return (receiver is not None and receiver.type == 'identifier' and text(receiver, src) == accumulator
+                and (prop is None or text(prop, src) in ROUTER_METHODS)
+                and self.simple_reduce_value(function) and all(self.simple_reduce_value(arg) for arg in self.args_of(node)))
+
+    @staticmethod
+    def simple_reduce_value(node):
+        pending = [node]
+        while pending:
+            child = pending.pop()
+            if child.type in ('call_expression', 'new_expression', 'assignment_expression', 'augmented_assignment_expression',
+                              'update_expression', 'await_expression', 'yield_expression', 'sequence_expression', 'class'):
+                return False
+            if child.type == 'unary_expression' and any(token.type == 'delete' for token in child.children):
+                return False
+            if child.type not in FUNCTION_TYPES:
+                pending.extend(child.named_children)
+        return True
 
     def require(self, args, node, ctx):
         if not args: return Unknown('require without argument')
@@ -2064,6 +2277,20 @@ class Evaluator:
         else:
             sup = self.superclass(cls)
             if isinstance(sup, ClassV): self.construct(sup, inst, vals, node, ctx)
+
+    def mark_unmodelled_write(self, target, ctx, *, binding=False):
+        if target is None: return
+        if target.type in ('member_expression', 'subscript_expression'):
+            base = self.ev(target.child_by_field_name('object'), ctx)
+            if isinstance(base, ArrV):
+                base.membership_mutated = True
+                base.complete = False
+        elif binding and target.type == 'identifier':
+            b = self.ix.lookup(ctx.file, target, text(target, ctx.file.src))
+            if b is not None and b.kind in ('var', 'decl') and not b.path:
+                key = (b.file.rel, b.node.id, self.activation(ctx, b.node, b.file) if b.file is ctx.file else 0)
+                if b.kind == 'decl' or isinstance(self.var_memo.get(key), (ArrV, FuncV, RouterV)):
+                    self.assigned[key] = Unknown('unmodelled write', target)
 
     def assign(self, node, ctx):
         left = node.child_by_field_name('left')

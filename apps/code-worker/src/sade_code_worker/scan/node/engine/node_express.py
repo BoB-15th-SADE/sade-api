@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from .node_index import text, line_of, string_value, param_patterns
 from .node_eval import (Ctx, Const, Unknown, ObjV, ArrV, FuncV, ModuleV, ExtV, ClassV, InstV, CallV, MemberV, RouterV, why,
-                        BudgetExceeded)
+                        BudgetExceeded, UnresolvedArrayReduce)
 from .node_handler import HandlerAnalyzer, HandlerFacts, Frame, REQ_LOCATIONS
 from .node_schema import unknown, merge_object, OBJECT_ID
 
@@ -332,6 +332,10 @@ class ExpressBuilder:
             if e['kind'] == 'use':
                 paths, rest = self.mount_paths(e)
                 items = self.flat_args(rest, e['file'])
+                for _, value in items:
+                    if isinstance(value, UnresolvedArrayReduce):
+                        self.unresolved.append({'service': service, 'file': e['file'].rel, 'line': line_of(e['node']),
+                                                'reason': value.reason, 'expression': text(e['node'], e['file'].src)[:160]})
                 children = [(n, v) for n, v in items if isinstance(v, RouterV)]
                 if not children:
                     descs = []
