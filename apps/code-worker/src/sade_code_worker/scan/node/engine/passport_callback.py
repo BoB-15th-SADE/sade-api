@@ -1,0 +1,238 @@
+"""Read a source wrapper's Passport callback without executing application code."""
+
+import re
+
+from .node_eval import ArrV, Const, ExtV, FuncV, ObjV
+from .node_index import FUNCTION_TYPES, line_of, param_patterns, string_value, text
+
+
+def analyze(builder, function):
+    if not isinstance(function, FuncV):
+        return None
+    unknown = {"mode": "unknown"}
+    src = function.file.src
+    frame = builder.ha.frame_for(function)
+    body = function.node.child_by_field_name("body")
+    if body is not None and body.type == "statement_block":
+        statements = [child for child in body.named_children if child.type != "comment"]
+        if len(statements) != 1:
+            return None
+        body = statements[0]
+    if body is not None and body.type in {"return_statement", "expression_statement"}:
+        body = next((child for child in body.named_children if child.type != "comment"), None)
+    if body is None or body.type != "call_expression":
+        return None
+    factory = body.child_by_field_name("function")
+    if factory is None or factory.type != "call_expression":
+        return None
+    target = builder.ev.deref(builder.ev.ev(factory.child_by_field_name("function"), frame.ctx))
+    if not isinstance(target, ExtV) or (target.module, target.path) != ("passport", ("authenticate",)):
+        return None
+    wrapper_params = param_patterns(function.node)
+    if len(wrapper_params) != 3 or any(pattern is None or pattern.type != "identifier" or default is not None
+                                      for _, pattern, _, default, _ in wrapper_params):
+        return unknown
+
+    def passive(node, depth=0):
+        """Factory arguments must not invoke code before Passport starts."""
+        if node is None or depth > 8:
+            return False
+        if node.type in {"true", "false", "null", "number"}:
+            return True
+        if node.type in {"string", "template_string"}:
+            return string_value(node, src) is not None
+        if node.type == "parenthesized_expression" and node.named_children:
+            return passive(node.named_children[0], depth + 1)
+        if node.type == "identifier":
+            binding = builder.ix.lookup(function.file, node, text(node, src))
+            if binding is not None and binding.kind == "var" and binding.node.parent.type == "lexical_declaration" and (
+                    binding.node.parent.children[0].type == "const"):
+                return passive(binding.node.child_by_field_name("value"), depth + 1)
+            return False
+        children = [child for child in node.named_children if child.type != "comment"]
+        if node.type == "array":
+            return all(passive(child, depth + 1) for child in children)
+        if node.type == "object":
+            return all(child.type == "pair" and child.child_by_field_name("key").type in {"property_identifier", "string", "number"}
+                       and passive(child.child_by_field_name("value"), depth + 1) for child in children)
+        return False
+
+    forwarded = builder.ev.args_of(body)
+    if len(forwarded) != 3 or any(text(arg, src) not in names for arg, names in zip(
+            forwarded, (frame.req, frame.res, frame.nxt))):
+        return unknown
+    if function.node.type.startswith("generator_") or any(child.type == "*" for child in function.node.children):
+        return unknown
+    args = builder.ev.args_of(factory)
+    if len(args) not in {2, 3}:
+        return unknown
+    if not passive(args[0]) or len(args) == 3 and not passive(args[1]):
+        return unknown
+    if len(args) == 3:
+        options = builder.ev.deref(builder.ev.ev(args[1], frame.ctx))
+        if not isinstance(options, ObjV) or not options.complete or options.spreads:
+            return unknown
+    strategy = builder.ev.deref(builder.ev.ev(args[0], frame.ctx))
+    strategies = strategy.items if isinstance(strategy, ArrV) and strategy.complete else [strategy]
+    if not strategies or not all(isinstance(item, Const) and item.value in {"jwt", "bearer", "basic", "local"}
+                                 for item in strategies):
+        return unknown
+    callback = builder.ev.deref(builder.ev.ev(args[-1], frame.ctx))
+    if not isinstance(callback, FuncV) or callback.file.rel != function.file.rel or not (
+            function.node.start_byte < callback.node.start_byte < callback.node.end_byte < function.node.end_byte):
+        return unknown
+    if callback.node.type.startswith("generator_") or any(child.type == "*" for child in callback.node.children):
+        return unknown
+    params = param_patterns(callback.node)
+    if len(params) < 2 or any(pattern is None or pattern.type != "identifier" or default is not None
+                              for _, pattern, _, default, _ in params):
+        return unknown
+    names = [text(pattern, src) for _, pattern, *_ in params]
+    if len(set(names)) != len(names) or set(names) & (frame.req | frame.res | frame.nxt):
+        return unknown
+    error, user = names[:2]
+    callback_body = callback.node.child_by_field_name("body")
+    checks = {(function.file.rel, line_of(factory), "credential_read")}
+    remaining = 1200
+
+    def spend():
+        nonlocal remaining
+        remaining -= 1
+        return remaining >= 0
+
+    def pure(node):
+        if node is None or not spend():
+            return False
+        if node.type in FUNCTION_TYPES or node.type in {"call_expression", "new_expression", "assignment_expression",
+                "augmented_assignment_expression", "update_expression", "await_expression", "yield_expression", "spread_element"}:
+            return False
+        return all(pure(child) for child in node.named_children if child.type != "comment")
+
+    def predicate(node, values):
+        if node is None:
+            return None
+        if node.type == "parenthesized_expression" and node.named_children:
+            return predicate(node.named_children[0], values)
+        if node.type == "identifier":
+            return values.get(text(node, src))
+        if node.type in {"true", "false"}:
+            return node.type == "true"
+        if node.type == "unary_expression" and node.children[0].type == "!":
+            value = predicate(node.named_children[-1], values)
+            return not value if value is not None else None
+        if node.type == "binary_expression":
+            op = text(node.child_by_field_name("operator"), src)
+            left = predicate(node.child_by_field_name("left"), values)
+            right = predicate(node.child_by_field_name("right"), values)
+            if op == "||":
+                return True if True in (left, right) else False if left is False and right is False else None
+            if op == "&&":
+                return False if False in (left, right) else True if left is True and right is True else None
+        return None
+
+    def response(expression):
+        chain = builder.ha.chain_calls(expression, src)
+        root = expression
+        for _ in chain:
+            root = root.child_by_field_name("function").child_by_field_name("object")
+        if not chain or root is None or root.type != "identifier" or text(root, src) not in frame.res:
+            return None
+        status = 200
+        for index, (method, arguments, _) in enumerate(chain):
+            if not all(pure(arg) for arg in arguments):
+                return None
+            if method == "status" or method == "sendStatus" and index == len(chain) - 1:
+                raw = text(arguments[0], src) if len(arguments) == 1 else ""
+                if not re.fullmatch(r"[1-5][0-9]{2}", raw):
+                    return None
+                status = int(raw)
+            elif index != len(chain) - 1:
+                return None
+        method, arguments, _ = chain[-1]
+        if method == "redirect":
+            if len(arguments) == 2 and text(arguments[0], src) in {"301", "302", "303", "307", "308"}:
+                arguments = arguments[1:]
+            location = string_value(arguments[0], src) if len(arguments) == 1 else None
+            if not location or not re.match(r"^/(?:login|sign-in|signin)(?:[/?#]|$)", location):
+                return None
+            kind = "credential_check"
+        elif method in {"end", "send", "json", "jsonp", "sendStatus"}:
+            if status < 400:
+                return "response"
+            kind = str(status) if status in {401, 403} else "credential_check"
+        else:
+            return None
+        checks.add((function.file.rel, line_of(expression), kind))
+        return "reject"
+
+    def effect(expression, pending):
+        if expression is None or expression.type != "call_expression":
+            return "unknown", None
+        fn = expression.child_by_field_name("function")
+        if fn is not None and fn.type == "identifier" and text(fn, src) in frame.nxt:
+            return ("next", None) if not builder.ev.args_of(expression) and pending is None else ("unknown", None)
+        answered = response(expression)
+        return ("continue", answered) if answered else ("unknown", None)
+
+    def sequence(statements, values, pending):
+        states = [("continue", pending)]
+        for node in statements:
+            following = []
+            for kind, reply in states:
+                following.extend(statement(node, values, reply) if kind == "continue" else [
+                    ("unknown", None) if kind == "next" else (kind, reply)])
+            states = following
+            if len(states) > 32:
+                return [("unknown", None)]
+        return states
+
+    def statement(node, values, pending):
+        if node is None:
+            return [("continue", pending)]
+        if not spend():
+            return [("unknown", None)]
+        if node.type == "statement_block":
+            return sequence([child for child in node.named_children if child.type != "comment"], values, pending)
+        if node.type == "if_statement":
+            test = node.child_by_field_name("condition")
+            if not pure(test):
+                return [("unknown", None)]
+            decided = predicate(test, values)
+            branches = ("consequence", "alternative") if decided is None else (
+                "consequence" if decided else "alternative",)
+            return [state for branch in branches for state in statement(node.child_by_field_name(branch), values, pending)]
+        if node.type == "empty_statement":
+            return [("continue", pending)]
+        expressions = [child for child in node.named_children if child.type != "comment"]
+        expression = expressions[0] if expressions else None
+        if node.type == "return_statement":
+            if expression is None:
+                return [(pending or "unknown", None)]
+            kind, reply = effect(expression, pending)
+            return [(reply or "unknown", None) if kind == "continue" else (kind, reply)]
+        if node.type == "expression_statement":
+            if expression is not None and expression.type == "assignment_expression":
+                left, right = expression.child_by_field_name("left"), expression.child_by_field_name("right")
+                if (left is not None and left.type == "member_expression" and text(left.child_by_field_name("object"), src) in frame.req
+                        and text(left.child_by_field_name("property"), src) == "user" and text(right, src) == user):
+                    return [("continue", pending)]
+                return [("unknown", None)]
+            return [effect(expression, pending)]
+        if node.type == "call_expression":
+            return [effect(node, pending)]
+        return [("unknown", None)]
+
+    def outcomes(has_error, has_user):
+        return {pending or "unknown" if kind == "continue" else kind for kind, pending in statement(
+            callback_body, {error: has_error, user: has_user}, None)}
+
+    missing, failed, inconsistent, success = outcomes(False, False), outcomes(True, False), outcomes(True, True), outcomes(False, True)
+    if success and success <= {"next", "response"} and missing == failed == inconsistent == {"reject"}:
+        mode = "required"
+    elif missing == {"next"} and success and success <= {"next", "response"} and not (
+            "unknown" in failed or "unknown" in inconsistent):
+        mode = "optional"
+    else:
+        return unknown
+    return {"mode": mode, "conditions": ["request_ends_without_credential"] if mode == "required" else [],
+            "checks": [{"file": file, "line": line, "kind": kind} for file, line, kind in sorted(checks)]}

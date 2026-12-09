@@ -131,8 +131,7 @@ def analyze(builder, handler, middleware):
         function = descriptor.get("func")
         policy = library_policy(builder, descriptor)
         if policy is None:
-            policy, _ = source_evidence(builder.a, builder.ha, [(function, set())], open_path=True,
-                                        express=True, express_middleware=True)
+            policy = source_policy(builder, function, middleware=True)
         mode = policy["mode"]
         modes.append(mode)
         descriptor["authentication_policy"] = policy
@@ -154,7 +153,7 @@ def analyze(builder, handler, middleware):
             protected = True
     if not protected:
         if isinstance(handler, FuncV):
-            policy, _ = source_evidence(builder.a, builder.ha, [(handler, set())], open_path=True, express=True)
+            policy = source_policy(builder, handler)
             modes.append(policy["mode"])
             checks.extend(policy["checks"])
             conditions.update(policy["conditions"])
@@ -200,7 +199,17 @@ def openapi_security(builder, handler, middleware, evidence):
     # An extra source guard or unread handler can impose another, unmodelled requirement.
     if not isinstance(handler, FuncV):
         return unresolved
-    policy, _ = source_evidence(builder.a, builder.ha, [(handler, set())], open_path=True, express=True)
+    policy = source_policy(builder, handler)
     if policy["mode"] != "anonymous" or groups == [[]]:
         return unresolved
     return {"mode": mode, "requirements": groups}
+
+
+def source_policy(builder, function, *, middleware=False):
+    from .passport_callback import analyze as callback_policy
+    policy = callback_policy(builder, function)
+    if policy is not None:
+        return policy
+    policy, _ = source_evidence(builder.a, builder.ha, [(function, set())], open_path=True,
+                                express=True, express_middleware=middleware)
+    return policy
