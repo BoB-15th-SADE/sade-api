@@ -2188,7 +2188,7 @@
   "scan:5343ca2a06b38123efdd3a64660926b0648ceb03c4353fd1f49e08c9060d767a"
  ],
  "tests/code_worker/test_next_app_router.py::test_app_directory_precedence_extensions_methods_and_registration": [
-  "scan:30ec8d1acff3a7d31c474f2fbed130166a0d43d404d5bf3b2e3eaa702cd05016"
+  "scan:cd2056b27605dffe970b5761ef2336ce1fe60a2319327209a0d9a09c455a079c"
  ],
  "tests/code_worker/test_next_app_router.py::test_custom_module_extension_is_opt_in": [
   "scan:017464ff8e059090583dc1e935cca0ad42e940295c773c6391db70ca30a380af"
@@ -2212,7 +2212,7 @@
   "scan:258af26af99268763c99f576d63f9d40105bd47fb40cfd81ee0e3dea3f38a19e"
  ],
  "tests/code_worker/test_next_app_router.py::test_pages_method_branches_keep_their_own_calls_and_source_locations": [
-  "scan:1ebbff0046658ada8b7c61b47759f07c79a26a574688d91e0718aa9884afa59c"
+  "scan:d3e7a348623338037081684a4f808f58cf3d292aeed0ec4f9e1573e2a827c488"
  ],
  "tests/code_worker/test_next_app_router.py::test_pages_root_precedence_and_methodless_routes": [
   "scan:b17385baee4a2bc3ed38f49ea48278a08ca00a8ea144a1a84db9af4b5f73042c"

@@ -449,7 +449,8 @@ class NodeAdapter:
         if optional: op['optional_segments'] = optional
         names = re.findall(r'\{([^{}]+)\}', path)
         for n in names:
-            op['parameters'].append({'name': n, 'in': 'path', 'required': True, 'schema': {'type': 'string'}, 'x-sade-evidence': [op['source']],
+            schema = {'type': 'array', 'items': {'type': 'string'}} if wildcard and n == wildcard['parameter'] else {'type': 'string'}
+            op['parameters'].append({'name': n, 'in': 'path', 'required': True, 'schema': schema, 'x-sade-evidence': [op['source']],
                                      'x-sade-binding': 'file-route-segment'})
         for (where, n), p in sorted(facts.params.items()):
             if where == 'path': continue
