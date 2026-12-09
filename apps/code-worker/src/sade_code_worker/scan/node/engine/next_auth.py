@@ -607,8 +607,23 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                 walk(child, linear and n.type not in ("catch_clause", "ternary_expression", "switch_statement",
                                                        "for_statement", "while_statement", "binary_expression"))
 
+        def const_value(node):
+            for _ in range(8):
+                node = unwrap(node)
+                if node is None or node.type != "identifier":
+                    return node
+                binding = adapter.ix.lookup(fv.file, node, text(node, src))
+                if (binding is None or binding.kind != "var" or binding.node.end_byte > node.start_byte
+                        or binding.node.parent.children[0].type != "const"):
+                    return node
+                pattern = binding.node.child_by_field_name("name")
+                if pattern is None or pattern.type != "identifier":
+                    return node
+                node = binding.node.child_by_field_name("value")
+            return None
+
         def string_result(node):
-            node = unwrap(node)
+            node = const_value(node)
             if node is None:
                 return False
             if node.type in {"string", "template_string"}:
@@ -617,7 +632,7 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                     and (string_result(node.child_by_field_name("left")) or string_result(node.child_by_field_name("right"))))
 
         def raw_authorization_header(node):
-            node = unwrap(node)
+            node = const_value(node)
             if node is None or node.type != "call_expression":
                 return False
             fn = node.child_by_field_name("function")
