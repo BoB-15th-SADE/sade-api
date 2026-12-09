@@ -37,7 +37,7 @@ from sade_code_worker.scan.node.engine.node_eval import ArrV, CallV, ClassV, Con
 from sade_code_worker.scan.node.engine.node_nest import NEST_NOT_TRACED, NEST_QUIET
 from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, param_patterns, pattern_names, \
     string_value, text
-from sade_code_worker.scan.node.flows import BudgetExceeded
+from sade_code_worker.scan.node.flows import BudgetExceeded, chain_continues
 
 MAX_STEPS = 12000            # measured: the largest API of a 151-API app needs 2840 with call summaries (enter)
 MAX_DEPTH = 20
@@ -3035,8 +3035,7 @@ class NodePrivacy:
         """The database or HTTP sink of a call chain (its outermost call) the flow tracer recognises, for a call
         code_flow did not reach from any API (code on a Nest guard or interceptor); cached by site."""
         top = node
-        while top.parent is not None and top.parent.type == "member_expression" and top.parent.parent is not None \
-                and top.parent.parent.type == "call_expression":
+        while chain_continues(top, frame.file.src):
             top = top.parent.parent
         key = (frame.file.rel, top.start_byte)
         if key in self._live:
