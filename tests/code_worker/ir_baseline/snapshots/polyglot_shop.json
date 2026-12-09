@@ -17,6 +17,11 @@
     },
     {
      "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/response_evidence/0/responses/0/body/content/0/schema/properties/invoice",
+     "detail": "Source type could not be resolved at bff/src/app.js:8"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
      "at": "/apis/3/fields/request/body/content/0/schema/properties/email",
      "detail": "Source type could not be resolved at bff/src/app.js:13"
     },
@@ -247,6 +252,39 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "bff/src/app.js",
+        "line": 10
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string"
+              },
+              "invoice": {
+               "state": "unresolved"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
      ]
     },
     "code": {
@@ -351,6 +389,36 @@
          }
         ]
        }
+      }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "bff/src/app.js",
+        "line": 16
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "ok": {
+               "type": "boolean"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
       }
      ]
     },

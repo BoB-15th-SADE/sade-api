@@ -132,11 +132,12 @@ class HandlerFacts:
 
 
 class HandlerAnalyzer:
-    def __init__(self, index, evaluator, schemas):
+    def __init__(self, index, evaluator, schemas, *, response_evidence=False):
         self.ix = index
         self.ev = evaluator
         self.sc = schemas
         self._class_status_cache = {}
+        self.response_evidence = response_evidence
 
     # ---------- entry ----------
     def frame_for(self, fv, label=''):
@@ -787,10 +788,13 @@ class HandlerAnalyzer:
                     before = len(facts.responses)
                     sub = Frame(frame.file, frame.func, frame.ctx, frame.subst, frame.req, frame.res, frame.nxt, frame.aliases, frame.parent, frame.depth, frame.label)
                     sub.media_override = mt
+                    if self.response_evidence:
+                        sub.response_root = fnode
+                        sub.response_call_site = (n, frame)
                     body = fnode.child_by_field_name('body')
                     if body is not None: self.walk(body, sub, facts)
                     if len(facts.responses) == before:
-                        self.add_response(facts, status if isinstance(status, int) else 200, mt, {}, ev, 'res.format ' + k, {})
+                        self.add_response(facts, status if isinstance(status, int) else 200, mt, {}, ev, 'res.format ' + k, {}, node=n, frame=frame)
                 return
             elif name == 'pipe' or name == 'stream':
                 body_seen = True
@@ -800,13 +804,13 @@ class HandlerAnalyzer:
         if calls and calls[0][0] in ('cookie', 'clearCookie', 'set', 'header', 'setHeader', 'append', 'location', 'vary', 'links', 'locals', 'on', 'once', 'getHeader', 'removeHeader', 'writeHead'):
             if calls[0][0] == 'writeHead' and calls[0][1]:
                 st = self.status_value(calls[0][1][0], frame)
-                if st and not body_seen: self.add_response(facts, st, None, None, ev, 'res.writeHead', {'placeholder': True})
+                if st and not body_seen: self.add_response(facts, st, None, None, ev, 'res.writeHead', {'placeholder': True}, node=n, frame=frame)
             if not body_seen: return
         if not body_seen:
             if status is not None and calls and calls[-1][0] == 'status':
                 # res.status(x) as a statement: the body follows elsewhere
                 facts.diagnostics.append({'code': 'RESPONSE_STATUS_ONLY', 'message': 'res.status(...) set without a body in the same expression.', 'line': line_of(n)})
-                if isinstance(status, int): self.add_response(facts, status, None, None, ev, 'res.status', {})
+                if isinstance(status, int): self.add_response(facts, status, None, None, ev, 'res.status', {}, node=n, frame=frame)
             return
         if override and media is not None: media = override
         ctype = extra.get('content_type') or frame.__dict__.get('content_type')
@@ -821,7 +825,7 @@ class HandlerAnalyzer:
             facts.diagnostics.append({'code': 'DYNAMIC_STATUS', 'message': 'Status code expression not statically known: ' + extra.get('status_expression', ''), 'line': line_of(n)})
             st = 'default'
         if schema is not None and schema.get('x-sade-void'): schema, media = None, None
-        self.add_response(facts, st, media, schema, ev, origin, extra)
+        self.add_response(facts, st, media, schema, ev, origin, extra, node=n, frame=frame)
 
     def stringified(self, node, f):
         """`JSON.stringify(x)` -> x (the body is x serialised as JSON)."""
@@ -840,7 +844,7 @@ class HandlerAnalyzer:
         if st in ('integer', 'number', 'boolean'): return 'application/json'
         return 'application/json'
 
-    def add_response(self, facts, status, media, schema, ev, origin, extra, reachability=None):
+    def add_response(self, facts, status, media, schema, ev, origin, extra, reachability=None, *, node=None, frame=None):
         item = {'status': str(status), 'media_type': media if schema is not None or media else None, 'schema': schema if media else None,
                 'evidence': [ev], 'origin': origin}
         if extra.get('placeholder'): item['placeholder'] = True
@@ -850,6 +854,9 @@ class HandlerAnalyzer:
         if reachability: item['reachability'] = reachability
         for k in ('location',):
             if extra.get(k): item[k] = extra[k]
+        if self.response_evidence:
+            from .express_responses import annotate
+            annotate(item, node, frame)
         facts.responses.append(item)
 
     def res_helper(self, n, fn, args, frame, facts):
@@ -865,6 +872,8 @@ class HandlerAnalyzer:
                 return
         sub = Frame(callee.file, callee.node, Ctx(callee.file, dict(callee.env), callee.this, 1), parent=frame, depth=frame.depth + 1,
                     label='helper ' + (callee.name or ''))
+        if self.response_evidence:
+            sub.response_call_site = (n, frame)
         for i, pattern, tnode, default, decs in param_patterns(callee.node):
             if pattern is None or pattern.type != 'identifier': continue
             pname = text(pattern, callee.file.src)
@@ -897,8 +906,14 @@ class HandlerAnalyzer:
         if st == 'generic':
             facts.responses.append({'status': '500', 'media_type': None, 'schema': None, 'evidence': [ev],
                                     'origin': label + ' (' + how + '; default error handler status)', 'reachability': 'possible', 'error': True})
+            if self.response_evidence:
+                from .express_responses import annotate
+                annotate(facts.responses[-1], node, frame)
             return
         facts.responses.append({'status': str(st), 'media_type': None, 'schema': None, 'evidence': [ev], 'origin': label + ' (' + how + ')', 'error': True})
+        if self.response_evidence:
+            from .express_responses import annotate
+            annotate(facts.responses[-1], node, frame)
 
     def error_status(self, node, frame, depth=0):
         f = frame.file

@@ -22,6 +22,11 @@
     },
     {
      "code": "TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/response_evidence/0/responses/0/body/content/0/schema/properties/user",
+     "detail": "Source type could not be resolved at orders-api/src/routes/orders.js:14"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
      "at": "/apis/2/fields/request/body/content/0/schema/properties/email",
      "detail": "Source type could not be resolved at users-api/src/routes/users.js:10"
     },
@@ -33,6 +38,11 @@
     {
      "code": "TYPE_UNRESOLVED",
      "at": "/apis/2/fields/responses/0/body/content/0/schema/properties/name",
+     "detail": "Source type could not be resolved at users-api/src/routes/users.js:10"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/response_evidence/0/responses/0/body/content/0/schema/properties/name",
      "detail": "Source type could not be resolved at users-api/src/routes/users.js:10"
     }
    ]
@@ -100,6 +110,59 @@
        "body": {
         "state": "absent"
        }
+      }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "orders-api/src/routes/orders.js",
+        "line": 18
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "ok": {
+               "type": "boolean"
+              },
+              "user": {
+               "state": "unresolved"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "basis": "handler",
+       "source": {
+        "file": "orders-api/src/routes/orders.js",
+        "line": 9
+       },
+       "responses": [
+        {
+         "status_code": "401",
+         "headers": [],
+         "body": {
+          "state": "absent"
+         }
+        }
+       ],
+       "conditions": [
+        "!req.headers.authorization",
+        "middleware: checkToken"
+       ]
       }
      ]
     },
@@ -275,6 +338,36 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "orders-api/src/routes/orders.js",
+        "line": 22
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
      ]
     },
     "code": {
@@ -390,6 +483,39 @@
          }
         ]
        }
+      }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "users-api/src/routes/users.js",
+        "line": 13
+       },
+       "responses": [
+        {
+         "status_code": "201",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "integer"
+              },
+              "name": {
+               "state": "unresolved"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
       }
      ]
     },
@@ -532,6 +658,62 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "users-api/src/routes/users.js",
+        "line": 7
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "basis": "conditional",
+       "source": {
+        "file": "users-api/src/routes/users.js",
+        "line": 6
+       },
+       "responses": [
+        {
+         "status_code": "401",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "text/plain",
+            "schema": {
+             "type": "string"
+            }
+           }
+          ]
+         }
+        }
+       ],
+       "conditions": [
+        "passport.authenticate rejects unauthenticated requests"
+       ]
+      }
      ]
     },
     "code": {
@@ -673,6 +855,36 @@
          }
         ]
        }
+      }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "users-api/src/app.js",
+        "line": 8
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "ok": {
+               "type": "boolean"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
       }
      ]
     },

@@ -37,6 +37,11 @@
     },
     {
      "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/response_evidence/0/responses/0/body/content/0/schema",
+     "detail": "Source type could not be resolved at bff/src/app.js:7"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
      "at": "/apis/3/fields/request/parameters/0/schema",
      "detail": "Source type could not be resolved at cart-api/public/index.php:6"
     },
@@ -238,6 +243,31 @@
          }
         ]
        }
+      }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "bff/src/app.js",
+        "line": 9
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "state": "unresolved"
+            }
+           }
+          ]
+         }
+        }
+       ]
       }
      ]
     },

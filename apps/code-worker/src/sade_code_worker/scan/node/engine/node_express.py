@@ -176,7 +176,7 @@ class ExpressBuilder:
         self.ix = adapter.ix
         self.ev = adapter.ev
         self.sc = adapter.schemas
-        self.ha = HandlerAnalyzer(self.ix, self.ev, self.sc)
+        self.ha = HandlerAnalyzer(self.ix, self.ev, self.sc, response_evidence=True)
         self.unresolved = []
         self.diagnostics = []
         self.mounted = set()
@@ -946,8 +946,12 @@ class ExpressBuilder:
                     p = dict(p); p['x-sade-binding'] = p['x-sade-binding'] + ' (middleware ' + d['name'][:40] + ')'
                     facts.params[key] = p
             for r in mf.responses:
-                if r['status'].startswith('2') or r['status'] == 'default': continue
+                if r['status'].startswith('2') or r['status'] == 'default':
+                    from .express_responses import record
+                    record(op, r['status'], r, r, basis='conditional', conditions=['middleware: ' + d['name'][:100]])
+                    continue
                 r = dict(r); r['origin'] = 'middleware ' + d['name'][:60] + ': ' + r['origin']; r['reachability'] = 'possible'
+                r['_response_conditions'] = [*r.get('_response_conditions', []), 'middleware: ' + d['name'][:100]]
                 facts.responses.append(r)
             if mf.body_schemas: facts.body_schemas += mf.body_schemas
             for k, v in mf.body_fields.items():
@@ -1207,6 +1211,7 @@ class ExpressBuilder:
             if verb in ('GET', 'HEAD', 'DELETE'):
                 op['diagnostics'].append({'code': 'BODY_ON_' + verb, 'message': verb + ' handler reads a request body.'})
         # responses
+        from .express_responses import record
         err_body = next((h['body'] for h in errs if h.get('body')), None)
         typed = facts.typed_response
         for r in facts.responses:
@@ -1220,6 +1225,7 @@ class ExpressBuilder:
                 item['schema'], item['media_type'] = err_body['schema'], err_body['media_type']
                 item['origin'] += ' (body from error middleware)'
             if r.get('location'): item['location'] = r['location']
+            record(op, status, item, r)
             same = next((i for i in op['responses'].get(status, []) if i['media_type'] == item['media_type'] and
                          strip_evidence(i['schema']) == strip_evidence(item['schema']) and i.get('reachability') == item.get('reachability')), None)
             if same is not None:
@@ -1230,6 +1236,7 @@ class ExpressBuilder:
             op['responses'].setdefault(status, []).append(item)
         if typed and not any(s.startswith('2') for s in op['responses']) and facts.responses == []:
             op['responses']['200'] = [{'media_type': 'application/json', 'schema': typed[0], 'evidence': [typed[1]], 'origin': 'ts Response<T> generic'}]
+            record(op, '200', op['responses']['200'][0], {'evidence': [typed[1]]}, basis='declared')
         for h in errs:
             if h.get('requires') and h['requires'] not in facts.__dict__.get('validated_by', ()): continue
             for r in h['responses']:
@@ -1237,6 +1244,7 @@ class ExpressBuilder:
                 if st.startswith('2') or st == 'default': continue
                 item = {'media_type': r['media_type'], 'schema': r['schema'], 'evidence': [h['evidence']],
                         'origin': 'error middleware ' + h['name'] + ': ' + r['origin'], 'reachability': 'possible'}
+                record(op, st, item, r, basis='conditional', conditions=['error middleware: ' + h['name']], fallback=h['evidence'])
                 if not any(i.get('origin') == item['origin'] for i in op['responses'].get(st, [])):
                     op['responses'].setdefault(st, []).append(item)
         op['diagnostics'] += [d for d in facts.diagnostics if d['code'] not in ('EXPRESS_VALIDATOR_RESULT',)]

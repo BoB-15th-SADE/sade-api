@@ -22,7 +22,17 @@
     },
     {
      "code": "TYPE_UNRESOLVED",
+     "at": "/apis/6/fields/response_evidence/0/responses/0/body/content/0/schema",
+     "detail": "Source type could not be resolved at batch/src/app.js:6"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
      "at": "/apis/7/fields/responses/0/body/content/0/schema",
+     "detail": "Source type could not be resolved at catalog/src/app.js:8"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/7/fields/response_evidence/0/responses/0/body/content/0/schema",
      "detail": "Source type could not be resolved at catalog/src/app.js:8"
     },
     {
@@ -32,12 +42,27 @@
     },
     {
      "code": "TYPE_UNRESOLVED",
+     "at": "/apis/8/fields/response_evidence/0/responses/0/body/content/0/schema/items",
+     "detail": "Source type could not be resolved at catalog/src/app.js:6"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
      "at": "/apis/9/fields/responses/0/body/content/0/schema",
      "detail": "Source type could not be resolved at reports/src/app.js:6"
     },
     {
      "code": "TYPE_UNRESOLVED",
+     "at": "/apis/9/fields/response_evidence/0/responses/0/body/content/0/schema",
+     "detail": "Source type could not be resolved at reports/src/app.js:6"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
      "at": "/apis/10/fields/responses/0/body/content/0/schema/items",
+     "detail": "Source type could not be resolved at storefront/src/app.js:5"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/10/fields/response_evidence/0/responses/0/body/content/0/schema/items",
      "detail": "Source type could not be resolved at storefront/src/app.js:5"
     },
     {
@@ -546,6 +571,31 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "batch/src/app.js",
+        "line": 8
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "state": "unresolved"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
      ]
     },
     "code": {
@@ -614,6 +664,31 @@
          }
         ]
        }
+      }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "catalog/src/app.js",
+        "line": 10
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "state": "unresolved"
+            }
+           }
+          ]
+         }
+        }
+       ]
       }
      ]
     },
@@ -705,6 +780,34 @@
          }
         ]
        }
+      }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "catalog/src/app.js",
+        "line": 6
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "array",
+             "items": {
+              "state": "unresolved"
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
       }
      ]
     },
@@ -802,6 +905,31 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "reports/src/app.js",
+        "line": 8
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "state": "unresolved"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
      ]
     },
     "code": {
@@ -892,6 +1020,34 @@
          }
         ]
        }
+      }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "storefront/src/app.js",
+        "line": 5
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "array",
+             "items": {
+              "state": "unresolved"
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
       }
      ]
     },

@@ -17,7 +17,7 @@
    "log users-api/src/routes/users.js:12 -> null"
   ],
   "issues": {
-   "TYPE_UNRESOLVED": 6
+   "TYPE_UNRESOLVED": 8
   }
  },
  "fastify_shop": {
@@ -81,7 +81,7 @@
    "RESPONSE_HEADERS_UNRESOLVED": 2,
    "SERVICE_TARGET_AMBIGUOUS": 1,
    "SERVICE_TARGET_UNVERIFIED": 3,
-   "TYPE_UNRESOLVED": 7
+   "TYPE_UNRESOLVED": 12
   }
  },
  "name_clash_shop": {
@@ -103,7 +103,7 @@
    "RESPONSES_UNRESOLVED": 2,
    "RESPONSE_HEADERS_UNRESOLVED": 1,
    "SERVICE_NAME_FALLBACK": 2,
-   "TYPE_UNRESOLVED": 4
+   "TYPE_UNRESOLVED": 5
   }
  },
  "nest_shop": {
@@ -165,7 +165,7 @@
   "issues": {
    "MEDIA_TYPE_UNRESOLVED": 2,
    "RESPONSE_HEADERS_UNRESOLVED": 1,
-   "TYPE_UNRESOLVED": 7
+   "TYPE_UNRESOLVED": 8
   }
  },
  "slim_shop": {
