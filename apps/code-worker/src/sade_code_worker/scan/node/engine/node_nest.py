@@ -982,13 +982,18 @@ class NestBuilder:
                         facts.body_fields[key] = (s, not optional, ev)
                     else:
                         s = self.tsx(tnode, f) if tnode is not None else unknown('untyped-body', '@Body() parameter has no type.')
+                        array_strip = False
                         for a in pipes:
                             if 'ParseArrayPipe' in text(a, src) and a.type in ('new_expression', 'call_expression'):
                                 pargs = self.ev.args_of(a)
                                 o = self.val(pargs[0], f) if pargs else None
                                 cls = self.ev.deref(self.ev.obj_get(o, 'items')) if isinstance(o, ObjV) and 'items' in o.props else None
                                 if isinstance(cls, ClassV): s = {'type': 'array', 'items': self.sc.class_ref(cls.node, cls.file)}
-                        if strip: s = self.sc.whitelisted(s)
+                                w = self.ev.deref(self.ev.obj_get(o, 'whitelist')) if isinstance(o, ObjV) and 'whitelist' in o.props else None
+                                array_strip = isinstance(w, Const) and w.value is True
+                        # ValidationPipe skips Array / Object metatypes (toValidate): an array body loses properties only
+                        # through ParseArrayPipe({ items, whitelist: true }), which validates each item with its own options
+                        if (array_strip if s.get('type') == 'array' else strip): s = self.sc.whitelisted(s)
                         facts.body_schemas.append((s, ev, '@Body() ' + (text(tnode, src) if tnode is not None else '')))
                         op['request_body_required'] = True
                 elif dname in ('UploadedFile', 'UploadedFiles'):

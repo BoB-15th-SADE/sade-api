@@ -139,3 +139,22 @@ def test_route_and_parameter_pipes_and_app_pipe():
               "export class AppModule {}\n")
     inv, apis = scan("", {"src/app.module.ts": module})
     assert body_fields(inv, apis[("POST", "/users")]) == VALIDATED
+
+
+def test_array_body_is_stripped_only_by_parse_array_pipe_whitelist():
+    # ValidationPipe skips an Array metatype (toValidate), so a global whitelist leaves an array body untouched;
+    # ParseArrayPipe validates the items with its own options: only its whitelist strips them
+    controller = CONTROLLER.replace("ValidationPipe } from '@nestjs/common';", "ValidationPipe, ParseArrayPipe } from '@nestjs/common';") \
+        .replace("@Post() create(@Body() dto: CreateUserDto)", "@Post() create(@Body() dto: CreateUserDto[])") \
+        .replace("@Patch() patch(@Body() dto: PatchUserDto)", "@Patch() patch(@Body(new ParseArrayPipe({ items: CreateUserDto })) dto: CreateUserDto[])") \
+        .replace("@Put() pick(@Body() dto: PickUserDto)",
+                 "@Put() pick(@Body(new ParseArrayPipe({ items: CreateUserDto, whitelist: true })) dto: CreateUserDto[])")
+    inv, apis = scan("app.useGlobalPipes(new ValidationPipe({ whitelist: true }));", controller=controller)
+
+    def items(method):
+        schema = apis[(method, "/users")]["fields"]["request"]["body"]["content"][0]["schema"]
+        assert schema["type"] == "array"
+        return field_names(inv, schema["items"])
+    assert items("POST") == ALL
+    assert items("PATCH") == ALL
+    assert items("PUT") == VALIDATED
