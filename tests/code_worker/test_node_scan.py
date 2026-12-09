@@ -936,6 +936,22 @@ app.listen(3000);
     assert ('/items', '/tenant') in paths()
 
 
+def test_nested_asset_directories_can_own_mounted_routes():
+    folders = ("public", "assets", "static")
+    files = {"package.json": json.dumps({"name": "catalog", "scripts": {"start": "node app.js"},
+                                         "dependencies": {"express": "4"}}),
+             "app.js": "const app = require('express')();\n" + "\n".join(
+                 f"app.use('/{name}', require('./src/{name}/routes'));" for name in folders
+             ) + "\napp.listen(3000);"}
+    for name in folders:
+        files[f"src/{name}/routes.js"] = ("const router = require('express').Router();"
+                                         "router.get('/items', (req, res) => res.end()); module.exports = router;")
+    files["app.js"] += "\napp.use('/static-copy', require('./public/routes'));"
+    files["public/routes.js"] = files["src/public/routes.js"]
+    files["src/public/unused.js"] = files["src/public/routes.js"].replace("/items", "/unused")
+    assert set(_apis(_scan(files))) == {("catalog", "GET", f"/{name}/items") for name in folders}
+
+
 def test_a_package_root_integration_folder_is_test_code_but_src_integration_is_source():
     # nestjs/nest: integration/<app>/ next to the root package.json holds test apps, not part of the root service
     test_app = _app("unused", "mongodb://test-db/t")
