@@ -313,9 +313,7 @@ class NodeSchemas:
             base, key = t.named_children[0], t.named_children[-1]
             bs = self.deref(self.ts(base, f, tv, depth + 1))
             if key.type == 'predefined_type' and text(key, src) == 'number' and bs.get('type') == 'array': return bs.get('items') or {}
-            members = self.flatten(key, 'union_type') if key.type == 'union_type' else [key]
-            keys = [string_value(m.named_children[0], src) if m.type == 'literal_type' and m.named_children else None
-                    for m in members]
+            keys = self.index_keys(key, f, tv, depth + 1)
             props = bs.get('properties') or {}
             # Read literal keys before schema conversion can discard undefined/void alternatives.
             if keys and all(isinstance(k, str) and k in props for k in keys):
@@ -331,6 +329,30 @@ class NodeSchemas:
         if tt in ('function_type', 'constructor_type'):
             return unknown('function-type')
         return unknown('type-syntax ' + tt, 'Type expression `' + text(t, src)[:80] + '` is not modelled.')
+
+    def index_keys(self, t, f, tv, depth):
+        """Finite string keys from source aliases; schema conversion erases void alternatives."""
+        if t is None or depth > 14: return None
+        children = [c for c in t.named_children if c.type != 'comment']
+        if t.type == 'literal_type' and children:
+            key = string_value(children[0], f.src)
+            return [key] if isinstance(key, str) else None
+        if t.type == 'parenthesized_type' and len(children) == 1:
+            return self.index_keys(children[0], f, tv, depth + 1)
+        if t.type == 'union_type':
+            out = []
+            for child in children:
+                keys = self.index_keys(child, f, tv, depth + 1)
+                if not keys: return None
+                out += keys
+            return list(dict.fromkeys(out)) or None
+        if t.type == 'type_identifier' and text(t, f.src) not in tv:
+            found = self.find_type(f, t, text(t, f.src))
+            if found is not None and found[0] != 'external':
+                node, df = found
+                if node.type == 'type_alias_declaration' and node.child_by_field_name('type_parameters') is None:
+                    return self.index_keys(node.child_by_field_name('value'), df, tv, depth + 1)
+        return None
 
     def flatten(self, t, kind):
         out = []
