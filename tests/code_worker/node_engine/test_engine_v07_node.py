@@ -744,15 +744,19 @@ class TypeScriptSchemas(TempRepo):
             export type Patch = Partial<Pick<User, 'name' | 'level'>>;
             export interface Page<T> { items: T[]; total: number }
             export const NoteSchema = z.object({ text: z.string().min(1), pinned: z.boolean().default(false) });
+            export type NoteInput = z.input<typeof NoteSchema>;
             export type Note = z.infer<typeof NoteSchema>;
         """)
         self.write('src/app.ts', """
             import express, { Request, Response } from 'express';
-            import { PublicUser, Patch, Page, Note } from './types';
+            import { PublicUser, Patch, Page, NoteInput, Note } from './types';
             const app = express();
             app.get('/users', (req: Request, res: Response<Page<PublicUser>>) => { res.json(load()); });
             app.patch('/users/:id', (req: Request<{ id: string }, PublicUser, Patch>, res: Response) => { res.json(req.body); });
-            app.post('/notes', (req: Request<{}, Note, Note>, res: Response<Note>) => { res.status(201).json(req.body); });
+            app.post('/notes', (req: Request<{}, Note, NoteInput>, res: Response<Note>) => {
+                res.status(201).json(createNote(req.body));
+            });
+            declare function createNote(input: NoteInput): Note;
             declare function load(): any;
         """)
         r = self.scan()
@@ -766,10 +770,12 @@ class TypeScriptSchemas(TempRepo):
         patch = ops[('PATCH', '/users/{id}')]['request_bodies']['application/json']
         self.assertEqual(set(patch['properties']), {'name', 'level'})
         self.assertNotIn('required', patch)
-        note = ops[('POST', '/notes')]['request_bodies']['application/json']
+        note_op = ops[('POST', '/notes')]
+        note = note_op['request_bodies']['application/json']
         self.assertEqual(note['properties']['text']['minLength'], 1)
         self.assertEqual(note['properties']['pinned']['default'], False)
         self.assertEqual(note['required'], ['text'])
+        self.assertCountEqual(first_schema(note_op, '201')['required'], ['text', 'pinned'])
 
 
 class NestFocused(TempRepo):

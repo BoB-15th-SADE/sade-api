@@ -126,8 +126,8 @@ Implemented and verified: 5 registration capture tests, 54 focused Python tests 
 
 Full code-worker verification found five failures: an old z.infer required-field expectation still assumes schema input, and four shadow checks show the Express recorder drops existing authentication evidence. Correct the explicit input/output fixture and carry the existing evidence through the Express IR recorder, without changing snapshots or inventing auth judgments. Rerun focused and full suites, review, then commit the integration correction separately.
 
-- [ ] Diagnose and correct the five full-suite regressions, then verify and commit.
+- [x] Corrected the fixture to use explicit z.input/z.infer directions, retained computed auth_evidence in ExpressRecorder, and added a mount-scoped optional/unknown shadow regression. 110 focused and all 3,445 code-worker tests passed (82 skipped, 4 expected failures, 11 subtests passed); no snapshots changed. Spec and quality reviews approved.
 
 ## Completion
 
-- [ ] Confirm all eleven task commits, clean working tree and final regression results. Report each commit, supported examples and remaining conservative limits. No push without a new explicit request.
+- [x] All eleven task commits and one final regression integration correction are complete. Final code-worker suite: 3,445 passed, 82 skipped, 4 expected failures, 11 subtests passed. Both Node integration files: 6 passed. Baseline snapshots remain unchanged. Keep feat/express and the existing checkout; no push or merge without a new explicit request.
