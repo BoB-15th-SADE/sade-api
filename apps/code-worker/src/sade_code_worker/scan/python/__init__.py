@@ -489,7 +489,12 @@ def _record_service(ledger: Ledger, settings, project: Project, files: dict[str,
 
 
 APP_CLASSES = {"fastapi.FastAPI": "app", "fastapi.applications.FastAPI": "app", "fastapi.APIRouter": "router",
-               "fastapi.routing.APIRouter": "router", "starlette.applications.Starlette": "app"}
+               "fastapi.routing.APIRouter": "router", "starlette.applications.Starlette": "app",
+               # Cadwyn (API versioning for FastAPI): subclasses that serve their routes at the same paths, the version
+               # in a header
+               "cadwyn.Cadwyn": "app", "cadwyn.VersionedAPIRouter": "router"}
+# Cadwyn's app.generate_and_include_versioned_routers(*routers): include_router of each, at its own path
+VERSIONED_INCLUDE = "generate_and_include_versioned_routers"
 STARLETTE_ROUTE = {"starlette.routing.Route", "fastapi.routing.APIRoute"}
 STARLETTE_MOUNT = {"starlette.routing.Mount"}
 PINNED = re.compile(r"""(?im)^[\s"']*fastapi(?:\[[^\]]*\])?\s*==\s*(\d+\.\d+\.\d+)\b""")
@@ -681,7 +686,12 @@ def _objects_of(project: Project, values: Values, objects: dict, module: Module,
     listed = parameters(module, current)
     names = [item[0] for item in listed]
     if name not in names:
-        return []
+        # a local given once: `sub = create_sub(); app.mount("/sub", sub)`, the value it is given
+        given = [item.child_by_field_name("right") for item in walk(current.child_by_field_name("body") or current)
+                 if item.type == "assignment" and _enclosing_def(item) == current and
+                 module.text(item.child_by_field_name("left")) == name]
+        return _objects_of(project, values, objects, module, given[0], depth + 1) \
+            if len(given) == 1 and given[0] is not None else []
     position = names.index(name)
     default = listed[position][2]                      # def create_app(router: APIRouter = api_router)
     for caller, call in _callers(project, values, module, current):
@@ -997,14 +1007,16 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
     verb = module.text(function.child_by_field_name("attribute"))
     receiver = function.child_by_field_name("object")
     positional, keywords = arguments(node)
-    if verb == "include_router":
-        child_node = positional[0] if positional else keywords.get("router")
-        children = _objects_of(project, values, objects, module, child_node)
-        if not children:
-            _runtime_router(project, values, objects, module, node, receiver, child_node, verb, issues)
-        for parent in _objects_of(project, values, objects, module, receiver):
-            for child in children:
-                _include(project, values, module, node, parent, child, keywords, service, includes, issues)
+    if verb in ("include_router", VERSIONED_INCLUDE):
+        given = positional if verb == VERSIONED_INCLUDE else [positional[0] if positional else keywords.get("router")]
+        for child_node in given:
+            children = _objects_of(project, values, objects, module, child_node)
+            if not children:
+                _runtime_router(project, values, objects, module, node, receiver, child_node, verb, issues)
+            for parent in _objects_of(project, values, objects, module, receiver):
+                for child in children:
+                    _include(project, values, module, node, parent, child,
+                             keywords if verb == "include_router" else {}, service, includes, issues)
     elif verb in ("add_api_route", "add_route"):
         endpoint = _endpoint(values, module, positional[1] if len(positional) > 1 else keywords.get("endpoint"))
         for owner in _objects_of(project, values, objects, module, receiver):
@@ -1075,7 +1087,8 @@ def _runtime_router(project, values, objects, module, node, receiver, child_node
     say so, so the scan is partial rather than silently short of those routes. Its routes are not looked for."""
     if child_node is None or not _objects_of(project, values, objects, module, receiver):
         return
-    if child_node.type == "call" and verb != "include_router":   # StaticFiles(directory=d): a library app mounted
+    # StaticFiles(directory=d): a library app mounted
+    if child_node.type == "call" and verb not in ("include_router", VERSIONED_INCLUDE):
         callee = values.external(module, child_node.child_by_field_name("function"))
         # importlib / pkgutil (import_module, resolve_name, ...) is the run-time lookup itself, not a library app
         if callee is not None and callee.split(".", 1)[0] not in ("importlib", "pkgutil"):
@@ -1103,11 +1116,36 @@ def _runtime_router(project, values, objects, module, node, receiver, child_node
                        "detail": f"{module.path}:{module.line(node)}: unsupported router registration: {verb} takes "
                                  "a router found at run time (module imported by a name string, or a file or package "
                                  "walk); the routes of that router are not listed"})
-    elif verb == "include_router":       # a library's router (fastapi_users.get_auth_router()), another package's
+    elif verb in ("include_router", VERSIONED_INCLUDE):  # a library's router (fastapi_users.get_auth_router())
         issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
-                       "detail": f"{module.path}:{module.line(node)}: include_router takes "
+                       "detail": f"{module.path}:{module.line(node)}: {verb} takes "
                                  f"{_shown(module, child_node)}, a router the scan did not read (from a "
                                  "library or outside the project, or a factory's result); its routes are not listed"})
+    elif verb == "mount" and _made_at_run_time(values, module, child_node):
+        # `if sub := manager.get_fastapi_app(): app.mount("/auth", sub)`: an app a run-time object makes
+        issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
+                       "detail": f"{module.path}:{module.line(node)}: mount takes {_shown(module, child_node)}, an "
+                                 "app the scan did not read (a method of an object chosen at run time); its routes "
+                                 "are not listed under this path, and may be listed without it"})
+
+
+def _made_at_run_time(values, module, node) -> bool:
+    """Whether a mounted app is the result of a call the scan does not follow: a method of a local object, not a
+    library's app (StaticFiles(...)) and not a project function."""
+    if node.type == "identifier":
+        scope = node.parent
+        while scope is not None and scope.type not in ("function_definition", "module"):
+            scope = scope.parent
+        given = [item.child_by_field_name("value") if item.type == "named_expression" else
+                 item.child_by_field_name("right") for item in walk(scope) if
+                 item.type in ("assignment", "named_expression") and
+                 module.text(item.child_by_field_name("name" if item.type == "named_expression" else "left")) ==
+                 module.text(node)] if scope is not None else []
+        node = given[0] if len(given) == 1 and given[0] is not None else node
+    if node.type != "call":
+        return False
+    callee = node.child_by_field_name("function")
+    return callee is not None and callee.type == "attribute" and values.external(module, callee) is None and         not values.resolve(module, callee)
 
 
 def _include(project, values, module, node, parent, child, keywords, service, includes, issues) -> None:
@@ -1388,7 +1426,7 @@ def _access(project, route, computed, module, function, index):
 
 
 TEST_FILE = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*\.py$|[^/]*_test\.py$|conftest\.py$)")
-REGISTERING = {"FastAPI", "APIRouter", "Starlette", "include_router", "add_api_route", "api_route", "get", "post", "put",
+REGISTERING = {"FastAPI", "APIRouter", "Starlette", "include_router", VERSIONED_INCLUDE, "add_api_route", "api_route", "get", "post", "put",
                "patch", "delete", "head", "options", "trace", "route", "add_route", "mount"}
 
 
