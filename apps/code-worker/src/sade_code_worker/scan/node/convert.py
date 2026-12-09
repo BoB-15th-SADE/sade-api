@@ -114,13 +114,18 @@ def type_node(schema: Any, depth: int = 0) -> dict:
     return result
 
 
-def _composition_type(result: dict) -> dict:
+def _composition_type(result: dict, ref_type=None) -> dict:
     """code-worker's validator wants a `type` beside anyOf / oneOf / allOf: the union of the alternatives' types,
-    with the array / object shape of the first such alternative; unresolved when an alternative has no type."""
+    with the array / object shape of the first such alternative; unresolved when an alternative has no type.
+    A `$ref` alternative (`UserDto | null`) has its type in $defs: without `ref_type` (the $defs lookup, which the
+    scan has only once every definition is converted) the composition is kept without a type, for fill_ref_types."""
     children = [child for key in ("allOf", "anyOf", "oneOf") for child in result.get(key, [])]
+    if ref_type is None and any("$ref" in child for child in children) and all(
+            "$ref" in child or "type" in child for child in children):
+        return result
     types: list[str] = []
     for child in children:
-        kind = child.get("type")
+        kind = ref_type(child["$ref"]) if "$ref" in child else child.get("type")
         if kind is None:
             return {"state": "unresolved"}
         for item in kind if isinstance(kind, list) else [kind]:
@@ -128,6 +133,8 @@ def _composition_type(result: dict) -> dict:
                 types.append(item)
     result["type"] = types[0] if len(types) == 1 else types
     for child in children:
+        if "$ref" in child:
+            continue                     # its shape stays behind the reference
         kinds = child["type"] if isinstance(child["type"], list) else [child["type"]]
         if "array" in kinds and "items" not in result:
             result["items"] = child.get("items", {"state": "unresolved"})
@@ -137,6 +144,51 @@ def _composition_type(result: dict) -> dict:
             else:
                 result["additionalProperties"] = child.get("additionalProperties", {"state": "unresolved"})
     return result
+
+
+def fill_ref_types(apis: list[dict], definitions: dict) -> None:
+    """Give each composition type_node left without a type (it has a `$ref` alternative) the type of its
+    alternatives, the referenced ones read from `definitions`; unresolved when one of them has no known type."""
+    filling: set[int] = set()
+
+    def ref_type(ref: str):
+        target, seen = definitions.get(ref.removeprefix("#/$defs/")), set()
+        while isinstance(target, dict) and "$ref" in target and id(target) not in seen:
+            seen.add(id(target))
+            target = definitions.get(target["$ref"].removeprefix("#/$defs/"))
+        if not isinstance(target, dict) or target.get("state") or id(target) in seen:
+            return None
+        if "type" not in target and id(target) not in filling:
+            fill(target)                 # a definition that is itself such a composition
+        return target.get("type")
+
+    def fill(node):
+        if not isinstance(node, dict) or "$ref" in node or "state" in node:
+            return
+        filling.add(id(node))
+        children = list((node.get("properties") or {}).values())
+        children += [node[key] for key in ("items", "additionalProperties") if isinstance(node.get(key), dict)]
+        children += [child for key in ("allOf", "anyOf", "oneOf") for child in node.get(key) or []]
+        for child in children:
+            fill(child)
+        if "type" not in node and any(key in node for key in ("allOf", "anyOf", "oneOf")):
+            result = _composition_type(node, ref_type)
+            if result is not node:       # unresolved: cleared in place, so every holder of the node sees it
+                node.clear()
+                node.update(result)
+
+    def schemas(value):                  # the type_nodes in an API row (fields, alternates): every "schema" value
+        if isinstance(value, dict):
+            for key, child in value.items():
+                fill(child) if key == "schema" else schemas(child)
+        elif isinstance(value, list):
+            for child in value:
+                schemas(child)
+
+    for node in definitions.values():
+        fill(node)
+    for api in apis:
+        schemas(api)
 
 
 def constraints(schema: dict) -> dict:

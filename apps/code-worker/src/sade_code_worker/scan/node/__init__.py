@@ -339,6 +339,7 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                 sources[name] = {"file": evidence[0]["file"], "line": evidence[0].get("line")}
 
     _dangling_refs(apis, definitions, inventory_issues)
+    convert.fill_ref_types(apis, definitions)
     nodes: dict[str, dict] = {}
     for directory, settings in services.items():
         rows = [api for api in apis if api["service"]["name"] == settings.name]
