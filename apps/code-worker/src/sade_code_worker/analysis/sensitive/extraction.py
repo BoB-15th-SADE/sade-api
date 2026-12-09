@@ -6,7 +6,7 @@ from collections import Counter, deque
 
 from sade_common.schema_walk import SchemaGraph
 
-from .validation import escaped, reference, METHODS
+from .validation import escaped, pointer, reference, METHODS
 
 
 @dataclass
@@ -17,6 +17,7 @@ class Declaration:
     tokens: tuple = ()
     peers: tuple = ()
     unresolved: bool = False
+    owner_model: str | None = None
 
 
 @dataclass
@@ -24,6 +25,11 @@ class Extraction:
     fields: list = field(default_factory=list)
     issues: list = field(default_factory=list)
     coverage: list = field(default_factory=list)
+
+
+def is_root_body_name(location, path):
+    return (location in ("request.body", "response.body") and bool(path)
+            and path[-1] == {"property": "name"} and all(step == {"items": True} for step in path[:-1]))
 
 
 def source(artifact, at, via=()):
@@ -113,9 +119,9 @@ def _extract(bundle, *, quantum=256, on_progress=None, uploaded=False):
     def expand(node, document, artifact, at, context, path=(), tokens=(), peers=(),
                via=(), destination=None):
         iterator = graph(document).walk(node, at, path=path, tokens=tokens, peers=peers, via=via)
-        pending.append((iterator, artifact, context, out.fields if destination is None else destination))
+        pending.append((iterator, document, artifact, context, out.fields if destination is None else destination))
 
-    def consume(event, artifact, context, destination):
+    def consume(event, document, artifact, context, destination):
         node, at = event.node, event.at
         target = {**context, "path": list(event.path), "schema_at": at}
         unresolved = bool(event.recursive_ref) or isinstance(node, dict) and (
@@ -129,7 +135,19 @@ def _extract(bundle, *, quantum=256, on_progress=None, uploaded=False):
                 unresolved = True
             hints["format"] = value
             sources.append(source(artifact, origin, event.via))
-        destination.append(Declaration(target, hints, sources, event.tokens, event.peers, unresolved))
+        owner_model = None
+        if is_root_body_name(context["location"], event.path):
+            # A scalar reference can move the leaf pointer away from its declaring object.
+            for site in (at, *reversed(event.via)):
+                if site.endswith("/properties/name"):
+                    parent = site.removesuffix("/properties/name")
+                    title = pointer(document, parent).get("title")
+                    if isinstance(title, str) and title:
+                        owner_model = title
+                    elif parent.rpartition("/")[0] in ("/components/schemas", "/$defs", "/definitions"):
+                        owner_model = parent.rpartition("/")[2]
+                    break
+        destination.append(Declaration(target, hints, sources, event.tokens, event.peers, unresolved, owner_model))
         if event.recursive_ref:
             out.issues.append({"code": "RECURSIVE_REFERENCE", "artifact": artifact, "at": at,
                 "inventory_at": context.get("inventory_at"), "ref": event.recursive_ref,
@@ -265,15 +283,15 @@ def _extract(bundle, *, quantum=256, on_progress=None, uploaded=False):
     # Round-robin use sites. A large response cannot consume the opportunity
     # to classify another API or its generated-spec hints.
     while pending:
-        iterator, artifact, context, destination = pending.popleft()
+        iterator, document, artifact, context, destination = pending.popleft()
         for _ in range(quantum):
             try:
                 event = next(iterator)
             except StopIteration:
                 break
-            consume(event, artifact, context, destination)
+            consume(event, document, artifact, context, destination)
         else:
-            pending.append((iterator, artifact, context, destination))
+            pending.append((iterator, document, artifact, context, destination))
         if on_progress is not None:
             on_progress()
 
