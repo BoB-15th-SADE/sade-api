@@ -7930,6 +7930,13 @@
       },
       "NextRoute": {
         "properties": {
+          "aliases": {
+            "items": {
+              "$ref": "#/components/schemas/NextRouteAlias"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "automatic_methods": {
             "items": {
               "enum": [
@@ -7980,6 +7987,29 @@
           "automatic_methods"
         ],
         "title": "NextRoute",
+        "type": "object"
+      },
+      "NextRouteAlias": {
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "file",
+          "line"
+        ],
+        "title": "NextRouteAlias",
         "type": "object"
       },
       "OpenApiDocumentView": {

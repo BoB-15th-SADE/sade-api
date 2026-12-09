@@ -381,12 +381,19 @@ class DeploymentRegistration(Model):
     implementation_sha256: str | None = None
 
 
+class NextRouteAlias(Model):
+    path: str
+    file: str
+    line: int
+
+
 class NextRoute(Model):
     router: Literal["pages", "app"] = "app"
     method_resolved: bool = True
     handler_resolved: bool
     automatic_methods: list[Literal["HEAD", "OPTIONS"]]
     catch_all: Literal["required", "optional"] | None = None
+    aliases: list[NextRouteAlias] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class ApiCode(ResponseWithDefaults):
