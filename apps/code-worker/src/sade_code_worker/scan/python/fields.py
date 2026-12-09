@@ -70,6 +70,9 @@ def _pascal(name: str) -> str:
 GENERATORS = {"to_camel": lambda name: (lambda text: text[:1].lower() + text[1:])(_pascal(name)),
               "to_pascal": _pascal,
               "to_snake": lambda name: re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", name).lower()}
+# pyhumps (`from humps import camelize`), the other alias generator library FastAPI projects commonly use
+HUMPS = {"camelize": GENERATORS["to_camel"], "pascalize": GENERATORS["to_pascal"], "decamelize": GENERATORS["to_snake"],
+         "kebabize": lambda name: GENERATORS["to_snake"](name).replace("_", "-")}
 
 
 def _unresolved() -> dict:
@@ -615,6 +618,7 @@ class Reader:
             return None
         # pydantic.alias_generators functions, or a project function / lambda read by generator.py (F-REQ-08)
         return GENERATORS.get(self._external(found[0], found[1], ("pydantic",))) or \
+            HUMPS.get(self._external(found[0], found[1], ("humps.",))) or \
             project_generator(self.values, found[0], _bare(found[1]), GENERATORS)
 
     def _names(self, item: _Field, config: dict, view: str) -> list[list]:
@@ -824,14 +828,31 @@ class Reader:
                            if item.type == "function_definition"
                            and owner.text(item.child_by_field_name("name")) == entry), None)
             if method is None and not called and self._kind(owner, node) == "model":   # a dataclass / model
-                for item in self.fields(owner, node)[0].values():
-                    self._param(item.module, item.name, item.annotation, item.value, variables, depth)
+                found_fields, config = self.fields(owner, node)
+                generator = self._generator(config)
+                for item in found_fields.values():
+                    # FastAPI reads the model's __init__ signature, which Pydantic writes with the alias (given or
+                    # generated) or a single validation_alias when it is an identifier, else the field name
+                    generated = generator(item.name) if generator and item.name != "__root__" else None
+                    single = item.validation[0] if item.validation and len(item.validation) == 1 and \
+                        len(item.validation[0]) == 1 else [None]
+                    name = next((text for text in (item.alias or generated, single[0])
+                                 if isinstance(text, str) and text.isidentifier()), item.name)
+                    self._param(item.module, name, item.annotation, item.value, variables, depth)
                 return
             if method is None and (called or node.child_by_field_name("superclasses") is not None):
                 self.skipped.append(f"{where}: dependency {safe_text(module.text(target))[:80]} has no {entry} the "
                                     "scan read; the parameters it reads are not listed")
                 return
             node = method
+        elif node.parent is not None:
+            # `f.__signature__ = signature(Model)`: FastAPI reads the signature set at run time, not the one written
+            assigned = f"{owner.text(node.child_by_field_name('name'))}.__signature__"
+            if any(item.type == "assignment" and owner.text(item.child_by_field_name("left")) == assigned
+                   for item in walk(node.parent)):
+                self.skipped.append(f"{where}: dependency {safe_text(module.text(target))[:80]} sets its "
+                                    "__signature__ at run time; the parameters it reads are not listed")
+                return
         for name, annotation, default in parameters(owner, node) if node is not None else []:
             self._param(owner, name, annotation, default, variables, depth)
 

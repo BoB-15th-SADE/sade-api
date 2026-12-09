@@ -737,8 +737,9 @@ def test_dependency_factories_bound_methods_bare_depends_and_an_unconditional_40
     assert evidence[("GET", "/foo")] == ("required", ["token_verification"])
     assert evidence[("GET", "/foo/open")] == ("optional", ["credential_branch_skipped", "token_verification"])
     assert evidence[("GET", "/items")] == ("required", ["credential_presence_only"])
-    assert evidence[("POST", "/foo/enter")][0] == "required"
-    assert evidence[("POST", "/foo/again")][0] == "required"
+    # FooForm takes the password itself: a login answering a wrong password, no credential the route requires
+    assert evidence[("POST", "/foo/enter")][0] == "anonymous"
+    assert evidence[("POST", "/foo/again")][0] == "anonymous"
     assert evidence[("POST", "/foo/maybe")][0] != "required"        # the 401 is under a condition: not proof
     names = lambda key: [item["name"] for item in rows[key]["fields"]["request"]["parameters"]]
     assert names(("POST", "/foo/enter")) == names(("POST", "/foo/again")) == ["user", "password"]
