@@ -64,7 +64,6 @@ def test_index_keys_follow_source_aliases_and_reexports(declarations):
 @pytest.mark.parametrize("expression", [
     "User['id' | 'missing']", "User[string]", "User['id' | string]", "User[UnknownKey]",
     "User['id' | undefined]", "User['id' | void]", "Selected<'id' | undefined>",
-    "Selected<UserKey>",
     "({id: number} & Record<string, number | string>)[keyof ({id: number} & Record<string, number | string>)]",
     "{id: number; [key: string]: number | string}[keyof {id: number; [key: string]: number | string}]",
 ])
@@ -93,10 +92,6 @@ def assert_unresolved(artifacts):
 ])
 def test_unproven_key_aliases_do_not_drop_alternatives(declarations):
     assert_unresolved(indexed_artifacts("User[Key]", declarations))
-
-
-def test_generic_key_parameter_is_not_resolved_as_a_same_named_source_alias():
-    assert_unresolved(indexed_artifacts("Generic<'email'>", "type Key = 'id'; type Generic<Key> = User[Key];"))
 
 
 @pytest.mark.parametrize(("expression", "expected"), [

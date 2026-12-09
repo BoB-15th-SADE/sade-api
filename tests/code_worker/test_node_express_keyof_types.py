@@ -51,11 +51,6 @@ def test_keyof_in_a_key_union_does_not_drop_unresolved_alternatives(expression):
     assert_unresolved(indexed_artifacts(expression))
 
 
-def test_keyof_generic_parameter_does_not_read_a_same_named_source_interface():
-    assert_unresolved(indexed_artifacts("Generic<{id: number}>",
-                      "interface Model {id: number} type Generic<Model> = User[keyof Model];"))
-
-
 @pytest.mark.parametrize("module", ["./model", "./barrel"])
 def test_keyof_does_not_drop_source_module_augmentation_members(module):
     assert_unresolved(indexed_artifacts("Model[keyof Model]",

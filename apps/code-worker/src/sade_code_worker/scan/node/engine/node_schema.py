@@ -135,6 +135,13 @@ def nullable(schema):
     return schema
 
 
+class TypeEnvironment(dict):
+    """Schemas plus original type arguments for source-sensitive key resolution."""
+    def __init__(self, schemas, sources):
+        super().__init__(schemas)
+        self.sources = sources
+
+
 class NodeSchemas:
     def __init__(self, index, evaluator):
         self.ix = index
@@ -349,12 +356,16 @@ class NodeSchemas:
                 if not keys: return None
                 out += keys
             return list(dict.fromkeys(out)) or None
-        if t.type == 'type_identifier' and text(t, f.src) not in tv:
-            found = self.find_type(f, t, text(t, f.src))
+        if t.type == 'type_identifier':
+            name = text(t, f.src)
+            if name in tv:
+                bound = tv.sources.get(name) if isinstance(tv, TypeEnvironment) else None
+                return self.index_keys(bound[0], bound[1], bound[2], depth + 1) if bound else None
+            found = self.find_type(f, t, name)
             if found is not None and found[0] != 'external':
                 node, df = found
                 if node.type == 'type_alias_declaration' and node.child_by_field_name('type_parameters') is None:
-                    return self.index_keys(node.child_by_field_name('value'), df, tv, depth + 1)
+                    return self.index_keys(node.child_by_field_name('value'), df, {}, depth + 1)
         return None
 
     def declared_keys(self, t, f, tv, depth):
@@ -373,11 +384,15 @@ class NodeSchemas:
                 if key in keys: return None
                 keys.append(key)
             return keys
-        if t.type == 'type_identifier' and text(t, f.src) not in tv:
-            found = self.find_type(f, t, text(t, f.src))
+        if t.type == 'type_identifier':
+            name = text(t, f.src)
+            if name in tv:
+                bound = tv.sources.get(name) if isinstance(tv, TypeEnvironment) else None
+                return self.declared_keys(bound[0], bound[1], bound[2], depth + 1) if bound else None
+            found = self.find_type(f, t, name)
             if found is not None and found[0] != 'external':
                 node, df = found
-                return self.declared_keys(node, df, tv, depth + 1)
+                return self.declared_keys(node, df, {}, depth + 1)
         if t.type == 'type_alias_declaration' and t.child_by_field_name('type_parameters') is None:
             return self.declared_keys(t.child_by_field_name('value'), f, tv, depth + 1)
         if t.type == 'interface_declaration' and t.child_by_field_name('type_parameters') is None:
@@ -527,25 +542,24 @@ class NodeSchemas:
     def decl_schema(self, node, df, args, tv, depth, name='', use_file=None):
         t = node.type
         argschemas = [self.ts(x, use_file or df, tv, depth + 1) for x in args] if args else []
+        params = self.type_params(node, df)
+        env = TypeEnvironment(dict(zip(params, argschemas)),
+                              {p: (arg, use_file or df, tv) for p, arg in zip(params, args or [])})
+        for p in params: env.setdefault(p, unknown('unbound-type-parameter ' + p))
         if t == 'enum_declaration':
             return self.enum_schema(node, df)
         if t == 'interface_declaration':
-            params = self.type_params(node, df)
             if params and argschemas:
-                return self.interface_inline(node, df, dict(zip(params, argschemas)), depth)
-            return self.component_for(node, df, lambda: self.interface_inline(node, df, {p: unknown('unbound-type-parameter ' + p) for p in params}, depth))
+                return self.interface_inline(node, df, env, depth)
+            return self.component_for(node, df, lambda: self.interface_inline(node, df, env, depth))
         if t == 'type_alias_declaration':
-            params = self.type_params(node, df)
             value = node.child_by_field_name('value')
-            env = dict(zip(params, argschemas)) if params else {}
-            for p in params: env.setdefault(p, unknown('unbound-type-parameter ' + p))
             if value is not None and value.type in ('object_type', 'intersection_type') and not (params and argschemas):
                 return self.component_for(node, df, lambda: self.ts(value, df, env, depth + 1))
             return self.ts(value, df, env, depth + 1)
         if t in CLASS_TYPES:
-            params = self.type_params(node, df)
             if params and argschemas:
-                return self.class_inline(node, df, dict(zip(params, argschemas)), depth)
+                return self.class_inline(node, df, env, depth)
             return self.class_ref(node, df)
         if t == 'variable_declarator':
             # `export const UserSchema = z.object(...)` used as a type via z.infer, or a const object enum
