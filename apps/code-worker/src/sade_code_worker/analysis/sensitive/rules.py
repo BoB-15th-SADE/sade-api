@@ -8,6 +8,7 @@ from datetime import date
 from sade_common.sensitive import code_worker_config, name_key
 
 from . import rulebook
+from .extraction import is_root_body_name
 from .types import TYPES, ALL_TYPES, FORMAT_TYPES, EMAIL
 
 PERSON = {'customer', 'customers', 'person', 'people', 'patient', 'patients', 'employee', 'employees', 'user', 'users', 'profile', 'owner', 'recipient', 'receiver', 'sender', 'contact', 'contacts'}
@@ -109,6 +110,7 @@ class Field:
     value: object = field(repr=False)
     peers: tuple = ()
     derived: bool = False
+    root_name_owner: str | None = None
 
     @property
     def name(self):
@@ -148,6 +150,25 @@ def person_context(owner, peers):
     return owner not in NONPERSON and bool(owner in PERSON or peers & evidence)
 
 
+def root_name_owner(declaration):
+    target = declaration.target
+    if not is_root_body_name(target['location'], target['path']):
+        return None
+    if declaration.owner_model:
+        # Recognize DTO wrappers, but keep UserPreferences distinct from UserSummary.
+        wrappers = {'create', 'update', 'read', 'summary', 'detail', 'details', 'request',
+                    'response', 'input', 'output', 'dto', 'model', 'in', 'out'}
+        words = [word for word in normalize(declaration.owner_model).split('_') if word not in wrappers]
+        if words:
+            return '_'.join(words)
+    if target['location'] == 'response.body' and not str(target.get('status_code')).startswith('2'):
+        return None
+    segments = (target['api'].get('path') or '').rstrip('/').split('/')
+    if re.fullmatch(r'\{[^{}/]+\}', segments[-1]):
+        segments.pop()
+    return segments[-1].lower() if segments else None
+
+
 def uncertain_context(field, kind, names):
     """Known semantic candidates without enough role evidence remain unresolved."""
     if kind not in ('name', 'address', 'password', 'access_token'):
@@ -164,7 +185,8 @@ def uncertain_context(field, kind, names):
     if owner in NONPERSON:
         return False
     if kind == 'name':
-        return key == 'name' and key in aliases and not person_context(owner, peers)
+        owner = owner or field.root_name_owner
+        return key == 'name' and key in aliases and owner not in NONPERSON and not person_context(owner, peers)
     if kind == 'address':
         return bool(aliases & {'address', 'addr'} and key in POSTAL_LINES | POSTAL_PARTS
                     and peers & POSTAL_LINES and peers & POSTAL_PARTS and not person_context(owner, peers))
@@ -184,6 +206,8 @@ def builtin(field, kind, names, hint, binding=False, *, contextual=False):
     nonperson_at = max((i for i, k in enumerate(parents) if k in NONPERSON), default=-1)
     nonperson = nonperson_at > person_at
     owner = parents[-1] if parents else None
+    if kind == 'name' and key == 'name' and contextual and owner is None:
+        owner = field.root_name_owner
     peer_keys = {normalize(k) for k in field.peers}
     person = person_context(owner, peer_keys)
     financial = bool(set(parents) & {"refund", "payment", "settlement", "bank", "bank_account"} or
@@ -241,7 +265,8 @@ def classify(declaration, cfg, analysis_date):
     api = declaration.target["api"]
     concrete = api["method"] not in (None, "*") and api["path"] is not None
     api_scope = f'{api["service"]}::{api["method"]} {api["path"]}'
-    f = Field(declaration.target["location"], declaration.tokens, None, declaration.peers)
+    f = Field(declaration.target["location"], declaration.tokens, None, declaration.peers,
+              root_name_owner=root_name_owner(declaration))
 
     def in_scope(rule):
         if not concrete and rule.get("api", "*") != "*":

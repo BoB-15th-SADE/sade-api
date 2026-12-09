@@ -32,6 +32,80 @@ def labels(result):
     return {m['type_id'] for m in result['matches'] if not m['excluded']} if result['state'] == 'detected' else set()
 
 
+def test_user_root_name_in_fastapi_inventory_and_uploaded_openapi():
+    from sade_code_worker.github_source_reader import SourceSnapshot
+    from sade_code_worker.scan import scan_snapshot
+    from sade_code_worker.analysis.sensitive.uploaded import analyze_uploaded_spec
+
+    files = {'requirements.txt': 'fastapi\npydantic\n', 'main.py': '''
+from fastapi import FastAPI
+from pydantic import BaseModel
+app = FastAPI()
+class UserSummary(BaseModel):
+    user_id: str
+    name: str
+    email: str
+@app.get("/api/v1/users", response_model=list[UserSummary])
+def users():
+    return []
+@app.get("/api/v1/users/{user_id}", response_model=UserSummary)
+def user(user_id: str):
+    pass
+@app.post("/api/v1/users", response_model=UserSummary)
+def create(user: UserSummary):
+    return user
+'''}
+    artifacts = scan_snapshot(SourceSnapshot('example/service', 'https://github.com/example/service',
+        'a' * 40, None, files), 'root-names')
+    docs = {k[8:-5]: v for k, v in artifacts.items() if k.startswith('OpenAPI/')}
+    bundle = dict(inventory=artifacts['code_inventory.json'], flow=artifacts['code_flow.json'], openapi=docs)
+    instant = '2026-11-09T00:00:00Z'
+    code, _ = analyze(bundle, {}, instant)
+    spec = copy.deepcopy(next(iter(docs.values())))
+    spec.pop('x-sade')
+    uploaded, _, _ = analyze_uploaded_spec(dict(document=spec, service='example', original_bytes=None), {}, instant)
+    expected = {('GET', '/api/v1/users', 'response.body'), ('GET', '/api/v1/users/{user_id}', 'response.body'),
+                ('POST', '/api/v1/users', 'request.body'), ('POST', '/api/v1/users', 'response.body')}
+    for report in (code, uploaded):
+        assert {(r['target']['api']['method'], r['target']['api']['path'], r['target']['location'])
+                for r in report['fields'] if r['target']['path'][-1:] == [{'property': 'name'}]
+                and 'name' in labels(r)} == expected
+
+
+@pytest.mark.parametrize('route,model,status,expected', [
+    ('/directory', 'UserSummary', '200', True),
+    ('/directory', 'CustomerDTO', '200', True),
+    ('/customers/{id}', None, '200', True),
+    ('/users/{id}/orders', None, '200', False),
+    ('/users/{id}', 'UserPreferences', '200', False),
+    ('/users/{id}', 'Company', '200', False),
+    ('/users', None, '404', False),
+    ('/companies', None, '200', False),
+])
+def test_root_name_uses_its_object_model_or_final_resource_only(route, model, status, expected):
+    from sade_code_worker.analysis.sensitive.extraction import extract_uploaded_spec
+
+    text = {'type': 'string'}
+    record = {'type': 'object', 'properties': {
+        'name': {'$ref': '#/components/schemas/Text'}, 'email': text, 'phone': text,
+        'preferences': {'type': 'object', 'properties': {'name': text}},
+    }}
+    definitions = {'Text': text}
+    if model:
+        definitions[model] = record
+        record = {'$ref': '#/components/schemas/' + model}
+    body = {'type': 'array', 'items': record}
+    responses = {status: {'content': {'application/json': {'schema': body}},
+                          'headers': {'name': {'schema': text}}}}
+    doc = {'components': {'schemas': definitions}, 'paths': {route: {'get': {'responses': responses}}}}
+    cfg = validate_config({})
+    names = {(d.target['location'], d.tokens): 'name' in labels(classify(d, cfg, date(2026, 11, 9)))
+             for d in extract_uploaded_spec(doc, 'example').fields if d.tokens[-1:] == ('name',)}
+    assert names == {('response.body', (0, 'name')): expected,
+                     ('response.body', (0, 'preferences', 'name')): False,
+                     ('response.header', ('name',)): False}
+
+
 @pytest.mark.parametrize('owner', ['posts', 'badges', 'tags', 'roles', 'permissions',
     'favorites', 'sections', 'arbitraryBusinessObjects'])
 def test_person_ancestor_does_not_name_descendant_business_objects(owner):
