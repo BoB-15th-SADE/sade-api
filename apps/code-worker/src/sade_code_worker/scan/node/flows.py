@@ -320,7 +320,7 @@ class FlowTracer:
         if family == "drizzle":
             return self._drizzle_sink(call, names, ctx)
         if family == "kysely":
-            return self._kysely_sink(call, names, ctx)
+            return self._kysely_sink(value, names)
         if family == "redis":
             if last in REDIS_IGNORED or not last:
                 return None
@@ -371,7 +371,7 @@ class FlowTracer:
             node = fn.child_by_field_name("object") if fn is not None and fn.type == "member_expression" else None
         return sink
 
-    def _kysely_sink(self, call, names, ctx) -> Sink | None:
+    def _kysely_sink(self, value, names) -> Sink | None:
         """The builder sends a query at its first execution. Its return value is ordinary application data."""
         if not names or names[-1] not in KYSELY_TERMINALS or KYSELY_TERMINALS.intersection(names[:-1]):
             return None
@@ -379,17 +379,14 @@ class FlowTracer:
         if verb is None:
             return None
         sink = Sink("db", "kysely", call=verb, receiver="kysely", operation=KYSELY_VERBS[verb])
-        node = call
-        while node is not None and node.type == "call_expression":
-            fn = node.child_by_field_name("function")
-            if fn is None or fn.type != "member_expression":
-                break
-            if text(fn.child_by_field_name("property"), ctx.file.src) == verb and self.ev.args_of(node):
-                table, _ = self._string(self.ev.args_of(node)[0], ctx)
+        source = value.base if isinstance(value, MemberV) else None
+        while isinstance(source, CallV) and isinstance(source.callee, MemberV):
+            if source.callee.prop == verb and source.args:
+                table, _ = self._string(source.args[0], source.ctx)
                 if table:
                     sink.table = sink.entity = table.split(" as ")[0].strip()
                 break
-            node = fn.child_by_field_name("object")
+            source = source.callee.base
         return sink
 
     def _drizzle_table(self, node, ctx) -> str | None:
@@ -506,14 +503,25 @@ class FlowTracer:
             # Only the execution call is a sink. A materialized result can still trace back to its library.
             if "createQueryBuilder" in names:
                 builder = names[names.index("createQueryBuilder") + 1:]
-                if not builder or (TYPEORM_READ_TERMINALS | {"execute"}).intersection(builder[:-1]):
+                terminals = TYPEORM_READ_TERMINALS | {"execute"}
+                relation_writes = {"add", "remove", "set", "addAndRemove"}
+                relation_reads = {"loadOne", "loadMany"}
+                if "relation" in builder:
+                    terminals = terminals | relation_writes | relation_reads
+                if not builder or terminals.intersection(builder[:-1]):
                     return None
                 if last == "execute":
                     sink.operation = "write" if TYPEORM_BUILDER_WRITES.intersection(builder) else "read"
+                elif "relation" in builder and last in relation_writes | relation_reads:
+                    sink.operation = "write" if last in relation_writes else "read"
                 elif last in TYPEORM_READ_TERMINALS:
                     sink.operation = "read"
                 else:
                     return None
+            elif (path[:2] == ("BaseEntity", "static") and len(path) == 5 and path[-2] == "()"
+                  and path[2] in {"findOne", "findOneBy", "findOneOrFail", "findOneByOrFail"}
+                  and last in {"save", "remove", "softRemove", "recover", "reload"}):
+                sink.operation = "read" if last == "reload" else "write"
             elif last in BUILTIN_METHODS - {"find"} or any(
                 name in {"query", "save", "remove", "count", "insert", "update", "delete", "upsert"}
                 or name.startswith("find") for name in names[:-1]
@@ -561,10 +569,12 @@ class FlowTracer:
         while isinstance(base, (MemberV, CallV)):
             if isinstance(base, MemberV):
                 base = base.base
-            elif isinstance(base.callee, MemberV) and base.callee.prop not in {"getRepository", "createQueryBuilder"}:
+            elif isinstance(base.callee, MemberV) and base.callee.prop not in {"getRepository", "createQueryBuilder", "relation"}:
                 base = base.callee.base
             else:
                 break
+        if isinstance(base, ClassV):
+            return base.name, _decorated_table(base) or base.name
         if isinstance(base, InstV) and "__type_node__" in base.fields:
             node, file = base.fields["__type_node__"], base.fields["__type_file__"]
             arguments = next((child for child in node.named_children if child.type == "type_arguments"), None)
