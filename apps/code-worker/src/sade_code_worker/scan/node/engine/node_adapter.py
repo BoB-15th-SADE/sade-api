@@ -1217,8 +1217,6 @@ class NodeAdapter:
                 elif kind == 'formData' and pattern is not None and pattern.type == 'identifier':
                     form_vars.add(n.id)
                     facts.__dict__['multipart'] = True
-            if n.type == 'if_statement':
-                record_file_guard(n)
             if n.type in ('member_expression', 'subscript_expression') and binding_id(n.child_by_field_name('object')) in body_vars:
                 prop = n.child_by_field_name('property')
                 field = text(prop, src) if prop is not None else string_value(n.child_by_field_name('index'), src)
@@ -1309,6 +1307,8 @@ class NodeAdapter:
                     ha.add_response(facts, status, media, {'type': 'string'} if media else None, f.evidence(n, 'next-response'), 'new ' + ct, {})
             elif n.type == 'throw_statement' and n.named_children:
                 ha.error_response(n.named_children[0], frame, facts, 'throw')
+            elif n.type == 'if_statement':
+                record_file_guard(n)
 
     # ---------- blind spots ----------
     def package_deps(self, d):
