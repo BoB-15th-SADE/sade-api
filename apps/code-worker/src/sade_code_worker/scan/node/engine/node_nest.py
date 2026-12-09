@@ -1030,10 +1030,19 @@ class NestBuilder:
         ctx, complete, stack = Ctx(f, activate(fv.env, f, fv.node), fv.this, 1), True, [body]
         while stack:
             n = stack.pop()
+            if n.type in FUNCTION_TYPES and any(text(pt, f.src) == pname for _, pt, *_ in param_patterns(n) if pt is not None):
+                continue          # an inner function's own parameter of the same name: rows.map((query) => query.id)
             stack.extend(n.named_children)
+            if n.type == 'shorthand_property_identifier' and text(n, f.src) == pname:
+                complete = False  # passed on inside an object: this.s.find({ query })
+                continue
             if n.type != 'identifier' or text(n, f.src) != pname: continue
             p = n.parent
+            while p.type in ('as_expression', 'non_null_expression', 'satisfies_expression', 'parenthesized_expression'):
+                n, p = p, p.parent    # (query as any).tag, query!.tag
             if p.type == 'member_expression' and p.child_by_field_name('object') == n:
+                if p.parent.type == 'call_expression' and p.parent.child_by_field_name('function') == p:
+                    continue      # a method of the object (query.hasOwnProperty('tag')), not a key
                 keys.setdefault(text(p.child_by_field_name('property'), f.src), f.evidence(p, 'nest-query-read'))
             elif p.type == 'subscript_expression' and p.child_by_field_name('object') == n:
                 k = string_value(p.child_by_field_name('index'), f.src)
@@ -1372,7 +1381,7 @@ class NestBuilder:
             name = text(node, src)
             v = self.val(node, f)
         w = {'name': name[:120], 'kind': 'other', 'values': [], 'evidence': ev}
-        strategy = None
+        strategy, checks = None, False
         m = re.match(r'(?:new\s+)?AuthGuard\s*\(\s*([^)]*)\)', name)
         if m:
             strategy = m.group(1).strip(' \'"[]')
@@ -1384,6 +1393,11 @@ class NestBuilder:
             if hm: strategy = hm.group(1).strip(' \'"[]')
             body = text(v.node, v.file.src)
             w['_src'] = v.file.src
+            # a canActivate of its own that reads the caller's credential asks for one, whatever strategy it extends;
+            # handleRequest is left out: OAuth callbacks throw UnauthorizedException there when the provider refuses
+            checks = any(c.type == 'method_definition' and text(c.child_by_field_name('name'), v.file.src) == 'canActivate'
+                         and re.search(r'authorization|Bearer|jwt\.verify|\breq(?:uest)?\.user\b', text(c, v.file.src), re.I)
+                         for c in (v.node.child_by_field_name('body') or v.node).named_children)
             if strategy is None:
                 if re.search(r'x-api-key|api-key|apikey', body, re.I):
                     w['scheme'] = 'apiKey'
@@ -1403,7 +1417,7 @@ class NestBuilder:
             strategy = self.factory_strategy(node, f) or strategy
         if strategy is not None:
             w['values'] = [s.strip(' \'"') for s in strategy.split(',') if s.strip(' \'"')]
-            if w['values'] and all(s in self.login_redirect_strategies() for s in w['values']):
+            if w['values'] and not checks and all(s in self.login_redirect_strategies() for s in w['values']):
                 w['kind'] = 'login-redirect'
                 return w
             if any('jwt' in s or s == 'bearer' for s in w['values']) or not w['values']: w['scheme'] = 'bearerAuth'
@@ -1515,7 +1529,8 @@ class NestBuilder:
             # an OAuth / OIDC sign-in route (start or callback) and no guard asking for a credential: anyone reaches it
             op['auth_evidence'] = {
                 'mode': 'anonymous', 'conditions': [],
-                'declarations': [{'name': w['name'], 'values': [str(x) for x in w.get('values') or []],
+                'declarations': [{'name': re.match(r'(?:new\s+)?([\w$.]*)', w['name']).group(1) or w['name'],
+                                  'values': [str(x) for x in w.get('values') or []],
                                   'source': {'file': w['evidence']['file'], 'line': w['evidence']['line']}}
                                  for w in redirects if (w.get('evidence') or {}).get('file') and (w.get('evidence') or {}).get('line')],
                 'checks': []}

@@ -253,13 +253,46 @@ def test_an_oauth_sign_in_route_is_reached_without_a_credential():
         # the guard sends the request to Google and back: it asks no credential of its own (as Spring's oauth2Login),
         # also when a guard factory builds it on AuthGuard(strategy) from the strategy it is given
         assert code["access"] == [] and code["auth_evidence"]["mode"] == "anonymous", path
-        assert [d["values"] for d in code["auth_evidence"]["declarations"]] == [["google"]], path
+        assert [(d["name"], d["values"]) for d in code["auth_evidence"]["declarations"]] == [(guard, ["google"])], path
         assert _names(apis[("GET", path)], "access_declarations") == [guard], path
     # a JWT guard on the same route still demands a token; the plain JWT route is unchanged
     for path in ("/auth/link-google", "/auth/me"):
         code = apis[("GET", path)]["code"]
         assert _names(apis[("GET", path)]) == ["AuthGuard"] and code["access"][0]["arguments"] == ["jwt"], path
         assert "auth_evidence" not in code or code["auth_evidence"]["mode"] != "anonymous"
+
+
+def _guarded(guard_class):
+    files = {**OAUTH, "src/link.guard.ts": (
+        "import { ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';\n"
+        "import { AuthGuard } from '@nestjs/passport';\n@Injectable()\n" + guard_class),
+        "src/link.controller.ts": (
+            "import { Controller, Get, UseGuards } from '@nestjs/common';\nimport { GoogleLinkGuard } from './link.guard';\n"
+            "@Controller('auth')\nexport class LinkController {\n"
+            "  @UseGuards(GoogleLinkGuard)\n  @Get('link/google')\n  link() {}\n}\n"),
+        "src/app.module.ts": (
+            "import { Module } from '@nestjs/common';\nimport { AuthController } from './auth.controller';\n"
+            "import { LinkController } from './link.controller';\n"
+            "@Module({ controllers: [AuthController, LinkController] })\nexport class AppModule {}\n")}
+    return _apis(files)[("GET", "/auth/link/google")]
+
+
+def test_an_oauth_guard_that_checks_the_credential_itself_is_not_a_sign_in_route():
+    api = _guarded(
+        "export class GoogleLinkGuard extends AuthGuard('google') {\n  canActivate(ctx: ExecutionContext) {\n"
+        "    const req = ctx.switchToHttp().getRequest();\n"
+        "    if (!req.headers.authorization) throw new UnauthorizedException();\n    return super.canActivate(ctx);\n  }\n}\n")
+    code = api["code"]
+    assert _names(api) == ["GoogleLinkGuard"] and code["access"][0]["arguments"] == ["google"]
+    assert "auth_evidence" not in code or code["auth_evidence"]["mode"] != "anonymous"
+
+
+def test_an_oauth_guard_refusing_only_in_handle_request_stays_a_sign_in_route():
+    api = _guarded(
+        "export class GoogleLinkGuard extends AuthGuard('google') {\n"
+        "  handleRequest(err: any, user: any) {\n    if (err || !user) throw new UnauthorizedException();\n"
+        "    return user;\n  }\n}\n")
+    assert api["code"]["access"] == [] and api["code"]["auth_evidence"]["mode"] == "anonymous"
 
 
 def test_access_names_carry_no_arguments_or_decorator_sign():
@@ -297,7 +330,10 @@ QUERY = {
         "  constructor(private readonly articleService: ArticleService) {}\n"
         "  @Get()\n  async findAll(@Query() query) {\n    return this.articleService.findAll(query);\n  }\n"
         "  @Get('feed')\n  async feed(@Query() q) {\n    return [q['page']];\n  }\n"
-        "  @Get('raw')\n  async raw(@Query() q) {\n    return fetchAll(q);\n  }\n}\n"
+        "  @Get('raw')\n  async raw(@Query() q) {\n    return fetchAll(q);\n  }\n"
+        "  @Get('rows')\n  async rows(@Query() query) {\n"
+        "    if (query.hasOwnProperty('tag')) return [];\n    return [1].map((query) => query.id).concat((query as any).sort, query!.size);\n  }\n"
+        "  @Get('pass')\n  async pass(@Query() query) {\n    return this.articleService.findAll({ query });\n  }\n}\n"
         "declare function fetchAll(q: any): any[];\n"),
     "src/app.module.ts": (
         "import { Module } from '@nestjs/common';\nimport { ArticleController } from './auth.controller';\n"
@@ -321,6 +357,10 @@ def test_keys_of_an_untyped_query_are_read_where_they_are_used():
     assert found["/articles/feed"] == (["page"], False)
     # handed to a function the scan cannot read: the keys are not all known, and the API says so
     assert found["/articles/raw"] == ([], True)
+    # an inner function's own `query` and a method call are not keys; casts still read the key
+    assert found["/articles/rows"] == (["size", "sort"], False)
+    # passed on inside an object: not followed, so not all keys are known
+    assert found["/articles/pass"] == ([], True)
 
 
 def test_declared_names():
