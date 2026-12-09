@@ -288,6 +288,26 @@ def _enclosing_function(node):
     return node
 
 
+def _local_list(module, name):
+    """(the values a name is given in its function, and whether it is also a parameter callers may give) for a local
+    list: every `name = [...]` and the argument of every `name.append(x)`; None when the function gives it nothing."""
+    scope = _enclosing_function(name)
+    if scope is None or scope.type != "function_definition":
+        return None
+    text, items = module.text(name), []
+    for item in walk(scope.child_by_field_name("body") or scope):
+        if _enclosing_function(item) != scope:
+            continue
+        if item.type == "assignment" and module.text(item.child_by_field_name("left")) == text and \
+                item.child_by_field_name("right") is not None:
+            items.append(item.child_by_field_name("right"))
+        callee = item.child_by_field_name("function") if item.type == "call" else None
+        if callee is not None and module.text(callee) == f"{text}.append":
+            items += arguments(item)[0][:1]
+    passed = text in {parameter for parameter, _, _ in parameters(module, scope)}
+    return (items, passed) if items else None
+
+
 def dependency_sites(values, module, node, unread: list | None = None, depth: int = 0):
     """(module, Depends(x) / Security(x) call) inside an expression (a default, an Annotated[...] or a dependencies=
     list), following a name bound to one or to a list of them (USER = Depends(verify); common = [Depends(a)]).
@@ -298,6 +318,15 @@ def dependency_sites(values, module, node, unread: list | None = None, depth: in
         found = values.resolve(module, node) if depth < DEPTH else None
         if found and found[0] == "assign":
             yield from dependency_sites(values, found[1], found[2], unread, depth + 1)
+        elif not found and node.type == "identifier" and unread is not None and depth < DEPTH and \
+                (local := _local_list(module, node)) is not None:
+            # deps = [Depends(check)] (or deps.append(Depends(check))) in the function that registers the router
+            items, passed = local
+            for item in items:
+                yield from dependency_sites(values, module, item, unread, depth + 1)
+            if passed:
+                unread.append(f"{module.path}:{module.line(node)}: dependencies {module.text(node)} is a parameter; "
+                              "the list its callers pass is not read")
         elif unread is not None:
             unread.append(f"{module.path}:{module.line(node)}: dependencies {safe_text(module.text(node))[:80]} "
                           "is not read")
@@ -515,6 +544,10 @@ def callable_target(values, module, target):
         callee = target.child_by_field_name("function")
         found = values.resolve(module, callee) if callee is not None and callee.type in ("identifier", "attribute") \
             else None
+        if not found and callee is not None and callee.type == "attribute":
+            # SortParam(["id"], Dag).dynamic_depends(): a method of an object made in place, a factory of its own
+            method = callable_target(values, module, callee)
+            found = method[:3] if method is not None else None
         if not (found and found[0] == "function"):
             return None
         inner = _returned_function(found[1], found[2])   # the same function whatever the arguments
@@ -525,9 +558,17 @@ def callable_target(values, module, target):
     if target.type != "attribute":
         return None
     holder, owner = target.child_by_field_name("object"), module
-    if holder.type == "identifier":                      # provider = Provider(); Depends(provider.get_svc)
+    if holder.type in ("identifier", "attribute"):
         found = values.resolve(module, holder)
-        if not (found and found[0] == "assign"):
+        if found and found[0] == "class":                # Depends(LimitFilter.depends): a class or static method
+            method = _method(found[1], found[2], module.text(target.child_by_field_name("attribute")))
+            decorators = {found[1].text(item).lstrip("@").strip() for item in method.parent.named_children
+                          if item.type == "decorator"} if method is not None and \
+                method.parent.type == "decorated_definition" else set()
+            return ("function", found[1], method, False) if decorators & {"classmethod", "staticmethod"} else None
+        if holder.type != "identifier":
+            return None
+        if not (found and found[0] == "assign"):      # provider = Provider(); Depends(provider.get_svc)
             return None
         owner, holder = found[1], found[2]
     if holder.type != "call" or holder.child_by_field_name("function").type not in ("identifier", "attribute"):
@@ -580,12 +621,17 @@ def _checks(values, module, function, names, found: Found, depth, helper=False) 
                 target = values.resolve(module, callee)        # a helper, and the helpers it calls
                 if target and target[0] == "function" and target[2] != function:
                     swallowed = _swallowed(module, item, function)
-                    into = Found() if swallowed else found
+                    present = _under_presence(module, item, function, names)
+                    into = Found() if swallowed or present else found
                     _checks(values, target[1], target[2], {name for name, *_ in parameters(target[1], target[2])},
                             into, depth + 1, helper=True)
                     if swallowed:          # `try: return get_user(token) except Exception: return None`
                         found.verified += into.verified
                         found.skipped.append(_site(module, item))
+                    elif present:          # `if usr: check(usr)`: the helper runs only with the credential given,
+                        for name in vars(into):   # so its rejection of a missing one never fires here
+                            getattr(found, name).extend(
+                                {**site, "absent": False} if name == "rejects" else site for site in getattr(into, name))
         elif item.type == "raise_statement" and _swallowed(module, item, function):
             continue                       # raised into an except clause that lets the request go on
         elif item.type == "raise_statement" and (REJECT_ANY.search(module.text(item)) or
@@ -602,6 +648,23 @@ def _checks(values, module, function, names, found: Found, depth, helper=False) 
             found.reads.append(_site(module, item))
         elif not helper and item.type in ("if_statement", "conditional_expression"):
             _none_branch(module, item, names, found)
+
+
+PRESENT_FIRST = re.compile(r"^\(?\s*(\w+)(?:\s+is\s+not\s+None)?\s*(?:\)\s*)?(?:\band\b|$)")
+
+
+def _under_presence(module, node, function, names) -> bool:
+    """Whether node runs only when a credential parameter is given: in the block of `if usr:` / `if token and
+    allowed():` / `elif usr is not None:`, inside function."""
+    current = node
+    while current is not None and current != function:
+        parent = current.parent
+        if parent is not None and parent.type in ("if_statement", "elif_clause") and                 current == parent.child_by_field_name("consequence"):
+            match = PRESENT_FIRST.match(module.text(parent.child_by_field_name("condition")))
+            if match and match.group(1) in names:
+                return True
+        current = parent
+    return False
 
 
 BROAD_EXCEPTIONS = re.compile(r"(?:\w+\.)?(?:Exception|BaseException|HTTPException)")
@@ -702,6 +765,10 @@ def _none_branch(module, node, names, found: Found) -> None:
     # `check(creds) if creds else None`, the request goes on without the credential
     match = PRESENT_TEST.match(condition)
     after = node.next_named_sibling
+    # `if token: return ...` / `if usr: return ...` / `return None`: another way in may come between, the
+    # request still goes on without either
+    while after is not None and after.type == "if_statement" and after.child_by_field_name("alternative") is None:
+        after = after.next_named_sibling
     if match and match.group(1) in names and block is not None and node.child_by_field_name("alternative") is None \
             and block.named_children and block.named_children[-1].type == "return_statement" \
             and after is not None and after.type == "return_statement" and \
