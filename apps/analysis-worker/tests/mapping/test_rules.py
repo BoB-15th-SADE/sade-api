@@ -855,6 +855,23 @@ def test_7_auth_from_code_and_spec():
     assert found["s:GET:/c"]["sade.access"]["auth"] == {"spec": "unknown", "code": "unknown", "log": "unknown"}
 
 
+def test_7_auth_from_alternative_declarations_of_one_api():
+    def guard(file, name="AuthGuard", arguments=("jwt",)):
+        return [{"name": name, "arguments": list(arguments), "source": {"file": file, "line": 37}}]
+
+    def auth(*accesses):
+        inv, _ = run(code_inventory=inventory(*[code_api("s", "POST", "/upload", access=a) for a in accesses]))
+        return apis(inv)["s:POST:/upload"]["sade.access"]["auth"]["code"]
+
+    # one controller per storage driver, each declaring the same guard in its own file: they agree
+    assert auth(guard("local/files.controller.ts"), guard("s3/files.controller.ts")) == "declared"
+    # different guards, or a scan that found none or could not read them, do not
+    assert auth(guard("a.ts"), guard("b.ts", name="RolesGuard", arguments=())) == "unknown"
+    assert auth(guard("a.ts"), guard("b.ts", arguments=("api-key",))) == "unknown"
+    assert auth(guard("a.ts"), []) == "unknown"
+    assert auth(guard("a.ts"), None) == "unknown"
+
+
 @pytest.mark.parametrize(
     ("code", "spec_auth", "summary"),
     [

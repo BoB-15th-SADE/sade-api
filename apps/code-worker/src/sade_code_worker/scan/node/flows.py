@@ -63,6 +63,24 @@ BUILTIN_METHODS = {"toString", "valueOf", "toISOString", "toJSON", "toFixed", "t
                    "trim", "split", "join", "map", "filter", "reduce", "forEach", "find", "some", "every", "includes",
                    "push", "slice", "concat", "keys", "values", "entries", "getTime", "localeCompare", "padStart",
                    "replace", "startsWith", "endsWith", "indexOf", "flat", "flatMap", "sort", "then", "catch", "finally"}
+PRISMA_MODEL_METHODS = {"findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany", "count", "aggregate",
+                        "groupBy", "create", "createMany", "createManyAndReturn", "update", "updateMany",
+                        "updateManyAndReturn", "upsert", "delete", "deleteMany"}
+# the calls that send a TypeORM query builder's query (the steps before them only build it)
+TYPEORM_QB_RUNS = {"getMany", "getOne", "getOneOrFail", "getRawMany", "getRawOne", "getManyAndCount", "getRawAndEntities",
+                   "getCount", "getExists", "stream", "execute"}
+# the steps of TypeORM's builders that only shape the query (a method a project adds, like paginate(), may run it)
+TYPEORM_QB_STEP = re.compile(
+    r"^(?:(?:and|or)?where|(?:left|inner)Join|(?:add)?select|(?:add)?orderBy|(?:add)?groupBy|(?:and|or)?having|skip|take|"
+    r"limit|offset|set(?:Native)?Parameters?|from|into|values|set|returning|output|cache|withDeleted|distinct|useIndex|"
+    r"setLock|setOnLocked|subQuery|getQuery|getSql|getQueryAndParameters|getParameters|clone|comment|relation|of|"
+    r"orIgnore|orUpdate|update|delete|insert|softDelete|restore|loadRelation|loadAllRelationIds|setFindOptions|"
+    r"setQueryRunner|useTransaction|callListeners|updateEntity|printSql|maxExecutionTime|addCommonTableExpression|"
+    r"createQueryBuilder)", re.I)
+TYPEORM_QB_WRITES = {"insert", "update", "delete", "softDelete", "restore"}
+TYPEORM_RELATION_RUNS = {"loadMany": "read", "loadOne": "read", "add": "write", "remove": "write", "set": "write",
+                         "addAndRemove": "write"}
+KYSELY_RUNS = {"execute", "executeTakeFirst", "executeTakeFirstOrThrow", "stream"}
 BUILTIN_ROOTS = {"JSON", "Math", "Object", "Array", "Promise", "console", "Number", "String", "Boolean", "Date",
                  "Reflect", "Buffer", "process", "Symbol", "Error", "RegExp", "Map", "Set", "parseInt", "parseFloat",
                  "setTimeout", "setInterval", "clearTimeout", "require", "super", "res", "req", "next"}
@@ -304,11 +322,7 @@ class FlowTracer:
         if module == "nestjs-prisma" and names[:1] == ["PrismaService"]:
             if len(names) == 2 and last in {"$queryRaw", "$queryRawUnsafe", "$executeRaw", "$executeRawUnsafe"}:
                 family = "prisma"
-            elif len(names) == 3 and last in {
-                "findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany",
-                "count", "aggregate", "groupBy", "create", "createMany", "createManyAndReturn",
-                "update", "updateMany", "updateManyAndReturn", "upsert", "delete", "deleteMany",
-            }:
+            elif len(names) == 3 and last in PRISMA_MODEL_METHODS:
                 family = "prisma"
         if family == "drizzle":
             return self._drizzle_sink(call, names, ctx)
@@ -371,6 +385,8 @@ class FlowTracer:
         if parent is not None and parent.type == "member_expression" and parent.parent is not None \
                 and parent.parent.type == "call_expression":
             return None
+        if KYSELY_RUNS.intersection(names[:-1]):
+            return None                         # a call on the rows the query gave back (row.path.toUpperCase())
         verb = next((name for name in names if name in KYSELY_VERBS), None)
         if verb is None:
             return None
@@ -448,7 +464,11 @@ class FlowTracer:
     def _db_sink(self, system, path, names, last, args, ctx, value, call) -> Sink | None:
         if system == "sequelize" and "()" in path and last in BUILTIN_METHODS:
             return None                         # rows.map(...) / list.filter(...) on what a query gave back: no I/O
+        if system == "typeorm" and "createQueryBuilder" in names:
+            return self._typeorm_query_builder(names, last, value)
         if system in {"mongoose", "typeorm"}:
+            if "()" in path and last in BUILTIN_METHODS - {"find"}:
+                return None                     # article.tags.push(...) on an entity a query gave back: no I/O
             # Local entity construction, query filters and result transformations do not perform I/O.
             if call.type == "new_expression" or last in {"toString", "toJSON", "toObject", "map", "filter",
                                                          "reduce", "forEach", "slice", "sort", "limit", "skip"}:
@@ -486,9 +506,13 @@ class FlowTracer:
                     sink.query = _template(args[0], ctx) if args else None
                     return sink
                 return None
-            if len(names) >= 2:
-                sink.table, sink.entity = names[-2], names[-2]
-                sink.receiver = "prisma." + names[-2]
+            # prisma.<model>.<method> on the client itself: not the Prisma namespace (Prisma.sql) nor what a query
+            # gave back (rows.map, user.accounts.sort)
+            tail = path[max((i for i, name in enumerate(path) if name in ("()", "#")), default=-1) + 1:]
+            if len(tail) != 2 or last not in PRISMA_MODEL_METHODS:
+                return None
+            sink.table, sink.entity = names[-2], names[-2]
+            sink.receiver = "prisma." + names[-2]
         elif system == "typeorm":
             entity = self._typeorm_entity(value)
             if entity:
@@ -525,6 +549,35 @@ class FlowTracer:
             return sink
         if sink.operation is None:
             sink.operation = "read" if READ.match(last) else "write" if WRITE.match(last) else None
+        return sink
+
+    def _typeorm_query_builder(self, names, last, value) -> Sink | None:
+        """repo.createQueryBuilder('a').where(…).getMany(): one edge, at the call that sends the query; its operation
+        from the builder kind, its table from the repository the builder came from."""
+        if TYPEORM_QB_RUNS.intersection(names[:-1]):
+            return None                         # a call on the rows the query gave back
+        if "relation" in names:
+            operation = TYPEORM_RELATION_RUNS.get(last)
+        elif last in TYPEORM_QB_RUNS:
+            operation = "write" if TYPEORM_QB_WRITES.intersection(names) else "read"
+        elif TYPEORM_QB_STEP.match(last):
+            return None
+        else:                                   # the project's own builder method: read by its name, as before
+            operation = "read" if READ.match(last) else "write" if WRITE.match(last) else None
+        if operation is None:
+            return None
+        sink = Sink("db", "typeorm", call=last, receiver="QueryBuilder", operation=operation)
+        for _ in range(40):
+            if not isinstance(value, (MemberV, CallV)):
+                value = self.ev.deref(value) if value is not None else None
+                if not isinstance(value, (MemberV, CallV)):
+                    break
+            if isinstance(value, MemberV) and value.prop == "createQueryBuilder":
+                entity = self._typeorm_entity(value)
+                if entity:
+                    sink.entity, sink.table = entity
+                break
+            value = value.base if isinstance(value, MemberV) else value.callee
         return sink
 
     def _typeorm_entity(self, value):

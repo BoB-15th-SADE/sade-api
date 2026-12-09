@@ -563,7 +563,8 @@ def test_monorepo_with_spring_and_node_keeps_the_spring_rows_unchanged():
 def test_node_phase_reads_backend_packages_only_and_never_an_outside_env():
     paths = ["package.json", "apps/api/package.json", "apps/api/src/main.ts", "apps/api/src/main.spec.ts",
              "apps/api/dist/main.js", "apps/api/.env", "apps/web/package.json", "apps/web/src/App.tsx",
-             "apps/api/node_modules/x/index.js", "apps/api/config/default.json", ".env", "pnpm-lock.yaml"]
+             "apps/api/node_modules/x/index.js", "apps/api/config/default.json", ".env", "pnpm-lock.yaml",
+             "apps/api/prisma/schema.prisma", "apps/web/prisma/schema.prisma"]
     texts = {"package.json": json.dumps({"name": "root", "private": True, "workspaces": ["apps/*"]}),
              "apps/api/package.json": json.dumps({"name": "api", "dependencies": {"express": "4"}}),
              "apps/web/package.json": json.dumps({"name": "web", "dependencies": {"react": "18"}})}
@@ -574,7 +575,8 @@ def test_node_phase_reads_backend_packages_only_and_never_an_outside_env():
         return texts.get(path, "")
 
     node_sources.plan(paths, "apps/api", fetch)
-    assert read == ["apps/api/package.json", "apps/api/.env", "apps/api/config/default.json", "apps/api/src/main.ts"]
+    assert read == ["apps/api/package.json", "apps/api/.env", "apps/api/config/default.json",
+                    "apps/api/prisma/schema.prisma", "apps/api/src/main.ts"]
     read.clear()
     node_sources.plan(paths, None, fetch)
     assert "apps/web/src/App.tsx" not in read and "apps/api/src/main.spec.ts" not in read
@@ -987,3 +989,29 @@ import {UsersService} from './users.service';
     node = flow["nodes"][edge["to"]]
     assert (node["system"], node["host"], node["port"], node["name"]) == ("mysql", "127.0.0.1", 3306, "test")
     assert edge["database"]["operation"] == "read" and edge["entry_api"] == {"method": "GET", "path": "/users"}
+
+
+def test_source_modules_named_like_static_folders_are_read():
+    # public/ next to package.json holds served files; src/public/ and src/assets/ are routers like any other
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "shop", "scripts": {"start": "node dist/app.js"}, "dependencies": {"express": "4"}}),
+        "src/app.ts": """import express from 'express';
+import { publicRouter } from './public/public.router';
+import { assetsRouter } from './assets/assets.router';
+const app = express();
+app.use('/public', publicRouter);
+app.use('/assets', assetsRouter);
+app.listen(3000);
+""",
+        "src/public/public.router.ts": """import { Router } from 'express';
+export const publicRouter = Router();
+publicRouter.get('/portfolio/:accessId', (req, res) => { res.json({ id: req.params.accessId }); });
+""",
+        "src/assets/assets.router.ts": """import { Router } from 'express';
+export const assetsRouter = Router();
+assetsRouter.get('/:file', (req, res) => { res.send(req.params.file); });
+""",
+        "public/js/site.js": "const app = require('express')();\napp.get('/served-file', (req, res) => res.end());\n",
+    })
+    assert {(method, path) for _, method, path in _apis(artifacts)} == {
+        ("GET", "/public/portfolio/{accessId}"), ("GET", "/assets/{file}")}

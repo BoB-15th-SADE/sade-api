@@ -245,6 +245,8 @@ def source_paths(paths: Iterable[str], scan_root: str | None, chosen: set[str], 
             sources.append(path)
         elif name == ".env" or name.startswith(".env."):
             sources.append(path)
+        elif name.endswith(".prisma"):
+            sources.append(path)  # the Prisma datasource (provider, url) and models
     return sorted(routes) + sorted(sources) + sorted(lockfiles)
 
 

@@ -92,6 +92,12 @@ def test_qualified_fields_reuse_existing_types(field, kind):
     assert kind in labels(decision((field,), (field,)))
 
 
+@pytest.mark.parametrize('field,kind', [
+    ('authToken', 'access_token'), ('auth_token', 'access_token'), ('sessionToken', 'session_cookie')])
+def test_common_token_names_are_credentials(field, kind):
+    assert labels(decision((field,), (field,))) == {kind}
+
+
 @pytest.mark.parametrize('field', ['oldPassword', 'passwordPolicy', 'hasPassword', 'phoneEnabled'])
 def test_flags_and_policy_metadata_are_not_new_qualified_matches(field):
     assert not labels(decision((field,), (field,), schema={'type': 'boolean'}))

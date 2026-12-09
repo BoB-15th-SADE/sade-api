@@ -811,7 +811,12 @@ class InventoryBuilder:
                 code = "not_declared"
         elif entry.code:
             values = [(ref.api.get("code") or {}).get("access") for ref in entry.codes]
-            if all(value == values[0] for value in values):
+            # the same declarations in several scans of one API (alternative controllers, one per file) agree: where
+            # each one is declared does not change what it demands
+            declared = [None if value is None else sorted(
+                (str(item.get("name")), item.get("arguments") is None, tuple(item.get("arguments") or ())) for item in value)
+                for value in values]
+            if all(value == declared[0] for value in declared):
                 access = values[0]
                 # An empty extraction does not establish absence of a global
                 # security policy. Keep raw access unchanged in the code block.

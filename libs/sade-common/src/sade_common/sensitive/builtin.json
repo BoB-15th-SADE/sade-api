@@ -82,7 +82,7 @@
      "values": [],
      "code_only": {"formats": ["password"], "context": ["<modifier>_password such as new_password, confirm_password"]}},
     {"id": "access_token", "label": "ACCESS_TOKEN", "category": "credential", "sensitivity": "critical",
-     "fields": ["access_token", "bearer_token"],
+     "fields": ["access_token", "bearer_token", "auth_token"],
      "values": [
        {"id": "jwt", "contains": "eyJ", "not_before": "[\\w-]", "not_after": "[\\w-]",
         "pattern": "eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"}
@@ -95,7 +95,7 @@
      "fields": ["api_key", "apikey", "x_api_key", "x_apikey", "client_api_key"],
      "values": []},
     {"id": "session_cookie", "label": "SESSION_COOKIE", "category": "credential", "sensitivity": "critical",
-     "fields": ["session_cookie", "session_id", "sessionid", "jsessionid", "phpsessid", "connect_sid", "asp_net_sessionid"],
+     "fields": ["session_cookie", "session_id", "sessionid", "session_token", "jsessionid", "phpsessid", "connect_sid", "asp_net_sessionid"],
      "values": [],
      "code_only": {"context": ["never the whole Cookie / Set-Cookie header"]}},
     {"id": "secret", "label": "SECRET", "category": "credential", "sensitivity": "critical",

@@ -29,10 +29,10 @@ const TYPE_DEFS: [string, string, string, string][] = [
   ['account_number', 'ACCOUNT_NO', 'financial', 'account_number account_no acct_no acct_number bank_account bank_account_number from_account to_account deposit_account withdrawal_account'],
   ['card_number', 'CARD_NO', 'financial', 'card_number card_no credit_card_number credit_card_no pan primary_account_number'],
   ['password', 'PASSWORD', 'credential', 'password passwd pwd user_password'],
-  ['access_token', 'ACCESS_TOKEN', 'credential', 'access_token bearer_token'],
+  ['access_token', 'ACCESS_TOKEN', 'credential', 'access_token bearer_token auth_token'],
   ['refresh_token', 'REFRESH_TOKEN', 'credential', 'refresh_token renewal_token'],
   ['api_key', 'API_KEY', 'credential', 'api_key apikey x_api_key x_apikey client_api_key'],
-  ['session_cookie', 'SESSION_COOKIE', 'credential', 'session_cookie session_id sessionid jsessionid phpsessid connect_sid asp_net_sessionid'],
+  ['session_cookie', 'SESSION_COOKIE', 'credential', 'session_cookie session_id sessionid session_token jsessionid phpsessid connect_sid asp_net_sessionid'],
   ['secret', 'SECRET', 'credential', 'client_secret secret_key signing_secret secret signing_key private_key'],
 ];
 // Only these types are also found by their value.

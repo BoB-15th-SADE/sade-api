@@ -186,8 +186,10 @@ class DatabaseFinder:
             if isinstance(source, dict) and source.get("file"):
                 evidence = {"file": source["file"], "line": source.get("line")}
         if value is None:
-            return [Database("prisma", None, evidence, f"Prisma datasource url env(\"{url.group(1) if url else '?'}\") "
-                                                       f"is not set in the deployment configuration")]
+            return [Database("prisma", None, evidence,
+                             f"Prisma datasource url env(\"{url.group(1)}\") is not set in the deployment configuration"
+                             if url else "Prisma datasource declares no url (Prisma 7 takes it from prisma.config.ts or "
+                                         "a driver adapter)")]
         scheme, host, port, name = _from_url(value, system)
         return [Database("prisma", _node(scheme or system, host, port, name, evidence), evidence)]
 
