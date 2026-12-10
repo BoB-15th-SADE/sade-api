@@ -1763,6 +1763,7 @@ class NodeSchemas:
             else:
                 schema = unknown('mongoose-schema-not-resolved', 'Schema passed to mongoose.model is not resolvable from source.')
             schema = dict(schema)
+            schema.setdefault('title', cname)
             schema['x-sade-evidence'] = [v.file.evidence(v.node, 'mongoose-model')]
             schema['x-sade-model'] = 'mongoose ' + cname
             self.components[comp] = schema

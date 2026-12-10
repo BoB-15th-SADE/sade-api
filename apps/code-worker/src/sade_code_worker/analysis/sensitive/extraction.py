@@ -32,6 +32,48 @@ def is_root_body_name(location, path):
             and path[-1] == {"property": "name"} and all(step == {"items": True} for step in path[:-1]))
 
 
+def body_model_owners(graph, node, at, via):
+    """Index body-root models once; nested property references keep their use-site owner."""
+    owners, cache = {}, {}
+    stack = [(node, at, tuple(via), ())]
+    while stack:
+        schema, site, refs, active = stack.pop()
+        if not isinstance(schema, dict):
+            continue
+        if schema.get('type') == 'object' or 'properties' in schema:
+            title = schema.get('title')
+            owner = title if isinstance(title, str) and title else None
+            if owner is None and site.rpartition('/')[0] in ('/components/schemas', '/$defs', '/definitions'):
+                owner = site.rpartition('/')[2]
+            owners[(refs, site)] = owner
+        if '$ref' in schema:
+            target = graph.resolve(schema['$ref'])
+            if id(target) not in active:
+                stack.append((target, graph.reference_locations[schema['$ref']], (*refs, site), (*active, id(target))))
+        for child, suffix, segment, _, _ in graph.children(schema):
+            if segment is None or segment == {'items': True}:
+                stack.append((child, site + suffix, refs, active))
+
+    def owner_for(event):
+        # Most fields share one physical parent. Cache by the full reference
+        # occurrence, so a shared Address cannot donate Customer ownership.
+        key = (event.via, event.at.rpartition('/')[0])
+        if (event.via, event.at) in owners:
+            return owners[(event.via, event.at)]
+        if key not in cache:
+            sites = [(event.at, event.via)] + [(site, event.via[:i])
+                for i, site in reversed(list(enumerate(event.via)))]
+            cache[key] = None
+            for site, refs in sites:
+                while site:
+                    if (refs, site) in owners:
+                        cache[key] = owners[(refs, site)]
+                        return cache[key]
+                    site = site.rpartition('/')[0]
+        return cache[key]
+    return owner_for
+
+
 def source(artifact, at, via=()):
     return {"artifact": artifact, "at": at, "via": list(via)}
 
@@ -119,9 +161,11 @@ def _extract(bundle, *, quantum=256, on_progress=None, uploaded=False):
     def expand(node, document, artifact, at, context, path=(), tokens=(), peers=(),
                via=(), destination=None):
         iterator = graph(document).walk(node, at, path=path, tokens=tokens, peers=peers, via=via)
-        pending.append((iterator, document, artifact, context, out.fields if destination is None else destination))
+        owner_for = body_model_owners(graph(document), node, at, via) if context['location'] in (
+            'request.body', 'response.body') else lambda event: None
+        pending.append((iterator, document, artifact, context, out.fields if destination is None else destination, owner_for))
 
-    def consume(event, document, artifact, context, destination):
+    def consume(event, document, artifact, context, destination, owner_for):
         node, at = event.node, event.at
         target = {**context, "path": list(event.path), "schema_at": at}
         unresolved = bool(event.recursive_ref) or isinstance(node, dict) and (
@@ -135,7 +179,7 @@ def _extract(bundle, *, quantum=256, on_progress=None, uploaded=False):
                 unresolved = True
             hints["format"] = value
             sources.append(source(artifact, origin, event.via))
-        owner_model = None
+        owner_model = owner_for(event)
         if is_root_body_name(context["location"], event.path):
             # A scalar reference can move the leaf pointer away from its declaring object.
             for site in (at, *reversed(event.via)):
@@ -283,15 +327,15 @@ def _extract(bundle, *, quantum=256, on_progress=None, uploaded=False):
     # Round-robin use sites. A large response cannot consume the opportunity
     # to classify another API or its generated-spec hints.
     while pending:
-        iterator, document, artifact, context, destination = pending.popleft()
+        iterator, document, artifact, context, destination, owner_for = pending.popleft()
         for _ in range(quantum):
             try:
                 event = next(iterator)
             except StopIteration:
                 break
-            consume(event, document, artifact, context, destination)
+            consume(event, document, artifact, context, destination, owner_for)
         else:
-            pending.append((iterator, document, artifact, context, destination))
+            pending.append((iterator, document, artifact, context, destination, owner_for))
         if on_progress is not None:
             on_progress()
 
@@ -319,7 +363,7 @@ def _extract(bundle, *, quantum=256, on_progress=None, uploaded=False):
                  and (declaration.target["inventory_at"], declaration.target["status_code"]) in repeated_statuses)):
             # OAS responses are keyed by status and cannot identify which
             # Inventory branch supplied a hint. Keep each branch's own evidence.
-            if any(d.schema.get("format") for d in candidates):
+            if any(d.schema.get("format") or d.owner_model for d in candidates):
                 scope = ("response-variant", declaration.target["inventory_at"], declaration.target["status_code"])
                 if scope not in limited:
                     limited.add(scope)
@@ -339,6 +383,19 @@ def _extract(bundle, *, quantum=256, on_progress=None, uploaded=False):
             declaration.unresolved = True
         elif formats:
             declaration.schema["format"] = next(iter(formats))
+        owners = {d.owner_model for d in candidates}
+        if len(owners) > 1:
+            issue(out, "AMBIGUOUS_DECLARATION_HINT", "code_inventory.json", declaration.target["schema_at"],
+                  "Same-type alternatives have different body-root models; no owner is selected.")
+            declaration.unresolved = True
+        elif owners:
+            owner = next(iter(owners))
+            if declaration.owner_model and owner and declaration.owner_model != owner:
+                issue(out, "DECLARATION_HINT_CONFLICT", "code_inventory.json", declaration.target["schema_at"],
+                      "Generated OpenAPI body-root model differs from the Inventory declaration.")
+                declaration.unresolved = True
+            elif not declaration.owner_model:
+                declaration.owner_model = owner
         # Keep corroborating declarations even when they have no format hint.
         # They remain Code evidence, never an independent Spec source.
         for candidate in candidates:

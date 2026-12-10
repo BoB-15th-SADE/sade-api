@@ -134,6 +134,22 @@ def _request_required(schema: dict, declaration: dict) -> None:
                 _request_required(child, original)
 
 
+def _response_model_titles(schema: dict, declaration: dict) -> None:
+    """Restore source model titles at body roots, through arrays and exact union branches only."""
+    if not isinstance(declaration, dict) or '$ref' in schema or 'x-sade-unknown' in schema:
+        return
+    title = declaration.get('title')
+    if isinstance(title, str) and title:
+        schema['title'] = title
+    if isinstance(schema.get('items'), dict) and isinstance(declaration.get('items'), dict):
+        _response_model_titles(schema['items'], declaration['items'])
+    for kind in ('allOf', 'anyOf', 'oneOf'):
+        branches = declaration.get(kind)
+        if isinstance(branches, list) and len(branches) == len(schema.get(kind, [])):
+            for child, original in zip(schema.get(kind, []), branches):
+                _response_model_titles(child, original)
+
+
 def _openapi_content(body: dict, infer_json: bool) -> dict:
     entries = body.get("content", [])
     content = {item["media_type"]: {"schema": _openapi_schema(item["schema"])}
@@ -293,6 +309,13 @@ def _openapi_operation(api: dict, template: str, canonical: str, meta: dict | No
                       and headers is not None
                       and not any(header["name"] == "content-type" for header in headers))
         if content := _openapi_content(response["body"], infer_json):
+            for media, entry in content.items():
+                declarations = [item for item in meta.get('response_schemas', [])
+                                if item['status_code'] == response['status_code'] and item['media_type'] == media]
+                # Same-status/media source variants can collapse during type
+                # projection. Their model identity must not be guessed back.
+                if len(declarations) == 1 and _openapi_schema(declarations[0]['type_schema']) == entry['schema']:
+                    _response_model_titles(entry['schema'], declarations[0]['schema'])
             value["content"] = content
         previous = operation["responses"].get(code)
         if previous is None:

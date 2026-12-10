@@ -343,6 +343,12 @@ def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict
         meta["security"] = op.get("openapi_security")
     if op.get("framework") in {"express", "fastify"}:
         meta["request_schemas"] = {_media(media): schema for media, schema in bodies.items()}
+    meta["response_schemas"] = [
+        {"status_code": _status(status), "media_type": _media(variant.get("media_type")),
+         "schema": variant["schema"], "type_schema": type_node(variant["schema"])}
+        for status, variants in (op.get("responses") or {}).items()
+        for variant in (variants if isinstance(variants, list) else [variants])
+        if isinstance(variant, dict) and isinstance(variant.get("schema"), dict)]
     if content and op.get("request_body_required") is not None:
         meta["body_required"] = bool(op["request_body_required"])
     conditions = [item.get("condition") for item in op.get("conditional") or [] if item.get("condition")]
