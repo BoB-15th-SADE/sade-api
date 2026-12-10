@@ -715,7 +715,13 @@ class FlowTracer:
                                        lambda a, b: None)
             else:
                 # switch (permission) on a value the caller passed: only the matching cases (if-branches stay)
-                calls = _decided_calls(body, lambda node: None, lambda a, b: self._same(a, b, ctx), certain=certain)
+                stable: dict = {}
+
+                def same(a, b, fv=fv, ctx=ctx, stable=stable):
+                    if _span(a) not in stable:
+                        stable[_span(a)] = _stable_subject(a, fv.node, fv.file.src)
+                    return self._same(a, b, ctx) if stable[_span(a)] else None
+                calls = _decided_calls(body, lambda node: None, same, certain=certain)
             for call in calls:
                 conditional = inherited_condition or (fv is not wrapper and _in_branch(call, body, certain))
                 fn = call.child_by_field_name("function") or call.child_by_field_name("constructor")
@@ -934,6 +940,40 @@ class FlowTracer:
             this = InstV(ClassV(owner, f, {}, text(name, f.src) if name is not None else ""), owner, typed=True)
         name = node.child_by_field_name("name")
         return FuncV(node, f, {}, this, text(name, f.src) if name is not None else "", this.cls if this else None)
+
+
+def _stable_subject(subject, func, src) -> bool:
+    """Whether a switch subject (x, x.k) holds the invocation's value: x is a parameter or a const of this function and
+    the function never writes it (x = …, x += …, x++, x.k = …). The evaluator keeps a binding's first value, so a
+    rewritten, let / var or outer binding is not decided."""
+    root = subject
+    while root is not None and root.type in ("parenthesized_expression", "member_expression"):
+        root = root.child_by_field_name("object") if root.type == "member_expression" else \
+            (root.named_children[0] if root.named_children else None)
+    if root is None or root.type != "identifier":
+        return False
+    name = text(root, src)
+    bound = any(n == name for _, pattern, *_ in param_patterns(func) for n, *_ in pattern_names(pattern, src))
+    stack = [func.child_by_field_name("body")]
+    while stack:
+        node = stack.pop()
+        if node is None:
+            continue
+        if node.type == "lexical_declaration" and node.children and node.children[0].type == "const":
+            for declarator in node.named_children:
+                if declarator.type == "variable_declarator" and any(
+                        n == name for n, *_ in pattern_names(declarator.child_by_field_name("name"), src)):
+                    bound = True
+        elif node.type in ("assignment_expression", "augmented_assignment_expression", "update_expression"):
+            target = node.child_by_field_name("argument" if node.type == "update_expression" else "left")
+            while target is not None and target.type in ("member_expression", "subscript_expression",
+                                                         "parenthesized_expression", "non_null_expression"):
+                target = target.child_by_field_name("object") if target.type in ("member_expression", "subscript_expression") \
+                    else (target.named_children[0] if target.named_children else None)
+            if target is not None and any(n == name for n, *_ in pattern_names(target, src)):
+                return False
+        stack.extend(node.named_children)
+    return bound
 
 
 def chain_continues(call, src) -> bool:
