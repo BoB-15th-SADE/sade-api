@@ -27,6 +27,7 @@ request path Express middleware and error handlers and Fastify route hooks in so
 """
 
 from types import SimpleNamespace
+import copy
 import re
 from dataclasses import dataclass, field, replace
 
@@ -155,6 +156,13 @@ def person_type(owner: str | None) -> bool:
 
 
 @dataclass(frozen=True)
+class DocumentTag:
+    model: object
+    identity: tuple
+    outer: tuple = ()            # where the actual document sits inside a wrapper (array elements add no key)
+
+
+@dataclass(frozen=True)
 class Trace:
     field: str
     types: frozenset
@@ -164,6 +172,7 @@ class Trace:
     via: tuple = ()
     fragment: bool = False       # only a part of the value is left (slice, charAt, replace ...)
     uncertain: bool = False      # passed through code that may drop it, not read (a replacer that is not evaluated)
+    document_tag: DocumentTag | None = None    # private: serialization belongs to this document, not its scalar members
 
 
 @dataclass(frozen=True)
@@ -220,6 +229,7 @@ class _Review:
         self.dynamic_writes: set = set()       # (file, local) written under a key not known (o[k] = v)
         self.opaque_documents: set = set()     # source documents handed to code whose mutations are not followed
         self.document_serializers: set = set()
+        self.unread_document_effects = False
 
     # ---------- values ----------
     def tick(self):
@@ -259,7 +269,10 @@ class _Review:
                 elif item.fields is None or any(field.startswith(dotted + ".") for field in item.fields):
                     out.add(Bag(item.location, file, line_of(node), prefix, item.fields, item.owner))
             elif item.path and item.path[0] == name:
-                out.add(replace(item, path=item.path[1:]))
+                tag = item.document_tag
+                if tag is not None:
+                    tag = replace(tag, outer=tag.outer[1:]) if tag.outer else None
+                out.add(replace(item, path=item.path[1:], document_tag=tag))
             elif not item.path:
                 out.add(item)                          # a member of a personal value (email.length, phone.number)
         return frozenset(out)
@@ -299,7 +312,11 @@ class _Review:
                         out.add(Trace(field, self.e.types_of(field.rsplit(".", 1)[-1], item.owner) or
                                       frozenset({"personal"}), item.file, item.line))
             else:
-                out.add(replace(item, path=()))
+                if item.document_tag:
+                    self.unresolved.add("mongoose_document_value_unresolved")
+                    out.add(replace(item, path=(), document_tag=None, uncertain=True))
+                else:
+                    out.add(replace(item, path=()))
         return frozenset(out)
 
     def value(self, node, frame) -> frozenset:
@@ -314,7 +331,7 @@ class _Review:
                 return (values - {NEXT_JSON}) | self.request_part("body", node, frame.file.rel)
             return values
         if t in ("parenthesized_expression", "await_expression", "as_expression", "non_null_expression",
-                 "satisfies_expression", "type_assertion", "spread_element"):
+                 "satisfies_expression", "type_assertion"):
             return frozenset().union(*(self.value(child, frame) for child in node.named_children)) if node.named_children else frozenset()
         if t == "identifier":
             return frame.vars.get(text(node, src), frozenset())
@@ -441,6 +458,13 @@ class _Review:
             result = self.value(node.child_by_field_name("right"), frame)
             self.assign(node.child_by_field_name("left"), result, frame)
             return result
+        if t == "spread_element":
+            values = frozenset().union(*(self.value(child, frame) for child in node.named_children))
+            if any(isinstance(item, Trace) and item.document_tag and not item.document_tag.outer for item in values):
+                self.unresolved.add("mongoose_document_spread_unresolved")
+                return frozenset(replace(item, document_tag=None, uncertain=True) if isinstance(item, Trace) and
+                                 item.document_tag and not item.document_tag.outer else item for item in values)
+            return values
         if t in ("call_expression", "new_expression"):
             return self.call(node, frame)
         if t in FUNCTION_TYPES:
@@ -456,6 +480,28 @@ class _Review:
         src = frame.file.src
         if target.type == "identifier":
             name = text(target, src)
+            parent = target.parent
+            right = parent.child_by_field_name("value" if parent.type == "variable_declarator" else "right") \
+                if parent is not None and parent.type in {"variable_declarator", "assignment_expression"} else None
+            if right is not None:
+                root_tag = any(isinstance(item, Trace) and item.document_tag and not item.document_tag.outer
+                               for item in values)
+                old_tag = any(isinstance(item, Trace) and item.document_tag and not item.document_tag.outer
+                              for item in frame.vars.get(name, ()))
+                fn = right.child_by_field_name("function") if right.type == "call_expression" else None
+                serializer = fn is not None and fn.type == "member_expression" and \
+                    text(fn.child_by_field_name("property"), src) in {"toJSON", "toObject"}
+                if serializer:
+                    receiver = fn.child_by_field_name("object")
+                    held = self.lvalue(receiver, frame)
+                    tagged = held not in (None, "dynamic") and any(isinstance(item, Trace) and item.document_tag and
+                             item.document_tag.outer == held[1] for item in frame.vars.get(held[0], ()))
+                    serializer = self.e.mongoose_document(receiver, frame) is not None or tagged
+                current_model = self.e.mongoose_document(right, frame)
+                if root_tag or current_model:
+                    frame.plain_documents.discard(name)
+                elif self.e.mongoose_plain_local(right, frame) or serializer or old_tag:
+                    frame.plain_documents.add(name)
             frame.vars[name] = values
             frame.getters.pop(name, None)
             if REQUEST in values:
@@ -495,7 +541,8 @@ class _Review:
                     self.unresolved.add("object_mutation_unresolved")
                 return
             key, path = found
-            document = self.e.mongoose_document(target, frame) if values else None
+            document = self.e.mongoose_document(target, frame)
+            self.mongoose_alias_changed(key, path, document, frame)
             right = target.parent.child_by_field_name("right") if target.parent is not None and \
                 target.parent.type == "assignment_expression" else None
             shape = self.e.mongoose_path_shape(document[1], document[2]) if document else None
@@ -511,16 +558,20 @@ class _Review:
                     self.unresolved.add("mongoose_value_flow_unresolved")
                     return
             if path and path[-1] in {"toJSON", "toObject"}:
-                document = self.e.mongoose_document(target.child_by_field_name("object"), frame)
+                base = target.child_by_field_name("object")
+                document = self.e.mongoose_document(base, frame) or self.e.mongoose_value(self.e.resolve(base, frame))
                 if document:
                     self.document_serializers.add((document[0].file.rel, document[0].node.id))
             old = frame.vars.get(key, frozenset())
             if old and len(path) == 1 and self.overwrites(target, key, path[0], frame):
                 old = _without(old, path[0])            # obj.password = hash: the earlier value is gone from obj
+            placed = _placed(values, path)
+            if document:
+                placed = _documented(placed, document, path[:-len(document[2])] if document[2] else path)
             if values or old is not frame.vars.get(key):
-                frame.vars[key] = old | _placed(values, path)
+                frame.vars[key] = old | placed
             if key in frame.watched and path:
-                frame.watched[key] |= _placed(values, path)
+                frame.watched[key] |= placed
 
     def lvalue(self, node, frame):
         """(local, member path) a write to `node` lands in: o.inner.e -> ("o", ("inner", "e")), this.e -> ("this",
@@ -562,9 +613,27 @@ class _Review:
                 self.unresolved.add("object_mutation_unresolved")
             return
         key, path = found
-        frame.vars[key] = frame.vars.get(key, frozenset()) | _placed(values, path)
+        placed = _placed(values, path)
+        document = self.e.mongoose_document(node, frame)
+        self.mongoose_alias_changed(key, path, document, frame)
+        if document:
+            placed = _documented(placed, document, path[:-len(document[2])] if document[2] else path)
+        frame.vars[key] = frame.vars.get(key, frozenset()) | placed
         if key in frame.watched:
-            frame.watched[key] |= _placed(values, path)
+            frame.watched[key] |= placed
+
+    def mongoose_alias_changed(self, key, path, document, frame):
+        identities = {item.document_tag.identity for item in frame.vars.get(key, ())
+                      if isinstance(item, Trace) and item.document_tag and len(path) > len(item.document_tag.outer)
+                      and path[:len(item.document_tag.outer)] == item.document_tag.outer}
+        if document:
+            identities.add((document[0].file.rel, document[0].node.id))
+        for identity in identities:
+            if any(local != key and any(isinstance(item, Trace) and item.document_tag and
+                                       item.document_tag.identity == identity for item in held)
+                   for local, held in frame.vars.items()):
+                self.opaque_documents.add(identity)
+                self.unresolved.add("mongoose_value_flow_unresolved")
 
     # ---------- calls ----------
     def call(self, node, frame) -> frozenset:
@@ -601,12 +670,12 @@ class _Review:
             return frozenset()                         # a rejected Promise/generator candidate is not a fallback sink
         if document and node.type == "new_expression":
             if len(args) <= 1 and self.e.plain_mongoose_model(document[1]):
-                return self.mongoose_values(carried, document[1], node, frame, args[0] if args else None)
+                return _documented(self.mongoose_values(carried, document[1], node, frame, args[0] if args else None), document)
             self.unresolved.add("mongoose_value_flow_unresolved")
             return frozenset()
         if document and not document[2] and method == "save":
             identity = (document[0].file.rel, document[0].node.id)
-            if args or identity in self.opaque_documents or not self.e.plain_mongoose_model(document[1]):
+            if args or self.unread_document_effects or identity in self.opaque_documents or not self.e.plain_mongoose_model(document[1]):
                 self.unresolved.add("mongoose_value_flow_unresolved")
                 return frozenset()
             sink = self.e.live_sink(node, frame)
@@ -614,7 +683,21 @@ class _Review:
                 stored = self.mongoose_values(receiver, document[1], node, frame)
                 for path, trace in self.keyed(stored, node, frame.file.rel):
                     self.record(frozenset({trace}), {**sink, **({"column": ".".join(path)} if path else {})}, frame, node)
-                return stored                          # request-origin values in the saved document, not a new DB source
+                return _documented(stored, document)
+        if document and not document[2] and method in {"toJSON", "toObject"}:
+            if args or (document[0].file.rel, document[0].node.id) in self.opaque_documents | self.document_serializers:
+                self.unresolved.add("mongoose_serialization_unresolved")
+                return frozenset()
+            return self.serialized(_documented(receiver, document), method)
+        if document is None and method in {"toJSON", "toObject"} and receiver:
+            tags = {item.document_tag for item in receiver if isinstance(item, Trace)}
+            whole = len(tags) == 1 and None not in tags and not next(iter(tags)).outer
+            if whole and not args and not isinstance(self.e.resolve(receiver_node, frame), (ArrV, ObjV)) and \
+                    frame.kinds.get(text(receiver_node, src)) != "array":
+                return self.serialized(receiver, method)
+            if whole:
+                self.unresolved.add("mongoose_serialization_unresolved")
+                return frozenset()
         if document and document[2] and self.e.mongoose_array(document):
             if method in {"push", "unshift", "splice"}:
                 if not self.e.plain_mongoose_model(document[1]) or method == "splice" and receiver:
@@ -720,6 +803,10 @@ class _Review:
         target = self.e.resolve(fn, frame)
         this = receiver if receiver_node is not None else None
         if isinstance(target, FuncV) and target.node is not None and target.node.type in FUNCTION_TYPES:
+            if self.e._mongoose.sc.mongoose_models and (target.is_bound or any(
+                    default is not None and (index >= len(args) or text(args[index], src) == "undefined")
+                    for index, _, _, default, _ in param_patterns(target.node))):
+                self.unread_document_effects = True
             return self.enter(target, values, frame, node, this)
         implementations = self.e.implementations(fn, frame)
         if implementations:                            # Nest providers behind an abstract class: every one is read
@@ -741,7 +828,7 @@ class _Review:
                            values, frame, node)
             elif re.search(r"\bextends\b", text(target.node, target.file.src).split("{", 1)[0]) and carried:
                 self.unresolved.add("call_target_unresolved")      # the inherited constructor is not read
-            return carried
+            return self.document_plain_values(carried)
         if method in MEMBERSHIP_TESTS and receiver_node is not None and not (receiver & carried):
             return frozenset()                         # list.includes(email), set.has(id): a boolean or a position
         if callee.startswith("super.") and self.quiet_super(frame):
@@ -765,7 +852,7 @@ class _Review:
             if known == "numbers":                     # new Big(price).mul(qty): the number it was given
                 return self.flatten(carried | receiver, node, frame.file.rel)
             if known == "lodash" and name in LODASH_PASS:
-                return carried
+                return self.document_plain_values(carried)
             if known == "schema" and name in SCHEMA_PASS:
                 return self.validated(name, carried, node, frame)
         if (carried or receiver) and fn is not None and fn.type == "member_expression" and \
@@ -780,7 +867,12 @@ class _Review:
                     self.record(self.flatten(carried | receiver, node, frame.file.rel), live, frame, node)
                 return frozenset()
         if callee not in PURE:
+            self.opaque_documents |= {item.document_tag.identity for item in carried | receiver
+                                      if isinstance(item, Trace) and item.document_tag}
             for argument in [*args, *([receiver_node] if receiver_node is not None else [])]:
+                identities = self.e._mongoose.mongoose_serialization.instance_identities(self.e.resolve(argument, frame))
+                if identities:
+                    self.opaque_documents |= identities
                 held = self.e.mongoose_document(argument, frame)
                 if held:
                     self.opaque_documents.add((held[0].file.rel, held[0].node.id))
@@ -804,13 +896,20 @@ class _Review:
             return frozenset()
         root = re.sub(r"\s+", "", callee)
         if root == "JSON.stringify" and args and not self.e.mongoose_response_safe(
-                args[0], frame, self.opaque_documents | self.document_serializers):
+                args[0], frame, self.opaque_documents | self.document_serializers,
+                any(isinstance(item, Trace) and item.document_tag for item in values[0])):
             self.unresolved.add("mongoose_serialization_unresolved")
             return frozenset()
+        if root == "JSON.stringify":
+            values = [self.serialized(value) for value in values]
+            carried = frozenset().union(*values) if values else frozenset()
         if root == "JSON.stringify" and len(args) > 1 and text(args[1], src) not in ("null", "undefined"):
             return self.stringified(values[0], args[1], node, frame)
         if root == "Object.assign" and args and args[0].type == "identifier" and \
                 all(arg.type == "object" for arg in args[1:]):
+            target_document = self.e.mongoose_document(args[0], frame)
+            if target_document:
+                self.opaque_documents.add((target_document[0].file.rel, target_document[0].node.id))
             local = text(args[0], src)                 # Object.assign(user, { password: hash }): later keys win
             current = frame.vars.get(local, frozenset())
             for arg, value in zip(args[1:], values[1:]):
@@ -821,15 +920,15 @@ class _Review:
                     if name and self.overwrites(node, local, name, frame):
                         current = _without(current, name)
                 current |= value
-            frame.vars[local] = current
-            return current
+            frame.vars[local] = self.document_plain_values(current)
+            return frame.vars[local]
         if library is not None and library[0] in QUIET_MIDDLEWARE and carried <= {REQUEST, RESPONSE}:
             return frozenset()                         # helmet(options)(req, res, next): a package that keeps to itself
         if node.type == "new_expression" and self.collection_kind(node, frame):
             return carried                             # new Map([['email', email]]) / new Set(emails)
         if root in PURE or root.split(".", 1)[0] in ("JSON", "Object", "Array", "Promise"):
             return self.flatten(carried, node, frame.file.rel) if root.startswith(("JSON.stringify", "String", "util.format")) \
-                else carried
+                else self.document_plain_values(carried)
         crypto = self.crypto(fn, frame)
         if crypto == "one_way":
             return frozenset()
@@ -969,16 +1068,40 @@ class _Review:
         for path, trace in self.keyed(values, node, frame.file.rel):
             state = self.e.mongoose_storage_path(model, path, actual)
             if state is True:
-                kept |= _placed(frozenset({trace}), path)
+                kept |= _placed(frozenset({replace(trace, document_tag=None)}), path)
             elif state is None:
                 self.unresolved.add("mongoose_value_flow_unresolved")
         return kept
 
+    def serialized(self, values, method="toJSON"):
+        out = set()
+        for item in values:
+            tag = item.document_tag if isinstance(item, Trace) else None
+            if tag is None:
+                out.add(item)
+                continue
+            mask = self.e.mongoose_mask(tag.model, method)
+            if self.unread_document_effects or tag.identity in self.opaque_documents | self.document_serializers or mask is None:
+                self.unresolved.add("mongoose_serialization_unresolved")
+                continue
+            relative = item.path[len(tag.outer):]
+            for origin, destination in mask:
+                if origin == relative:
+                    out.add(replace(item, path=(*tag.outer, *destination), document_tag=None))
+        return frozenset(out)
+
+    def document_plain_values(self, values):
+        if any(isinstance(item, Trace) and item.document_tag for item in values):
+            self.unresolved.add("mongoose_document_value_unresolved")
+        return frozenset(replace(item, document_tag=None, uncertain=True) if isinstance(item, Trace) and item.document_tag
+                         else item for item in values)
+
     def response_values(self, args, values, frame):
         safe = frozenset()
         for arg, value in zip(args, values):
-            if self.e.mongoose_response_safe(arg, frame, self.opaque_documents | self.document_serializers):
-                safe |= value
+            tagged = any(isinstance(item, Trace) and item.document_tag for item in value)
+            if self.e.mongoose_response_safe(arg, frame, self.opaque_documents | self.document_serializers, tagged):
+                safe |= self.serialized(value)
             else:
                 self.unresolved.add("mongoose_serialization_unresolved")
         return safe
@@ -1053,6 +1176,7 @@ class _Review:
         return current
 
     def validated(self, method: str, values: frozenset, node, frame) -> frozenset:
+        values = self.document_plain_values(values)
         """schema.parse(v) gives v back; safeParse(v) gives { success, data: v } (validate: { value: v, error })."""
         if method in ("safeParse", "safeParseAsync", "spa"):
             return frozenset(_prefixed(item, "data") for item in self.flatten(values, node, frame.file.rel))
@@ -1143,7 +1267,8 @@ class _Review:
         for _ in range(MAX_LOOP_PASSES):
             inner = _Frame(frame.file, dict(frame.vars), frame.requests, frame.responses, frame.api, frame.depth,
                            frame.via, frame.function, ctx, frame.kinds, frame.nexts, dict(frame.given),
-                           trys=frame.trys, caller=frame, getters=dict(frame.getters), watched=frame.watched)
+                           trys=frame.trys, caller=frame, getters=dict(frame.getters), watched=frame.watched,
+                           plain_documents=set(frame.plain_documents))
             if this is not None:
                 inner.vars["this"] = this
             for pattern, value in zip(params, values) if values is not None else \
@@ -1340,7 +1465,7 @@ class _Review:
         if scope is not None:                          # a closure starts from the variables of its scope
             inner = _Frame(target.file, dict(scope.vars), set(scope.requests), set(scope.responses), frame.api,
                            frame.depth + 1, via, target, ctx, dict(scope.kinds), set(scope.nexts), dict(scope.given),
-                           caller=frame, getters=dict(scope.getters))
+                           caller=frame, getters=dict(scope.getters), plain_documents=set(scope.plain_documents))
             if not arrow:
                 inner.vars.pop("this", None)
         else:
@@ -1843,6 +1968,7 @@ class _Frame:
     caller: object = None                       # the frame this one was entered from (closures read their scope's)
     getters: dict = field(default_factory=dict) # local -> {member: getter function} of an object literal it holds
     watched: dict = field(default_factory=dict) # parameter the function also assigns -> what was written to its members
+    plain_documents: set = field(default_factory=set) # runtime plain results override an old static document binding
 
     def function_name(self) -> str:
         fv = self.function
@@ -2579,7 +2705,13 @@ def _prefixed(item, name: str):
         return replace(item, outer=(name, *item.outer))
     if not isinstance(item, Trace):
         return item
-    return replace(item, path=(name, *item.path))
+    tag = replace(item.document_tag, outer=(name, *item.document_tag.outer)) if item.document_tag else None
+    return replace(item, path=(name, *item.path), document_tag=tag)
+
+
+def _documented(values, document, outer=()):
+    tag = DocumentTag(document[1], (document[0].file.rel, document[0].node.id), outer)
+    return frozenset(replace(item, document_tag=tag) if isinstance(item, Trace) else item for item in values)
 
 
 def _rebased(item, first: tuple, via: tuple):
@@ -2617,13 +2749,26 @@ class NodePrivacy:
         from sade_code_worker.scan.node.engine.node_handler import HandlerAnalyzer
         self._mongoose = HandlerAnalyzer(tracer.ix, tracer.ev, tracer.a.schemas)
         self._plain_models: dict = {}
+        self._mongoose_masks: dict = {}
 
     def mongoose_document(self, node, frame):
         """A source-backed constructed/awaited document and the member path read from it; never a lean object."""
-        if node is None:
+        if node is None or self.mongoose_plain_local(node, frame):
             return None
         document = self.mongoose_value(self.resolve(node, frame))
         return document if document and self.mongoose_consumed(node, frame) else None
+
+    def mongoose_plain_local(self, node, frame):
+        while node is not None:
+            if node.type in {"member_expression", "subscript_expression"}:
+                node = node.child_by_field_name("object")
+            elif node.type in {"parenthesized_expression", "await_expression", "as_expression", "non_null_expression"} \
+                    and node.named_children:
+                node = node.named_children[0]
+            else:
+                return node.type in {"identifier", "shorthand_property_identifier"} and \
+                    text(node, frame.file.src) in getattr(frame, "plain_documents", ())
+        return False
 
     def mongoose_consumed(self, node, frame, awaited=False, depth=0):
         """Check source result consumption without conflating document field writes with Promise consumption."""
@@ -2668,10 +2813,14 @@ class NodePrivacy:
             value = self.tracer.ev.deref(value.base)
         if not isinstance(value, CallV):
             return None
+        if isinstance(value.callee, MemberV) and value.callee.prop == "save" and isinstance(value.callee.base, CallV):
+            value = value.callee.base
         model = self._mongoose.mongoose_document_model(value)
         return (value, model, tuple(path)) if isinstance(model, CallV) and len(model.args) > 1 else None
 
-    def mongoose_response_safe(self, node, frame, opaque):
+    def mongoose_response_safe(self, node, frame, opaque, tagged=False):
+        if self.mongoose_plain_local(node, frame):
+            return True
         def documents(value, depth=0):
             if depth > 8:
                 return None
@@ -2679,6 +2828,8 @@ class NodePrivacy:
             document = self.mongoose_value(value)
             if document:
                 return [document] if not document[2] else []
+            if tagged and isinstance(value, ObjV) and "toJSON" in value.props:
+                return None                            # a wrapper's own serializer is not the embedded document's mask
             children = [self.tracer.ev.obj_get(value, key) for key in value.props] if isinstance(value, ObjV) else \
                 value.items if isinstance(value, ArrV) else []
             out = []
@@ -2697,9 +2848,51 @@ class NodePrivacy:
         if any(not self.plain_mongoose_model(model) or (value.file.rel, value.node.id) in opaque
                for value, model, _ in held):
             return False
+        if tagged:
+            return True                               # followed values carry exact instance identities and mutation guards
         from sade_code_worker.scan.node.engine.node_handler import Frame
         context = Frame(frame.file, frame.function.node if frame.function else None, frame.ctx, res=set(frame.responses))
         return not self._mongoose.mongoose_instance_changed(node, context)
+
+    def mongoose_mask(self, model, method):
+        key = (model.file.rel, model.node.id, method)
+        if key in self._mongoose_masks:
+            return self._mongoose_masks[key]
+        self._mongoose_masks[key] = None
+        sc, serialization = self._mongoose.sc, self._mongoose.mongoose_serialization
+        reference = sc.mongoose_model_ref(model)
+        component = reference.get("$ref", "").rsplit("/", 1)[-1]
+        options = serialization.model_options(component) if component else None
+        if options is None or options.get(method) is False:
+            return None
+        origin_key = "x-sade-mongoose-taint-origin"
+
+        def mark(shape, path=()):
+            shape[origin_key] = path
+            for name, child in shape.get("properties", {}).items():
+                mark(child, (*path, name))
+            if "items" in shape:
+                mark(shape["items"], path)
+
+        shape = copy.deepcopy(sc.deref(reference))
+        mark(shape)
+        if options.get(method) is not None:
+            shape = serialization.transform(options[method], shape)
+        if shape.get("x-sade-unknown"):
+            return None
+        paths = set()
+
+        def collect(shape, path=()):
+            if origin_key in shape:
+                paths.add((shape[origin_key], path))
+            for name, child in shape.get("properties", {}).items():
+                collect(child, (*path, name))
+            if "items" in shape:
+                collect(shape["items"], path)
+
+        collect(shape)
+        self._mongoose_masks[key] = paths
+        return paths
 
     def mongoose_arguments(self, target, node, frame, values):
         arguments = node.child_by_field_name("arguments")
@@ -2778,7 +2971,7 @@ class NodePrivacy:
             elif isinstance(shape, list):
                 pending.extend(shape)
         component = ref.get("$ref", "").rsplit("/", 1)[-1]
-        if not component or self._mongoose.mongoose_serialization.model_options(component) != {}:
+        if not component or self._mongoose.mongoose_serialization.model_options(component) is None:
             return False
         schema = ev.deref(ev.ev(model.args[1], model.ctx))
         if not isinstance(schema, CallV) or not schema.args or sc.library_of(schema) != "mongoose-schema":
@@ -2791,14 +2984,18 @@ class NodePrivacy:
             if not isinstance(strict, Const) or strict.value is not True:
                 return False
 
-        def plain(value, depth=0):
+        def plain(value, depth=0, option=None):
             if depth > 12:
                 return False
             value = ev.deref(value)
+            if option == "default":
+                native = value.callee if isinstance(value, CallV) and not value.args else value
+                if isinstance(native, ExtV) and native.module == "global" and native.path == ("Date", "now"):
+                    return True                         # native date initialization has no document/PII mutation
             if isinstance(value, ObjV):
                 return value.complete and not value.spreads and not (
                     {"set", "cast", "get", "lowercase", "uppercase", "trim"} & value.props.keys()) and all(
-                    plain(ev.obj_get(value, name), depth + 1) for name in value.props)
+                    plain(ev.obj_get(value, name), depth + 1, name) for name in value.props)
             if isinstance(value, ArrV):
                 return value.complete and all(plain(item, depth + 1) for item in value.items)
             if isinstance(value, ExtV):
