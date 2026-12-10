@@ -301,6 +301,8 @@ def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict
                     "access": confirmed,
                     "access_declarations": {"schema_version": "code-access-declarations-v1", "items": declarations},
                     "language": language, "framework": op.get("framework") or "express"}}
+    if op.get("match_kind") == "prefix_handler":
+        api["code"]["match_kind"] = "prefix_handler"
     if "next_route" in op:
         api["code"]["next_route"] = op["next_route"]
         if not op["next_route"]["handler_resolved"]:

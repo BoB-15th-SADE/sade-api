@@ -34,7 +34,7 @@ def last_param_takes_rest() -> bool:
 
 def declared_match(observed_key: str, declared_key: str, ignore_case: bool = False, tail: bool = False, *,
                    next_catch_all: str | None = None, next_file_route: bool = False,
-                   counted: bool = False) -> tuple[int, ...] | None:
+                   counted: bool = False, prefix_handler: bool = False) -> tuple[int, ...] | None:
     """How a log key meets a declared key: None when it does not, else the positions where a declared `{}` took a
     plain log segment (`iphone-15` for `{slug}`). An empty tuple is the 11-06 rule alone: log `{}` meets declared
     `{}` or a value-looking fixed segment, anything else is equal. With `tail`, a last declared `{}` also takes
@@ -48,6 +48,12 @@ def declared_match(observed_key: str, declared_key: str, ignore_case: bool = Fal
     word (`/admin/users`), so it meets any fixed declared segment too; the calls are then split by exact path.
     """
     observed, declared = observed_key.split("/"), declared_key.split("/")
+    if prefix_handler:
+        if declared_key == "/":
+            return ()
+        if len(observed) < len(declared):
+            return None
+        observed = observed[:len(declared)]
     if next_catch_all in ("optional", "required") and declared[-1] == PARAM:
         # A file-system catch-all has a known arity, including at the root.
         parts = [] if observed_key == "/" else observed[1:]

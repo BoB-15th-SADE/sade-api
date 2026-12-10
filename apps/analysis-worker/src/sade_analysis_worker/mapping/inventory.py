@@ -399,7 +399,8 @@ class InventoryBuilder:
                 route = next((ref.api["code"]["next_route"] for ref in entry.codes if "next_route" in ref.api["code"]), None)
                 catch_all = route.get("catch_all") if route else None
                 taken = declared_match(observed_key, entry.path_key, fold, self._tail and route is None,
-                                       next_catch_all=catch_all, next_file_route=route is not None, counted=counted)
+                                       next_catch_all=catch_all, next_file_route=route is not None, counted=counted,
+                                       prefix_handler=any(ref.api["code"].get("match_kind") == "prefix_handler" for ref in entry.codes))
                 if route is not None and taken is not None:
                     # Next resolves the pathname before dispatching the HTTP method.
                     segments = [0 if part != "{}" else 1 for part in entry.path_key.strip("/").split("/")]

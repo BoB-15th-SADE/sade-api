@@ -97,6 +97,7 @@ class Route:
     auth: dict = field(default_factory=dict)          # chain key -> the framework's access result, as produced
     syntax: str = "template"                          # how policy.templates() reads the joined raw path
     request_conditions: dict = field(default_factory=dict)   # headers= / params= / consumes= a request must meet
+    match_kind: str | None = None             # prefix_handler: terminal Express use, not an exact route
 
 
 @dataclass

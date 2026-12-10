@@ -338,6 +338,20 @@ class ExpressBuilder:
                                                 'reason': value.reason, 'expression': text(e['node'], e['file'].src)[:160]})
                 children = [(n, v) for n, v in items if isinstance(v, RouterV)]
                 if not children:
+                    from .passport_strategies import reassigned_binding
+
+                    def trusted(value):
+                        return not isinstance(value, ArrV) or (value.complete and not getattr(value, 'membership_mutated', False)
+                                                              and all(trusted(item) for item in value.items))
+
+                    if filt is None and all(trusted(value) and not reassigned_binding(self.ev, node, e['ctx']) for node, value in rest):
+                        for index, (node, value) in enumerate(items):
+                            if self.terminal_handler(node, value):
+                                event = dict(e, kind='route', method='all', paths=[Const(p) if isinstance(p, str) else p for p in paths],
+                                             args=items[:index + 1], match_kind='prefix_handler')
+                                self._ir_stack = stack
+                                ops += self.route_ops(router, event, prefix, inherited, local, errs, service, note)
+                                break
                     descs = []
                     for n, v in items:
                         d = self.describe(n, v, e['ctx'])
@@ -375,6 +389,59 @@ class ExpressBuilder:
                 self._ir_stack = stack
                 ops += self.route_ops(router, e, prefix, inherited, local, errs, service, note, filt)
         return ops
+
+    def terminal_handler(self, node, value):
+        """Prove a linear handler ends with its own successful response, without forwarding control."""
+        from .node_index import FUNCTION_TYPES
+        from .passport_callback import response_kind
+        from .passport_strategies import reassigned_binding
+
+        if isinstance(node, Foreign): node = node.node
+        if (not isinstance(value, FuncV) or value.is_bound or node is None
+                or node.type not in FUNCTION_TYPES | {'identifier', 'member_expression', 'subscript_expression'}
+                or any(child.type == '*' for child in value.node.children)):
+            return False
+        params = param_patterns(value.node)
+        if len(params) not in (2, 3) or any(p is None or p.type != 'identifier' or default is not None
+                                           for _, p, _, default, _ in params):
+            return False
+        names = [text(p, value.file.src) for _, p, *_ in params]
+        if len(set(names)) != len(names): return False
+        frame = self.ha.frame_for(value)
+        declaration = value.node.parent if value.node.parent.type == 'variable_declarator' else value.node
+        if reassigned_binding(self.ev, declaration.child_by_field_name('name'), frame.ctx): return False
+        body = value.node.child_by_field_name('body')
+        if body is None: return False
+        def nodes(root):
+            pending = [root] if root is not None else []
+            while pending:
+                child = pending.pop()
+                self.ev.tick()
+                yield child
+                pending.extend(child.named_children)
+        statements = [child for child in body.named_children if child.type != 'comment'] if body.type == 'statement_block' else []
+        expression = body
+        if statements:
+            if statements[-1].type not in ('return_statement', 'expression_statement'): return False
+            for statement in statements[:-1]:
+                if statement.type not in ('lexical_declaration', 'variable_declaration', 'expression_statement'): return False
+                if any(text(n, value.file.src) == names[1] for n in nodes(statement) if n.type == 'identifier'):
+                    return False
+            expression = next((n for n in statements[-1].named_children if n.type != 'comment'), None)
+        # shortcut: only linear direct responses are proven; extend with control-flow proof for conditional helpers.
+        for child in nodes(body):
+            if child.type in FUNCTION_TYPES or child.type in {'assignment_expression', 'augmented_assignment_expression', 'update_expression'}:
+                return False
+            if child.type == 'identifier' and text(child, value.file.src) in names:
+                name = text(child, value.file.src)
+                parent = child.parent
+                if (len(names) == 3 and name == names[2] or parent is None or parent.type not in ('member_expression', 'subscript_expression')
+                        or parent.child_by_field_name('object') != child):
+                    return False
+        def passive(arg):
+            return all(n.type not in FUNCTION_TYPES | {'call_expression', 'new_expression', 'assignment_expression', 'await_expression'}
+                       for n in nodes(arg))
+        return response_kind(self, expression, value.file.src, {names[1]}, passive) == 'response'
 
     def router_as_handler(self, e, items, prefix, inherited, local, errs, stack, service, note, root, filt):
         """app.all('/entries*', router) / app.get('/x', router): the router runs without a path prefix being stripped;
@@ -929,6 +996,7 @@ class ExpressBuilder:
               'handler': handler, 'operation_name': name or words_name(verb if verb != 'ALL' else 'any', path),
               'framework': 'express', 'tags': [], 'tag_origin': '', 'parameters': [], 'request_bodies': {}, 'request_schema': None,
               'responses': {}, 'diagnostics': [], 'scope': 'source-declared-not-runtime-verified'}
+        if e.get('match_kind'): op['match_kind'] = e['match_kind']
         if fv is not None: self.a.handler_funcs[oid] = fv     # code-worker: the handler, where flows and privacy start
         middleware = [d['func'] for d in mws if isinstance(d.get('func'), FuncV)]
         if middleware:
@@ -941,7 +1009,8 @@ class ExpressBuilder:
         if e['conditions']:
             op['conditional'] = [{'condition': c, **f.evidence(e['node'], 'conditional-registration')} for c in e['conditions']]
         if verb == 'ALL':
-            op['diagnostics'].append({'code': 'ALL_METHODS_ROUTE', 'message': 'app.all()/router.all() matches every HTTP method.'})
+            op['diagnostics'].append({'code': 'ALL_METHODS_ROUTE', 'message': 'app.use() prefix handler matches every HTTP method.'
+                                      if e.get('match_kind') else 'app.all()/router.all() matches every HTTP method.'})
         if note: op['diagnostics'].append(dict(note))
         if wrappers: op['handler_wrappers'] = wrappers
         try:

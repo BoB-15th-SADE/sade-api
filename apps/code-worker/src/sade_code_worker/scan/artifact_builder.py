@@ -782,6 +782,11 @@ def _assemble(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, build_
             if api["service"]["name"] != service:
                 continue
             path, method = api["path"], api["method"]
+            if api["code"].get("match_kind") == "prefix_handler":
+                doc.setdefault("x-sade-prefix-handlers", []).append({"method": method, "path": path, "inventory_index": index})
+                issues.append({"code": "OPENAPI_MAPPING_UNRESOLVED", "at": "/paths",
+                               "detail": f"Inventory API {index} is a prefix handler, represented in x-sade-prefix-handlers"})
+                continue
             if path not in service_paths or method not in _OAS_METHODS:
                 issues.append({"code": "OPENAPI_MAPPING_UNRESOLVED", "at": "/paths",
                                "detail": f"Cannot represent Inventory API {index} at "

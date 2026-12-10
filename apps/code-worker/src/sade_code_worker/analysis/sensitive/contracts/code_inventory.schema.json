@@ -1101,6 +1101,10 @@
                 "python"
               ]
             },
+            "match_kind": {
+              "description": "A terminal Express use handler accepts this path prefix and its descendants for every method.",
+              "enum": ["prefix_handler"]
+            },
             "framework": {
               "description": "Web framework that registers the API. Absent on Spring APIs; express, nestjs, fastify or node-http (built-in http.createServer) for Node.js; laravel, symfony or slim for PHP, php for PHP files served without a framework; fastapi for Python.",
               "enum": [

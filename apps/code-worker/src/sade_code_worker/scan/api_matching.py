@@ -7,14 +7,14 @@ the text it always was, as it reaches the Flow issues."""
 from sade_code_worker.scan.ir.policy import wording
 
 
-def _path_score(pattern: str, path: str) -> tuple[int, int] | None:
+def _path_score(pattern: str, path: str, *, prefix: bool = False) -> tuple[int, int] | None:
     # Optional trailing-slash matching depends on Spring configuration. Do not
     # collapse distinct source paths without evidence for that setting.
-    if pattern.endswith("/") != path.endswith("/"):
+    if not prefix and pattern.endswith("/") != path.endswith("/"):
         return None
     declared = pattern.strip("/").split("/") if pattern != "/" else []
     requested = path.strip("/").split("/") if path != "/" else []
-    if len(declared) != len(requested):
+    if len(declared) != len(requested) and not (prefix and len(requested) >= len(declared)):
         return None
     literals = 0
     variables = 0
@@ -41,7 +41,8 @@ def match_target_api(method: str | None, path: str | None,
         declared_path = api["path"]
         if not declared_path:
             continue
-        score = _path_score(declared_path, path)
+        prefix = api.get("code", {}).get("match_kind") == "prefix_handler"
+        score = _path_score(declared_path, path, prefix=prefix)
         if score is not None:
             matches.append(((int(api["method"] == method), *score), api,
                             conditions[index] if conditions else {}))

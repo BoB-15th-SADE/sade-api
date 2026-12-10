@@ -601,7 +601,7 @@ class NodeIndex:
         for directory, package in self.packages.items():
             if not isinstance(package, dict):
                 continue
-            deps = self.dependencies(directory)
+            deps = self.dependencies(posixpath.join(directory, 'package.json'))
             if not deps.intersection({'express', 'routing-controllers', '@nestjs/core'}):
                 continue
             direct = {entry for target in launch_targets(package)
