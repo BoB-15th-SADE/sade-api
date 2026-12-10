@@ -96,7 +96,7 @@ def listener_facts(adapter):
                 continue
         if len(values) == 3 and not isinstance(adapter.ev.deref(values[2]), FuncV):
             continue
-        fact = {'service': adapter.service_of(router.site or router.file.rel), 'port': port, 'bind': bind,
+        fact = {'service': adapter.service_of(router.site or router.file.rel), 'app': router.key, 'port': port, 'bind': bind,
                 'source': {'file': file.rel, 'line': line_of(node)}}
         if fact not in facts:
             facts.append(fact)

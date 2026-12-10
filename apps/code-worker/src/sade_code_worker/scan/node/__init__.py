@@ -419,6 +419,44 @@ def _analyze(files, packages, supported, services, adapter, report, applications
     rules, skipped = proxy_rules(adapter, services, packages)
     gateway = {"rules": rules, "skipped": skipped, "listeners": listener_facts(adapter),
                "container_services": {s.name: s.compose.key for s in services.values() if s.compose is not None}}
+    from sade_code_worker.scan.routing.proxy_receivers import transport_key
+    from sade_code_worker.scan.node.gateway import _native_passthrough, _selected_entries, _straight_startup
+    gateway['http_transports'] = [
+        {'key': transport_key(nodes[e['from']]['name'], e),
+         'endpoint': {k: nodes[e['to']][k] for k in ('scheme', 'host', 'port')}}
+        for e in edges if e['kind'] == 'http_call' and e.get('to') in nodes
+        and nodes[e['to']]['kind'] == 'http_endpoint']
+    apps = {}
+    # A second active app remains ambiguous even when its port/startup condition is unresolved.
+    for router, _, _, _, _, entry, _ in adapter.ev.listen_sites:
+        entries = _selected_entries(adapter, router)
+        if len(entries) == 1 and entry in entries:
+            service = adapter.service_of(router.site or router.file.rel)
+            apps.setdefault(service, set()).add(router.key)
+    gateway['app_counts'] = {service: len(keys) for service, keys in apps.items()}
+    selected_apps = set().union(*apps.values()) if apps else set()
+    gateway['receiver_registrations'] = set()
+    registrations = {}
+    for router in adapter.ev.routers.values():
+        if router.framework != 'express' or router.key not in selected_apps:
+            continue
+        service = adapter.service_of(router.site or router.file.rel)
+        entries = _selected_entries(adapter, router)
+        opaque = router.key in adapter.ev.modified_dispatch_apps
+        for event in router.events:
+            if event['kind'] not in {'route', 'use'}:
+                continue
+            file, node = event['file'], event['node']
+            if event['kind'] == 'route' and not isinstance(event.get('method'), str):
+                continue
+            method = '*' if event['kind'] == 'use' else event['method'].upper()
+            key = (service, file.rel, node.start_point[0] + 1, method)
+            entry = event.get('startup_entry')
+            registrations.setdefault(key, []).append(not opaque and not event['conditions'] and len(entries) == 1
+                and entry in entries and _straight_startup(adapter, file, node, entry, event.get('startup_calls', ())))
+            if event['kind'] == 'use' and not _native_passthrough(adapter, event):
+                opaque = True
+    gateway['receiver_registrations'] = {key for key, proofs in registrations.items() if all(proofs)}
     return NodeScan(analysis, packages, services, report, gateway, ledger)
 
 

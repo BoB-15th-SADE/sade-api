@@ -358,6 +358,7 @@ class Evaluator:
         self.startup_calls = []       # actual source calls, never callbacks merely found in declarations
         self.modified_listen_apps = set()
         self.modified_use_apps = set()
+        self.modified_dispatch_apps = set()
         self.modified_gateway_modules = set()
         self.startup_entry = None
         self.entry_exports = set()
@@ -2476,6 +2477,8 @@ class Evaluator:
                     self.modified_listen_apps.add(base.router.key)
                 if prop in {'use', None}:
                     self.modified_use_apps.add(base.router.key)
+                if prop is None or prop in (*HTTP_VERBS, 'route', 'use'):
+                    self.modified_dispatch_apps.add(base.router.key)
             if isinstance(base, ExtV) and base.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
                 self.modified_gateway_modules.add((base.module, base.package))
             if isinstance(base, ModuleV):
@@ -2527,6 +2530,8 @@ class Evaluator:
                 self.modified_listen_apps.add(target.router.key)
             if isinstance(target, RouterV) and prop in {'use', None}:
                 self.modified_use_apps.add(target.router.key)
+            if isinstance(target, RouterV) and (prop is None or prop in (*HTTP_VERBS, 'route', 'use')):
+                self.modified_dispatch_apps.add(target.router.key)
             if isinstance(target, ExtV) and target.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
                 self.modified_gateway_modules.add((target.module, target.package))
             if isinstance(target, ExtV) and (target.module, target.path) == ('passport', ()) and prop in {
@@ -2565,6 +2570,8 @@ class Evaluator:
                         self.modified_listen_apps.add(receiver.router.key)
                     if keys is None or 'use' in keys:
                         self.modified_use_apps.add(receiver.router.key)
+                    if keys is None or set(keys).intersection((*HTTP_VERBS, 'route', 'use')):
+                        self.modified_dispatch_apps.add(receiver.router.key)
         if mod == 'passport' and path in {('use',), ('unuse',)}:
             from .passport_strategies import observe
             observe(self, callee, node, args, ctx)

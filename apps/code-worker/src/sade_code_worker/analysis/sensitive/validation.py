@@ -250,6 +250,15 @@ def flow_semantics(document, inventory=None, *, diagnostics=None):
             raise ValueError('An unresolved destination must have an issue identifying that edge.')
         if edge.get('entry_api'):
             api_ref(edge['from'], edge['entry_api'])
+        forwarding = (edge.get('http_call') or {}).get('forwarding')
+        if forwarding:
+            ref = forwarding.get('receiver') or forwarding.get('receiver_candidate')
+            if ref:
+                service = forwarding['service']
+                if service not in names:
+                    raise ValueError('Logical receiver must reference a declared service.')
+                if apis is not None and (service, ref['method'], ref['path']) not in apis:
+                    raise ValueError('Logical receiver API reference is missing from the Inventory.')
         targets = [c['to'] for c in edge.get('target_candidates', [])]
         if len(set(targets)) != len(targets):
             raise ValueError('A target node occurs more than once in the candidate list.')

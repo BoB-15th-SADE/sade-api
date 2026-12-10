@@ -486,6 +486,220 @@
         "library": {
           "type": "string",
           "minLength": 1
+        },
+        "transport": {
+          "type": "object",
+          "properties": {
+            "scheme": {
+              "enum": [
+                "http",
+                "https",
+                null
+              ]
+            },
+            "host": {
+              "type": "string",
+              "minLength": 1
+            },
+            "port": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "scheme",
+            "host",
+            "port"
+          ],
+          "additionalProperties": false
+        },
+        "forwarding": {
+          "description": "Logical proxy receiver of this concrete HTTP request. The physical edge.to, direct target_api and request path remain unchanged.",
+          "type": "object",
+          "properties": {
+            "resolution": {
+              "enum": [
+                "resolved",
+                "candidate",
+                "unresolved"
+              ]
+            },
+            "service": {
+              "type": "string",
+              "minLength": 1
+            },
+            "receiver": {
+              "$ref": "#/$defs/api"
+            },
+            "receiver_candidate": {
+              "$ref": "#/$defs/api"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hops": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "gateway": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "target": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "forwarded_path": {
+                    "type": "string"
+                  },
+                  "resolution": {
+                    "enum": [
+                      "resolved",
+                      "candidate"
+                    ]
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/source"
+                    }
+                  }
+                },
+                "required": [
+                  "gateway",
+                  "target",
+                  "path",
+                  "forwarded_path",
+                  "resolution",
+                  "evidence"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "conditions": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "evidence": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/source"
+              }
+            }
+          },
+          "required": [
+            "resolution",
+            "hops",
+            "conditions",
+            "evidence"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "resolution": {
+                    "const": "resolved"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "service",
+                  "receiver",
+                  "path"
+                ],
+                "properties": {
+                  "hops": {
+                    "minItems": 1
+                  },
+                  "conditions": {
+                    "maxItems": 0
+                  }
+                },
+                "not": {
+                  "required": [
+                    "receiver_candidate"
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "resolution": {
+                    "const": "candidate"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "service",
+                  "receiver_candidate",
+                  "path"
+                ],
+                "properties": {
+                  "hops": {
+                    "minItems": 1
+                  },
+                  "conditions": {
+                    "minItems": 1
+                  }
+                },
+                "not": {
+                  "required": [
+                    "receiver"
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "resolution": {
+                    "const": "unresolved"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "conditions": {
+                    "minItems": 1
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "receiver"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "receiver_candidate"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ]
         }
       },
       "required": [

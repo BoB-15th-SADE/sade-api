@@ -129,7 +129,19 @@
       "http_call": {                        // kind=http_call일 때 필수
         "method": "<string|null>",          // 필수: 호출 코드의 Method
         "path": "<string|null>",            // 필수: 호출 코드의 경로·템플릿
-        "library": "<string>"               // 선택: 확인된 호출 라이브러리
+        "library": "<string>",              // 선택: 확인된 호출 라이브러리
+        "transport": {"scheme": "<http|https>", "host": "<string>", "port": "<integer|null>"}, // proxy 단계의 원래 주소. userinfo 제외
+        "forwarding": {                     // 선택: 이 HTTP 요청의 구체적 method/path를 따라간 별도 논리 단계
+          "resolution": "<resolved|candidate|unresolved>",
+          "service": "<string>", "path": "<forwarded path>",
+          "receiver": {"method": "<string>", "path": "<Inventory path>"}, // resolved만
+          "receiver_candidate": {"method": "<string>", "path": "<Inventory path>"}, // candidate만. 확정 API로 소비 금지
+          "conditions": ["<string>"], "evidence": [{"file": "<string>", "line": "<integer|null>"}],
+          "hops": [{"gateway": "<string>", "target": "<string>", "path": "<input path>",
+                    "forwarded_path": "<string>", "resolution": "<resolved|candidate>",
+                    "evidence": [{"file": "<string>", "line": "<integer|null>"}]}]
+        }                                   // edge.to·target_api·http_call.path는 원래 transport/direct 의미를 유지한다.
+                                            // 실제 선택된 단일 app/포트와 직선 등록만 지원. 조건·cycle·모호 목적지·미지원 rewrite는 unresolved.
       },
 
       "route": {                            // kind=route일 때 필수

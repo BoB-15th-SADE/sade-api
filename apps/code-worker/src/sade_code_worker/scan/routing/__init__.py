@@ -178,6 +178,9 @@ def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, no
             continue               # the analyzer's _gateway_edges / _zuul_edges already wrote it
         edges.append(_route_edge(rule, nodes, route_map))
         written[id(edges[-1])] = rule
+    if extra:
+        from sade_code_worker.scan.routing.proxy_receivers import enrich_receivers
+        enrich_receivers(apis, nodes, edges, extra, compose)
     _entry_edges(route_map, nodes, edges, written)
     for op_id, value in exposure(route_map, operations).items():
         apis[int(op_id)]["exposure"] = _drop_nulls(value)
