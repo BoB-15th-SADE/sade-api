@@ -400,6 +400,7 @@ function build(row: Row): ApiDetail {
     summary: row.summary ?? null,
     sources: src(row.sources),
     status: row.status,
+    observation_reason: null,
     external_target: false,
     gateway_probe: false,
     hosts: service.hosts,
@@ -444,7 +445,7 @@ function build(row: Row): ApiDetail {
     },
     // models.api_state for the mock rows: every mock service has a spec, code and logs.
     state: {
-      value: row.reason === 'not_called' || row.reason === 'route_not_found' ? 'zombie' : row.status === 'shadow' || (row.status === 'not_in_spec' && row.reason === 'ok') ? 'shadow' : null,
+      value: row.reason === 'not_called' ? 'zombie' : row.status === 'shadow' || (row.status === 'not_in_spec' && row.reason === 'ok') ? 'shadow' : null,
       missing: [...(row.sources.includes('s') ? [] : ['spec' as const]), ...(row.sources.includes('c') ? [] : ['code' as const]),
         ...(row.reason === 'no_logs_for_service' ? ['log' as const] : [])],
       days: null,
@@ -493,6 +494,7 @@ export function toListItem(d: ApiDetail): ApiListItem {
     status: d.status,
     external_target: d.external_target,
     gateway_probe: d.gateway_probe,
+    observation_reason: d.observation_reason,
     hosts: d.hosts,
     access: d.access,
     base_urls: d.base_urls,

@@ -38,6 +38,24 @@ app.mount("/sub", sub)
     assert rows[("DELETE", "/v1/items/{item_id}")]["code"]["handler"] == "remove"
 
 
+def test_static_and_documentation_paths_use_the_root_app_configuration():
+    files = {"requirements.txt": "fastapi", "main.py": HEAD + """from fastapi.staticfiles import StaticFiles
+app = FastAPI(openapi_url="/schema", docs_url=None, redoc_url="/reference")
+app.mount("/assets", StaticFiles(directory="public"))
+if enabled:
+    app.mount("/conditional", StaticFiles(directory="private"))
+@app.get("/health")
+def health():
+    return {}
+"""}
+    result = analyze_fastapi(files, analyze_compose(files))
+    routes = [item for node in result.nodes.values() for item in node.get("non_api_routes", [])]
+    assert {(r["kind"], r["path"]) for r in routes} == {
+        ("static_mount", "/assets"), ("framework_doc", "/schema"), ("framework_doc", "/reference")}
+    assert all(r["source"]["file"] == "main.py" and r["source"]["line"] > 0 for r in routes)
+    assert [(api["method"], api["path"]) for api in result.apis] == [("GET", "/health")]
+
+
 def test_starlette_routes_mounts_and_add_route():
     rows, issues = _scan('''from starlette.routing import Route, Mount
 from starlette.responses import JSONResponse

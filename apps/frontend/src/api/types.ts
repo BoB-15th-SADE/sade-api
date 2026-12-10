@@ -31,7 +31,7 @@ export type CheckFinding = FrameworkCheck['findings'][number];
 export type CheckStatus = FrameworkCheck['status'];
 // Older responses may omit the Fastify evidence fields.
 type DetailResult = Ok<'/api/v1/apis/{api_ref}'>;
-type ScopeKeys = 'access_scope' | 'access_scope_evidence' | 'external_access_unconfirmed' | 'auth_evidence';
+type ScopeKeys = 'observation_reason' | 'access_scope' | 'access_scope_evidence' | 'external_access_unconfirmed' | 'auth_evidence';
 export type ApiDetail = Omit<DetailResult, ScopeKeys | 'response_evidence'> &
   Partial<Pick<DetailResult, ScopeKeys | 'response_evidence'>>;
 export type AccessScope = DetailResult['access_scope'];
@@ -135,9 +135,9 @@ export const FLOW_NODE_TYPES = ['clients', 'host', 'service', 'database', 'exter
 // What an inventory row is (GET /apis?kind=). Only `api` rows are listed and counted unless asked: the others are
 // kept for Flow and API details. gateway_probe: the gateway answered it itself and no code or spec declares it;
 // external_target: a call our services made to a host outside them.
-export const ROW_KINDS = ['api', 'gateway_probe', 'external_target'] as const;
+export const ROW_KINDS = ['api', 'gateway_probe', 'external_target', 'observation'] as const;
 export type RowKind = (typeof ROW_KINDS)[number];
-export const HIDDEN_KINDS = ['gateway_probe', 'external_target'] as const satisfies readonly RowKind[];
+export const HIDDEN_KINDS = ['gateway_probe', 'external_target', 'observation'] as const satisfies readonly RowKind[];
 same<(typeof HIDDEN_KINDS)[number], keyof Schemas['HiddenCounts']>(true);
 export const FLOW_EDGE_KINDS = ['http', 'route', 'database'] as const;
 same<(typeof API_STATUSES)[number], ApiStatus>(true);

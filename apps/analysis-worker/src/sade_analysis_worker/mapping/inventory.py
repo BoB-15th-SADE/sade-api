@@ -77,6 +77,10 @@ class LogApi:
     path_key: str
 
 
+def only_not_found_or_method_not_allowed(calls: int, statuses: Mapping[str, int]) -> bool:
+    return calls > 0 and set(statuses) <= {"404", "405"} and sum(statuses.values()) == calls
+
+
 @dataclass
 class Usage:
     calls: int = 0
@@ -659,7 +663,7 @@ class InventoryBuilder:
                 traffic = self.gateway_traffic.get(log.group)
                 if traffic is not None:
                     traffic["declared_calls"] += calls
-            elif kind == "api":
+            elif kind == "api" or only_not_found_or_method_not_allowed(calls, row.get("sade.status_counts") or {}):
                 self._attach_log_only(log, calls, row.get("sade.status_counts") or {}, row.get("sade.first_seen"),
                                       row.get("sade.last_seen"), extras)
                 self._entry(log.group, log.method, log.path_key).gateway_probe = True

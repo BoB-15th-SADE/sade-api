@@ -971,6 +971,8 @@ export interface components {
       method: string;
       /** Mismatch */
       mismatch: components["schemas"]["Mismatch"][] | null;
+      /** Observation Reason */
+      observation_reason: ("only_404_405" | "static_mount" | "framework_doc" | "unsupported_method" | "static_file" | "scanner_probe") | null;
       owner_assignment: components["schemas"]["OwnerAssignment"];
       /** Path Key */
       path_key: string;
@@ -1018,6 +1020,8 @@ export interface components {
       labels: components["schemas"]["FacetValue"][];
       /** Methods */
       methods: components["schemas"]["FacetValue"][];
+      /** Observation Reasons */
+      observation_reasons?: components["schemas"]["FacetValue"][];
       /** Usage */
       usage: components["schemas"]["FacetValue"][];
     };
@@ -1148,6 +1152,8 @@ export interface components {
       hosts: string[];
       /** Method */
       method: string;
+      /** Observation Reason */
+      observation_reason: ("only_404_405" | "static_mount" | "framework_doc" | "unsupported_method" | "static_file" | "scanner_probe") | null;
       /** Path Template */
       path_template: string;
       priority: components["schemas"]["ApiPriority"];
@@ -2701,15 +2707,17 @@ export interface components {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
     };
-    /**
-     * HiddenCounts
-     * @description Stored rows the inventory list and the other counts leave out (GET /apis?kind= shows them).
-     */
+    /** HiddenCounts */
     HiddenCounts: {
       /** External Target */
       external_target: number;
       /** Gateway Probe */
       gateway_probe: number;
+      /**
+       * Observation
+       * @default 0
+       */
+      observation?: number;
     };
     /** ImpactEvidence */
     ImpactEvidence: {
@@ -6058,7 +6066,7 @@ export interface operations {
         priority_grade?: string | null;
         /** @description Stored evaluation statuses, comma separated (OR) */
         priority_status?: string | null;
-        /** @description Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services */
+        /** @description Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests */
         kind?: string | null;
       };
     };
@@ -6158,7 +6166,7 @@ export interface operations {
         priority_grade?: string | null;
         /** @description Stored evaluation statuses, comma separated (OR) */
         priority_status?: string | null;
-        /** @description Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services */
+        /** @description Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests */
         kind?: string | null;
       };
     };

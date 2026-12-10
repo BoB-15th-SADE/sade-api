@@ -78,6 +78,51 @@ def apis(inventory_result):
     return {api["sade.api_key"]: api for api in inventory_result["sade.apis"]}
 
 
+def test_application_log_aggregation_preserves_calls_until_the_mapper_classifies_them():
+    from sade_analysis_worker.log_analysis import aggregate
+    events = [dict(service="web", method="GET", path=path, status=status, calls=calls,
+                   first_seen="2026-11-01 00:00:00", last_seen="2026-11-01 00:01:00")
+              for path, status, calls in [("/member/login.jsp", "404", 5), ("/absent.php", "404", 7),
+                                          ("/assets/site.css", "200", 6), ("/missing", "404", 2)]]
+    aggregated = aggregate.inventory("test", WINDOW, events)
+    inv, _ = run(code_inventory=inventory(code_api("web", "GET", "/member/login.jsp")), log_inventory=aggregated)
+    rows = {r["sade.path_template"]: r for r in inv["sade.apis"]}
+    assert sum(r["sade.usage"]["calls"] for r in rows.values()) == 20
+    assert rows["/member/login.jsp"]["sade.usage"]["status_counts"] == {"404": 5}
+    assert "sade.observation_reason" not in rows["/member/login.jsp"]
+    assert rows["/absent.php"]["sade.observation_reason"] == "scanner_probe"
+    assert rows["/assets/site.css"]["sade.observation_reason"] == "static_file"
+
+
+def test_unregistered_error_only_requests_are_separate_from_registered_calls():
+    service = "catalog"
+    def observed(method, path, calls=1, statuses=None):
+        return log_api(service, method, path, calls, statuses or {"404": calls})
+
+    inv, _ = run(code_inventory=inventory(code_api(service, "GET", "/items/{id}")),
+        spec_uploads=[SpecUpload(service, spec({"/spec-only": {"get": {"responses": {}}}}))],
+        log_inventory=logs(observed("GET", "/items/123"), observed("PUT", "/items/123", 1, {"405": 1}),
+            observed("GET", "/spec-only"),
+            observed("GET", "/missing", 3, {"404": 2, "405": 1}),
+            observed("GET", "/mixed", 2, {"200": 1, "404": 1}), observed("GET", "/partial", 2, {"404": 1})))
+    rows = {(r["http.request.method"], r["sade.path_template"]): r for r in inv["sade.apis"]}
+    other = [r for r in rows.values() if r.get("sade.observation_reason")]
+    assert len(other) == 2 and {r["http.request.method"] for r in other} == {"PUT", "GET"}
+    assert {r["http.request.method"]: r["sade.observation_reason"] for r in other} == {"GET": "only_404_405", "PUT": "unsupported_method"}
+    assert rows["GET", "/missing"]["sade.usage"]["calls"] == 3
+    for path in ("/items/{id}", "/spec-only", "/mixed", "/partial"):
+        assert "sade.observation_reason" not in rows["GET", path]
+    assert rows["GET", "/items/{id}"]["sade.usage"]["status_counts"] == {"404": 1}
+    assert rows["GET", "/spec-only"]["sade.usage"]["reason"] == "route_not_found"
+
+    inv, _ = run(code_inventory=inventory(code_api(service, "GET", "/catalog/{slug}")),
+        log_inventory=logs(observed("PUT", "/catalog/blue-widget", 1, {"405": 1}),
+                           observed("GET", "/v3/api-docs", 1, {"200": 1})))
+    reasons = {r["sade.path_template"]: r.get("sade.observation_reason") for r in inv["sade.apis"]}
+    assert reasons["/catalog/blue-widget"] == "unsupported_method"
+    assert reasons["/v3/api-docs"] == "framework_doc"
+
+
 def test_colliding_code_apis_keep_repository_provenance_and_unscoped_logs_separate():
     def bundle(repo_name, scan):
         fields = {"request": {"parameters": [], "body": {"state": "absent"}},

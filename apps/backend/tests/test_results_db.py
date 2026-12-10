@@ -134,7 +134,7 @@ def test_list_shape_and_default_sort(client, runs, conn):
         "api_ref", "api_key", "service", "method", "path_template", "summary", "sources", "status", "hosts",
         "access", "sensitive_labels", "sensitive_state", "usage", "external", "exposure", "reachable",
         "gateway_bypass", "base_urls", "sensitive_analysis", "external_target", "gateway_probe", "history", "priority",
-        "access_scope", "access_scope_evidence", "external_access_unconfirmed", "auth_evidence", "state",
+        "access_scope", "access_scope_evidence", "external_access_unconfirmed", "auth_evidence", "state", "observation_reason",
     }
     assert item["external_target"] is False  # #154; rows written before read as false
     assert item["access_scope"] == "unknown" and item["access_scope_evidence"] == []
@@ -736,9 +736,10 @@ def test_failed_spec_route_is_searchable_without_losing_attempts(client, conn):
     with conn.transaction():
         insert_run(conn, run_id, [row], fake_services(), latest=False)
     try:
-        items, _ = all_pages(client, run_id, state="zombie", usage="route_not_found")
+        assert all_pages(client, run_id, state="zombie", usage="route_not_found")[0] == []
+        items, _ = all_pages(client, run_id, state="none", usage="route_not_found")
         item, = items
-        assert item["usage"]["calls"] == 7 and item["state"]["value"] == "zombie"
+        assert item["usage"]["calls"] == 7 and item["state"]["value"] is None
         assert all_pages(client, run_id, usage="not_called")[0] == []
     finally:
         conn.execute("DELETE FROM result.run WHERE run_id = %s", (run_id,))

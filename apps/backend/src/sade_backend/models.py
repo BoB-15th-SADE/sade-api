@@ -472,7 +472,7 @@ def api_state(status: str, sources: dict[str, bool], usage: dict[str, Any], hist
     days from that last call to its service's last call; null when no call of it was ever seen."""
     reason = usage.get("reason")
     service = service_sources or {}
-    if reason in ("not_called", "route_not_found"):
+    if reason == "not_called":
         value = "zombie"
     elif status == "shadow" or (status == "not_in_spec" and reason == "ok"):
         value = "shadow"
@@ -867,6 +867,8 @@ class ApiListItem(ResponseWithDefaults):
     usage: UsageSummary = Field(validation_alias="sade.usage")
     # 11-27: an API-looking request a gateway answered itself that no code or spec declares (POST /api/graphql).
     # Rows written before read as false
+    observation_reason: Literal["only_404_405", "static_mount", "framework_doc", "unsupported_method", "static_file", "scanner_probe"] | None = Field(
+        default=None, validation_alias="sade.observation_reason")
     gateway_probe: bool = Field(default=False, validation_alias="sade.gateway_probe")
     history: ApiHistory  # ops.api_history: kept across mapping runs and after the stored logs are gone (#87)
     state: ApiState
@@ -933,6 +935,7 @@ class ApiFacets(Model):
     methods: list[FacetValue]
     usage: list[FacetValue]
     kinds: list[FacetValue]
+    observation_reasons: list[FacetValue] = Field(default_factory=list)
 
 
 # GET /sensitive/types, /sensitive/types/{label}
@@ -1033,6 +1036,7 @@ class AnalysisCounts(Model):
 
 
 class HiddenCounts(Model):
+    observation: int = 0
     """Stored rows the inventory list and the other counts leave out (GET /apis?kind= shows them)."""
 
     gateway_probe: int  # requests the gateway answered itself for a path no code or spec declares

@@ -352,7 +352,7 @@ describe('Inventory', () => {
     await waitFor(() => expect(bodyRows()).toHaveLength(1));
     fireEvent.keyDown(within(screen.getByLabelText('Filters')).getByRole('button', { name: /^Row Kind/ }), { key: 'Enter' });
     const options = await screen.findAllByRole('menuitemcheckbox');
-    expect(options.map(o => o.textContent)).toEqual([`APIs${API_DETAILS.length}`, 'Probes at the gateway1', 'External targets1']);
+    expect(options.map(o => o.textContent)).toEqual([`APIs${API_DETAILS.length}`, 'Probes at the gateway1', 'External targets1', 'Other observations0']);
     fireEvent.click(options[1]!);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     await waitFor(() => expect(lastApis(requests()).searchParams.get('kind')).toBe('external_target,gateway_probe'));

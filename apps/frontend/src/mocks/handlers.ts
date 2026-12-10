@@ -265,7 +265,7 @@ const lastAlways = (key: SortKey, a: ApiDetail) =>
   (key === 'access_scope' && (a.access_scope ?? 'unknown') === 'unknown') ||
   (key === 'base_url' && a.base_urls.length === 0) || (key === 'sensitive' && a.sensitive_state === 'not_analyzed');
 
-const rowKind = (a: ApiDetail) => (a.external_target ? 'external_target' : a.gateway_probe ? 'gateway_probe' : 'api');
+const rowKind = (a: ApiDetail) => (a.external_target ? 'external_target' : a.observation_reason ? 'observation' : a.gateway_probe ? 'gateway_probe' : 'api');
 const hiddenCounts = () => Object.fromEntries(HIDDEN_KINDS.map(k => [k, HIDDEN_DETAILS.filter(a => rowKind(a) === k).length])) as StatusResponse['counts']['hidden'];
 
 function filterApis(url: URL, run: MockState['runs'][number]): ApiDetail[] | Response {
@@ -524,7 +524,7 @@ export const handlers = [
       by_analysis: { ...EMPTY_ANALYSIS_COUNTS },
       by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, P5: 0, unassessed: 0 },
       by_priority_status: { evaluated: 0, provisional: 0, unassessed: 0 },
-      hidden: { gateway_probe: 0, external_target: 0 },
+      hidden: { gateway_probe: 0, external_target: 0, observation: 0 },
     }, source_counts: { code: 0, spec: 0, log: 0, unknown: 0 }, access_scope_counts: { public: 0, partner: 0, internal: 0, unknown: 0 }, exposure_counts: { public: 0, partner: 0, internal: 0, unknown: 0 }, log_window: null };
     return HttpResponse.json(body, { headers: run ? runHeaders(run.run_id) : {} });
   }),
@@ -601,6 +601,7 @@ export const handlers = [
         methods: facet(API_DETAILS.map(a => a.method)),
         usage: facet(API_DETAILS.map(a => a.usage.reason)),
         kinds: facet([...API_DETAILS, ...HIDDEN_DETAILS].map(rowKind)),
+        observation_reasons: facet(HIDDEN_DETAILS.flatMap(a => a.observation_reason ? [a.observation_reason] : [])),
       },
       { headers: runHeaders(run.run_id) },
     );

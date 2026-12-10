@@ -57,6 +57,8 @@ class Project:
     route_dependencies: dict = field(default_factory=dict)      # route id -> (module, decorator dependencies=)
     include_dependencies: dict = field(default_factory=dict)    # (parent, child key) -> [(module, dependencies= | None)]
     middleware: list = field(default_factory=list)              # ("function" | "class", module, node, site)
+    static_mounts: dict = field(default_factory=dict)  # app key -> directly registered static mount paths
+    non_api_routes: list = field(default_factory=list)
     route_calls: dict = field(default_factory=dict)             # route id -> (module, decorator / registering call)
     route_decorators: dict = field(default_factory=dict)        # route id -> [(module, other decorator of the handler)]
     starlette: set = field(default_factory=set)                 # route ids of Starlette Route / add_route registrations
@@ -425,6 +427,8 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
             [{"file": rows[0]["code"]["file"], "line": rows[0]["code"]["line"]}]
         node = nodes.setdefault(service_node_id(project.directory, settings.name),
                                 {"kind": "service", "name": settings.name, "evidence": evidence})
+        if project.non_api_routes:
+            node["non_api_routes"] = project.non_api_routes
         if settings.other_names:
             node.setdefault("aliases", settings.other_names)
         try:                                           # C-02: calls no route reaches, without an API
@@ -781,6 +785,22 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
                 _assigned(project, values, objects, module, node)
             if node.type == "call":
                 _wrapper(project, values, objects, module, node)
+    roots = [obj for obj in objects.values() if obj.kind == "app" and obj.key not in mounted]
+    if len(roots) == 1 and not roots[0].root_path:
+        root = roots[0]
+        project.non_api_routes.extend(project.static_mounts.get(root.key, []))
+        factory = values.external(root.module, root.node.child_by_field_name("function"))
+        if factory in ("fastapi.FastAPI", "fastapi.applications.FastAPI"):
+            _, options = arguments(root.node)
+            args = root.node.child_by_field_name("arguments")
+            if not any(arg.type == "dictionary_splat" for arg in args.named_children):
+                schema = string_value(root.module, options["openapi_url"]) if "openapi_url" in options else "/openapi.json"
+                if schema and schema.startswith("/"):
+                    for key, default in (("openapi_url", schema), ("docs_url", "/docs"), ("redoc_url", "/redoc")):
+                        path = string_value(root.module, options[key]) if key in options else default
+                        if path and path.startswith("/"):
+                            project.non_api_routes.append({"kind": "framework_doc", "path": path,
+                                                           "source": root.module.site(root.node)})
     for obj in objects.values():
         if obj.kind == "app" and obj.key not in mounted:
             ledger.mount(Mount("root:" + obj.key, service, None, obj.key, [], Location(obj.module.path,
@@ -1039,6 +1059,13 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
         if not _objects_of(project, values, objects, module, child_node):
             _runtime_router(project, values, objects, module, node, receiver, child_node, verb, issues)
         for parent in _objects_of(project, values, objects, module, receiver):
+            if (child_node is not None and child_node.type == "call" and node.parent.type == "expression_statement"
+                    and node.parent.parent.type == "module" and values.external(module, child_node.child_by_field_name("function"))
+                    in ("fastapi.staticfiles.StaticFiles", "starlette.staticfiles.StaticFiles")):
+                path = string_value(module, positional[0] if positional else keywords.get("path"))
+                if path and path.startswith("/"):
+                    project.static_mounts.setdefault(parent.key, []).append(
+                        {"kind": "static_mount", "path": path, "source": module.site(node)})
             for child in _objects_of(project, values, objects, module, child_node):
                 _sub(module, node, parent, child, positional[0] if positional else keywords.get("path"), service,
                      ledger, mounted, values)

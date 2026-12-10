@@ -135,6 +135,9 @@ function Row({ a, runId, picked, onPick, showBaseUrl, categories }: { a: ApiList
               ))}
             </Link>
             {/* A request for an API no code or spec has, answered by the gateway itself (mapping_rules.md 4장). */}
+            {a.observation_reason && <span className="text-xs text-muted-foreground">
+              {t(OBSERVATION_LABEL[a.observation_reason])}
+            </span>}
             {a.gateway_probe && (
               <span className="mt-0.5 w-fit rounded-sm bg-amber-bg px-1.5 text-[12.5px] text-amber"
                 title={t('The gateway answered this request itself, and no code or spec declares it: someone looked for an API that is not there.')}>
@@ -192,7 +195,10 @@ function Row({ a, runId, picked, onPick, showBaseUrl, categories }: { a: ApiList
 
 // Row kinds of the Kind filter. Without it the list holds APIs only (api); probes and external targets are kept
 // for Flow and API details and show here only when picked (mapping_rules.md 4장).
-const KIND_LABEL: Record<RowKind, string> = { api: 'APIs', gateway_probe: 'Probes at the gateway', external_target: 'External targets' };
+const OBSERVATION_LABEL: Record<string, string> = { only_404_405: 'Only 404 or 405 responses', static_mount: 'Static web content',
+  framework_doc: 'Framework documentation', unsupported_method: 'Unsupported method observed',
+  static_file: 'Static file request', scanner_probe: 'Probe pattern observed' };
+const KIND_LABEL: Record<RowKind, string> = { api: 'APIs', gateway_probe: 'Probes at the gateway', external_target: 'External targets', observation: 'Other observations' };
 
 // The dash option in a filter menu says what it stands for, without the word Unknown.
 const withDash = (look: Look, value: string, t: ReturnType<typeof useT>, why: string): FilterOption => ({
@@ -345,7 +351,8 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
   const removeFilter = (f: (typeof all)[number]) => update(Object.fromEntries(f.clear.map(k => [k, null])));
   const filtered = all.some(hasValues) || !!query.scan_id || !!query.added_since_run_id || !!query.q;
   // Rows left out of the list and its counts, shown on the bar while no kind is picked. A click lists them.
-  const hidden = HIDDEN_KINDS.filter(k => (counts?.hidden?.[k] ?? 0) > 0);
+  const observations = filters.kind.length === 1 && filters.kind[0] === 'observation';
+  const hidden = HIDDEN_KINDS.filter(k => k !== 'observation' && (counts?.hidden?.[k] ?? 0) > 0);
   // APIs matching the filters, across every page.
   const total = apis.data?.total;
 
@@ -368,7 +375,23 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
 
   return (
     <>
-      {!query.scan_id && <ul className="m-0 flex min-w-0 max-w-full list-none overflow-x-auto border-b border-line p-0" aria-label={t('Run State Counts')}>
+      <nav aria-label={t('Inventory views')} className="flex gap-1 border-b border-line px-3">
+        {[{ label: 'Product APIs', count: counts?.apis, active: !filters.kind.length || (filters.kind.length === 1 && filters.kind[0] === 'api'), kind: null },
+          { label: 'Other observations', count: counts?.hidden?.observation, active: observations, kind: 'observation' }].map(view =>
+          <button key={view.label} type="button" aria-pressed={view.active}
+            className={cn('border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:bg-hover',
+              view.active && 'border-primary text-foreground')}
+            onClick={() => update({ kind: view.kind, state: null })}>
+            {t(view.label)} <span className="tabular-nums">{view.count?.toLocaleString('en-US') ?? DASH}</span>
+          </button>)}
+      </nav>
+      {observations && !!facets.data?.observation_reasons?.length && (
+        <ul aria-label={t('Other observations')} className="flex flex-wrap gap-x-5 gap-y-1 border-b border-line px-5 py-2 text-sm text-muted-foreground">
+          {facets.data.observation_reasons.map(({ value, count }) =>
+            <li key={value}>{t(OBSERVATION_LABEL[value] ?? value)} <strong className="tabular-nums text-foreground">{count}</strong></li>)}
+        </ul>
+      )}
+      {!observations && !query.scan_id && <ul className="m-0 flex min-w-0 max-w-full list-none overflow-x-auto border-b border-line p-0" aria-label={t('Run State Counts')}>
         {tiles.map(r => <li key={r.key} className="min-w-max flex-1 border-r border-line last:border-r-0" data-tile={r.key}>
           <button type="button" aria-pressed={r.on} onClick={() => pickTile(r)}
             className={cn('relative flex w-full flex-col gap-0.5 px-2.5 py-2.5 text-left whitespace-nowrap md:px-4 xl:px-5 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
@@ -419,7 +442,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
           <button type="button" data-hidden-rows="" className="text-[13.5px] text-muted-foreground hover:text-foreground hover:underline"
             title={t('Requests that never reached an app, and calls to hosts outside our services. They are kept, not listed.')}
             onClick={() => update({ kind: hidden.join(',') })}>
-            {t('Not listed')}: {hidden.map(k => `${t(k === 'gateway_probe' ? 'Probes' : 'Outside hosts')} ${counts!.hidden[k].toLocaleString('en-US')}`).join(', ')}
+            {t('Not listed')}: {hidden.map(k => `${t(k === 'gateway_probe' ? 'Probes' : 'Outside hosts')} ${(counts!.hidden[k] ?? 0).toLocaleString('en-US')}`).join(', ')}
           </button>
         )}
         {filtered && (

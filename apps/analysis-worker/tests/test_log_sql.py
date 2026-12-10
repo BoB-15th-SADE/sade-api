@@ -145,12 +145,14 @@ def _flow():
 
 def test_inventory_owners(stack):
     apis = _inventory()
-    # no /.env (a probe nobody answered), /static/app.js (a file), CONNECT; one orders service for two pods
+    # Preserve probe and file requests for the mapper. CONNECT is excluded; the two pods share a service.
     assert set(apis) == {"frontend:GET:/product/{}", "frontend:GET:/about", "catalog:POST:/Catalog/Get",
                          "order:GET:/orders/{}", "worker-1:POST:/jobs", "pg-api:POST:/v1/payments",
                          "cart:GET:/carts/{}", "orders:GET:/orders/list", "legacy:POST:/member/login.jsp",
                          "legacy:GET:/api/export/users.txt", "billing:GET:/v1/customers/{}",
-                         "shop:GET:/home", "media:GET:/media/{}"}
+                         "shop:GET:/home", "media:GET:/media/{}", "frontend:GET:/.env", "frontend:GET:/static/app.js"}
+    assert apis["frontend:GET:/.env"]["sade.status_counts"] == {"404": 1}
+    assert apis["frontend:GET:/static/app.js"]["sade.status_counts"] == {"200": 1}
     assert apis["billing:GET:/v1/customers/{}"]["sade.calls"] == 21
     assert apis["billing:GET:/v1/customers/{}"]["sade.id_examples"] == [f"cus_Nffr{i:02d}eUfNVHib" for i in range(3)]
     assert apis["order:GET:/orders/{}"]["sade.calls"] == 1  # nginx's copy of r1 is the same request

@@ -288,6 +288,19 @@
                 "$ref": "#/$defs/source"
               }
             },
+            "non_api_routes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {"enum": ["framework_doc", "static_mount"]},
+                  "path": {"type": "string"},
+                  "source": {"$ref": "#/$defs/source"}
+                },
+                "required": ["kind", "path", "source"],
+                "additionalProperties": false
+              }
+            },
             "aliases": {
               "type": "array",
               "items": {
