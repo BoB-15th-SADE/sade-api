@@ -11,6 +11,7 @@
 ## Execution constraints
 
 - Starting branch: feat/express; base commit: 4004725. Continue the user-selected checkout.
+- Latest user stop condition: finish and commit Task 5, then wait. Tasks 6–18 remain planned and must not start without a later user instruction.
 - Product paths below are relative to apps/code-worker/src/sade_code_worker unless explicitly prefixed. Resolve the existing projection/contract entry points before changing them.
 - For each step: reproduce the supported missing case (or verify a behavior already corrected), add meaningful positive and negative regressions, implement minimally, run focused checks, spec review, then correctness review, and commit the exact message below.
 - Root and its explicitly delegated controller own this plan. Implementation workers must not change it or commit files. Only one implementation worker mutates source at a time.
@@ -69,7 +70,7 @@ Track const ok=await ValidateSignature(req); if(ok)return next(); return res.sta
 
 - [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
 
-Verified: 66 new public authentication regressions; 383 related focused checks; controller independently ran 108 authentication/header checks and the whole suite: 4317 passed, 167 skipped, 4 xfailed, 11 subtests passed. Final spec and quality reviews approved. Actual frozen target read in memory: 21 APIs, 11 required / 3 anonymous / 7 unknown; no old artifacts were overwritten. The new bounded JWT proof requires a confirmed, unpatched Express 4 application, awaited source helpers and original request/response semantics. Helpers are bounded to three levels, candidate/namespace walks to 2000/10000 nodes with the existing evaluator budget. Unsafe argument effects, namespace changes, prior framework-object mutations (including rebound aliases), getters and serialization effects remain unknown; observed evidence is preserved. A literal Authorization header requirement is represented as apiKey rather than assuming a Bearer prefix. Frozen gold and old-run tree hashes independently unchanged.
+Commit: `22d8ed1`. Verified: 66 new public authentication regressions; 383 related focused checks; controller independently ran 108 authentication/header checks and the whole suite: 4317 passed, 167 skipped, 4 xfailed, 11 subtests passed. Final spec and quality reviews approved. Actual frozen target read in memory: 21 APIs, 11 required / 3 anonymous / 7 unknown; no old artifacts were overwritten. The new bounded JWT proof requires a confirmed, unpatched Express 4 application, awaited source helpers and original request/response semantics. Helpers are bounded to three levels, candidate/namespace walks to 2000/10000 nodes with the existing evaluator budget. Unsafe argument effects, namespace changes, prior framework-object mutations (including rebound aliases), getters and serialization effects remain unknown; observed evidence is preserved. A literal Authorization header requirement is represented as apiKey rather than assuming a Bearer prefix. Frozen gold and old-run tree hashes independently unchanged.
 
 ### 5. 업무 오류와 인증 오류
 
@@ -79,7 +80,11 @@ Verified: 66 new public authentication regressions; 383 related focused checks; 
 
 A signup handler whose business call catch forwards next(err) without reading access credentials can remain anonymous. A credential guard error whose handler resumes normal dispatch stays unknown. Login password processing is endpoint business logic rather than an existing access-credential requirement. Reuse error context proofs.
 
-- [ ] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+- [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+
+Verified: 59 new public business-error regressions; 409 related focused checks with 11 subtests; controller independently ran 167 business/authentication/header checks and the whole suite: 4376 passed, 167 skipped, 4 xfailed, 11 subtests passed. Final spec and quality reviews approved. Only an unchanged lexical caught-error binding forwarded through the owned original next function may defer opacity. The deferred anonymous path additionally requires supported, stable calls and non-callable data arguments; unresolved callbacks, source/native/library mutations, custom serializers, prior framework/input mutations and custom response methods remain unknown. The same ordered context constrains OpenAPI security completeness. Existing unsupported constructors and model/query higher-order paths remain conservative: the final frozen-target observation is 21 APIs, 11 required / 3 anonymous / 7 unknown. The earlier intermediate 8-anonymous / 2-unknown observation is obsolete and must not be reported as the final result. Frozen gold and old-run tree hashes independently unchanged. No new evaluation run was written.
+
+Execution stops after this Task 5 commit at the user's explicit request. Tasks 6–18 have not started.
 
 ### 6. 서비스 반환 타입
 

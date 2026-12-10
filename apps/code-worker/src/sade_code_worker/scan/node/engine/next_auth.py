@@ -1,7 +1,9 @@
 """Source-backed credential reads and rejecting guards in Next.js request handlers."""
 import re
+from copy import copy
+from types import SimpleNamespace
 
-from .node_eval import CallV, Const, ExtV, FuncV, MemberV, package_name
+from .node_eval import ArrV, CallV, Const, ExtV, FuncV, MemberV, ObjV, package_name
 from .node_index import line_of, string_value, text, param_patterns, pattern_names
 
 # Match resolved package exports, including local import aliases.
@@ -26,6 +28,16 @@ BUILTIN_MODULES = {"buffer", "child_process", "crypto", "dns", "events", "fs", "
 # Error classes jsonwebtoken's verify() throws for a missing, malformed, expired or not-yet-valid token.
 VERIFIER_ERRORS = {"JsonWebTokenError", "TokenExpiredError", "NotBeforeError"}
 NESTED = ("arrow_function", "function_declaration", "function_expression", "class_declaration")
+# Fixed native operations may accompany business error forwarding; arbitrary globals are unread code.
+BUSINESS_GLOBALS = {(name,) for name in (
+    "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError",
+    "String", "Number", "Boolean", "Date", "parseInt", "parseFloat", "isNaN", "isFinite",
+)} | {("JSON", name) for name in ("parse", "stringify")} | {
+    ("Object", name) for name in ("keys", "values", "entries", "assign", "fromEntries")
+} | {("console", name) for name in ("log", "info", "warn", "error", "debug")} | {
+    ("Error", "captureStackTrace"), ("Date", "now"), ("Array", "isArray"),
+}
+BUSINESS_RESPONSE_METHODS = {"status", "json", "jsonp", "send", "sendStatus", "end", "redirect"}
 
 
 def rejection(node, frame):
@@ -75,6 +87,8 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
     # budget, a 401/403). It only blocks "anonymous". `deep` also walks nested functions for that conclusion.
     opaque = deep = False
     express_opaque = False
+    business_error_forwarded = business_call_opaque = False
+    native_stability = {}
     seen = {}
     throwing = {}  # inspect key -> the function throws when the credential is missing or invalid
 
@@ -101,6 +115,64 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
             return "token_verification"
         return None
 
+    def native_stable(namespace):
+        if namespace in native_stability:
+            return native_stability[namespace]
+        native_stability[namespace] = False
+
+        def owner(node, file, depth=0):
+            if node is None or depth >= 8:
+                return False
+            if node.type == "identifier":
+                name = text(node, file.src)
+                binding = adapter.ix.lookup(file, node, name)
+                if binding is None:
+                    return name == namespace
+                if binding.kind == "var" and not binding.path:
+                    return owner(binding.node.child_by_field_name("value"), file, depth + 1)
+            if node.type == "member_expression":
+                root = node.child_by_field_name("object")
+                return (root is not None and root.type == "identifier" and text(root, file.src) in {"global", "globalThis"}
+                        and adapter.ix.lookup(file, root, text(root, file.src)) is None
+                        and text(node.child_by_field_name("property"), file.src) == namespace)
+            return False
+
+        remaining = 10000
+        for file in adapter.ix.files.values():
+            if namespace.encode() not in file.src and b"global" not in file.src:
+                continue
+            stack = [file.root]
+            while stack:
+                node = stack.pop()
+                adapter.ev.tick()
+                remaining -= 1
+                if remaining < 0:
+                    return False
+                target = None
+                if node.type in {"assignment_expression", "augmented_assignment_expression"}:
+                    target = node.child_by_field_name("left")
+                elif node.type == "update_expression" or node.type == "unary_expression" and text(node.child_by_field_name("operator"), file.src) == "delete":
+                    target = node.child_by_field_name("argument")
+                if target is not None:
+                    for leaf in ha.request_header_targets(target):
+                        base = leaf.child_by_field_name("object") if leaf.type in {"member_expression", "subscript_expression"} else leaf
+                        if owner(base, file) or owner(leaf, file):
+                            return False
+                if node.type in {"call_expression", "new_expression"} and any(owner(arg, file) for arg in adapter.ev.args_of(node)):
+                    return False
+                if owner(node, file):
+                    parent = node.parent
+                    member = parent is not None and parent.type in {"member_expression", "subscript_expression"} and parent.child_by_field_name("object") == node
+                    callee = parent is not None and parent.type in {"call_expression", "new_expression"} and (
+                        parent.child_by_field_name("function") == node or parent.child_by_field_name("constructor") == node)
+                    local_alias = parent is not None and parent.type == "variable_declarator" and (
+                        parent.child_by_field_name("name").type == "identifier" and parent.parent.parent.type != "export_statement")
+                    if not (member or callee or local_alias):
+                        return False
+                stack.extend(node.named_children)
+        native_stability[namespace] = True
+        return True
+
     # next-auth v5 `auth(handler)` puts the session on the handler's request as `req.auth`.
     module, path = export_path(wrapped_by)
     session_handler = functions[0][0] if module == "next-auth" and path[-2:] == ("()", "auth") else None
@@ -123,6 +195,127 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
         throws = False
         throw_only = mandatory == "throw"
         guard = {}
+        error_rebindings = None
+        response_stability = None
+
+        def non_callable_data(node, depth=0):
+            if node is None or depth >= 8:
+                return False
+            adapter.ev.tick()
+            root = node
+            while root.type in {"member_expression", "subscript_expression"}:
+                root = root.child_by_field_name("object")
+            if root.type == "identifier" and ha.validation_binding_written(root, fv.file):
+                return False
+            origin = ha.req_root(node, frame)
+            if origin and origin[0] in {"body", "query", "params", "headers", "cookies", "signedCookies"}:
+                return True
+            if node.type in {"string", "number", "true", "false", "null", "undefined"}:
+                return True
+            if node.type in {"parenthesized_expression", "as_expression", "non_null_expression"} and node.named_children:
+                return non_callable_data(node.named_children[0], depth + 1)
+            if node.type == "array":
+                return all(non_callable_data(child, depth + 1) for child in node.named_children if child.type != "comment")
+            if node.type == "object":
+                return all(child.type == "pair" and child.child_by_field_name("key").type in {"property_identifier", "string", "number"}
+                           and non_callable_data(child.child_by_field_name("value"), depth + 1)
+                           for child in node.named_children if child.type != "comment")
+            return isinstance(adapter.ev.deref(adapter.ev.ev(node, frame.ctx)), Const)
+
+        def caught_error_forward(fn, args):
+            nonlocal error_rebindings
+            if (len(args) != 1 or args[0].type != "identifier" or not ha.own_param(fn, frame)
+                    or ha.validation_binding_written(fn, fv.file)):
+                return False
+            name = text(args[0], src)
+            binding = adapter.ix.lookup(fv.file, args[0], name)
+            if (binding is None or binding.kind != "catch" or binding.node.type != "catch_clause"
+                    or text(binding.node.child_by_field_name("parameter"), src) != name):
+                return False
+            if error_rebindings is None:
+                error_rebindings = ha.validation_writes(fv.file, members=False)
+            return (binding.node.id, name) not in error_rebindings
+
+        def closed_serialization(value, depth=0):
+            adapter.ev.tick()
+            if depth >= 8:
+                return False
+            if isinstance(value, ObjV):
+                if not value.complete or value.spreads:
+                    return False
+                for name in value.props.keys() | value.cache.keys():
+                    declaration = value.props.get(name)
+                    if (hasattr(declaration, "type") and declaration.type == "method_definition"
+                            and any(child.type == "get" for child in declaration.children)):
+                        return False
+                    member = adapter.ev.obj_get(value, name)
+                    if name == "toJSON" and not isinstance(member, Const):
+                        return False
+                    if not closed_serialization(member, depth + 1):
+                        return False
+                return True
+            if isinstance(value, ArrV):
+                return value.complete and all(closed_serialization(item, depth + 1) for item in value.items)
+            return not isinstance(value, ExtV)
+
+        def modeled_business_call(node, fn, value):
+            nonlocal response_stability
+            stable = ha.request_header_callee(fn, frame)
+            if stable is None:
+                return False
+            if isinstance(value, FuncV):
+                return not value.is_bound and isinstance(stable, FuncV)
+            if fn is not None and fn.type == "identifier" and text(fn, src) in frame.nxt:
+                return ha.own_param(fn, frame) and not ha.validation_binding_written(fn, fv.file)
+            if node.type == "call_expression" and ha.is_res_chain(node, frame):
+                if any(method not in BUSINESS_RESPONSE_METHODS for method, _, _ in ha.chain_calls(node, src)):
+                    return False
+                if response_stability is None:
+                    virtual = copy(frame)
+                    virtual.__dict__.pop("headers_changed", None)
+                    virtual.req = set(frame.res)
+                    virtual.request_effects_strict = True
+                    virtual.request_protected_members = BUSINESS_RESPONSE_METHODS | {"[computed]"}
+                    response_stability = not ha.request_headers_changed(virtual)
+                for arg in adapter.ev.args_of(node):
+                    root = arg
+                    while root.type in {"member_expression", "subscript_expression"}:
+                        root = root.child_by_field_name("object")
+                    if root.type == "identifier" and ha.validation_binding_written(root, fv.file):
+                        return False
+                    if not closed_serialization(adapter.ev.deref(adapter.ev.ev(arg, frame.ctx))):
+                        return False
+                return response_stability
+            module, path = export_path(value)
+            args = adapter.ev.args_of(node)
+            if module == "global":
+                if path in {("JSON", "parse"), ("JSON", "stringify")} and len(args) != 1:
+                    return False
+                if not all(non_callable_data(arg) for arg in args):
+                    return False
+                return path in BUSINESS_GLOBALS and native_stable(path[0])
+            if module.startswith("node:") or package_name(module) in BUILTIN_MODULES:
+                return False  # Node package callbacks and mutations are outside this business-call proof.
+            if module in {"bcrypt", "bcryptjs", "argon2", "@node-rs/bcrypt", "@node-rs/argon2"}:
+                from .express_helper_auth import stable_namespace
+                return (path[-1:] in {("hash",), ("hashSync",), ("compare",), ("compareSync",), ("verify",), ("genSalt",), ("genSaltSync",)}
+                        and len(args) <= (1 if path[-1] in {"genSalt", "genSaltSync"} else 2)
+                        and all(non_callable_data(arg) for arg in args)
+                        and stable_namespace(SimpleNamespace(ev=adapter.ev, ix=adapter.ix, ha=ha), module))
+            if module == "jsonwebtoken":
+                from .express_helper_auth import stable_namespace
+                return (path[-1:] in {("sign",), ("decode",)}
+                        and len(args) <= (3 if path[-1] == "sign" else 2)
+                        and all(non_callable_data(arg) for arg in args)
+                        and stable_namespace(SimpleNamespace(ev=adapter.ev, ix=adapter.ix, ha=ha), module))
+            if node.type == "new_expression" and ha.model_of_value(value) is not None:
+                return all(non_callable_data(arg) for arg in args)
+            if isinstance(value, MemberV):
+                from .node_handler import MANY, ONE, COUNTS, QUERY_PASS
+                receiver = value.base.callee if isinstance(value.base, CallV) and value.base.new else value.base
+                return (value.prop in MANY | ONE | COUNTS | QUERY_PASS and ha.model_of_value(receiver) is not None
+                        and all(non_callable_data(arg) for arg in args))
+            return False
 
         def thrown(node):
             if node is not None and node.type == "statement_block":
@@ -510,11 +703,16 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
             return False
 
         def walk(n, linear):
-            nonlocal required, uncertain_use, opaque, express_opaque
+            nonlocal required, uncertain_use, opaque, express_opaque, business_error_forwarded, business_call_opaque
             if n is None or n.id in skip or n.type in NESTED and not deep:
                 return
             if n.type in NESTED:
                 linear = False
+            if express and n.type in {"call_expression", "new_expression"}:
+                fn = n.child_by_field_name("function") or n.child_by_field_name("constructor")
+                value = adapter.ev.deref(adapter.ev.ev(fn, frame.ctx))
+                if not modeled_business_call(n, fn, value):
+                    business_call_opaque = True
             if n.type == "number" and text(n, src) in {"401", "403"} or n.type == "new_expression" and any(
                     text(arg, src) in frame.req for arg in adapter.ev.args_of(n)):
                 opaque = True
@@ -650,8 +848,15 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                 elif n.type == "call_expression":
                     target = adapter.ev.deref(callee)
                     if express and text(n.child_by_field_name("function"), src) in frame.nxt:
-                        if adapter.ev.args_of(n):
-                            express_opaque = True
+                        arguments = adapter.ev.args_of(n)
+                        if arguments:
+                            fn = n.child_by_field_name("function")
+                            if caught_error_forward(fn, arguments):
+                                business_error_forwarded = True
+                            else:
+                                express_opaque = True
+                            for argument in arguments:
+                                walk(argument, False)
                         return
                     if isinstance(target, FuncV):
                         # A helper's returned denial is effective only when the caller returns it. A thrown one
@@ -771,7 +976,7 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
         for fv, skip in functions:
             if isinstance(fv, FuncV):
                 inspect(fv, entry_frame(fv), skip, 0, True)
-        return sources or checks or authorization or uncertain_use or opaque or express_opaque
+        return sources or checks or authorization or uncertain_use or opaque or express_opaque or (business_error_forwarded and business_call_opaque)
 
     found = run()
     ambiguous = uncertain_use or authorization or "token_verification" in sources or any(
@@ -781,7 +986,8 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                 "declarations": [{"name": name, "values": [], "source": {"file": f, "line": line}}
                                  for (f, line), name in sorted(ends.items())],
                 "checks": [{"file": f, "line": line, "kind": kind} for f, line, kind in sorted(checks)]}
-    if express and express_opaque:
+    if express and (express_opaque or business_error_forwarded and (
+            required or sources or checks or authorization or uncertain_use or opaque or business_call_opaque)):
         evidence["mode"] = "unknown"
     authorization_rows = list(authorization.values())
     # A wrong "anonymous" is worse than "unknown": it needs the handler read, nothing found in it, in nested callbacks,
@@ -791,6 +997,8 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
         seen.clear()
         if not run():
             evidence["mode"] = "anonymous"
+    if express and business_error_forwarded and evidence["mode"] == "anonymous":
+        evidence["requires_original_business_data"] = True
     return evidence, authorization_rows
 
 

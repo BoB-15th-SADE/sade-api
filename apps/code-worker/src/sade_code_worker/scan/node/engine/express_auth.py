@@ -117,15 +117,16 @@ def library_policy(builder, descriptor):
 
 
 def framework_origin_policy(builder, policy, previous_sources):
-    if policy.get("requires_framework_objects"):
-        conditions = set().union(*(source_changes_framework_objects(builder, f) for f in previous_sources))
+    if policy.get("requires_framework_objects") or policy.get("requires_original_business_data"):
+        members = {"body", "query", "params", "headers", "cookies", "signedCookies", "get", "header", "[computed]"} if policy.get("requires_original_business_data") else None
+        conditions = set().union(*(source_changes_framework_objects(builder, f, request_members=members) for f in previous_sources))
         if conditions:
             return {**policy, "mode": "unknown", "conditions": sorted(
                 (set(policy.get("conditions", [])) - {"request_ends_without_credential"}) | conditions)}
     return policy
 
 
-def source_changes_framework_objects(builder, function):
+def source_changes_framework_objects(builder, function, *, request_members=None):
     params = param_patterns(function.node)
     changes = set()
     for index, condition in enumerate(("express_header_origin_unresolved", "express_response_origin_unresolved")):
@@ -135,6 +136,8 @@ def source_changes_framework_objects(builder, function):
             continue
         frame = builder.ha.frame_for(function)
         frame.request_effects_strict = True
+        if index == 0 and request_members is not None:
+            frame.request_protected_members = request_members
         if index == 1:
             # Reuse the same owned-object/alias/helper effect proof for the response methods we rely on.
             frame.req = set(frame.res)
@@ -231,6 +234,7 @@ def openapi_security(builder, handler, middleware, evidence, auth_errors=None):
     if not isinstance(handler, FuncV):
         return unresolved
     policy = source_policy(builder, handler, auth_errors)
+    policy = framework_origin_policy(builder, policy, [d["func"] for d in middleware if isinstance(d.get("func"), FuncV)])
     if policy["mode"] != "anonymous" or groups == [[]]:
         return unresolved
     return {"mode": mode, "requirements": groups}
