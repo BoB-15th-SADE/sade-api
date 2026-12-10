@@ -17,7 +17,7 @@ from .node_index import NodeIndex, text, line_of, string_value, module_export_na
 from .node_eval import Evaluator, Ctx, Const, EnvDefault, ObjV, ArrV, FuncV, CallV, ExtV, BudgetExceeded, package_name
 from .node_schema import NodeSchemas, unknown, sanitize
 from .node_handler import HandlerAnalyzer, HandlerFacts
-from .next_auth import auth_evidence, rejection
+from .next_auth import auth_evidence, pages_nextauth_methods, rejection
 from .node_express import ExpressBuilder, parse_doc, name_words, words_name
 from .node_nest import NestBuilder
 from .budget import DEFAULT_TIMEOUT_SECONDS
@@ -714,8 +714,12 @@ class NodeAdapter:
                 return [self.next_opaque_op(f, '*', path, route, wildcard, optional, v, 'default', site=f.root)]
             routed = self.next_connect_ops(f, path, route, wildcard, optional, ha)
             if routed: return routed
-            # export default NextAuth({...}) / a library handler: the route exists (file route), its methods and body do not
-            # come from source. Keep the URL with its method unresolved.
+            if wildcard and wildcard["parameter"] == "nextauth":
+                methods = pages_nextauth_methods(v, self.ix, self.config.get("nextauth_versions", {}))
+                if methods:
+                    return [self.next_opaque_op(f, method, path, route, wildcard, optional, v, 'default')
+                            for method in methods]
+            # Keep other library handlers listed with unresolved methods.
             op = self.next_opaque_op(f, '*', path, route, wildcard, optional, v, 'default')
             op['diagnostics'].append({'code': 'METHODLESS_FILE_ROUTE', 'message': 'Methods served by the library handler are not determinable from source.'})
             return [op]

@@ -28,6 +28,28 @@ VERIFIER_ERRORS = {"JsonWebTokenError", "TokenExpiredError", "NotBeforeError"}
 NESTED = ("arrow_function", "function_declaration", "function_expression", "class_declaration")
 
 
+def nextauth_v4_version(value):
+    """Recognize a v4 pin or a simple v4 range, including pnpm's peer suffix on resolved versions."""
+    if isinstance(value, str) and re.fullmatch(r"[~^]?4(?:\.\d+){0,2}(?:\([^)]*\))*", value):
+        return 4
+    return None
+
+
+def pages_nextauth_methods(value, index, versions):
+    """Methods of the default NextAuth v4 factory when its project handler body is opaque."""
+    if not isinstance(value, CallV) or value.new or len(value.args) != 1:
+        return ()
+    if not isinstance(value.callee, ExtV) or value.callee.module not in {"next-auth", "next-auth/next"}:
+        return ()
+    identifier = value.node.child_by_field_name("function")
+    if identifier is None or identifier.type != "identifier":
+        return ()
+    binding = index.lookup(value.file, identifier, text(identifier, value.file.src))
+    if binding is None or binding.kind != "import" or binding.imported != "default":
+        return ()
+    return ("GET", "POST") if versions.get(value.file.package) == 4 else ()
+
+
 def rejection(node, frame):
     src = frame.file.src
     if node is None:
