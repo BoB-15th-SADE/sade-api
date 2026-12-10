@@ -40,6 +40,28 @@ BUSINESS_GLOBALS = {(name,) for name in (
 BUSINESS_RESPONSE_METHODS = {"status", "json", "jsonp", "send", "sendStatus", "end", "redirect"}
 
 
+def nextauth_v4_version(value):
+    """Recognize a v4 pin or a simple v4 range, including pnpm's peer suffix on resolved versions."""
+    if isinstance(value, str) and re.fullmatch(r"[~^]?4(?:\.\d+){0,2}(?:\([^)]*\))*", value):
+        return 4
+    return None
+
+
+def pages_nextauth_methods(value, index, versions):
+    """Methods of the default NextAuth v4 factory when its project handler body is opaque."""
+    if not isinstance(value, CallV) or value.new or len(value.args) != 1:
+        return ()
+    if not isinstance(value.callee, ExtV) or value.callee.module not in {"next-auth", "next-auth/next"}:
+        return ()
+    identifier = value.node.child_by_field_name("function")
+    if identifier is None or identifier.type != "identifier":
+        return ()
+    binding = index.lookup(value.file, identifier, text(identifier, value.file.src))
+    if binding is None or binding.kind != "import" or binding.imported != "default":
+        return ()
+    return ("GET", "POST") if versions.get(value.file.package) == 4 else ()
+
+
 def rejection(node, frame):
     src = frame.file.src
     if node is None:
@@ -75,7 +97,7 @@ def rejection(node, frame):
 
 
 def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, route=None, *, express=False,
-                  express_middleware=False):
+                  express_middleware=False, express_errors=None):
     """`wrapped_by`: callee of the exported call whose function argument is the handler (`export const GET = auth(...)`).
     `open_path`: no wrapper or middleware on the route's path is left unread, so "anonymous" may be concluded.
     `route`: (method, path) of the operation, for conditions that compare the request's method and path to a static list."""
@@ -333,7 +355,27 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
 
         def denial(node):
             if express and not throw_only:
-                return express_rejection(node, frame)
+                response = express_rejection(node, frame)
+                if response:
+                    return response
+                statements = [c for c in node.named_children if c.type != "comment"] if node is not None and node.type == "statement_block" else [node]
+                ret = statements[0] if len(statements) == 1 else None
+                call = ret.named_children[0] if ret is not None and ret.type == "return_statement" and ret.named_children else None
+                if call is None or call.type != "call_expression":
+                    return None
+                fn, args = call.child_by_field_name("function"), adapter.ev.args_of(call)
+                if fn is None or fn.type != "identifier" or text(fn, src) not in frame.nxt or len(args) != 1:
+                    return None
+                error = args[0]
+                constructor = error.child_by_field_name("constructor") if error.type == "new_expression" else None
+                if constructor is None or export_path(adapter.ev.ev(constructor, frame.ctx)) != ("global", ("Error",)):
+                    return None
+                if not native_stable("Error") or any(arg.type not in {"string", "number"} for arg in adapter.ev.args_of(error)):
+                    return None
+                from .passport_callback import closed_error_handler
+                handlers = express_errors.handlers if express_errors is not None else None
+                return "credential_check" if handlers is not None and all(
+                    closed_error_handler(SimpleNamespace(ev=adapter.ev, ha=ha), handler) for handler in handlers) else None
             return thrown(node) if throw_only else rejection(node, frame) or thrown(node)
 
         def falsy_return(node):
@@ -573,7 +615,7 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                 prop = text(node.child_by_field_name("property"), src)
                 if express and prop in {"user", "auth"} and text(obj, src) in frame.req:
                     return "session_or_token"
-                if express and prop == "user" and any(text(obj, src) == r + ".session" for r in frame.req):
+                if express and prop in {"user", "userId"} and any(text(obj, src) == r + ".session" for r in frame.req):
                     return "session_or_token"
                 if prop == "authorization" and any(text(obj, src) == r + ".headers" for r in frame.req):
                     return "authorization_header"
@@ -697,7 +739,7 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
             while parent is not None and parent != body:
                 if parent.type == "if_statement" and missing_credential(parent.child_by_field_name("condition")):
                     branch = parent.child_by_field_name("consequence")
-                    if branch is not None and branch.start_byte <= node.start_byte < branch.end_byte and express_rejection(branch, frame):
+                    if branch is not None and branch.start_byte <= node.start_byte < branch.end_byte and denial(branch):
                         return True
                 parent = parent.parent
             return False
@@ -850,6 +892,8 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                     if express and text(n.child_by_field_name("function"), src) in frame.nxt:
                         arguments = adapter.ev.args_of(n)
                         if arguments:
+                            if guarded_response(n):
+                                return
                             fn = n.child_by_field_name("function")
                             if caught_error_forward(fn, arguments):
                                 business_error_forwarded = True

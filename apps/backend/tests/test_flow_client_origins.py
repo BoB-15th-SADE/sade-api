@@ -180,7 +180,7 @@ def test_openapi_origin_is_nullable_optional_shared_and_has_exact_contract_field
     assert set(origin["required"]) == set(ORIGINS[0])
     assert origin["properties"]["scope"]["enum"] == ["public", "partner", "internal", "unknown", "legacy"]
     assert origin["properties"]["reasons"]["items"]["enum"] == [
-        "ambiguous_partner", "missing_or_invalid_ip", "settings_unavailable", "legacy_input", "incomplete_ip_counts"]
+        "ambiguous_partner", "missing_or_invalid_ip", "settings_unavailable", "legacy_input", "incomplete_ip_counts", "untraced_ingress_estimate"]
     model = schemas["FlowNode"]
     assert model["properties"]["type"]["enum"] == ["service", "clients", "host", "database", "external"]
     assert "client_origin" not in model["required"]

@@ -15,6 +15,10 @@ import { Input } from '@/components/ui/input';
 import { codeFileUrl } from './code-link';
 import { AUTH_MODE, evidenceLocation } from './evidence';
 
+const viaLabels = {
+  gateway_answered: 'Gateway response', route: 'Forwarded by gateway route',
+  settings: 'Forwarded by routing settings', same_path_and_call: 'Matched by path and service call',
+} as const;
 const mono = 'font-mono';
 const WORD = { code: 'Code', spec: 'Spec', log: 'Log' } as const;
 
@@ -235,9 +239,34 @@ function StateCard({ api }: { api: ApiDetail }) {
       <Row name={<span className="text-muted-foreground">{t('Sources found')}</span>}>
         <span className="flex flex-wrap gap-1">{(['code', 'spec', 'log'] as const).map(s => <SourceTag key={s} source={s} on={!!api.sources[s]} />)}</span>
       </Row>
+      {api.deployment_evidence?.map(scope => {
+        const refs = [scope.deployment_ref, ...(scope.registration_refs ?? []), scope.code_input_ref,
+          scope.official_spec_ref, scope.log_input_ref].filter(Boolean);
+        return <Row key={scope.environment} name={scope.environment ?? DASH}>
+          <div className="space-y-1">
+            <span>{[scope.shadow && 'Shadow', scope.zombie && 'Zombie'].filter(Boolean).join(' / ') || DASH}</span>
+            <span className="ml-2 text-muted-foreground">{t('Calls')} {scope.usage.calls ?? DASH}</span>
+            <div>{t('Deployment registration')} {scope.deployed == null ? DASH : t(scope.deployed ? 'Yes' : 'No')}</div>
+            <div>{t('Official spec')} {scope.official == null ? DASH : t(scope.official ? 'Yes' : 'No')}</div>
+            {scope.usage.last_seen && <div>{t('Last Seen')} {scope.usage.last_seen}</div>}
+            {scope.observation && <div>{scope.observation.start} ~ {scope.observation.end}</div>}
+            {scope.reasons?.map(reason => <div key={reason} className="text-muted-foreground">{t(SCOPE_REASON[reason] ?? reason)}</div>)}
+            {refs.length > 0 && <details><summary>{t('Evidence sources')}</summary>
+              {refs.map(ref => <div className="break-all" key={ref}>{ref}</div>)}</details>}
+          </div>
+        </Row>;
+      })}
     </Card>
   );
 }
+
+const SCOPE_REASON: Record<string, string> = {
+  not_registered: 'Absent from the deployment register',
+  deployment_unconfirmed: 'Deployment unconfirmed', official_scope_unknown: 'Official spec scope unknown',
+  observation_missing: 'Collection window unknown', observation_incomplete: 'Partial collection',
+  observation_invalid: 'Invalid collection window', observation_too_short: 'Collection window too short',
+  calls_unknown: 'Call count unknown',
+};
 
 // Automatic owners come from CODEOWNERS or the last API editor; manual changes outlive scans.
 // Only the latest analysis can be changed.
@@ -309,9 +338,16 @@ function Facts({ api, runId, narrow }: { api: ApiDetail; runId: string | null; n
         ? <a title={location} className={cn('underline decoration-input underline-offset-[3px] hover:decoration-foreground', mono)} href={fileUrl} target="_blank" rel="noreferrer noopener">{location}</a>
         : <span className={mono} title={location}>{location}</span> : <Dash why={code ? 'File not recorded' : 'Not in the code'} />}</Fact>
       <Fact icon={Activity} label="Calls">
-        {usage.reason === 'ok' || usage.reason === 'not_called'
-          ? <span className="tabular-nums">{usage.reason === 'ok' ? t(usage.calls === 1 ? '1 call' : '{n} calls', { n: usage.calls.toLocaleString('en-US') }) : t(USAGE_EMPTY.not_called.label)}</span>
+        {usage.reason === 'ok' || usage.reason === 'route_not_found' || usage.reason === 'not_called'
+          ? <span className="tabular-nums">{usage.reason !== 'not_called' ? t(usage.calls === 1 ? '1 call' : '{n} calls', { n: usage.calls.toLocaleString('en-US') }) : t(USAGE_EMPTY.not_called.label)}</span>
           : <Dash why={USAGE_EMPTY[usage.reason].hint} />}
+        {usage.reason === 'route_not_found' && <div>{t('Spec only (404/405)')}</div>}
+        {(usage.reason === 'gateway_scope_incomplete' || usage.reason === 'gateway_not_called') && <div>{t(USAGE_EMPTY[usage.reason].label)}</div>}
+        {api.log_via?.map(v => <div key={v.service + v.matched_by}>{t(viaLabels[v.matched_by])}, {v.service}, {t('{n} calls', { n: v.calls.toLocaleString('en-US') })}</div>)}
+        {usage.gateway_coverage?.map(c => <div key={[c.gateway, c.environment, c.path].join('/')}>
+          {c.gateway}, {c.path}, {c.environment ?? DASH}, {t(c.complete ? 'Coverage verified' : 'Gateway coverage incomplete')}
+          {c.start && c.end && <div>{c.start} ~ {c.end}</div>}
+        </div>)}
         {usage.last_seen && <span className="ml-2 text-[12.5px] text-muted-foreground">{t('Last call')} <Time value={usage.last_seen} why="Not recorded" /></span>}
       </Fact>
       <Fact icon={UserRound} label="Owners"><Owners api={api} runId={runId} /></Fact>

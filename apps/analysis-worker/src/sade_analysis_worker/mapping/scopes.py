@@ -5,7 +5,7 @@ import dataclasses
 import hashlib
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from .model import MappingInputs
 
@@ -82,55 +82,85 @@ def scope_collisions(inputs: MappingInputs) -> tuple[MappingInputs, list[dict], 
             replacements.append(code)
             continue
 
-        inventory = copy.deepcopy(code.code_inventory) if code.code_inventory else None
-        if inventory:
-            for api in inventory.get("apis") or []:
-                service = api.get("service") or {}
-                if service.get("name") in rename:
-                    service["name"] = rename[service["name"]]
-            for item in inventory.get("build_evidence") or []:
-                if item.get("service") in rename:
-                    item["service"] = rename[item["service"]]
-
-        flow = copy.deepcopy(code.code_flow) if code.code_flow else None
-        if flow:
-            for node in (flow.get("nodes") or {}).values():
-                if node.get("kind") == "service" and node.get("name") in rename:
-                    node["name"] = rename[node["name"]]
-            for edge in flow.get("edges") or []:
-                entry = edge.get("entry_api") or {}
-                if entry.get("service") in rename:
-                    entry["service"] = rename[entry["service"]]
-                forwarding = (edge.get('http_call') or {}).get('forwarding') or {}
-                if forwarding.get('service') in rename:
-                    forwarding['service'] = rename[forwarding['service']]
-                for hop in forwarding.get('hops') or []:
-                    for key in ('gateway', 'target'):
-                        if hop.get(key) in rename:
-                            hop[key] = rename[hop[key]]
-            for function in (flow.get("call_graph") or {}).get("functions") or []:
-                for entry in function.get("entry_apis") or []:
-                    if entry.get("service") in rename:
-                        entry["service"] = rename[entry["service"]]
-            for item in (flow.get("privacy_flows") or {}).get("flows") or []:
-                entry = item.get("entry_api") or {}
-                if entry.get("service") in rename:
-                    entry["service"] = rename[entry["service"]]
-
-        specs = copy.deepcopy(code.generated_specs)
-        for doc in specs:
-            info = doc.get("info") or {}
-            if info.get("title") in rename:
-                info["title"] = rename[info["title"]]
-        sensitive = copy.deepcopy(code.code_sensitive)
-        if sensitive is not None:
-            for item in sensitive:
-                if item.get("service") in rename:
-                    item["service"] = rename[item["service"]]
-        replacements.append(dataclasses.replace(code, code_inventory=inventory, code_flow=flow,
-                                                generated_specs=specs, code_sensitive=sensitive))
+        replacements.append(rename_services(code, rename))
 
     notes = [{"name": name, "scopes": sorted(scopes, key=lambda item: item["service"]),
               "log_matching": "per_api"}
              for name, scopes in sorted(warnings.items())]
     return dataclasses.replace(inputs, code_bundles=tuple(replacements)), notes, collisions
+
+
+def rename_services(code: MappingInputs, rename: dict[str, str]) -> MappingInputs:
+    """Rewrite only the selected scan context; original artifact pointers keep their indices."""
+    inventory = copy.deepcopy(code.code_inventory) if code.code_inventory else None
+    if inventory:
+        for api in inventory.get("apis") or []:
+            service = api.get("service") or {}
+            if service.get("name") in rename:
+                service["name"] = rename[service["name"]]
+        for item in inventory.get("build_evidence") or []:
+            if item.get("service") in rename:
+                item["service"] = rename[item["service"]]
+
+    flow = copy.deepcopy(code.code_flow) if code.code_flow else None
+    if flow:
+        for node in (flow.get("nodes") or {}).values():
+            if node.get("kind") == "service" and node.get("name") in rename:
+                node["name"] = rename[node["name"]]
+        for edge in flow.get("edges") or []:
+            entry = edge.get("entry_api") or {}
+            if entry.get("service") in rename:
+                entry["service"] = rename[entry["service"]]
+            forwarding = (edge.get("http_call") or {}).get("forwarding") or {}
+            if forwarding.get("service") in rename:
+                forwarding["service"] = rename[forwarding["service"]]
+            for hop in forwarding.get("hops") or []:
+                for key in ("gateway", "target"):
+                    if hop.get(key) in rename:
+                        hop[key] = rename[hop[key]]
+        for function in (flow.get("call_graph") or {}).get("functions") or []:
+            for entry in function.get("entry_apis") or []:
+                if entry.get("service") in rename:
+                    entry["service"] = rename[entry["service"]]
+        for item in (flow.get("privacy_flows") or {}).get("flows") or []:
+            entry = item.get("entry_api") or {}
+            if entry.get("service") in rename:
+                entry["service"] = rename[entry["service"]]
+
+    specs = copy.deepcopy(code.generated_specs)
+    for doc in specs:
+        info = doc.get("info") or {}
+        if info.get("title") in rename:
+            info["title"] = rename[info["title"]]
+    sensitive = copy.deepcopy(code.code_sensitive)
+    if sensitive is not None:
+        for item in sensitive:
+            if item.get("service") in rename:
+                item["service"] = rename[item["service"]]
+    return dataclasses.replace(code, code_inventory=inventory, code_flow=flow,
+                               generated_specs=specs, code_sensitive=sensitive)
+
+
+def bind_deployment_services(inputs: MappingInputs) -> MappingInputs:
+    """An operator binding names both a specific input artifact and its original service."""
+    scopes = inputs.settings.get("deployment_scopes") or []
+    if not scopes:
+        return inputs
+    bound = []
+    for code in inputs.codes():
+        targets = defaultdict(set)
+        if code.code_input_ref:
+            for scope in scopes:
+                if scope.get("code_input_ref") == code.code_input_ref and scope.get("code_service"):
+                    targets[scope["code_service"]].add(scope["service"])
+        owned = _owned(code)
+        aliases = {source: next(iter(names)) for source, names in targets.items()
+                   if source in owned and len(names) == 1 and names.isdisjoint(owned)}
+        # Two different components cannot silently become one service inside a scan.
+        counts = Counter(aliases.values())
+        rename = {source: target for source, target in aliases.items() if counts[target] == 1}
+        if rename:
+            code = dataclasses.replace(rename_services(code, rename),
+                                       original_services={target: source for source, target in rename.items()})
+        bound.append(code)
+    return dataclasses.replace(inputs, code_bundles=tuple(bound))

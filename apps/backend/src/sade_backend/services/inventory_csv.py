@@ -12,7 +12,7 @@ import io
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
-from sade_backend.models import api_history, api_state, read_priority, read_sources
+from sade_backend.models import read_priority
 
 Lang = Literal["en", "ko"]
 
@@ -43,6 +43,7 @@ COLUMNS: tuple[tuple[str, str], ...] = (
     ("Priority Status", "우선순위 평가 상태"),
     ("Priority Reasons", "우선순위 근거"),
     ("Priority Rule Version", "우선순위 규칙 버전"),
+    ("Call observation", "호출 관측 근거"),
 )
 HEADER: dict[str, tuple[str, ...]] = {
     "en": tuple(en for en, _ in COLUMNS),
@@ -65,11 +66,10 @@ STATE_WORDS = _words(shadow=("Shadow", "Shadow"), zombie=("Zombie", "Zombie"))
 
 
 def state_word(payload: Mapping[str, Any], lang: Lang) -> str:
-    """The State cell. The payload carries `history` and `sade.service_sources` (results.with_history), as the list does."""
-    usage = payload.get("sade.usage") or {}
-    value = api_state(payload.get("sade.status") or "unknown", read_sources(payload.get("sade.sources")).model_dump(), usage,
-                      api_history(usage, payload.get("history")), payload.get("sade.service_sources"))["value"]
-    return STATE_WORDS[lang].get(value, DASH) if value else DASH
+    """Read the same stored deployment assessment as the Inventory list."""
+    return STATE_WORDS[lang].get(payload.get("sade.state_value"), DASH)
+
+
 ACCESS_SCOPE_WORDS = _words(public=("Public", "공개"), partner=("Partner", "파트너"), internal=("Internal", "내부"))
 GATEWAY_WORDS = _words(via=("Via Gateway", "경유"), bypass=("Bypasses Gateway", "우회"))
 BASE_URL_FROM = _words(
@@ -191,7 +191,7 @@ def values(payload: Mapping[str, Any], lang: Lang = "en", utc_offset: int = 0) -
         state_word(payload, lang),
         _differences(payload),
         # The screen writes 0 when no call was seen, also when the service sent no logs.
-        usage.get("calls") or 0,
+        DASH if usage.get("reason") == "gateway_scope_incomplete" else usage.get("calls") or 0,
         _time(usage.get("first_seen"), utc_offset),
         _time(usage.get("last_seen"), utc_offset),
         _status_codes(usage),
@@ -205,6 +205,15 @@ def values(payload: Mapping[str, Any], lang: Lang = "en", utc_offset: int = 0) -
         priority.status,
         JOIN.join(reasons),
         priority.rule_version,
+        JOIN.join(filter(None, [
+            {"route_not_found": ("Spec only (404/405)", "명세에만 등록 (404/405 관측)"),
+             "gateway_not_called": ("No calls at gateway", "게이트웨이 관측 기간 내 미호출"),
+             "gateway_scope_incomplete": ("Gateway coverage incomplete", "게이트웨이 관측 범위 부족")}
+            .get(usage.get("reason"), ("", ""))[lang == "ko"],
+            *(f"{v['service']} ({v['calls']})" for v in payload.get("sade.log_via") or []),
+            *(" ".join(str(c[k]) for k in ("gateway", "path", "environment", "start", "end") if c.get(k))
+              for c in usage.get("gateway_coverage") or []),
+        ])),
     ]
     return cells
 

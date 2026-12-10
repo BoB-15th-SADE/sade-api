@@ -145,12 +145,14 @@ def _flow():
 
 def test_inventory_owners(stack):
     apis = _inventory()
-    # no /.env (a probe nobody answered), /static/app.js (a file), CONNECT; one orders service for two pods
+    # Preserve probe and file requests for the mapper. CONNECT is excluded; the two pods share a service.
     assert set(apis) == {"frontend:GET:/product/{}", "frontend:GET:/about", "catalog:POST:/Catalog/Get",
                          "order:GET:/orders/{}", "worker-1:POST:/jobs", "pg-api:POST:/v1/payments",
                          "cart:GET:/carts/{}", "orders:GET:/orders/list", "legacy:POST:/member/login.jsp",
                          "legacy:GET:/api/export/users.txt", "billing:GET:/v1/customers/{}",
-                         "shop:GET:/home", "media:GET:/media/{}"}
+                         "shop:GET:/home", "media:GET:/media/{}", "frontend:GET:/.env", "frontend:GET:/static/app.js"}
+    assert apis["frontend:GET:/.env"]["sade.status_counts"] == {"404": 1}
+    assert apis["frontend:GET:/static/app.js"]["sade.status_counts"] == {"200": 1}
     assert apis["billing:GET:/v1/customers/{}"]["sade.calls"] == 21
     assert apis["billing:GET:/v1/customers/{}"]["sade.id_examples"] == [f"cus_Nffr{i:02d}eUfNVHib" for i in range(3)]
     assert apis["order:GET:/orders/{}"]["sade.calls"] == 1  # nginx's copy of r1 is the same request
@@ -175,7 +177,10 @@ def test_flow_lines(stack):
     assert calls[("istio-ingressgateway", "frontend")]["count"] == 2
     assert ("frontend", "catalog") in calls
     assert ("istio-ingressgateway", "catalog") not in calls  # the proxy is not the parent of frontend's calls
-    assert ("clients", "frontend") not in calls  # frontend's copies of the proxy's requests are not first requests
+    # Both traced proxy copies were paired. Four additional untraced requests remain, with unknown origin.
+    assert calls[("clients", "frontend")]["count"] == 4
+    client = next(row for row in doc["sade.clients"] if row["to"] == "frontend")
+    assert client["estimated_count"] == 4 and client["ip_counts"] == []
     assert calls[("order", "cart-db")]["to_type"] == "database"
     assert calls[("order", "ledger")]["to_type"] == "database"
     assert calls[("order", "pg-api")]["to_type"] == "external"
@@ -459,3 +464,18 @@ def test_access_rewrite_from_clickhouse_feeds_mapper_without_using_untrusted_pee
     assert by_path["/v1/rewrite-items/{id}"]["sade.priority"]["signals"]["E"] is True
     assert by_path["/v1/rewrite-private/{id}"]["sade.access_scope"] == "unknown"
     assert by_path["/v1/rewrite-private/{id}"]["sade.priority"]["signals"]["E"] is None
+
+
+def test_deployment_counts_deduplicate_requests_inside_their_own_environment(stack):
+    request = {"service.name": "scope-ledger", "http.request.id": "request-1", "http.request.method": "GET",
+               "url.path": "/v1/scope-records", "network.direction": "ingress", "http.response.status_code": 200}
+    rows = [{**request, "deployment.environment.name": env, "content_hash": f"scope-records-{i}"}
+            for i, env in enumerate(("north", "north", "south", ""))]
+    rows.append({**request, "service.name": "", "url.path": "/v1/scope-orphan", "content_hash": "scope-orphan"})
+    clickhouse.execute("INSERT INTO logs FORMAT JSONEachRow\n" + "\n".join(json.dumps(_row(**r)) for r in rows))
+    grouped = [r for r in clickhouse.query(run.inventory_sql(routes=True, include_priority=True, access=True))
+               if r["service"] == "scope-ledger"]
+    row, = aggregate.inventory("log", {}, aggregate.choose_rows(grouped))["sade.apis"]
+    assert row["sade.calls"] == 3
+    assert {env: value["calls"] for env, value in row["sade.environment_usage"].items()} == {"north": 1, "south": 1}
+    assert {"method": "GET", "path": "/v1/scope-orphan"} in clickhouse.query(run.UNASSIGNED_ROUTES)

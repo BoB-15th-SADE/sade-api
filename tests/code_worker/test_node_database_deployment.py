@@ -148,3 +148,38 @@ def test_cd_parser_rejects_credentials_and_raw_url_fields():
     for row in (_destination(password="fixture"),_destination(host="user:fixture@db.test.invalid"),
                 _destination(database="catalog?password=fixture"),_destination(port=True)):
         assert not valid_database_connections([row])
+
+
+@pytest.mark.parametrize("url,captured,expected", [
+    ('"postgresql://db:5432/catalog"', None, "db"),
+    ('env("STORAGE_URL")', None, None),
+    ('env("STORAGE_URL")', "2:3", "captured.test.invalid"),
+    ('env("STORAGE_URL")', "2:4", None),
+])
+def test_prisma_deployment_matches_the_datasource_declaration(url, captured, expected):
+    files = _files("{}")
+    schema = "apps/api/prisma/schema/storage.prisma"
+    files[schema] = f'// datasource stale {{ url = "mysql://old:3306/app" }}\n  datasource storage {{ provider = "postgresql" url = {url} }}'
+    files[SOURCE] = ("import express from 'express'; import {PrismaClient} from '@prisma/client';"
+                     "const db = new PrismaClient(); const app = express();"
+                     "app.get('/items', () => db.item.findMany());")
+    if captured:
+        files[ARTIFACT] = _capture(_destination(connection_id=f"{schema}:{captured}"))
+    edge, node, _ = _db(files)
+    assert (node["host"] if node else None) == expected
+    assert edge["resolution"] == ("resolved" if expected else "unresolved")
+
+
+@pytest.mark.parametrize("column,expected", [(17, "captured.test.invalid"), (18, None)])
+def test_deployment_matches_prisma_adapter_constructor(column, expected):
+    files = _files("{}")
+    files[SOURCE] = """import express from 'express';
+import {PrismaClient} from '@prisma/client';
+import {PrismaPg} from '@prisma/adapter-pg';
+const adapter = new PrismaPg({connectionString: process.env.RUNTIME_URL});
+const db = new PrismaClient({adapter});
+const app = express();
+app.get('/items', () => db.item.findMany());"""
+    files[ARTIFACT] = _capture(_destination(connection_id=f"{SOURCE}:4:{column}"))
+    _, node, _ = _db(files)
+    assert (node["host"] if node else None) == expected

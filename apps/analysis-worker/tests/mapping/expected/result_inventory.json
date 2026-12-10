@@ -58,7 +58,10 @@
   ],
   "sade.apis": [
     {
+      "sade.state_value": "zombie",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "admin-service:GET:/admin/jobs",
+      "sade.row_kind": "api",
       "sade.service": "admin-service",
       "http.request.method": "GET",
       "sade.path_template": "/admin/jobs",
@@ -105,10 +108,17 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.service_log_window": {
+        "first_seen": "2026-11-01T15:00:00Z",
+        "last_seen": "2026-11-01T16:00:00Z"
+      }
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "admin-service:GET:/admin/stats",
+      "sade.row_kind": "api",
       "sade.service": "admin-service",
       "http.request.method": "GET",
       "sade.path_template": "/admin/stats",
@@ -161,7 +171,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "order-service:*:/shop/orders/legacy/{}",
+      "sade.row_kind": "api",
       "sade.service": "order-service",
       "http.request.method": "*",
       "sade.path_template": "/shop/orders/legacy/{id}",
@@ -233,7 +246,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": "shadow",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "order-service:GET:/shop/internal/debug",
+      "sade.row_kind": "api",
       "sade.service": "order-service",
       "http.request.method": "GET",
       "sade.path_template": "/shop/internal/debug",
@@ -298,7 +314,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "order-service:GET:/shop/orders/{}",
+      "sade.row_kind": "api",
       "sade.service": "order-service",
       "http.request.method": "GET",
       "sade.path_template": "/shop/orders/{orderId}",
@@ -784,7 +803,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "order-service:GET:/shop/reports/2024",
+      "sade.row_kind": "api",
       "sade.service": "order-service",
       "http.request.method": "GET",
       "sade.path_template": "/shop/reports/2024",
@@ -856,7 +878,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "order-service:GET:/shop/reports/{}",
+      "sade.row_kind": "api",
       "sade.service": "order-service",
       "http.request.method": "GET",
       "sade.path_template": "/shop/reports/{year}",
@@ -973,7 +998,11 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "order-service:GET:/shop/wp-login.php",
+      "sade.row_kind": "observation",
+      "sade.observation_reason": "scanner_probe",
       "sade.service": "order-service",
       "http.request.method": "GET",
       "sade.path_template": "/shop/wp-login.php",
@@ -1036,7 +1065,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": "zombie",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "payment-service:DELETE:/payments/{}",
+      "sade.row_kind": "api",
       "sade.service": "payment-service",
       "http.request.method": "DELETE",
       "sade.path_template": "/payments/{paymentId}",
@@ -1159,10 +1191,17 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.service_log_window": {
+        "first_seen": "2026-11-01T00:00:10Z",
+        "last_seen": "2026-11-01T23:59:00Z"
+      }
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "payment-service:GET:/payments/health",
+      "sade.row_kind": "api",
       "sade.service": "payment-service",
       "http.request.method": "GET",
       "sade.path_template": "/payments/health",
@@ -1239,7 +1278,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "payment-service:GET:/payments/{}",
+      "sade.row_kind": "api",
       "sade.service": "payment-service",
       "http.request.method": "GET",
       "sade.path_template": "/payments/{paymentId}",
@@ -1629,7 +1671,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": "zombie",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "payment-service:POST:/payments",
+      "sade.row_kind": "api",
       "sade.service": "payment-service",
       "http.request.method": "POST",
       "sade.path_template": "/payments",
@@ -1955,10 +2000,17 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.service_log_window": {
+        "first_seen": "2026-11-01T00:00:10Z",
+        "last_seen": "2026-11-01T23:59:00Z"
+      }
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "payment-service:POST:/payments/refund",
+      "sade.row_kind": "api",
       "sade.service": "payment-service",
       "http.request.method": "POST",
       "sade.path_template": "/payments/refund",
@@ -2024,7 +2076,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": "zombie",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "payment-service:PUT:/payments/{}/memo",
+      "sade.row_kind": "api",
       "sade.service": "payment-service",
       "http.request.method": "PUT",
       "sade.path_template": "/payments/{paymentId}/memo",
@@ -2316,10 +2371,17 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.service_log_window": {
+        "first_seen": "2026-11-01T00:00:10Z",
+        "last_seen": "2026-11-01T23:59:00Z"
+      }
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "user-service:GET:/v1/users/0",
+      "sade.row_kind": "api",
       "sade.service": "user-service",
       "http.request.method": "GET",
       "sade.path_template": "/v1/users/0",
@@ -2390,7 +2452,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "user-service:GET:/v1/users/me",
+      "sade.row_kind": "api",
       "sade.service": "user-service",
       "http.request.method": "GET",
       "sade.path_template": "/v1/users/me",
@@ -2458,7 +2523,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": null,
+      "sade.state_scope_status": "unconfirmed",
       "sade.api_key": "user-service:GET:/v1/users/{}",
+      "sade.row_kind": "api",
       "sade.service": "user-service",
       "http.request.method": "GET",
       "sade.path_template": "/v1/users/{userId}",
@@ -2796,7 +2864,10 @@
       "sade.log_via": []
     },
     {
+      "sade.state_value": "zombie",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "user-service:GET:/v1/users/{}/sessions",
+      "sade.row_kind": "api",
       "sade.service": "user-service",
       "http.request.method": "GET",
       "sade.path_template": "/v1/users/{userId}/sessions",
@@ -2884,7 +2955,11 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.service_log_window": {
+        "first_seen": "2026-11-01T11:00:00Z",
+        "last_seen": "2026-11-01T14:00:00Z"
+      }
     }
   ]
 }

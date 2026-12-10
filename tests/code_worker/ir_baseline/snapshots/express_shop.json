@@ -730,7 +730,7 @@
      "handler": "(inline handler)",
      "access": [
       {
-       "name": "passport.authenticate('jwt', { session: false })",
+       "name": "passport.authenticate",
        "arguments": [
         "jwt"
        ],
@@ -744,7 +744,7 @@
       "schema_version": "code-access-declarations-v1",
       "items": [
        {
-        "name": "passport.authenticate('jwt', { session: false })",
+        "name": "passport.authenticate",
         "arguments": [
          "jwt"
         ],

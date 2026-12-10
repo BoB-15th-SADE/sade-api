@@ -17,11 +17,12 @@ from .node_index import NodeIndex, text, line_of, string_value, module_export_na
 from .node_eval import Evaluator, Ctx, Const, EnvDefault, ObjV, ArrV, FuncV, CallV, ExtV, BudgetExceeded, package_name
 from .node_schema import NodeSchemas, unknown, sanitize
 from .node_handler import HandlerAnalyzer, HandlerFacts
-from .next_auth import auth_evidence, rejection
+from .next_auth import auth_evidence, pages_nextauth_methods, rejection
 from .node_express import ExpressBuilder, parse_doc, name_words, words_name
 from .node_nest import NestBuilder
 from .budget import DEFAULT_TIMEOUT_SECONDS
 from .source_io import read_bytes, to_utf8
+from .next_rewrites import attach_next_rewrites
 
 NEXT_METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 def framework_of(spec):
@@ -325,6 +326,7 @@ class NodeAdapter:
                 for op in ops:
                     if op['_next_pkg'] == pkg: op['_next_auth_unread'] = True
                 self._next_diagnostics.append({'code': 'ANALYSIS_ERROR', 'file': rel, 'message': 'Next.js middleware analysis failed: ' + type(exc).__name__})
+        package_operations = {}
         for op in ops:
             handler = self.handler_funcs.get(op['id'])
             scope = self.pages_flow_scopes.get((handler.file.rel, handler.node.id, op['method'])) if handler else None
@@ -349,8 +351,12 @@ class NodeAdapter:
                 evidence['declarations'].append(declaration)
                 evidence['checks'] = sorted(evidence['checks'] + [dict(declaration['source'], kind='credential_check')],
                                             key=lambda c: (c['file'], c['line'], c['kind']))
-            base = base_paths.get(op.pop('_next_pkg'))
+            pkg = op.pop('_next_pkg')
+            base = base_paths[pkg]
             if base: self.apply_base_path(op, base)
+            package_operations.setdefault(pkg, []).append(op)
+        for pkg, operations in package_operations.items():
+            attach_next_rewrites(self, pkg, operations, base_paths[pkg])
         return ops
 
     def next_config_src(self, pkg):
@@ -708,8 +714,12 @@ class NodeAdapter:
                 return [self.next_opaque_op(f, '*', path, route, wildcard, optional, v, 'default', site=f.root)]
             routed = self.next_connect_ops(f, path, route, wildcard, optional, ha)
             if routed: return routed
-            # export default NextAuth({...}) / a library handler: the route exists (file route), its methods and body do not
-            # come from source. Keep the URL with its method unresolved.
+            if wildcard and wildcard["parameter"] == "nextauth":
+                methods = pages_nextauth_methods(v, self.ix, self.config.get("nextauth_versions", {}))
+                if methods:
+                    return [self.next_opaque_op(f, method, path, route, wildcard, optional, v, 'default')
+                            for method in methods]
+            # Keep other library handlers listed with unresolved methods.
             op = self.next_opaque_op(f, '*', path, route, wildcard, optional, v, 'default')
             op['diagnostics'].append({'code': 'METHODLESS_FILE_ROUTE', 'message': 'Methods served by the library handler are not determinable from source.'})
             return [op]

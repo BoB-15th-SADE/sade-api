@@ -299,7 +299,8 @@ _EXTERNAL = ("public", "none", "unknown")
 _EXPOSURE = ("public", "partner", "internal", "unknown")
 _AUTH = ("required", "none", "mismatch", "unknown")
 _STATUS = ("documented", "not_in_spec", "shadow", "unknown")
-_USAGE = ("ok", "no_logs_for_service", "not_called", "undetermined")
+_USAGE = ("route_not_found", "ok", "no_logs_for_service", "not_called", "undetermined",
+          "gateway_not_called", "gateway_scope_incomplete")
 _NODE = ("service", "clients", "database", "external", "host")
 _EDGE = ("http", "route", "database")
 
@@ -312,6 +313,7 @@ FIELDS: dict[str, dict[str, tuple[str, tuple[str, ...] | None]]] = {
         "exposure": ("enum", _EXPOSURE),
         "auth": ("enum", _AUTH),  # access.auth_summary
         "status": ("enum", _STATUS),
+        "deployment_state": ("enum", ("shadow", "zombie")),
         "usage_reason": ("enum", _USAGE),  # usage.reason
         "path_signature": ("enum", tuple(SIGNATURES)),  # signature group the path template matches, else null
         "service": ("text", None),
@@ -702,6 +704,7 @@ def api_facts(payload: dict[str, Any]) -> dict[str, Any]:
         "exposure": payload.get("sade.exposure"),
         "auth": (payload.get("sade.access") or {}).get("auth_summary", "unknown"),
         "status": payload.get("sade.status"),
+        "deployment_state": payload.get("sade.state_value"),
         "usage_reason": usage.get("reason"),
         "path_signature": (None if any(akto_adapter.probe_hits(t, payload.get("sade.path_template")) for t in AKTO_PROBES)
                            else signature_of(payload.get("sade.path_template"))),

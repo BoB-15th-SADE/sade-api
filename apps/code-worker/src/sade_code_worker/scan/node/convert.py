@@ -41,6 +41,7 @@ ISSUE_CODES = {
 NOT_ACCESS = {"documented-security", "rate_limit", "rate_limit-skip", "validation", "upload", "infrastructure", None}
 EXPRESS_SCOPES = {"route": "route_method", "router": "route_class", "app": "route_class", "mount": "route_class",
                   "global": "route_class"}
+NEST_ACCESS_KINDS = {"authentication", "authorization", "credentials"}
 NEST_SCOPES = {"method": "handler_method", "controller": "handler_class", "global": "route_class"}
 
 
@@ -114,9 +115,13 @@ def type_node(schema: Any, depth: int = 0) -> dict:
 
 
 def _composition_type(result: dict) -> dict:
-    """code-worker's validator wants a `type` beside anyOf / oneOf / allOf: the union of the alternatives' types,
+    """For inline alternatives keep the existing projection: the union of the alternatives' types,
     with the array / object shape of the first such alternative; unresolved when an alternative has no type."""
     children = [child for key in ("allOf", "anyOf", "oneOf") for child in result.get(key, [])]
+    # A reference constrains the type through its definition. Preserve the alternatives
+    # instead of guessing object (a referenced definition can also describe a scalar).
+    if any("$ref" in child for child in children):
+        return result
     types: list[str] = []
     for child in children:
         kind = child.get("type")
@@ -176,7 +181,7 @@ def _source(evidence: dict | None) -> dict:
 def access(op: dict) -> tuple[list[dict], list[dict]]:
     """(code.access, access_declarations items). Declarations list every guard / middleware that runs before the
     handler and may refuse it; `access` keeps the ones that are access control by what they are, not by their
-    name: NestJS guards (@UseGuards, global guards), role metadata and public decorators, and Express middleware
+    name: NestJS guards and middleware classified as access control and role metadata, and Express middleware
     from an authentication library (passport, express-jwt …) or whose own code reads the credentials."""
     framework = op.get("framework")
     scopes = NEST_SCOPES if framework == "nestjs" else EXPRESS_SCOPES
@@ -190,14 +195,26 @@ def access(op: dict) -> tuple[list[dict], list[dict]]:
             continue
         name = str(wrapper.get("name") or "middleware")[:200]
         values = [str(value) for value in wrapper.get("values") or [] if str(value)]
-        item = {"name": name, "arguments": values or _call_arguments(name), "source": source}
+        item = {"name": _declared_name(name), "arguments": values or _call_arguments(name), "source": source}
         declarations.append({**item, "scope": scopes.get(wrapper.get("scope"), "route_class"), "declared_at": source})
         if framework == "express" and kind in {"authentication", "authorization", "credentials"} and (
                 wrapper.get("optional") or wrapper.get("authentication_mode") != "required"):
             continue
-        if framework == "nestjs" or wrapper.get("basis") in {"library", "source"}:
+        # NestJS: a guard counts once it is classified as access control (node_nest.guard_info); an unclassified guard
+        # (read-only mode, impersonation, feature flag) or a public decorator is declared but does not demand a credential
+        if (kind in NEST_ACCESS_KINDS if framework == "nestjs" else wrapper.get("basis") in {"library", "source"}):
             confirmed.append(item)
     return confirmed, declarations
+
+
+def _declared_name(name: str) -> str:
+    """The declaration's name alone, as the other languages give it: its arguments go to `arguments`, and the `@` of a
+    decorator is the reader's to add (@Roles -> Roles, AuthGuard('jwt') -> AuthGuard, new AuthGuard() -> AuthGuard)."""
+    call = re.match(r"@?(?:new\s+)?([A-Za-z_$][\w$.]*)\s*(?:\(|$)", name)
+    # an inline function (async (req) => …, function (req) {…}) is not a call: its text stays its name
+    if call is None or "=>" in name or call.group(1) in ("async", "function"):
+        return name
+    return call.group(1)
 
 
 def _call_arguments(name: str) -> list[str] | None:

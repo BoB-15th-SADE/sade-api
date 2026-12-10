@@ -58,6 +58,7 @@ def _materialize(files: dict[str, str], root: Path, entry_files: set[str]) -> No
 def _engine(files: dict[str, str], services: dict[str, ServiceSettings], next_apps: set[str], dependency_data=None):
     """The static engine over a folder holding the snapshot's files; the folder lives while the caller reads."""
     from sade_code_worker.scan.node.engine.node_adapter import NodeAdapter
+    from sade_code_worker.scan.node.engine.next_auth import nextauth_v4_version
     from sade_code_worker.scan.node.express_version import package_versions, versions as express_versions
     limit = sys.getrecursionlimit()
     with tempfile.TemporaryDirectory(prefix="sade-node-") as folder:
@@ -67,6 +68,8 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings], next_ap
         config = {"service_roots": {directory: settings.name for directory, settings in services.items()},
                   "nextjs": bool(next_apps), "next_app_roots": next_apps, "source_startup": True, "entry_files": entry_files,
                   "analysis_timeout_seconds": ENGINE_TIMEOUT_SECONDS, "express_versions": express_versions(files)}
+        if next_apps:
+            config["nextauth_versions"] = package_versions(files, "next-auth", nextauth_v4_version)
         adapter = NodeAdapter(root, config)
         from sade_code_worker.scan.ir import NODE, enabled
         if enabled(*NODE):

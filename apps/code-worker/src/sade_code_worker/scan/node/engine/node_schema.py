@@ -63,6 +63,10 @@ ZOD_CONSTRUCTORS = {
 
 
 # base classes of packages that add no data members to a DTO / entity
+# decorator packages that never register class-validator metadata: a property carrying only these is stripped by
+# ValidationPipe({ whitelist: true }); a decorator from anywhere else (class-validator, a local or custom one) may register it
+NON_VALIDATOR_MODULES = {'class-transformer', '@nestjs/swagger', '@nestjs/graphql', 'typeorm', '@nestjs/mongoose', 'mongoose',
+                         'sequelize-typescript', '@mikro-orm/core'}
 FIELDLESS_BASES = {'Document', 'Model', 'BaseEntity', 'AggregateRoot', 'Error', 'Object', 'EventEmitter'}
 
 
@@ -162,6 +166,7 @@ class NodeSchemas:
         self.prisma_files = {}
         self._parse_prisma()
         self.model_registry = None
+        self.validated = {}         # (rel, class node id) -> {property: decorator names that may register class-validator metadata} | None
 
     # ---------- components ----------
     def component_name(self, name, key):
@@ -711,6 +716,10 @@ class NodeSchemas:
             if val is None: continue
             parts.append(self.heritage_schema(val, f, tv, depth))
         unknown_base = any(p is None for p in parts)     # code-worker: a base whose members are not read
+        vparts = [self.validated_of(p) for p in parts]
+        validated = None if any(v is None for v in vparts) else {}
+        for v in vparts if validated is not None else []:
+            for k, ns in v.items(): validated[k] = validated.get(k, frozenset()) | ns
         decs = [decorator_parts(d, src) for d in decorators_of(node)]
         timestamps = any(n == 'Schema' and a and re.search(r'timestamps\s*:\s*true', text(a[0], src)) for n, a in decs) or \
             any(n == 'Table' and a and re.search(r'timestamps\s*:\s*true', text(a[0], src)) for n, a in decs)
@@ -738,6 +747,8 @@ class NodeSchemas:
                 pdecs = [decorator_parts(d, src) for d in decorators_of(m)]
                 name, s, req = self.apply_property_decorators(name, s, not optional, pdecs, f, tv, depth)
                 if name is None: continue
+                vnames = self.validator_decorators(m, f)
+                if vnames and validated is not None: validated[name] = validated.get(name, frozenset()) | vnames
                 if value is not None and 'default' not in s:
                     lit = self.const_of(value, f)
                     if lit is not None and not isinstance(lit, (dict, list)): s['default'] = lit
@@ -762,6 +773,7 @@ class NodeSchemas:
             for k in ('createdAt', 'updatedAt'):
                 if k not in props:
                     props[k] = {'type': 'string', 'format': 'date-time', 'readOnly': True, 'x-sade-origin': 'orm-timestamps option'}
+        self.validated[(f.rel, node.id)] = validated
         own = {'type': 'object', 'properties': props}
         if required: own['required'] = required
         if unknown_base:
@@ -784,9 +796,17 @@ class NodeSchemas:
                     fn = b.imported
             args = [c for c in val.child_by_field_name('arguments').named_children if c.type != 'comment']
             if fn in ('PartialType', 'PickType', 'OmitType', 'IntersectionType') and args:
+                # @nestjs/mapped-types copies class-validator metadata (inheritValidationMetadata): Partial/Intersection all of
+                # it, Pick/Omit that of the kept keys; kept here under x-sade-validated, which merge_object drops
                 if fn == 'IntersectionType':
-                    return merge_object([copy.deepcopy(self.deref(self.heritage_schema(a, f, tv, depth))) for a in args])
-                base = copy.deepcopy(self.deref(self.heritage_schema(args[0], f, tv, depth)))
+                    hs = [self.heritage_schema(a, f, tv, depth) for a in args]
+                    out = merge_object([copy.deepcopy(self.deref(h)) for h in hs])
+                    vs = [self.validated_of(h) for h in hs]
+                    out['x-sade-validated'] = None if any(v is None for v in vs) else {k: n for v in vs for k, n in v.items()}
+                    return out
+                h = self.heritage_schema(args[0], f, tv, depth)
+                base = copy.deepcopy(self.deref(h))
+                base['x-sade-validated'] = self.validated_of(h)
                 if fn == 'PartialType':
                     base.pop('required', None)
                     return base
@@ -796,7 +816,7 @@ class NodeSchemas:
                     keys = [x.value for x in (v.items if isinstance(v, ArrV) else []) if isinstance(x, Const)]
                 props = base.get('properties') or {}
                 keep = [k for k in props if (k in keys or (props[k] or {}).get('x-sade-property-name') in keys) == (fn == 'PickType')]
-                out = {'type': 'object', 'properties': {k: props[k] for k in keep}}
+                out = {'type': 'object', 'properties': {k: props[k] for k in keep}, 'x-sade-validated': base['x-sade-validated']}
                 req = [r for r in base.get('required') or [] if r in keep]
                 if req: out['required'] = req
                 return out
@@ -817,6 +837,54 @@ class NodeSchemas:
         if val.type == 'generic_type' or val.type == 'type_identifier':
             return self.ts(val, f, tv, depth + 1)
         return {}
+
+    def validated_of(self, schema):
+        """class-validator-decorated properties of a class schema (a component $ref or a mapped-type part); None: not known."""
+        if not isinstance(schema, dict): return None
+        if '$ref' in schema:
+            cname = schema['$ref'].rsplit('/', 1)[-1]
+            return self.validated.get(next((k for k, v in self.names.items() if v == cname), None))
+        return schema.get('x-sade-validated', None if schema.get('properties') else {})
+
+    def validator_decorators(self, member, f):
+        """Names of the member's decorators that may register class-validator metadata (any decorator not from a known
+        non-validating package: class-validator's own, a custom registerDecorator one, a local applyDecorators one)."""
+        out = set()
+        for d in decorators_of(member):
+            inner = d.named_children[0] if d.named_children else None
+            fn = inner.child_by_field_name('function') if inner is not None and inner.type == 'call_expression' else inner
+            root = fn
+            while root is not None and root.type == 'member_expression': root = root.child_by_field_name('object')
+            if root is None or root.type != 'identifier': continue
+            b = self.ix.lookup(f, root, text(root, f.src))
+            if b is not None and b.kind == 'import' and b.spec in NON_VALIDATOR_MODULES: continue
+            out.add(text(fn, f.src).rsplit('.', 1)[-1])
+        return frozenset(out)
+
+    def whitelisted(self, schema, depth=0):
+        """Request-side view of a class DTO under ValidationPipe({ whitelist: true }): properties without class-validator
+        metadata are removed (and in @ValidateNested classes). Returns a $ref to a separate component so the class's own
+        component, which responses may share, is unchanged. Anything not known keeps every property."""
+        if depth > 8 or not isinstance(schema, dict): return schema
+        if schema.get('type') == 'array' and isinstance(schema.get('items'), dict):
+            items = self.whitelisted(schema['items'], depth + 1)
+            return schema if items is schema['items'] else {**schema, 'items': items}
+        if '$ref' not in schema: return schema
+        validated = self.validated_of(schema)
+        if not validated: return schema         # not a read class, or no metadata at all (that case is not settled here)
+        cname = schema['$ref'].rsplit('/', 1)[-1]
+        comp = self.deref(schema)
+        props = comp.get('properties') or {}
+        kept = {k: (self.whitelisted(v, depth + 1) if 'ValidateNested' in validated[k] else v) for k, v in props.items() if k in validated}
+        if kept == props: return schema
+        rname = self.component_name(cname + '.Whitelisted', ('whitelist', cname))
+        if rname not in self.components:
+            out = {**comp, 'properties': kept}
+            req = [r for r in comp.get('required') or [] if r in kept]
+            if req: out['required'] = req
+            else: out.pop('required', None)
+            self.components[rname] = out
+        return self.ref(rname)
 
     def literal_schema(self, value, f):
         t = value.type
@@ -1334,10 +1402,15 @@ class NodeSchemas:
                     if o is not None:
                         s.update(self.zod_object(o, depth, direction))
             elif name in ('extend', 'merge', 'augment') and args:
-                o = self._obj_arg(args[0], ctx)
-                more = self.zod_object(o, depth, direction) if o is not None else self.deref(self._zod_arg(args[0], ctx, depth, direction))
+                more = self._zod_extension(args[0], ctx, depth, direction)
                 s.setdefault('properties', {}).update(more.get('properties') or {})
-                if more.get('required'): s['required'] = list(dict.fromkeys((s.get('required') or []) + more['required']))
+                if 'properties' not in more or 'additionalProperties' in more:
+                    s['additionalProperties'] = more.get('additionalProperties', unknown('schema-extension'))
+                # Extension fields override the base field, including its optionality.
+                required = [key for key in s.get('required', []) if key not in (more.get('properties') or {})]
+                required.extend(more.get('required') or [])
+                if required: s['required'] = required
+                else: s.pop('required', None)
             elif name in ('pick', 'omit') and args:
                 o = self._obj_arg(args[0], ctx)
                 keys = list(o.props) if o is not None else []
@@ -1483,6 +1556,17 @@ class NodeSchemas:
             if not direct or len(path) != 1 or path[0] not in ZOD_CONSTRUCTORS: return None
             calls = [(path[0], calls[0][1]), *calls[1:]]
         return self.zod(_zod_calls(root, calls), start, depth, direction)
+
+    def _zod_extension(self, node, ctx, depth, direction=None):
+        value = self.ev.deref(self.ev.ev(node, ctx))
+        if isinstance(value, ObjV):
+            return self.zod_object(value, depth, direction)
+        if isinstance(value, MemberV) and value.prop == 'shape':
+            schema = value.base
+            if depth < 24 and isinstance(schema, CallV) and self.library_of(schema) == 'zod':
+                return self.chain_schema(schema.node, schema.ctx, depth + 1, direction)
+            return unknown('schema-extension')
+        return self.deref(self._zod_arg(node, ctx, depth, direction))
 
     def _zod_arg(self, node, ctx, depth, direction=None):
         if depth > 14: return unknown('schema-depth-limit')

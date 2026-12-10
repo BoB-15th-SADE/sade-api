@@ -121,6 +121,8 @@ class Call:
     after_response: bool = False                      # FastAPI BackgroundTasks: sent after the API answered (G5)
     join: str = "append"                              # base + url: append (axios, httpx), or "rfc3986" (aiohttp,
                                                       # Rust Url::join: a leading / replaces the base path)
+    conditional: bool = False
+    evidence: list[Location] = field(default_factory=list)  # builder and invocation sites, in addition to the send
 
 
 @dataclass

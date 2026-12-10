@@ -78,22 +78,26 @@ def analyze(builder, function, auth_errors=None):
     unknown = {"mode": "unknown"}
     src = function.file.src
     frame = builder.ha.frame_for(function)
-    body = function.node.child_by_field_name("body")
-    if body is not None and body.type == "statement_block":
-        statements = [child for child in body.named_children if child.type != "comment"]
-        if len(statements) != 1:
+    verification = verifier_callback(builder, function, frame)
+    if verification is not None:
+        factory, callback = verification
+    else:
+        body = function.node.child_by_field_name("body")
+        if body is not None and body.type == "statement_block":
+            statements = [child for child in body.named_children if child.type != "comment"]
+            if len(statements) != 1:
+                return None
+            body = statements[0]
+        if body is not None and body.type in {"return_statement", "expression_statement"}:
+            body = next((child for child in body.named_children if child.type != "comment"), None)
+        if body is None or body.type != "call_expression":
             return None
-        body = statements[0]
-    if body is not None and body.type in {"return_statement", "expression_statement"}:
-        body = next((child for child in body.named_children if child.type != "comment"), None)
-    if body is None or body.type != "call_expression":
-        return None
-    factory = body.child_by_field_name("function")
-    if factory is None or factory.type != "call_expression":
-        return None
-    target = builder.ev.deref(builder.ev.ev(factory.child_by_field_name("function"), frame.ctx))
-    if not isinstance(target, ExtV) or (target.module, target.path) != ("passport", ("authenticate",)):
-        return None
+        factory = body.child_by_field_name("function")
+        if factory is None or factory.type != "call_expression":
+            return None
+        target = builder.ev.deref(builder.ev.ev(factory.child_by_field_name("function"), frame.ctx))
+        if not isinstance(target, ExtV) or (target.module, target.path) != ("passport", ("authenticate",)):
+            return None
     wrapper_params = param_patterns(function.node)
     if len(wrapper_params) != 3 or any(pattern is None or pattern.type != "identifier" or default is not None
                                       for _, pattern, _, default, _ in wrapper_params):
@@ -123,25 +127,28 @@ def analyze(builder, function, auth_errors=None):
                        and passive(child.child_by_field_name("value"), depth + 1) for child in children)
         return False
 
-    forwarded = builder.ev.args_of(body)
-    if len(forwarded) != 3 or any(text(arg, src) not in names for arg, names in zip(
-            forwarded, (frame.req, frame.res, frame.nxt))):
-        return unknown
+    if verification is None:
+        forwarded = builder.ev.args_of(body)
+        if len(forwarded) != 3 or any(text(arg, src) not in names for arg, names in zip(
+                forwarded, (frame.req, frame.res, frame.nxt))):
+            return unknown
+        if function.node.type.startswith("generator_") or any(child.type == "*" for child in function.node.children):
+            return unknown
+        args = builder.ev.args_of(factory)
+        if len(args) not in {2, 3}:
+            return unknown
+        if not passive(args[0]) or len(args) == 3 and not passive(args[1]):
+            return unknown
+        if len(args) == 3:
+            options = builder.ev.deref(builder.ev.ev(args[1], frame.ctx))
+            if not isinstance(options, ObjV) or not options.complete or options.spreads:
+                return unknown
+        strategy = builder.ev.deref(builder.ev.ev(args[0], frame.ctx))
+        if strategy_policy(builder.ev, factory, frame.ctx, target, strategy, callback=True)["mode"] != "required":
+            return unknown
+        callback = builder.ev.deref(builder.ev.ev(args[-1], frame.ctx))
     if function.node.type.startswith("generator_") or any(child.type == "*" for child in function.node.children):
         return unknown
-    args = builder.ev.args_of(factory)
-    if len(args) not in {2, 3}:
-        return unknown
-    if not passive(args[0]) or len(args) == 3 and not passive(args[1]):
-        return unknown
-    if len(args) == 3:
-        options = builder.ev.deref(builder.ev.ev(args[1], frame.ctx))
-        if not isinstance(options, ObjV) or not options.complete or options.spreads:
-            return unknown
-    strategy = builder.ev.deref(builder.ev.ev(args[0], frame.ctx))
-    if strategy_policy(builder.ev, factory, frame.ctx, target, strategy, callback=True)["mode"] != "required":
-        return unknown
-    callback = builder.ev.deref(builder.ev.ev(args[-1], frame.ctx))
     if not isinstance(callback, FuncV) or callback.file.rel != function.file.rel or not (
             function.node.start_byte < callback.node.start_byte < callback.node.end_byte < function.node.end_byte):
         return unknown
@@ -225,7 +232,7 @@ def analyze(builder, function, auth_errors=None):
     uncertain_wrapper = (function.is_bound or callback.is_bound
                          or reassigned_binding(builder.ev, declaration.child_by_field_name("name"), frame.ctx)
                          or auth_errors is not None and (function.file.rel, function.node.id) in auth_errors.uncertain_wrappers)
-    if login_calls and uncertain_wrapper:
+    if (login_calls or verification is not None) and uncertain_wrapper:
         return unknown
     predicate_sources = {}
 
@@ -329,12 +336,48 @@ def analyze(builder, function, auth_errors=None):
         successful = success == {"login_success", "login_reject"}
     else:
         successful = bool(success) and success <= {"next", "response"}
-    if successful and missing == failed == inconsistent == {"reject"}:
+    if successful and failed == inconsistent == {"reject"} and (verification is not None or missing == {"reject"}):
         mode = "required"
     elif missing == {"next"} and successful and not (
             "unknown" in failed or "unknown" in inconsistent):
         mode = "optional"
     else:
         return unknown
-    return {"mode": mode, "conditions": ["request_ends_without_credential"] if mode == "required" else [],
+    return {"mode": mode, "requires_framework_objects": verification is not None,
+            "conditions": ["request_ends_without_credential"] if mode == "required" else ["credential_branch_skipped"] if mode == "optional" else [],
             "checks": [{"file": file, "line": line, "kind": kind} for file, line, kind in sorted(checks)]}
+
+
+def verifier_callback(builder, function, frame):
+    """Recognize a linear jsonwebtoken.verify call; share the callback outcome proof with Passport."""
+    from .express_helper_auth import stable_namespace, statements, unwrap
+    nodes = statements(function.node.child_by_field_name("body"))
+    if not nodes or function.is_bound or any(c.type in {"async", "*"} for c in function.node.children):
+        return None
+    aliases = {}
+    for declaration in nodes[:-1]:
+        if declaration.type != "lexical_declaration" or declaration.children[0].type != "const":
+            return None
+        for item in declaration.named_children:
+            name, value = item.child_by_field_name("name"), item.child_by_field_name("value")
+            if name is None or name.type != "identifier" or value is None or builder.ha.validation_binding_written(name, function.file):
+                return None
+            origin = tuple(builder.ha.req_root(value, frame) or ())
+            if origin not in {("headers", "authorization")}:
+                return None
+            aliases[text(name, function.file.src)] = origin
+    call = nodes[-1]
+    if call.type in {"expression_statement", "return_statement"}:
+        call = unwrap(next(iter(call.named_children), None))
+    if call is None or call.type != "call_expression":
+        return None
+    target = builder.ha.request_header_callee(call.child_by_field_name("function"), frame)
+    args = builder.ev.args_of(call)
+    if (not isinstance(target, ExtV) or (target.module, target.path) != ("jsonwebtoken", ("verify",))
+            or len(args) != 3 or args[-1].type not in {"arrow_function", "function_expression"}
+            or string_value(args[1], function.file.src) is None or not stable_namespace(builder, "jsonwebtoken")):
+        return None
+    origin = aliases.get(text(args[0], function.file.src)) or tuple(builder.ha.req_root(args[0], frame) or ())
+    if origin != ("headers", "authorization"):
+        return None
+    return call, builder.ev.deref(builder.ev.ev(args[-1], frame.ctx))

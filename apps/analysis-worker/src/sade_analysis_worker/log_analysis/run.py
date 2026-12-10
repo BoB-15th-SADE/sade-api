@@ -213,6 +213,16 @@ BASE = _base_sql()
 # made-up methods sent by scanners are not APIs.
 HTTP_METHODS = "'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'"
 COMPLETE = f"api_service != '' AND method IN ({HTTP_METHODS}) AND startsWith(path, '/')"
+# Inventory excludes a request with no service. Retain only its method/path template
+# as a blocker for an absence judgment, never as a call to any particular service.
+UNASSIGNED_LIMIT = 1000
+UNASSIGNED_ROUTES = f"""
+SELECT DISTINCT l.`http.request.method` AS method, l.`url.path` AS path
+FROM logs AS l FINAL
+WHERE l.`service.name` = '' AND l.`network.direction` != 'egress'
+  AND method IN ({HTTP_METHODS}) AND startsWith(path, '/')
+LIMIT {UNASSIGNED_LIMIT + 1}
+"""
 WINDOW = "SELECT count() AS n, toString(min(`@timestamp`)) AS first, toString(max(`@timestamp`)) AS last FROM logs FINAL"
 MAX_BODY_SHAPES = 10
 MAX_WRITERS = 20
@@ -260,11 +270,14 @@ def inventory_sql(scope: str = "true", include_priority: bool = False, routes: b
     `routes`: sade.logs has http.route (ROUTE_COLUMNS_READY), so a service's own rows use it as their path.
     `auth`: sade.logs has sade.auth (AUTH_COLUMN_READY): rows whose request carried credentials or did not, counted
     per row (uploaded proxy logs say it; other inputs leave it empty and count neither)."""
-    base = BASE_ROUTES if routes else BASE
+    fields = "l.`http.route` AS route, l.`url.path` AS raw_path," if routes else ""
+    deployment = "l.`deployment.environment.name`" if routes else "''"
+    # A proxy's environment belongs to the proxy, even if it names the target service.
+    fields += f"""if(observer = 1 AND NOT answered AND l.`service.name` != '',
+                     {deployment}, '') AS usage_environment,"""
+    base = _base_sql(fields)
     evidence = ""
     if include_priority:
-        fields = "l.`http.route` AS route, l.`url.path` AS raw_path," if routes else ""
-        deployment = "l.`deployment.environment.name`" if routes else "''"
         access_event = "l.`sade.access_event`" if access else "''"
         auth_seen = "l.`sade.auth`" if auth else "''"
         # Both labels and priority metadata come from this physical log row. A gateway or caller's
@@ -280,6 +293,9 @@ def inventory_sql(scope: str = "true", include_priority: bool = False, routes: b
                 if(access_context = '', deployment_label, access_label), '') AS priority_environment,""")
         evidence = (", groupArray((priority_metadata, event_id, log_source, toString(ts), ip, priority_environment)) AS priority_events"
                     ", countIf(auth_seen = 'credential') AS auth_credential, countIf(auth_seen = 'none') AS auth_none")
+    # A conflicting operator-declared app/gateway context invalidates this aggregate's assignment.
+    env_column = ("if(countIf(priority_environment != usage_environment) > 0, '', usage_environment)"
+                  if include_priority and access else "usage_environment")
     rows = (f"SELECT * REPLACE ({OWN_ROUTE} AS path) FROM (SELECT * FROM ({base}) WHERE {COMPLETE})"
             if routes else f"SELECT *, path AS raw_path FROM ({base}) WHERE {COMPLETE}")
     return f"""
@@ -289,7 +305,7 @@ kinds AS (
          countIf(observer = 1) > 0 AS own, countIf(observer = 1 AND {HAS_ID}) > 0 AS own_ids,
          countIf(observer = 2) > 0 AS gwy, countIf(observer = 2 AND {HAS_ID}) > 0 AS gwy_ids
   FROM b GROUP BY api_service)
-SELECT api_service AS service, method, path, status, observer AS observed, mode, answered AS gateway_answered,
+SELECT api_service AS service, method, path, status, observer AS observed, mode, answered AS gateway_answered, {env_column} AS environment,
        /* Rows of one request: the same http.request.id and the same path as logged. The path matters once a route
           groups many paths: a request counter that starts again with the process (Fastify req-1, req-2, ...)
           gives two requests the same ID. */
@@ -319,7 +335,7 @@ FROM (
       'guess') AS mode
   FROM b LEFT JOIN kinds USING (api_service))
 WHERE {scope}
-GROUP BY service, method, path, status, observed, mode, gateway_answered
+GROUP BY service, method, path, status, observed, mode, gateway_answered, usage_environment
 """
 
 
@@ -400,7 +416,7 @@ PAIRS_FOR_SERVICE = pairs_sql("service = {service:String}")
 # vanished and nginx with another service.type drew clients -> nginx and clients -> order side by side):
 #   - a gateway (or a proxy that shares its span with the service behind it) keeps its name and gets one line
 #     gateway -> upstream per request it passed on (GATEWAY_LINES);
-#   - the requests a service behind a gateway logged itself are not first requests (BEHIND_GATEWAY);
+#   - behind a gateway, suppress traced backend copies and reconcile untraced ingress against forwarding counts;
 #   - a row with no service.name is read as host.name's, without a pod suffix;
 #   - a proxy row is neither the parent nor the child of a trace line.
 ROWS = f"({BASE})"
@@ -432,7 +448,8 @@ WHERE child.parent_id != '' AND child.trace_id != '' AND src != '' AND dst != ''
 GROUP BY src, dst
 """
 GATEWAY_LINES = f"""
-SELECT svc AS src, upstream AS dst, count() AS n
+SELECT svc AS src, upstream AS dst, count() AS n,
+       uniqExactIf((trace_id, span_id), is_front AND trace_id != '' AND span_id != '') AS paired_traced
 FROM {ROWS} WHERE gw AND src != '' AND dst != '' AND src != dst GROUP BY src, dst
 """
 # Requests a service received: rows with a path. An application log line that only carries a trace (kept by the
@@ -445,10 +462,13 @@ SELECT svc, ip,
        parent_id != '' AND ((trace_id, parent_id) IN (SELECT `trace.id`, `span.id` FROM logs FINAL WHERE `span.id` != '')
          OR (trace_id, svc) IN (SELECT trace_id, api_service FROM {ROWS} WHERE observer IN (2, 3) AND trace_id != ''))
          AS has_parent,
-       trace_id != '' AS has_trace, count() AS n
+       trace_id != '' AS has_trace,
+       NOT gw AND has_trace AND svc IN ({BEHIND_GATEWAY}) AS behind_gateway,
+       behind_gateway AND (trace_id, svc) IN
+           (SELECT trace_id, upstream FROM {ROWS} WHERE gw AND trace_id != '') AS forwarded,
+       count() AS n
 FROM {ROWS} WHERE NOT egress AND svc != '' AND path != ''
-  AND NOT (NOT gw AND svc IN ({BEHIND_GATEWAY}))
-GROUP BY svc, ip, has_parent, has_trace
+GROUP BY svc, ip, has_parent, has_trace, behind_gateway, forwarded
 """
 
 
@@ -486,6 +506,7 @@ def run(conn) -> str | None:
         log.warning("more than %d route observations; the oldest are left out", ROUTE_OBSERVATIONS_MAX)
         route_observations = route_observations[:ROUTE_OBSERVATIONS_MAX]
     access_events = query(ACCESS_EVENTS) if access else []
+    unassigned = query(UNASSIGNED_ROUTES) if has_logs else []
     prefixes = aggregate.gateway_prefixes(query(PAIRS))
     inv_rows = aggregate.choose_rows(raw_rows, prefixes)
     # ID positions counted over the rows the Inventory counts (path_counts learns them from the same rows).
@@ -499,6 +520,13 @@ def run(conn) -> str | None:
     with conn.transaction():
         job_id = next_job_id(conn)
         inventory = aggregate.inventory(job_id, window, inv_rows, aggregate.label_rows(inv_rows), ips, rules)
+        if not routes:
+            inventory.pop("sade.environment_usage_version", None)  # legacy storage cannot record the label
+        if unassigned:
+            paths = {(r["method"], aggregate.path_template(r["path"])) for r in unassigned[:UNASSIGNED_LIMIT]}
+            inventory["sade.unassigned_routes"] = [{"method": m, "path_template": p} for m, p in sorted(paths)]
+            if len(unassigned) > UNASSIGNED_LIMIT:
+                inventory["sade.unassigned_routes_truncated"] = True
         if answered:
             inventory["sade.gateway_answered"] = aggregate.gateway_answered(answered)
         if route_observations:

@@ -86,13 +86,15 @@ class ApiFilters:
 # result.inventory for Flow and API details, but the list and every count leave them out unless asked:
 # - gateway_probe: a request the gateway answered itself for a path no code or spec declares (a scanner probe);
 # - external_target: a call our services made to a host outside them (Flow's External edge reads these).
-ROW_KINDS = ("api", "gateway_probe", "external_target")
+ROW_KINDS = ("api", "gateway_probe", "external_target", "observation")
 HIDDEN_KINDS = ROW_KINDS[1:]
-_FLAG_SQL = {kind: f"COALESCE((payload ->> 'sade.{kind}')::boolean, false)" for kind in HIDDEN_KINDS}
+_FLAG_SQL = {kind: f"COALESCE((payload ->> 'sade.{kind}')::boolean, false)" for kind in ("gateway_probe", "external_target")}
+_FLAG_SQL["observation"] = "(payload ->> 'sade.observation_reason') IS NOT NULL"
 # One kind per row; a row that is both is an external target.
-ROW_KIND_SQL = (f"CASE WHEN {_FLAG_SQL['external_target']} THEN 'external_target'"
-                f" WHEN {_FLAG_SQL['gateway_probe']} THEN 'gateway_probe' ELSE 'api' END")
-LISTED_SQL = "NOT (" + " OR ".join(_FLAG_SQL.values()) + ")"
+ROW_KIND_SQL = (f"COALESCE(payload ->> 'sade.row_kind', CASE WHEN {_FLAG_SQL['external_target']} THEN 'external_target'"
+                f" WHEN {_FLAG_SQL['observation']} THEN 'observation'"
+                f" WHEN {_FLAG_SQL['gateway_probe']} THEN 'gateway_probe' ELSE 'api' END)")
+LISTED_SQL = f"({ROW_KIND_SQL} = 'api')"
 
 
 _LABELS_SQL = "COALESCE(payload -> 'sade.sensitive_labels', '[]'::jsonb)"
@@ -122,8 +124,7 @@ class SortKey:
 
 # models.api_state `value` in SQL, for the list filter, the sort and the counts.
 STATE_SQL = (
-    "CASE WHEN payload -> 'sade.usage' ->> 'reason' = 'not_called' THEN 'zombie'"
-    " WHEN status = 'shadow' OR (status = 'not_in_spec' AND payload -> 'sade.usage' ->> 'reason' = 'ok') THEN 'shadow'"
+    "CASE WHEN payload ->> 'sade.state_value' IN ('shadow', 'zombie') THEN payload ->> 'sade.state_value'"
     " ELSE 'none' END"
 )
 STATES = ("shadow", "zombie", "none")
@@ -431,10 +432,13 @@ def api_facets(conn: psycopg.Connection, run_id: str) -> dict[str, list[dict[str
         " SELECT 'usage', payload -> 'sade.usage' ->> 'reason', count(*) FROM result.inventory"
         f"  WHERE run_id = %(run)s AND {LISTED_SQL} AND payload -> 'sade.usage' ->> 'reason' IS NOT NULL GROUP BY 2"
         " UNION ALL"
+        " SELECT 'observation_reasons', payload ->> 'sade.observation_reason', count(*) FROM result.inventory"
+        f" WHERE run_id = %(run)s AND {ROW_KIND_SQL} = 'observation' AND payload ->> 'sade.observation_reason' IS NOT NULL GROUP BY 2"
+        " UNION ALL"
         f" SELECT 'kinds', {ROW_KIND_SQL}, count(*) FROM result.inventory WHERE run_id = %(run)s GROUP BY 2",
         {"run": run_id},
     ).fetchall()
-    out: dict[str, list[dict[str, Any]]] = {"labels": [], "methods": [], "usage": [], "kinds": []}
+    out: dict[str, list[dict[str, Any]]] = {"labels": [], "methods": [], "usage": [], "kinds": [], "observation_reasons": []}
     for row in sorted(rows, key=lambda r: (-r["count"], r["value"])):
         out[row["kind"]].append({"value": row["value"], "count": row["count"]})
     return out
@@ -483,7 +487,7 @@ def list_services(
         "SELECT s.service, s.payload, c.apis, c.sensitive_apis, c.shadow FROM result.service s"
         " CROSS JOIN LATERAL (SELECT count(*) AS apis,"
         "   count(*) FILTER (WHERE i.has_sensitive) AS sensitive_apis,"
-        "   count(*) FILTER (WHERE i.status = 'shadow') AS shadow"
+        "   count(*) FILTER (WHERE i.payload ->> 'sade.state_value' = 'shadow') AS shadow"
         f"   FROM result.inventory i WHERE i.run_id = s.run_id AND i.service = s.service AND {LISTED_SQL}) c"
         " WHERE s.run_id = %(run)s AND (%(last)s::text IS NULL OR s.service > %(last)s)"
         " ORDER BY s.service LIMIT %(limit)s",

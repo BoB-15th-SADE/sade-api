@@ -3,8 +3,8 @@
 import re
 
 from .next_auth import auth_evidence as source_evidence
-from .node_eval import ArrV, BudgetExceeded, CallV, Const, ExtV, FuncV, ObjV
-from .node_index import param_patterns, string_value, text
+from .node_eval import ArrV, BudgetExceeded, CallV, Const, ExtV, FuncV, MemberV, ObjV
+from .node_index import FUNCTION_TYPES, param_patterns, string_value, text
 
 
 # These packages parse, validate or decorate a request without requiring a login.
@@ -49,12 +49,35 @@ def cookie_extractor(value):
     return None
 
 
-def library_policy(builder, descriptor):
+def library_policy(builder, descriptor, route=None):
     """Return a known policy, None for source functions, or unknown for opaque middleware."""
+    if descriptor.get("auth_registration_unresolved"):
+        return {"mode": "unknown", "conditions": ["express_registration_unresolved"]}
     value = descriptor.get("value")
     if isinstance(value, FuncV):
         return None
     result = {"mode": "unknown"}
+    if isinstance(value, CallV) and isinstance(value.callee, MemberV) and value.callee.prop == "unless":
+        base = value.callee.base
+        if (route is None or not isinstance(base, CallV) or not isinstance(base.callee, ExtV)
+                or base.callee.module != "express-jwt" or base.callee.path not in {(), ("expressjwt",), ("default",)}):
+            return result
+        args = builder.ev.args_of(value.node)
+        options = builder.ev.deref(builder.ev.ev(args[0], value.ctx)) if len(args) == 1 else None
+        if not isinstance(options, ObjV) or not options.complete or options.spreads:
+            return result
+        keys = options.props.keys() | options.cache.keys()
+        if keys != {"path"}:
+            return result
+        paths = builder.ev.deref(builder.ev.obj_get(options, "path"))
+        paths = paths.items if isinstance(paths, ArrV) and paths.complete and not getattr(paths, "membership_mutated", False) else [paths]
+        if not all(isinstance(path, Const) and isinstance(path.value, str) for path in paths):
+            return result
+        if "{" in route[1]:
+            return result
+        if any(path.value == route[1] for path in paths):
+            return {"mode": "anonymous"}
+        return library_policy(builder, {**descriptor, "value": base}, route)
     if not isinstance(value, CallV) or not isinstance(value.callee, ExtV):
         return result
     module, path = value.callee.module, value.callee.path
@@ -88,6 +111,8 @@ def library_policy(builder, descriptor):
         found = builder.ev.deref(builder.ev.obj_get(options, key))
         return found.value if isinstance(found, Const) and type(found.value) is bool else None
 
+    if module == "express-openid-connect" and path == ("requiresAuth",):
+        return {"mode": "required"} if not args else result
     if module in {"express-jwt", "express-oauth2-jwt-bearer"} and path in {
             (), ("default",), ("expressjwt",), ("auth",)}:
         key = "credentialsRequired" if module == "express-jwt" else "authRequired"
@@ -102,6 +127,8 @@ def library_policy(builder, descriptor):
                 return result
         if required is not None:
             result = {"mode": "required" if required else "optional", "scheme": scheme}
+            if not required:
+                result["conditions"] = ["credential_branch_skipped"]
         return result
     if module == "passport" and path == ("authenticate",) and args:
         # A custom callback or a forwarded authentication error can transfer control.
@@ -111,14 +138,20 @@ def library_policy(builder, descriptor):
             options = builder.ev.deref(builder.ev.ev(args[1], value.ctx))
             if not isinstance(options, ObjV) or not passive(options) or option(1, "failWithError", False) is not False:
                 return result
+        if descriptor.get("kind") == "federated_login":
+            return {"mode": "anonymous", "conditions": ["federated_login"]}
         from .passport_strategies import strategy_policy
-        return strategy_policy(builder.ev, value.node, value.ctx, value.callee, builder.ev.ev(args[0], value.ctx))
+        policy = strategy_policy(builder.ev, value.node, value.ctx, value.callee, builder.ev.ev(args[0], value.ctx))
+        if policy["mode"] == "optional":
+            policy["conditions"] = ["credential_branch_skipped"]
+        return policy
     return result
 
 
 def framework_origin_policy(builder, policy, previous_sources):
     if policy.get("requires_framework_objects") or policy.get("requires_original_business_data"):
         members = {"body", "query", "params", "headers", "cookies", "signedCookies", "get", "header", "[computed]"} if policy.get("requires_original_business_data") else None
+        members = policy.get("protected_request_members", members)
         conditions = set().union(*(source_changes_framework_objects(builder, f, request_members=members) for f in previous_sources))
         if conditions:
             return {**policy, "mode": "unknown", "conditions": sorted(
@@ -150,16 +183,16 @@ def source_changes_framework_objects(builder, function, *, request_members=None)
     return changes
 
 
-def analyze(builder, handler, middleware, auth_errors=None):
+def analyze(builder, handler, middleware, auth_errors=None, *, route=None):
     declarations, checks, conditions = [], [], set()
     modes = []
     protected = False
     previous_sources = []
     for descriptor in middleware:
         function = descriptor.get("func")
-        policy = library_policy(builder, descriptor)
+        policy = library_policy(builder, descriptor, route)
         if policy is None:
-            policy = source_policy(builder, function, auth_errors, middleware=True)
+            policy = source_policy(builder, function, auth_errors, middleware=True, open_path=True)
         policy = framework_origin_policy(builder, policy, previous_sources)
         mode = policy["mode"]
         modes.append(mode)
@@ -184,7 +217,7 @@ def analyze(builder, handler, middleware, auth_errors=None):
             previous_sources.append(function)
     if not protected:
         if isinstance(handler, FuncV):
-            policy = source_policy(builder, handler, auth_errors)
+            policy = source_policy(builder, handler, auth_errors, open_path=True)
             policy = framework_origin_policy(builder, policy, previous_sources)
             modes.append(policy["mode"])
             checks.extend(policy.get("checks", []))
@@ -192,12 +225,10 @@ def analyze(builder, handler, middleware, auth_errors=None):
             if policy["mode"] != "anonymous":
                 declarations.append({"name": handler.name or "handler", "values": [],
                                      "source": {"file": handler.file.rel, "line": handler.node.start_point.row + 1}})
-        else:
+        elif not any(d.get("value") is handler and d.get("authentication_mode") == "anonymous" for d in middleware):
             modes.append("unknown")
     mode = "required" if protected else "unknown" if "unknown" in modes else "required" if "required" in modes else (
         "optional" if "optional" in modes else "anonymous")
-    if mode == "optional":
-        conditions.add("credential_branch_skipped")
     if mode == "unknown":
         conditions.add("express_access_unresolved")
     unique = {(c["file"], c["line"], c["kind"]): c for c in checks}
@@ -233,14 +264,14 @@ def openapi_security(builder, handler, middleware, evidence, auth_errors=None):
     # An extra source guard or unread handler can impose another, unmodelled requirement.
     if not isinstance(handler, FuncV):
         return unresolved
-    policy = source_policy(builder, handler, auth_errors)
+    policy = source_policy(builder, handler, auth_errors, open_path=True)
     policy = framework_origin_policy(builder, policy, [d["func"] for d in middleware if isinstance(d.get("func"), FuncV)])
     if policy["mode"] != "anonymous" or groups == [[]]:
         return unresolved
     return {"mode": mode, "requirements": groups}
 
 
-def source_policy(builder, function, auth_errors=None, *, middleware=False):
+def source_policy(builder, function, auth_errors=None, *, middleware=False, open_path=False):
     from .passport_callback import analyze as callback_policy
     policy = callback_policy(builder, function, auth_errors)
     if policy is not None:
@@ -254,13 +285,119 @@ def source_policy(builder, function, auth_errors=None, *, middleware=False):
         if policy["mode"] == "unknown":
             # Preserve observed reads while keeping this stronger control-flow proof unresolved.
             try:
-                observed, _ = source_evidence(builder.a, builder.ha, [(function, set())], open_path=True,
-                                              express=True, express_middleware=middleware)
+                observed, _ = source_evidence(builder.a, builder.ha, [(function, set())], open_path=open_path,
+                                              express=True, express_middleware=middleware, express_errors=auth_errors)
             except BudgetExceeded:
                 return {**policy, "conditions": ["express_source_budget_exceeded"]}
             policy = {**policy, "checks": observed.get("checks", []), "conditions": sorted(
                 (set(observed.get("conditions", [])) - {"request_ends_without_credential"}) | set(policy.get("conditions", [])))}
         return policy
-    policy, _ = source_evidence(builder.a, builder.ha, [(function, set())], open_path=True,
-                                express=True, express_middleware=middleware)
+    policy, _ = source_evidence(builder.a, builder.ha, [(function, set())], open_path=open_path,
+                                express=True, express_middleware=middleware, express_errors=auth_errors)
+    if positive_session_guard(builder, function):
+        return {**policy, "mode": "required", "requires_framework_objects": True,
+                "protected_request_members": {"isAuthenticated", "user", "session", "auth", "[computed]"},
+                "conditions": ["session_or_token", "request_ends_without_credential"],
+                "checks": [*policy.get("checks", []), {"file": function.file.rel,
+                           "line": function.node.start_point.row + 1, "kind": "credential_check"}]}
+    if policy["mode"] == "optional":
+        if credential_free_continuation(builder, function, middleware=middleware):
+            policy["conditions"] = sorted(set(policy.get("conditions", [])) | {"credential_branch_skipped"})
+        else:
+            policy = {**policy, "mode": "unknown", "conditions": sorted(
+                set(policy.get("conditions", [])) | {"express_credential_free_path_unresolved"})}
     return policy
+
+
+def credential_free_continuation(builder, function, *, middleware):
+    """Prove a simple source function reaches next()/a success response without a credential."""
+    if not isinstance(function, FuncV) or function.is_bound:
+        return False
+    params = param_patterns(function.node)
+    writes = builder.ha.validation_writes(function.file, members=False)
+    if any(p is None or p.type != "identifier" or default is not None
+           or any(key in writes for key in builder.ha.validation_bindings(p, function.file, follow_aliases=False)) for _, p, _, default, _ in params):
+        return False
+    frame = builder.ha.frame_for(function)
+    src = function.file.src
+
+    def passive(node):
+        if node is None or node.type in FUNCTION_TYPES | {
+                "throw_statement", "new_expression", "assignment_expression", "augmented_assignment_expression",
+                "update_expression", "await_expression", "yield_expression", "spread_element"}:
+            return False
+        builder.ev.tick()
+        if node.type == "call_expression":
+            fn = node.child_by_field_name("function")
+            args = builder.ev.args_of(node)
+            return (fn is not None and fn.type == "member_expression"
+                    and text(fn.child_by_field_name("object"), src) in frame.req
+                    and text(fn.child_by_field_name("property"), src) in {"get", "header"}
+                    and len(args) == 1 and string_value(args[0], src) is not None)
+        return all(passive(child) for child in node.named_children if child.type != "comment")
+
+    def preparation(node):
+        if node.type == "statement_block":
+            return all(preparation(child) for child in node.named_children if child.type != "comment")
+        if node.type == "if_statement":
+            return (passive(node.child_by_field_name("condition"))
+                    and preparation(node.child_by_field_name("consequence"))
+                    and (node.child_by_field_name("alternative") is None
+                         or preparation(node.child_by_field_name("alternative"))))
+        if node.type == "expression_statement" and node.named_children:
+            expr = node.named_children[0]
+            if expr.type == "assignment_expression":
+                target = expr.child_by_field_name("left")
+                return (target is not None and target.type == "member_expression"
+                        and text(target.child_by_field_name("object"), src) in frame.req
+                        and text(target.child_by_field_name("property"), src) == "user"
+                        and passive(expr.child_by_field_name("right")))
+        return node.type in {"lexical_declaration", "variable_declaration", "expression_statement", "empty_statement"} and passive(node)
+
+    body = function.node.child_by_field_name("body")
+    statements = [c for c in body.named_children if c.type != "comment"] if body is not None and body.type == "statement_block" else [body]
+    if not statements or statements[-1] is None or not all(preparation(n) for n in statements[:-1]):
+        return False
+    expr = statements[-1]
+    if expr.type in {"return_statement", "expression_statement"}:
+        expr = next((c for c in expr.named_children if c.type != "comment"), None)
+    if expr is None or expr.type != "call_expression":
+        return False
+    fn = expr.child_by_field_name("function")
+    if middleware:
+        return fn is not None and fn.type == "identifier" and text(fn, src) in frame.nxt and not builder.ev.args_of(expr)
+    from .passport_callback import response_kind
+    return response_kind(builder, expr, src, frame.res, passive) == "response"
+
+
+def positive_session_guard(builder, function):
+    """`if (req.isAuthenticated()) return next(); res.redirect('/login')` ends the missing-session path."""
+    from .express_helper_auth import statements, returned, unwrap
+    from .passport_callback import response_kind
+    if not isinstance(function, FuncV) or function.is_bound:
+        return False
+    frame = builder.ha.frame_for(function)
+    nodes = statements(function.node.child_by_field_name("body"))
+    if len(nodes) != 2 or nodes[0].type != "if_statement" or nodes[0].child_by_field_name("alternative") is not None:
+        return False
+    test = unwrap(nodes[0].child_by_field_name("condition"))
+    call = returned(nodes[0].child_by_field_name("consequence"))
+    if test is None or test.type != "call_expression" or call is None or call.type != "call_expression":
+        return False
+    fn = test.child_by_field_name("function")
+    dispatch = call.child_by_field_name("function")
+    src = function.file.src
+    if (fn is None or fn.type != "member_expression" or text(fn.child_by_field_name("object"), src) not in frame.req
+            or text(fn.child_by_field_name("property"), src) != "isAuthenticated" or builder.ev.args_of(test)
+            or dispatch is None or dispatch.type != "identifier" or text(dispatch, src) not in frame.nxt
+            or builder.ev.args_of(call)):
+        return False
+    if any(p is None or p.type != "identifier" or default is not None or builder.ha.validation_binding_written(p, function.file)
+           for _, p, _, default, _ in param_patterns(function.node)):
+        return False
+    denial = nodes[1]
+    if denial.type not in {"expression_statement", "return_statement"}:
+        return False
+    expression = next(iter(denial.named_children), None)
+    return expression is not None and response_kind(builder, expression, src, frame.res,
+            lambda n: n.type in {"string", "number"}) == "credential_check"

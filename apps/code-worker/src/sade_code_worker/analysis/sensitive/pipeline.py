@@ -11,7 +11,7 @@ from .extraction import extract
 from .rules import classify, validate_config, safe_key
 from .mapping import mapping_payload
 
-ENGINE_VERSION = "sade-code-sensitive-1.0.11"
+ENGINE_VERSION = "sade-code-sensitive-1.0.13"
 
 
 def analyze(bundle, rules, analysis_at, *, on_progress=None):

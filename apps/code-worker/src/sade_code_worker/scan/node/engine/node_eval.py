@@ -17,6 +17,11 @@ from .node_index import (text, line_of, string_value, param_patterns, pattern_na
 HTTP_VERBS = ('get', 'post', 'put', 'patch', 'delete', 'options', 'head', 'all')
 ROUTER_METHODS = set(HTTP_VERBS) | {'use', 'route', 'param'}
 EXPRESS_MODULES = {'express', 'express-promise-router', 'express-async-router'}
+FEDERATED_STRATEGIES = {
+    'passport-google-oauth20': 'google', 'passport-oauth2': 'oauth2', 'passport-openidconnect': 'openidconnect',
+    'passport-saml': 'saml', '@node-saml/passport-saml': 'saml', 'passport-github2': 'github',
+    'passport-facebook': 'facebook',
+}
 MAX_DEPTH = 14
 MAX_STEPS = 400_000
 MAX_ARRAY_ITERATIONS = 200
@@ -348,6 +353,7 @@ class Evaluator:
         self.modified_jwt_constructors = set()
         self.modified_jwt_extractors = set()
         self.module_loads = {}
+        self.passport_strategies = {}
         self.startup_entries = {}
         self.startup_packages = set()
         self.evaluated_modules = set()
@@ -2559,6 +2565,16 @@ class Evaluator:
     # ---------- framework calls ----------
     def ext_call(self, callee, node, args, ctx):
         mod, path = callee.module, callee.path
+        if mod == 'passport' and path == ('use',) and self.from_entry and args:
+            strategy = self.deref(self.ev(args[-1], ctx))
+            constructor = strategy.callee if isinstance(strategy, CallV) and strategy.new else None
+            package = (constructor.module if isinstance(constructor, ExtV)
+                       and constructor.path in ((), ('Strategy',)) else None)
+            name = self.ev(args[0], ctx) if len(args) == 2 else Const(
+                'jwt' if package == 'passport-jwt' else FEDERATED_STRATEGIES.get(package))
+            scope = self.ix.package_of(ctx.file.rel)
+            key = name.value if isinstance(name, Const) and isinstance(name.value, str) else None
+            self.passport_strategies.setdefault((scope, key), set()).add(None if ctx.conditions else package)
         if (mod, path) == ('global', ('Object', 'assign')) and args:
             receiver = self.deref(self.ev(args[0], ctx))
             if isinstance(receiver, ExtV) and receiver.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
@@ -2730,6 +2746,9 @@ class Evaluator:
             self.record(router, 'use', 'use', [], node, vals, ctx)
             return RouterV(router)
         if method == 'param':
+            if args:
+                self.record(router, 'param', 'param', self.path_values(args[0], self.ev(args[0], ctx), ctx),
+                            node, [(a, self.ev(a, ctx)) for a in args[1:]], ctx)
             return RouterV(router)
         if method in ('listen', 'set', 'enable', 'disable', 'engine', 'disable'):
             if method == 'listen' and self.collect_startup:

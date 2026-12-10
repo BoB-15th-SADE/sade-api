@@ -74,3 +74,19 @@ def test_exhausted_conversion_marks_upload_failed(conn):
     assert conn.execute("SELECT conversion_status FROM staging.openapi_spec WHERE id=%s",
                         (row_id,)).fetchone()[0] == "failed"
     assert conn.execute("SELECT status FROM ops.jobs WHERE id=%s", (job_id,)).fetchone()[0] == "failed"
+
+
+def test_main_keeps_latest_and_pinned_official_scope_of_same_service(conn):
+    docs = []
+    for i in range(3):
+        identifier = uuid4()
+        doc = {"openapi": "3.1.0", "info": {"title": "ledger", "version": str(i)}, "paths": {}}
+        conn.execute("INSERT INTO staging.openapi_spec (id,status,source_ref,service,source,payload,created_at)"
+                     " VALUES (%s,'scanned','{}','ledger','upload',%s,now() + make_interval(days => %s))",
+                     (identifier, Jsonb(doc), i))
+        docs.append("staging.openapi_spec:" + str(identifier))
+    conn.execute("INSERT INTO ops.settings (version,payload) VALUES (2,%s)", (Jsonb({"deployment_scopes": [
+        {"service": "ledger", "environment": "north", "official_spec_ref": docs[0], "official_path_prefix": "/v1"}
+    ]}),))
+    loaded = read_main(conn, run_id="scoped")
+    assert [u.input_ref for u in loaded.inputs.spec_uploads] == [docs[2], docs[0]]

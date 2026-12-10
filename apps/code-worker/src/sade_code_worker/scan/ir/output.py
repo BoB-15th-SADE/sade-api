@@ -180,6 +180,12 @@ def _add(analysis, link, context, issues: list) -> bool:
             "evidence": [{"file": where.file, "line": where.line}], "via": list(call.via or []),
             "http_call": {"method": call.method, "path": link.path if call.path_known else None,
                           **({"library": call.library} if call.library else {})}}
+    if call.conditional:
+        edge["conditional_call"] = True
+    for location in call.evidence:
+        item = {"file": location.file, "line": location.line}
+        if item not in edge["evidence"]:
+            edge["evidence"].append(item)
     if call.entry_api:
         edge["entry_api"] = call.entry_api
         if call.after_response:

@@ -121,6 +121,7 @@ class _Rule:
     match: Callable[[str, str], bool]
     rewrite: Rewrite
     length: int
+    coverage_route: "GatewayRoute | None" = None
     source: str | None = None  # route edges: the gateway service that forwards; settings rules name none
 
 
@@ -195,12 +196,14 @@ class LogPathRewriter:
     @classmethod
     def build(cls, settings: Mapping[str, Any], code_flow: Mapping[str, Any] | None, group: Callable[[str], str]) -> "LogPathRewriter":
         settings_rules = []
-        for rule in settings.get("gateway_rules") or []:
-            prefix, target = rule.get("prefix"), rule.get("rewrite_to")
+        for reverse in settings_gateway_routes(settings, group):
+            route = reverse.edge["route"]
+            prefix, target = route["match"]["path"], route["rewrite"]["to"]
             if not prefix or target is None:
                 continue
             settings_rules.append(
-                _Rule(group(rule["service"]), lambda method, path, m=_segment_prefix(prefix): m(path), _replace_prefix(prefix.rstrip("/"), target), len(prefix))
+                _Rule(reverse.target, lambda method, path, m=_segment_prefix(prefix): m(path),
+                        _replace_prefix(prefix.rstrip("/"), target), len(prefix), reverse)
             )
 
         route_rules = []
@@ -226,7 +229,12 @@ class LogPathRewriter:
 
             source = nodes.get(edge.get("from")) or {}
             source_group = group(source["name"]) if source.get("kind") == "service" and source.get("name") else None
-            route_rules.append(_Rule(group(target["name"]), matcher, rewrite, len(match.get("path") or ""), source_group))
+            reverse = GatewayRoute(source_group, group(target["name"]), edge) if source_group else None
+            if (edge.get("resolution") != "resolved" or not reverse or reverse.host or reverse.conditions
+                    or route.get("rewrite", {}).get("kind") == "set_path"):
+                reverse = None
+            route_rules.append(_Rule(group(target["name"]), matcher, rewrite, len(match.get("path") or ""),
+                                     reverse, source_group))
         return cls(settings_rules, route_rules)
 
     def candidates(self, service_group: str, method: str, path: str) -> list[Rewrite]:
@@ -238,6 +246,14 @@ class LogPathRewriter:
                 best = max(matching, key=lambda r: r.length)  # max keeps the first on ties
                 found.append(best.rewrite)
         return found
+
+    def coverage_rule(self, source: str, method: str, path: str) -> _Rule | None:
+        """Use unambiguous forwarding rules for gateway coverage."""
+        candidates = [r for rules in self._groups for r in rules
+                      if r.service != source and r.source in (None, source) and r.match(method, path)]
+        if len(candidates) == 1 and candidates[0].coverage_route:
+            return candidates[0]
+        return None
 
     def forwards(self, source_group: str, method: str, path: str) -> list[tuple[str, Rewrite, str]]:
         """(target service, rewrite, `settings` | `route`) for a log path that another service recorded on the way

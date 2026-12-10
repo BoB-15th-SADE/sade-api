@@ -910,6 +910,13 @@
               }
             ]
           },
+          "deployment_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentEvidence"
+            },
+            "title": "Deployment Evidence",
+            "type": "array"
+          },
           "exposure": {
             "enum": [
               "public",
@@ -1018,6 +1025,25 @@
               }
             ],
             "title": "Mismatch"
+          },
+          "observation_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "only_404_405",
+                  "static_mount",
+                  "framework_doc",
+                  "unsupported_method",
+                  "static_file",
+                  "scanner_probe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Reason"
           },
           "owner_assignment": {
             "$ref": "#/components/schemas/OwnerAssignment"
@@ -1135,9 +1161,11 @@
           "reachable",
           "gateway_bypass",
           "usage",
+          "observation_reason",
           "gateway_probe",
           "history",
           "state",
+          "deployment_evidence",
           "path_key",
           "exposure_from",
           "external_paths",
@@ -1173,6 +1201,13 @@
               "$ref": "#/components/schemas/FacetValue"
             },
             "title": "Methods",
+            "type": "array"
+          },
+          "observation_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            },
+            "title": "Observation Reasons",
             "type": "array"
           },
           "usage": {
@@ -1574,6 +1609,25 @@
             "title": "Method",
             "type": "string"
           },
+          "observation_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "only_404_405",
+                  "static_mount",
+                  "framework_doc",
+                  "unsupported_method",
+                  "static_file",
+                  "scanner_probe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Reason"
+          },
           "path_template": {
             "title": "Path Template",
             "type": "string"
@@ -1676,6 +1730,7 @@
           "reachable",
           "gateway_bypass",
           "usage",
+          "observation_reason",
           "gateway_probe",
           "history",
           "state"
@@ -2015,7 +2070,7 @@
         "type": "object"
       },
       "ApiState": {
-        "description": "Shadow or Zombie from the spec, code and logs of the API and its service (models.api_state). value null: neither.",
+        "description": "Mapper verdict from deployment evidence or the service log comparison.",
         "properties": {
           "basis": {
             "title": "Basis",
@@ -2043,6 +2098,27 @@
             },
             "title": "Missing",
             "type": "array"
+          },
+          "scope_status": {
+            "default": "unconfirmed",
+            "enum": [
+              "unconfirmed",
+              "mixed",
+              "assessed",
+              "service_logs"
+            ],
+            "title": "Scope Status",
+            "type": "string"
+          },
+          "service_log_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServiceLogWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "value": {
             "anyOf": [
@@ -3555,7 +3631,8 @@
                 "missing_or_invalid_ip",
                 "settings_unavailable",
                 "legacy_input",
-                "incomplete_ip_counts"
+                "incomplete_ip_counts",
+                "untraced_ingress_estimate"
               ],
               "type": "string"
             },
@@ -4982,6 +5059,184 @@
         "title": "DeleteCodeInventoriesInput",
         "type": "object"
       },
+      "DeploymentEvidence": {
+        "properties": {
+          "code_input_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Input Ref"
+          },
+          "code_service": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Service"
+          },
+          "deployed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed"
+          },
+          "deployment_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Ref"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "log_input_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Input Ref"
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObservationScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "official": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official"
+          },
+          "official_path_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Path Prefix"
+          },
+          "official_spec_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Spec Ref"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "registration_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Registration Refs",
+            "type": "array"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "shadow": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shadow",
+                  "zombie"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ScopedUsage"
+          },
+          "zombie": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zombie"
+          }
+        },
+        "required": [
+          "service",
+          "environment",
+          "usage"
+        ],
+        "title": "DeploymentEvidence",
+        "type": "object"
+      },
       "DeploymentRegistration": {
         "properties": {
           "artifact": {
@@ -5125,6 +5380,120 @@
           "deployment_repo"
         ],
         "title": "DeploymentRepositoryInput",
+        "type": "object"
+      },
+      "DeploymentScope": {
+        "additionalProperties": false,
+        "description": "Operator evidence for one service/environment, pinned to the selected input snapshots.",
+        "properties": {
+          "code_input_ref": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Input Ref"
+          },
+          "code_service": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Service"
+          },
+          "deployment_ref": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Ref"
+          },
+          "environment": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^\\S(.*\\S)?$",
+            "title": "Environment",
+            "type": "string"
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObservationScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "official_path_prefix": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^/\\S*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Path Prefix"
+          },
+          "official_spec_ref": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Official Spec Ref"
+          },
+          "registered_routes": {
+            "items": {
+              "$ref": "#/components/schemas/RegisteredRoute"
+            },
+            "maxItems": 10000,
+            "title": "Registered Routes",
+            "type": "array"
+          },
+          "service": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^\\S(.*\\S)?$",
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "environment"
+        ],
+        "title": "DeploymentScope",
         "type": "object"
       },
       "DetectedVsClosed": {
@@ -6222,6 +6591,17 @@
             ],
             "title": "Command"
           },
+          "conditional_call": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conditional Call"
+          },
           "file": {
             "anyOf": [
               {
@@ -6281,6 +6661,20 @@
               }
             ],
             "title": "Path"
+          },
+          "related_locations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceLocation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Locations"
           },
           "resolution": {
             "anyOf": [
@@ -6589,6 +6983,67 @@
         "title": "FrameworkRef",
         "type": "object"
       },
+      "GatewayCoverage": {
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "gateway": {
+            "title": "Gateway",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          }
+        },
+        "required": [
+          "gateway",
+          "path",
+          "environment",
+          "start",
+          "end",
+          "complete"
+        ],
+        "title": "GatewayCoverage",
+        "type": "object"
+      },
       "GatewayRule": {
         "additionalProperties": false,
         "properties": {
@@ -6677,7 +7132,6 @@
         "type": "object"
       },
       "HiddenCounts": {
-        "description": "Stored rows the inventory list and the other counts leave out (GET /apis?kind= shows them).",
         "properties": {
           "external_target": {
             "title": "External Target",
@@ -6685,6 +7139,11 @@
           },
           "gateway_probe": {
             "title": "Gateway Probe",
+            "type": "integer"
+          },
+          "observation": {
+            "default": 0,
+            "title": "Observation",
             "type": "integer"
           }
         },
@@ -7942,6 +8401,13 @@
       },
       "NextRoute": {
         "properties": {
+          "aliases": {
+            "items": {
+              "$ref": "#/components/schemas/NextRouteAlias"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "automatic_methods": {
             "items": {
               "enum": [
@@ -7992,6 +8458,69 @@
           "automatic_methods"
         ],
         "title": "NextRoute",
+        "type": "object"
+      },
+      "NextRouteAlias": {
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "file",
+          "line"
+        ],
+        "title": "NextRouteAlias",
+        "type": "object"
+      },
+      "ObservationScope": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "log_input_ref": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^\\S(.*\\S)?$",
+            "title": "Log Input Ref",
+            "type": "string"
+          },
+          "minimum_seconds": {
+            "exclusiveMinimum": 0.0,
+            "title": "Minimum Seconds",
+            "type": "integer"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "log_input_ref",
+          "start",
+          "end",
+          "minimum_seconds",
+          "complete"
+        ],
+        "title": "ObservationScope",
         "type": "object"
       },
       "OpenApiDocumentView": {
@@ -10761,6 +11290,30 @@
         "title": "ReachTable",
         "type": "object"
       },
+      "RegisteredRoute": {
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "maxLength": 32,
+            "pattern": "^[A-Za-z]+$",
+            "title": "Method",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^/\\S*$",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "path"
+        ],
+        "title": "RegisteredRoute",
+        "type": "object"
+      },
       "RegistrationChain": {
         "properties": {
           "commit": {
@@ -12691,6 +13244,54 @@
         "title": "ScopeTestOut",
         "type": "object"
       },
+      "ScopedUsage": {
+        "properties": {
+          "calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calls"
+          },
+          "first_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Status Counts",
+            "type": "object"
+          }
+        },
+        "title": "ScopedUsage",
+        "type": "object"
+      },
       "Score": {
         "additionalProperties": false,
         "properties": {
@@ -13382,6 +13983,36 @@
         "title": "ServiceItem",
         "type": "object"
       },
+      "ServiceLogWindow": {
+        "properties": {
+          "first_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          }
+        },
+        "title": "ServiceLogWindow",
+        "type": "object"
+      },
       "ServiceNameCollision": {
         "properties": {
           "log_matching": {
@@ -13558,6 +14189,13 @@
             "title": "Context Paths",
             "type": "array"
           },
+          "deployment_scopes": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentScope"
+            },
+            "title": "Deployment Scopes",
+            "type": "array"
+          },
           "gateway_rules": {
             "items": {
               "$ref": "#/components/schemas/GatewayRule"
@@ -13634,6 +14272,14 @@
             "title": "Context Paths",
             "type": "array"
           },
+          "deployment_scopes": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentScope"
+            },
+            "maxItems": 1000,
+            "title": "Deployment Scopes",
+            "type": "array"
+          },
           "gateway_rules": {
             "items": {
               "$ref": "#/components/schemas/GatewayRule"
@@ -13689,6 +14335,13 @@
               "$ref": "#/components/schemas/ContextPath"
             },
             "title": "Context Paths",
+            "type": "array"
+          },
+          "deployment_scopes": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentScope"
+            },
+            "title": "Deployment Scopes",
             "type": "array"
           },
           "gateway_rules": {
@@ -15137,6 +15790,20 @@
             ],
             "title": "Path"
           },
+          "related_locations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceLocation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Locations"
+          },
           "scan_id": {
             "anyOf": [
               {
@@ -15187,6 +15854,20 @@
             ],
             "title": "First Seen"
           },
+          "gateway_coverage": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GatewayCoverage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Coverage"
+          },
           "last_seen": {
             "anyOf": [
               {
@@ -15201,6 +15882,9 @@
           },
           "reason": {
             "enum": [
+              "route_not_found",
+              "gateway_not_called",
+              "gateway_scope_incomplete",
               "ok",
               "no_logs_for_service",
               "not_called",
@@ -15248,6 +15932,20 @@
             "title": "Calls",
             "type": "integer"
           },
+          "gateway_coverage": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GatewayCoverage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Coverage"
+          },
           "last_seen": {
             "anyOf": [
               {
@@ -15262,6 +15960,9 @@
           },
           "reason": {
             "enum": [
+              "route_not_found",
+              "gateway_not_called",
+              "gateway_scope_incomplete",
               "ok",
               "no_logs_for_service",
               "not_called",
@@ -16997,7 +17698,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
+                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined|route_not_found|gateway_not_called|gateway_scope_incomplete)(,(ok|not_called|no_logs_for_service|undetermined|route_not_found|gateway_not_called|gateway_scope_incomplete))*$",
                   "type": "string"
                 },
                 {
@@ -17068,7 +17769,7 @@
             }
           },
           {
-            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -17076,14 +17777,14 @@
               "anyOf": [
                 {
                   "maxLength": 200,
-                  "pattern": "^(api|gateway_probe|external_target)(,(api|gateway_probe|external_target))*$",
+                  "pattern": "^(api|gateway_probe|external_target|observation)(,(api|gateway_probe|external_target|observation))*$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
               "title": "Kind"
             }
           }
@@ -17583,7 +18284,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
+                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined|route_not_found|gateway_not_called|gateway_scope_incomplete)(,(ok|not_called|no_logs_for_service|undetermined|route_not_found|gateway_not_called|gateway_scope_incomplete))*$",
                   "type": "string"
                 },
                 {
@@ -17654,7 +18355,7 @@
             }
           },
           {
-            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -17662,14 +18363,14 @@
               "anyOf": [
                 {
                   "maxLength": 200,
-                  "pattern": "^(api|gateway_probe|external_target)(,(api|gateway_probe|external_target))*$",
+                  "pattern": "^(api|gateway_probe|external_target|observation)(,(api|gateway_probe|external_target|observation))*$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
               "title": "Kind"
             }
           }

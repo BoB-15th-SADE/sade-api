@@ -929,6 +929,8 @@ export interface components {
       /** Base Urls */
       base_urls: components["schemas"]["BaseUrl"][];
       code: components["schemas"]["ApiCode"] | null;
+      /** Deployment Evidence */
+      deployment_evidence: components["schemas"]["DeploymentEvidence"][];
       /**
        * Exposure
        * @enum {string}
@@ -971,6 +973,8 @@ export interface components {
       method: string;
       /** Mismatch */
       mismatch: components["schemas"]["Mismatch"][] | null;
+      /** Observation Reason */
+      observation_reason: ("only_404_405" | "static_mount" | "framework_doc" | "unsupported_method" | "static_file" | "scanner_probe") | null;
       owner_assignment: components["schemas"]["OwnerAssignment"];
       /** Path Key */
       path_key: string;
@@ -1018,6 +1022,8 @@ export interface components {
       labels: components["schemas"]["FacetValue"][];
       /** Methods */
       methods: components["schemas"]["FacetValue"][];
+      /** Observation Reasons */
+      observation_reasons?: components["schemas"]["FacetValue"][];
       /** Usage */
       usage: components["schemas"]["FacetValue"][];
     };
@@ -1148,6 +1154,8 @@ export interface components {
       hosts: string[];
       /** Method */
       method: string;
+      /** Observation Reason */
+      observation_reason: ("only_404_405" | "static_mount" | "framework_doc" | "unsupported_method" | "static_file" | "scanner_probe") | null;
       /** Path Template */
       path_template: string;
       priority: components["schemas"]["ApiPriority"];
@@ -1254,7 +1262,7 @@ export interface components {
     };
     /**
      * ApiState
-     * @description Shadow or Zombie from the spec, code and logs of the API and its service (models.api_state). value null: neither.
+     * @description Mapper verdict from deployment evidence or the service log comparison.
      */
     ApiState: {
       /** Basis */
@@ -1263,6 +1271,13 @@ export interface components {
       days: number | null;
       /** Missing */
       missing: ("spec" | "code" | "log")[];
+      /**
+       * Scope Status
+       * @default unconfirmed
+       * @enum {string}
+       */
+      scope_status?: "unconfirmed" | "mixed" | "assessed" | "service_logs";
+      service_log_window?: components["schemas"]["ServiceLogWindow"] | null;
       /** Value */
       value: ("shadow" | "zombie") | null;
     };
@@ -1758,7 +1773,7 @@ export interface components {
       /** Partner Name */
       partner_name: string | null;
       /** Reasons */
-      reasons: ("ambiguous_partner" | "missing_or_invalid_ip" | "settings_unavailable" | "legacy_input" | "incomplete_ip_counts")[];
+      reasons: ("ambiguous_partner" | "missing_or_invalid_ip" | "settings_unavailable" | "legacy_input" | "incomplete_ip_counts" | "untraced_ingress_estimate")[];
       /**
        * Scope
        * @enum {string}
@@ -2177,6 +2192,41 @@ export interface components {
       /** Ids */
       ids: string[];
     };
+    /** DeploymentEvidence */
+    DeploymentEvidence: {
+      /** Code Input Ref */
+      code_input_ref?: string | null;
+      /** Code Service */
+      code_service?: string | null;
+      /** Deployed */
+      deployed?: boolean | null;
+      /** Deployment Ref */
+      deployment_ref?: string | null;
+      /** Environment */
+      environment: string | null;
+      /** Log Input Ref */
+      log_input_ref?: string | null;
+      observation?: components["schemas"]["ObservationScope"] | null;
+      /** Official */
+      official?: boolean | null;
+      /** Official Path Prefix */
+      official_path_prefix?: string | null;
+      /** Official Spec Ref */
+      official_spec_ref?: string | null;
+      /** Reasons */
+      reasons?: string[];
+      /** Registration Refs */
+      registration_refs?: string[];
+      /** Service */
+      service: string;
+      /** Shadow */
+      shadow?: boolean | null;
+      /** State */
+      state?: ("shadow" | "zombie") | null;
+      usage: components["schemas"]["ScopedUsage"];
+      /** Zombie */
+      zombie?: boolean | null;
+    };
     /** DeploymentRegistration */
     DeploymentRegistration: {
       /** Artifact */
@@ -2217,6 +2267,29 @@ export interface components {
       deployment_source_id: string;
       /** Repo */
       repo: string;
+    };
+    /**
+     * DeploymentScope
+     * @description Operator evidence for one service/environment, pinned to the selected input snapshots.
+     */
+    DeploymentScope: {
+      /** Code Input Ref */
+      code_input_ref?: string | null;
+      /** Code Service */
+      code_service?: string | null;
+      /** Deployment Ref */
+      deployment_ref?: string | null;
+      /** Environment */
+      environment: string;
+      observation?: components["schemas"]["ObservationScope"] | null;
+      /** Official Path Prefix */
+      official_path_prefix?: string | null;
+      /** Official Spec Ref */
+      official_spec_ref?: string | null;
+      /** Registered Routes */
+      registered_routes?: components["schemas"]["RegisteredRoute"][];
+      /** Service */
+      service: string;
     };
     /** DetectedVsClosed */
     DetectedVsClosed: {
@@ -2571,6 +2644,8 @@ export interface components {
       after_response?: boolean | null;
       /** Command */
       command?: string | null;
+      /** Conditional Call */
+      conditional_call?: boolean | null;
       /** File */
       file: string | null;
       /** Line */
@@ -2581,6 +2656,8 @@ export interface components {
       operation?: ("read" | "write" | "read_write") | null;
       /** Path */
       path?: string | null;
+      /** Related Locations */
+      related_locations?: components["schemas"]["SourceLocation"][] | null;
       /** Resolution */
       resolution?: ("resolved" | "candidate" | "unresolved") | null;
       /** Technology */
@@ -2673,6 +2750,21 @@ export interface components {
       /** Source Url */
       source_url: string;
     };
+    /** GatewayCoverage */
+    GatewayCoverage: {
+      /** Complete */
+      complete: boolean;
+      /** End */
+      end: string | null;
+      /** Environment */
+      environment: string | null;
+      /** Gateway */
+      gateway: string;
+      /** Path */
+      path: string;
+      /** Start */
+      start: string | null;
+    };
     /** GatewayRule */
     GatewayRule: {
       /** Prefix */
@@ -2703,15 +2795,17 @@ export interface components {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
     };
-    /**
-     * HiddenCounts
-     * @description Stored rows the inventory list and the other counts leave out (GET /apis?kind= shows them).
-     */
+    /** HiddenCounts */
     HiddenCounts: {
       /** External Target */
       external_target: number;
       /** Gateway Probe */
       gateway_probe: number;
+      /**
+       * Observation
+       * @default 0
+       */
+      observation?: number;
     };
     /** ImpactEvidence */
     ImpactEvidence: {
@@ -3137,6 +3231,8 @@ export interface components {
     };
     /** NextRoute */
     NextRoute: {
+      /** Aliases */
+      aliases?: components["schemas"]["NextRouteAlias"][];
       /** Automatic Methods */
       automatic_methods: ("HEAD" | "OPTIONS")[];
       /** Catch All */
@@ -3154,6 +3250,34 @@ export interface components {
        * @enum {string}
        */
       router?: "pages" | "app";
+    };
+    /** NextRouteAlias */
+    NextRouteAlias: {
+      /** File */
+      file: string;
+      /** Line */
+      line: number;
+      /** Path */
+      path: string;
+    };
+    /** ObservationScope */
+    ObservationScope: {
+      /** Complete */
+      complete: boolean;
+      /**
+       * End
+       * Format: date-time
+       */
+      end: string;
+      /** Log Input Ref */
+      log_input_ref: string;
+      /** Minimum Seconds */
+      minimum_seconds: number;
+      /**
+       * Start
+       * Format: date-time
+       */
+      start: string;
     };
     /**
      * OpenApiDocumentView
@@ -3919,6 +4043,13 @@ export interface components {
       /** Unidentified Apis */
       unidentified_apis: number;
     };
+    /** RegisteredRoute */
+    RegisteredRoute: {
+      /** Method */
+      method: string;
+      /** Path */
+      path: string;
+    };
     /** RegistrationChain */
     RegistrationChain: {
       /** Commit */
@@ -4474,6 +4605,19 @@ export interface components {
        */
       scope: "public" | "partner" | "internal";
     };
+    /** ScopedUsage */
+    ScopedUsage: {
+      /** Calls */
+      calls?: number | null;
+      /** First Seen */
+      first_seen?: string | null;
+      /** Last Seen */
+      last_seen?: string | null;
+      /** Status Counts */
+      status_counts?: {
+        [key: string]: number;
+      };
+    };
     /** Score */
     Score: {
       /** Compliant */
@@ -4699,6 +4843,13 @@ export interface components {
       service: string;
       sources: components["schemas"]["Sources"];
     };
+    /** ServiceLogWindow */
+    ServiceLogWindow: {
+      /** First Seen */
+      first_seen?: string | null;
+      /** Last Seen */
+      last_seen?: string | null;
+    };
     /** ServiceNameCollision */
     ServiceNameCollision: {
       /** Log Matching */
@@ -4756,6 +4907,8 @@ export interface components {
       address_services: components["schemas"]["AddressService"][];
       /** Context Paths */
       context_paths: components["schemas"]["ContextPath"][];
+      /** Deployment Scopes */
+      deployment_scopes?: components["schemas"]["DeploymentScope"][];
       /** Gateway Rules */
       gateway_rules: components["schemas"]["GatewayRule"][];
       /** Internal Networks */
@@ -4785,6 +4938,8 @@ export interface components {
       base_version: number;
       /** Context Paths */
       context_paths?: components["schemas"]["ContextPath"][];
+      /** Deployment Scopes */
+      deployment_scopes?: components["schemas"]["DeploymentScope"][];
       /** Gateway Rules */
       gateway_rules?: components["schemas"]["GatewayRule"][];
       /** Internal Networks */
@@ -4803,6 +4958,8 @@ export interface components {
       address_services: components["schemas"]["AddressService"][];
       /** Context Paths */
       context_paths: components["schemas"]["ContextPath"][];
+      /** Deployment Scopes */
+      deployment_scopes?: components["schemas"]["DeploymentScope"][];
       /** Gateway Rules */
       gateway_rules: components["schemas"]["GatewayRule"][];
       /** Internal Networks */
@@ -5232,6 +5389,8 @@ export interface components {
       method?: string | null;
       /** Path */
       path?: string | null;
+      /** Related Locations */
+      related_locations?: components["schemas"]["SourceLocation"][] | null;
       /** Scan Id */
       scan_id?: string | null;
     };
@@ -5245,13 +5404,15 @@ export interface components {
       calls: number;
       /** First Seen */
       first_seen: string | null;
+      /** Gateway Coverage */
+      gateway_coverage?: components["schemas"]["GatewayCoverage"][] | null;
       /** Last Seen */
       last_seen: string | null;
       /**
        * Reason
        * @enum {string}
        */
-      reason: "ok" | "no_logs_for_service" | "not_called" | "undetermined";
+      reason: "route_not_found" | "gateway_not_called" | "gateway_scope_incomplete" | "ok" | "no_logs_for_service" | "not_called" | "undetermined";
       /** Status Counts */
       status_counts: {
         [key: string]: number;
@@ -5263,13 +5424,15 @@ export interface components {
     UsageSummary: {
       /** Calls */
       calls: number;
+      /** Gateway Coverage */
+      gateway_coverage?: components["schemas"]["GatewayCoverage"][] | null;
       /** Last Seen */
       last_seen: string | null;
       /**
        * Reason
        * @enum {string}
        */
-      reason: "ok" | "no_logs_for_service" | "not_called" | "undetermined";
+      reason: "route_not_found" | "gateway_not_called" | "gateway_scope_incomplete" | "ok" | "no_logs_for_service" | "not_called" | "undetermined";
       /** Undetermined */
       undetermined?: ("same_name_repositories" | "language_analysis_failed") | null;
     };
@@ -6049,7 +6212,7 @@ export interface operations {
         priority_grade?: string | null;
         /** @description Stored evaluation statuses, comma separated (OR) */
         priority_status?: string | null;
-        /** @description Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services */
+        /** @description Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests */
         kind?: string | null;
       };
     };
@@ -6149,7 +6312,7 @@ export interface operations {
         priority_grade?: string | null;
         /** @description Stored evaluation statuses, comma separated (OR) */
         priority_status?: string | null;
-        /** @description Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services */
+        /** @description Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests */
         kind?: string | null;
       };
     };
