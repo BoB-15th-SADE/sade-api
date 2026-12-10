@@ -289,6 +289,7 @@ def this_key(this):
     if this is None: return 0
     if isinstance(this, InstV): return ('i', this.serial)
     if isinstance(this, ClassV): return ('c', this.file.rel, this.node.id)
+    if isinstance(this, ModuleV): return ('module', this.file.rel)
     if isinstance(this, ObjV): return ('o', this.file.rel if this.file is not None else '', this.node.id if this.node is not None else id(this))
     return (type(this).__name__,)
 
@@ -324,6 +325,12 @@ class Evaluator:
         self.exceeded = {}            # code-worker: 'steps' | 'deadline' -> times a BudgetExceeded was raised
         self.call_sites = []          # files of the active call sites (innermost last)
         self.filled_exports = set()   # modules whose exported object was filled by its keyed assignments
+        self.commonjs_receivers = {}
+        self.commonjs_stability = {}
+        self.commonjs_revision = 0
+        self.commonjs_changed_properties = {}
+        self.commonjs_escaped = set()
+        self.commonjs_effects_seen = set()
         self.listings = []            # fs.readdirSync folders listed statically (route auto-loading)
         # code-worker: {package dir: {NAME: (value, source)}} for process.env.NAME; empty = environment unknown
         self.env_values = {}
@@ -411,7 +418,7 @@ class Evaluator:
             return
         f = self.ix.files[rel]
         self.evaluated_modules.add(rel)
-        ctx = Ctx(f, {})
+        ctx = self.top_ctx(f)
         for stmt in f.root.named_children:
             try:
                 if self.collect_startup and stmt.type in ('import_statement', 'export_statement'):
@@ -462,7 +469,145 @@ class Evaluator:
             raise BudgetExceeded()
 
     def top_ctx(self, f):
-        return Ctx(f, {})
+        if f.rel not in self.commonjs_receivers:
+            self.commonjs_receivers[f.rel] = None
+            package = self.ix.packages.get(self.ix.package_of(f.rel), {})
+            esm = f.rel.endswith(('.mjs', '.mts')) or (package.get('type') == 'module' and not f.rel.endswith(('.cjs', '.cts')))
+            if (not esm and f.cjs_props and f.cjs_whole is None
+                    and not any(n.type in ('import_statement', 'export_statement') for n in f.root.named_children)
+                    and self.stable_commonjs_exports(f)):
+                # With keyed exports only, the original wrapper receiver is still module.exports.
+                self.commonjs_receivers[f.rel] = ModuleV(f)
+        return Ctx(f, {}, self.commonjs_receivers[f.rel])
+
+    def stable_commonjs_exports(self, f):
+        if f.rel in self.commonjs_stability:
+            return self.commonjs_stability[f.rel]
+        self.commonjs_stability[f.rel] = False
+        pending = [f.root]
+        while pending:
+            node = pending.pop()
+            self.tick()
+            pending.extend(node.named_children)
+            if node.type == 'identifier' and text(node, f.src) in {'module', 'exports'}:
+                name = text(node, f.src)
+                if self.ix.lookup(f, node, name) is not None:
+                    continue
+                parent = node.parent
+                if parent is None or parent.type != 'member_expression' or parent.child_by_field_name('object') != node:
+                    return False  # aliases or reassigned wrapper bindings need a fuller module model
+                if name == 'module' and text(parent.child_by_field_name('property'), f.src) == 'exports':
+                    outer = parent.parent
+                    if (outer is None or not (outer.type in ('member_expression', 'subscript_expression')
+                            and outer.child_by_field_name('object') == parent
+                            or outer.type == 'assignment_expression' and outer.child_by_field_name('left') == parent)):
+                        return False
+            if node.type == 'this' and (node.parent.type not in ('member_expression', 'subscript_expression')
+                                       or node.parent.child_by_field_name('object') != node):
+                return False
+            if node.type == 'unary_expression' and text(node.child_by_field_name('operator'), f.src) == 'delete':
+                return False
+            if node.type in {'assignment_expression', 'augmented_assignment_expression', 'update_expression'}:
+                target = node.child_by_field_name('left') or node.child_by_field_name('argument')
+                raw = text(target, f.src).replace(' ', '')
+                if raw.startswith('this.') or raw.startswith('this['): return False
+                if raw.startswith(('module.exports.', 'exports.', 'module.exports[', 'exports[')):
+                    parent = node.parent
+                    while parent is not None and parent.type in {'assignment_expression', 'sequence_expression', 'parenthesized_expression'}:
+                        parent = parent.parent
+                    if (node.type != 'assignment_expression' or '[' in raw or parent is None
+                            or parent.type != 'expression_statement' or parent.parent.type != 'program'):
+                        return False
+        self.commonjs_stability[f.rel] = True
+        return True
+
+    def call_target(self, node, ctx):
+        """Bind a normal source function only at an actual object-member call; arrows keep lexical this."""
+        target = self.deref(self.ev(node, ctx))
+        if isinstance(target, FuncV) and target.node.type != 'arrow_function' and not target.is_bound:
+            receiver = self.ev(node.child_by_field_name('object'), ctx) if node.type in ('member_expression', 'subscript_expression') else None
+            return replace(target, this=receiver)
+        return target
+
+    def invalidate_commonjs(self, f, prop=None):
+        if not f.cjs_props and f.cjs_whole is None:
+            return
+        if prop is None:
+            changed = f.rel not in self.commonjs_escaped
+            self.commonjs_escaped.add(f.rel)
+        else:
+            changed = prop not in self.commonjs_changed_properties.get(f.rel, ())
+            self.commonjs_changed_properties.setdefault(f.rel, set()).add(prop)
+        if changed: self.commonjs_revision += 1
+
+    def commonjs_wrapper_this(self, f, node):
+        if node is None or node.type != 'this' or f.cjs_whole is not None:
+            return False
+        package = self.ix.packages.get(self.ix.package_of(f.rel), {})
+        if (f.rel.endswith(('.mjs', '.mts')) or package.get('type') == 'module' and not f.rel.endswith(('.cjs', '.cts'))
+                or any(n.type in ('import_statement', 'export_statement') for n in f.root.named_children)):
+            return False
+        parent = node.parent
+        while parent is not None:
+            if parent.type in FUNCTION_TYPES and parent.type != 'arrow_function': return False
+            if parent.type in CLASS_TYPES: return False
+            parent = parent.parent
+        return True
+
+    def commonjs_property_unknown(self, f, prop):
+        """Do not reuse an indexed property after a write the evaluator cannot model."""
+        if f.rel not in self.commonjs_effects_seen:
+            self.commonjs_effects_seen.add(f.rel)
+            if f.cjs_props or f.cjs_whole is not None:
+                pending = [f.root]
+                while pending:
+                    node = pending.pop()
+                    self.tick()
+                    pending.extend(node.named_children)
+                    raw = text(node, f.src).replace(' ', '')
+                    if node.type == 'identifier' and raw == 'module' and self.ix.lookup(f, node, 'module') is None:
+                        parent = node.parent
+                        if (parent is None or parent.type != 'member_expression'
+                                or parent.child_by_field_name('object') != node):
+                            self.invalidate_commonjs(f)
+                    root = ('module' if node.type == 'member_expression' and raw == 'module.exports'
+                            else 'exports' if node.type == 'identifier' and raw == 'exports' else None)
+                    wrapper_this = self.commonjs_wrapper_this(f, node)
+                    if wrapper_this or root is not None and self.ix.lookup(f, node, root) is None:
+                        parent = node.parent
+                        if (raw == 'module.exports' and parent is not None and parent.type == 'assignment_expression'
+                                and parent.child_by_field_name('left') == node):
+                            outer = parent.parent
+                            while outer is not None and outer.type in {'assignment_expression', 'sequence_expression', 'parenthesized_expression'}:
+                                outer = outer.parent
+                            if outer is None or outer.type != 'expression_statement' or outer.parent.type != 'program':
+                                self.invalidate_commonjs(f)
+                        if (parent is None or not (
+                                parent.type in ('member_expression', 'subscript_expression') and parent.child_by_field_name('object') == node
+                                or raw == 'module.exports' and parent.type == 'assignment_expression' and parent.child_by_field_name('left') == node)):
+                            self.invalidate_commonjs(f)
+                    if node.type not in {'assignment_expression', 'augmented_assignment_expression', 'update_expression', 'unary_expression'}:
+                        continue
+                    if node.type == 'unary_expression' and text(node.child_by_field_name('operator'), f.src) != 'delete':
+                        continue
+                    target = node.child_by_field_name('left') or node.child_by_field_name('argument')
+                    if target is None or target.type not in ('member_expression', 'subscript_expression'):
+                        continue
+                    base = target.child_by_field_name('object')
+                    raw = text(base, f.src).replace(' ', '')
+                    root = 'module' if raw == 'module.exports' else 'exports' if raw == 'exports' else None
+                    wrapper_this = self.commonjs_wrapper_this(f, base)
+                    if not wrapper_this and (root is None or self.ix.lookup(f, target, root) is not None):
+                        continue
+                    key = (text(target.child_by_field_name('property'), f.src) if target.type == 'member_expression'
+                           else string_value(target.child_by_field_name('index'), f.src))
+                    parent = node.parent
+                    while parent is not None and parent.type in {'assignment_expression', 'sequence_expression', 'parenthesized_expression'}:
+                        parent = parent.parent
+                    if (wrapper_this or node.type != 'assignment_expression' or target.type != 'member_expression' or parent is None
+                            or parent.type != 'expression_statement' or parent.parent.type != 'program'):
+                        self.invalidate_commonjs(f, key)
+        return f.rel in self.commonjs_escaped or prop in self.commonjs_changed_properties.get(f.rel, ())
 
     def run_uncalled(self):
         """Functions with router-like calls that no scanned code calls (framework loaders, dynamic require)."""
@@ -884,7 +1029,7 @@ class Evaluator:
                         return typed
             return given if key in ctx.env else Unknown(b.kind + ' ' + name)
         if b.kind == 'var':
-            vctx = ctx if ctx.file is f and self.in_function(b.node) is not None else Ctx(f, {})
+            vctx = ctx if ctx.file is f and self.in_function(b.node) is not None else self.top_ctx(f)
             v = self.declarator_value(b.node, vctx)
             if b.path:
                 v = self.destructure(v, b.path, b.default, vctx)
@@ -962,12 +1107,18 @@ class Evaluator:
             return self.export_entry(f, e, seen)
         if name == 'default':
             # `exports.default = router` (TypeScript / Babel CommonJS output): the default export is that property
-            if 'default' in f.cjs_props and f.cjs_whole is None: return self.ev(f.cjs_props['default'], self.top_ctx(f))
+            if 'default' in f.cjs_props and f.cjs_whole is None:
+                if self.commonjs_property_unknown(f, 'default'): return Unknown('CommonJS export may have changed')
+                return self.ev(f.cjs_props['default'], self.top_ctx(f))
             if f.cjs_whole is not None or f.cjs_props: return self.module_value(f)
             return Unknown('no default export in ' + rel)
         if name in f.cjs_props:
+            if self.commonjs_property_unknown(f, name):
+                return Unknown('CommonJS export may have changed')
             return self.ev(f.cjs_props[name], self.top_ctx(f))
         if f.cjs_whole is not None:
+            if self.commonjs_property_unknown(f, name):
+                return Unknown('CommonJS export may have changed')
             self.fill_exported_object(f)
             return self.member(self.ev(f.cjs_whole, self.top_ctx(f)), name)
         for spec in f.star_exports:
@@ -1003,10 +1154,13 @@ class Evaluator:
         """What `require(file)` returns when used as a value: module.exports, else the ES default export."""
         if f.cjs_whole is not None:
             self.fill_exported_object(f)
-            return self.ev(f.cjs_whole, self.top_ctx(f))
+            value = self.ev(f.cjs_whole, self.top_ctx(f))
+            if isinstance(value, ObjV): value.commonjs_exports = f
+            return value
         if f.cjs_props:
             obj = ObjV(None, f, self.top_ctx(f))
             obj.props = dict(f.cjs_props)
+            obj.commonjs_exports = f
             return obj
         if 'default' in f.es_exports:
             return self.export_value(f.rel, 'default')
@@ -1069,7 +1223,13 @@ class Evaluator:
                     return Const(ROOT_MARK + ('/' + d if d else ''))
                 return self.global_value(name)
             return self.binding_value(b, name, ctx)
-        if t == 'this': return ctx.this if ctx.this is not None else Unknown('this outside a class')
+        if t == 'this':
+            if isinstance(ctx.this, ModuleV) and (ctx.this.file.cjs_props or ctx.this.file.cjs_whole is not None):
+                file = ctx.this.file
+                if (file.rel in self.commonjs_escaped or not self.stable_commonjs_exports(file)
+                        or file.cjs_props and file.cjs_whole is not None):
+                    return Unknown('CommonJS receiver may have changed', node)
+            return ctx.this if ctx.this is not None else Unknown('this outside a class')
         if t == 'member_expression' and text(node, src) == 'import.meta.url':
             return Const(ROOT_MARK + '/' + f.rel)
         if t in ('parenthesized_expression', 'await_expression', 'non_null_expression', 'as_expression',
@@ -1181,7 +1341,8 @@ class Evaluator:
             return arr
         if t in ('arrow_function', 'function_expression', 'function', 'generator_function'):
             nm = node.child_by_field_name('name')
-            return FuncV(node, f, ctx.env, ctx.this, text(nm, src) if nm is not None else self.assigned_name(node, f))
+            receiver = None if t != 'arrow_function' and isinstance(ctx.this, ModuleV) else ctx.this
+            return FuncV(node, f, ctx.env, receiver, text(nm, src) if nm is not None else self.assigned_name(node, f))
         if t in ('class', 'class_declaration'):
             nm = node.child_by_field_name('name')
             return ClassV(node, f, ctx.env, text(nm, src) if nm is not None else '')
@@ -1423,6 +1584,9 @@ class Evaluator:
         return obj
 
     def obj_get(self, obj, name):
+        source = getattr(obj, 'commonjs_exports', None)
+        if source is not None and self.commonjs_property_unknown(source, name):
+            return Unknown('CommonJS export may have changed')
         if name in obj.cache: return obj.cache[name]
         if name in obj.props:
             conditions = self.schema_condition_count()
@@ -1463,6 +1627,7 @@ class Evaluator:
             if prop == 'default' and 'default' not in base.file.es_exports:
                 # require('./x').default: `exports.default = ...` is that value; otherwise module.exports itself
                 if 'default' in base.file.cjs_props and base.file.cjs_whole is None:
+                    if self.commonjs_property_unknown(base.file, 'default'): return Unknown('CommonJS export may have changed')
                     return self.ev(base.file.cjs_props['default'], self.top_ctx(base.file))
                 mv = self.module_value(base.file)
                 if isinstance(mv, ObjV) and 'default' in mv.props: return self.obj_get(mv, 'default')   # module.exports = { default: r }
@@ -1668,7 +1833,7 @@ class Evaluator:
             return self.require(args, node, ctx)
         if fn.type == 'super':
             return self.super_call(args, node, ctx)
-        callee = self.ev(fn, ctx)
+        callee = self.call_target(fn, ctx)
         if isinstance(callee, ModuleV): callee = self.deref(callee)
         if isinstance(callee, BoundV):
             return self.router_call(callee, node, args, ctx)
@@ -1766,7 +1931,15 @@ class Evaluator:
         self.side_effect_args(args, ctx, callee)
         return self.external_call(node, ctx, callee, args)
 
+    def escape_commonjs_arguments(self, args, ctx):
+        """An unmodelled call can mutate a source module's exported receiver."""
+        for arg in args:
+            value = self.ev(arg, ctx)
+            if isinstance(value, ModuleV) and (value.file.cjs_props or value.file.cjs_whole is not None):
+                self.invalidate_commonjs(value.file)
+
     def external_call(self, node, ctx, callee, args, *, new=False):
+        self.escape_commonjs_arguments(args, ctx)
         value = CallV(node, ctx.file, ctx, callee, args, new=new)
         if isinstance(callee, ExtV) and callee.module in self.connection_modules:
             key = (ctx.file.rel, node.id)
@@ -2155,7 +2328,7 @@ class Evaluator:
         caller = self.ix.package_of(ctx.file.rel) if ctx.file is not None else None
         key = (fv.file.rel, fv.node.id, this_key(fv.this), env_sig(fv.env), tuple(self.sig(v) for v in vals),
                caller if caller != self.ix.package_of(fv.file.rel) else None,
-               (ctx.file.rel, node.id) if self.collect_startup and node is not None else None)
+               (ctx.file.rel, node.id) if self.collect_startup and node is not None else None, self.commonjs_revision)
         if memo and key in self.call_memo: return self.call_memo[key]
         if key in self.active: return Unknown('recursive call')
         self.active.add(key)
@@ -2282,6 +2455,10 @@ class Evaluator:
         if target is None: return
         if target.type in ('member_expression', 'subscript_expression'):
             base = self.ev(target.child_by_field_name('object'), ctx)
+            if isinstance(base, ModuleV):
+                prop = (text(target.child_by_field_name('property'), ctx.file.src) if target.type == 'member_expression'
+                        else string_value(target.child_by_field_name('index'), ctx.file.src))
+                self.invalidate_commonjs(base.file, prop)
             if isinstance(base, ArrV):
                 base.membership_mutated = True
                 base.complete = False
@@ -2305,6 +2482,8 @@ class Evaluator:
                 key = self.deref(self.ev(left.child_by_field_name('index'), ctx))
                 prop = key.value if isinstance(key, Const) and isinstance(key.value, str) else None
             base = self.ev(left.child_by_field_name('object'), ctx)
+            if isinstance(base, ModuleV):
+                self.invalidate_commonjs(base.file, prop)
             if isinstance(base, InstV) and prop is not None: base.fields[prop] = v
             elif isinstance(base, ObjV):
                 if prop is not None:
@@ -2459,6 +2638,7 @@ class Evaluator:
             if path == ('default',):
                 return self.new_router('app', node, ctx)
         self.side_effect_args(args, ctx, callee)
+        self.escape_commonjs_arguments(args, ctx)
         return CallV(node, ctx.file, ctx, callee, args)
 
     @staticmethod

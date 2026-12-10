@@ -1602,7 +1602,7 @@ class HandlerAnalyzer:
             if last in ('reduce',): return unknown('reduce-result')
             shape = self.model_call_shape(node, frame, depth)
             if shape is not None: return shape
-        callee = self.ev.deref(self.ev.ev(fn, frame.ctx))
+        callee = self.ev.call_target(fn, frame.ctx)
         if isinstance(callee, FuncV):
             return self.function_result(callee, node, args, frame, depth, awaited)
         if isinstance(callee, MemberV) and isinstance(callee.base, InstV):

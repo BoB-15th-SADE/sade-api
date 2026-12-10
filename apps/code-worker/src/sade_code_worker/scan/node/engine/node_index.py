@@ -149,6 +149,7 @@ class NodeFile:
     star_exports: list = field(default_factory=list)  # specs
     cjs_whole: object = None                          # node assigned to module.exports
     cjs_props: dict = field(default_factory=dict)     # name -> node assigned to exports.name / module.exports.name
+    cjs_reassigned: set = field(default_factory=set)
 
     @property
     def root(self):
@@ -385,6 +386,7 @@ class NodeIndex:
 
     def _index_file(self, f):
         src = f.src
+        cjs = []
         for stmt in f.root.named_children:
             t = stmt.type
             if t == 'import_statement':
@@ -412,7 +414,19 @@ class NodeIndex:
             elif t == 'export_statement':
                 self._index_export(f, stmt)
             elif t == 'expression_statement':
-                self._index_cjs(f, stmt)
+                cjs.append(stmt)
+        if b'exports' in src:
+            pending = [f.root]
+            while pending:
+                node = pending.pop()
+                pending.extend(node.named_children)
+                if node.type in ('assignment_expression', 'augmented_assignment_expression', 'update_expression'):
+                    target = node.child_by_field_name('left') or node.child_by_field_name('argument')
+                    if target is not None and target.type == 'identifier' and text(target, src) in ('module', 'exports'):
+                        if self.lookup(f, target, text(target, src)) is None:
+                            f.cjs_reassigned.add(text(target, src))
+        for stmt in cjs:
+            self._index_cjs(f, stmt)
 
     def _index_export(self, f, stmt):
         src = f.src
@@ -457,17 +471,26 @@ class NodeIndex:
             expr = next((c for c in stmt.named_children if c.type not in ('comment',)), None)
             if expr is not None: f.cjs_whole = expr
 
-    def _index_cjs(self, f, stmt):
+    def _index_cjs(self, f, stmt, expr=None):
         src = f.src
-        expr = stmt.named_children[0] if stmt.named_children else None
+        expr = expr if expr is not None else stmt.named_children[0] if stmt.named_children else None
+        if expr is not None and expr.type in ('sequence_expression', 'parenthesized_expression'):
+            for child in expr.named_children:
+                self._index_cjs(f, stmt, child)
+            return
         while expr is not None and expr.type == 'assignment_expression':
             left, right = expr.child_by_field_name('left'), expr.child_by_field_name('right')
             lt = text(left, src).replace(' ', '')
-            if lt == 'module.exports':
+            root = 'module' if lt.startswith('module.') else 'exports'
+            available = root not in f.cjs_reassigned and self.lookup(f, left, root) is None
+            if lt == 'module.exports' and available:
+                f.cjs_props.clear()
                 f.cjs_whole = right
             else:
                 m = re.fullmatch(r'(?:module\.)?exports\.([A-Za-z_$][\w$]*)', lt)
-                if m: f.cjs_props[m.group(1)] = right
+                # `exports` retains the original wrapper object after module.exports is replaced.
+                if m and available and not (root == 'exports' and f.cjs_whole is not None):
+                    f.cjs_props[m.group(1)] = right
             if right is not None and right.type == 'assignment_expression':
                 expr = right
             else:

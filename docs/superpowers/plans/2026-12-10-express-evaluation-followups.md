@@ -33,7 +33,7 @@ Two nested Express services use an aliased dotenv config with a NODE_ENV-derived
 
 - [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
 
-Verified: 3 new public regressions, 75 focused tests; historical pre-4004725 entry selection fails all three. Spec and quality reviews approved; negative cases explicitly retain unresolved business query entry edges. Product source unchanged.
+Commit: `9e3201c`. Verified: 3 new public regressions, 75 focused tests; historical pre-4004725 entry selection fails all three. Spec and quality reviews approved; negative cases explicitly retain unresolved business query entry edges. Product source unchanged.
 
 ### 2. CommonJS 소스 함수 연결
 
@@ -43,7 +43,9 @@ Verified: 3 new public regressions, 75 focused tests; historical pre-4004725 ent
 
 Reproduce the real export shape: module.exports.GeneratePassword=async(p,s)=>bcrypt.hash(p,s); module.exports.ValidatePassword=async(p,h,s)=>await this.GeneratePassword(p,s)===h. Preserve actual CommonJS lexical this and exported source identity through destructured aliases. ESM this, reassigned exports, unrelated instances and opaque callbacks must not borrow that identity.
 
-- [ ] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+- [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+
+Verified: 50 public CommonJS regressions and 433 focused checks, including wrapper lexical this, actual normal-function receivers, scoped exports, property/whole replacement and mutation-aware call caching. Spec and quality reviews approved; whole suite: 4209 passed, 167 skipped, 4 xfailed, 11 subtests passed. Frozen evidence unchanged.
 
 ### 3. 헬퍼 요청 헤더
 
