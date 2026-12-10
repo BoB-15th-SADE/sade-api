@@ -215,7 +215,7 @@ Connect customer/app-events to customer prefix receiver after stripping the gate
 
 13c verified: 6 new mapper regressions and 1 UI regression, all RED before implementation. Final mapper/rules independent gate 215 passed; earlier backend OpenAPI snapshot and FlowEdge stage round-trip passed, frontend 122 passed, TypeScript/API generation/Korean checks passed. Confirmed receivers produce separately identified logical_receiver HTTP connections, never merged with direct calls or observed/count data. Existing physical/direct references and explicit address_services settings remain intact; transport preservation is edge-specific so ordinary calls sharing a code node retain their old policy. New refs participate in multiscan scope. Optional stage is preserved through backend/OpenAPI/frontend, with a minimal final-receiver label and no inherited call/log count. Translation change preserves original formatting. Final whole suite and protected-tree acceptance are delegated to Root after commit; no push, target-app execution or frozen evaluation edits.
 
-13 integration follow-up: Root's final whole-suite gate found one existing Express 5 async-error privacy regression (4462 passed, 1 failed). `privacy.async_throws` also consumes gateway `_major`; 13a's strict proxy-only version parser had inadvertently changed that shared behavior. Restore the original shared parser and isolate the strict parser as `_proxy_major` for proxy factories. The unchanged failing test reproduced RED; privacy and all eight proxy test files now pass (109 tests). Root independently approved the minimal scope; quality review independently passed the unchanged async-error regression and ambiguous proxy-version guard (2 tests). Root's final whole-suite/protected-tree recheck remains pending; no new support or policy changes.
+13 integration follow-up: Root's final whole-suite gate found one existing Express 5 async-error privacy regression (4462 passed, 1 failed). `privacy.async_throws` also consumes gateway `_major`; 13a's strict proxy-only version parser had inadvertently changed that shared behavior. Restore the original shared parser and isolate the strict parser as `_proxy_major` for proxy factories. The unchanged failing test reproduced RED; privacy and all eight proxy test files now pass (109 tests). Root independently approved the minimal scope; quality review independently passed the unchanged async-error regression and ambiguous proxy-version guard (2 tests). Root's recheck at `ecd1d66` passed: 4463 passed, 167 skipped, 4 xfailed, 11 subtests passed; protected gold75/oldrun1765 hashes unchanged. No new support or policy changes.
 
 ### 14. 메모리 조작과 DB I/O
 
@@ -225,7 +225,11 @@ Connect customer/app-events to customer prefix receiver after stripping the gate
 
 Do not emit database I/O for document arrays push/splice/indexOf; retain document mutation for a later save. Real model.save, updateOne with $push and actual driver operations remain I/O. Do not globally blacklist a method spelling across all libraries.
 
-- [ ] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+- [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+
+Verified: 5 new public regressions, each reproduced RED; 111 related checks and independent spec/quality reviews passed. Whole code/analysis-worker suite: 4468 passed, 167 skipped, 4 xfailed, 11 subtests passed (46.70s). Only supported native memory methods on source-backed Mongoose document/array values are excluded. Constructor/query-result provenance distinguishes these from model statics and direct document custom methods; their existing write evidence remains. Reads, later save, atomic updates, source writers and other drivers retain their I/O edges. Privacy no longer treats the local push itself as a database sink; genuine atomic-write findings remain. Evaluator mutation state and the unsupported model taint propagation reserved for Task15 are unchanged.
+
+Frozen 70-file source checked in memory only: API21, 29 distinct DB locations (including the unchanged 3 connection-initialization locations), 31 distinct entry-API/DB-location associations, zero memory-method DB edges. Gold75/oldrun1765 full-tree hashes unchanged; no stored evaluation, target-app/DB execution or push.
 
 ### 15. 요청 출처 taint
 

@@ -55,6 +55,16 @@ MONGOOSE_FIND_WRITES = {
 MONGOOSE_QUERY_WRITES = MONGOOSE_FIND_WRITES | {
     "deleteMany", "deleteOne", "remove", "replaceOne", "update", "updateMany", "updateOne",
 }
+# Document setters and array operations affect local state; save/update perform the persistence.
+MONGOOSE_MEMORY_METHODS = {
+    "push", "pull", "unshift", "shift", "pop", "splice", "addToSet", "nonAtomicPush",
+    "indexOf", "lastIndexOf", "includes", "set", "markModified", "unmarkModified",
+}
+MONGOOSE_DOCUMENT_MEMORY = {"set", "markModified", "unmarkModified"}
+MONGOOSE_DOCUMENT_RESULTS = MONGOOSE_FIND_WRITES | {"findById", "findOne", "create", "hydrate"}
+MONGOOSE_ARRAY_RESULTS = {"find", "insertMany", "aggregate", "distinct"}
+MONGOOSE_RESULT_MODIFIERS = {"exec", "lean", "select", "where", "equals", "in", "populate", "sort",
+                             "limit", "skip", "setOptions", "setQuery", "setUpdate", "save"}
 READ = re.compile(r"^(?:find|get|count|aggregate|exists|query|select|where|first|pluck|distinct|search|load|read|"
                   r"groupBy|sum|avg|min|max|paginate|lean|populate|exec)", re.I)
 WRITE = re.compile(r"^(?:create|insert|save|update|upsert|delete|remove|destroy|increment|decrement|bulk|restore|"
@@ -456,6 +466,9 @@ class FlowTracer:
             if system == "typeorm" and last in {"create", "merge", "In", "Not", "IsNull", "Like", "ILike",
                                                 "Between", "MoreThan", "LessThan", "Equal", "getRepository"}:
                 return None
+            if (system == "mongoose" and last in MONGOOSE_MEMORY_METHODS
+                    and self._mongoose_memory_receiver(value, last)):
+                return None
             if system == "mongoose" and last in {"model", "Schema", "lean", "select", "where",
                                                  "setOptions", "setQuery", "setUpdate"}:
                 return None
@@ -548,6 +561,34 @@ class FlowTracer:
     def _value_of_name(self, name, file):
         binding = self.ix.lookup(file, file.root, name) or self.ix.top_decl(file, name)
         return self.ev.binding_value(binding, name, Ctx(file, {})) if binding is not None else None
+
+    def _mongoose_memory_receiver(self, value, method):
+        receiver = value.base if isinstance(value, MemberV) else None
+        kind = self._mongoose_data_kind(receiver)
+        return kind is not None and (method in MONGOOSE_DOCUMENT_MEMORY
+                                     or isinstance(receiver, MemberV) or kind == "array")
+
+    def _mongoose_data_kind(self, value, depth=0):
+        if depth > 12:
+            return None
+        if isinstance(value, MemberV):
+            return self._mongoose_data_kind(value.base, depth + 1)
+        if not isinstance(value, CallV):
+            return None
+        callee = value.callee
+        model_receiver = callee if value.new else callee.base if isinstance(callee, MemberV) else None
+        root = self.library_root(model_receiver)
+        model = root and root[0] == "mongoose" and root[1][-2:] in {
+            ("model", "()"), ("Model", "#"), ("Model", "static")}
+        if value.new:
+            return "document" if model else None
+        if not isinstance(callee, MemberV):
+            return None
+        if model and callee.prop in MONGOOSE_DOCUMENT_RESULTS | MONGOOSE_ARRAY_RESULTS:
+            return "array" if callee.prop in MONGOOSE_ARRAY_RESULTS else "document"
+        if callee.prop in MONGOOSE_RESULT_MODIFIERS:
+            return self._mongoose_data_kind(callee.base, depth + 1)
+        return None
 
     def _mongoose_model(self, value):
         base = value.base if isinstance(value, MemberV) else value
