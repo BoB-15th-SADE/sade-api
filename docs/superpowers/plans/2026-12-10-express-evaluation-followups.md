@@ -1,6 +1,6 @@
 # Express evaluation followups implementation plan
 
-> **For agentic workers:** Use superpowers:subagent-driven-development sequentially. The user explicitly authorized all eighteen increments, tests and individual commits. Root reviews and commits. Do not push, merge, edit frozen evidence or choose either deferred product policy.
+> **For agentic workers:** Use superpowers:subagent-driven-development sequentially. The user explicitly authorized all eighteen increments, tests and individual commits. Root or its explicitly delegated controller reviews and commits. Do not push, merge, edit frozen evidence or choose either deferred product policy.
 
 **Goal:** Improve source-backed Express analysis in eighteen separately reviewable increments.
 
@@ -13,7 +13,7 @@
 - Starting branch: feat/express; base commit: 4004725. Continue the user-selected checkout.
 - Product paths below are relative to apps/code-worker/src/sade_code_worker unless explicitly prefixed. Resolve the existing projection/contract entry points before changing them.
 - For each step: reproduce the supported missing case (or verify a behavior already corrected), add meaningful positive and negative regressions, implement minimally, run focused checks, spec review, then correctness review, and commit the exact message below.
-- Root owns this plan. Workers must not change it or commit files. Only one implementation worker mutates source at a time.
+- Root and its explicitly delegated controller own this plan. Implementation workers must not change it or commit files. Only one implementation worker mutates source at a time.
 - Protected gold: ../output/codescan-ground-truth/nodejs_microservice-feba5ab. JSON SHA256: 85bc798584adffbdda4bdac27f4cf2a5ee5bdb4cecfa691c22fa39882441bc2c.
 - Protected old run: ../output/codescan-evaluation/nodejs_microservice-feba5ab/runs/bfaa89fb1af3, including scanner_source and all stored results. Verify existing manifests before and after.
 - Current base in-memory observations: 21 APIs, 18 unknown + 3 anonymous; zero Authorization request fields; 64 database edges with resolved destinations across three nodes; seven HTTP calls with no final receiver; one privacy flow. These are not replacements for the preserved old evaluation.
@@ -57,17 +57,19 @@ Follow UserAuth(req,res,next) to ValidateSignature(req) and req.get(Authorizatio
 
 - [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
 
-Verified: 42 public header regressions; 181 related focused checks; root 125 header/IR checks and whole suite 4251 passed, 167 skipped, 4 xfailed, 11 subtests passed. Spec and quality reviews approved. Frozen target in-memory check: 21 APIs and Authorization request fields on all 11 protected APIs, auth labels unchanged (18 unknown + 3 anonymous). Middleware explicitly read Authorization/Cookie fields are retained. Only two reviewed machine snapshot locations in express_shop changed for its source-proven Authorization read; handwritten answers, metrics, frozen gold and old evaluation remain unchanged. Header traversal is bounded to three helper levels; unsupported effects and source identities stay unresolved.
+Commit: `c700fba`. Verified: 42 public header regressions; 181 related focused checks; root 125 header/IR checks and whole suite 4251 passed, 167 skipped, 4 xfailed, 11 subtests passed. Spec and quality reviews approved. Frozen target in-memory check: 21 APIs and Authorization request fields on all 11 protected APIs, auth labels unchanged (18 unknown + 3 anonymous). Middleware explicitly read Authorization/Cookie fields are retained. Only two reviewed machine snapshot locations in express_shop changed for its source-proven Authorization read; handwritten answers, metrics, frozen gold and old evaluation remain unchanged. Header traversal is bounded to three helper levels; unsupported effects and source identities stay unresolved.
 
 ### 4. 비동기 인증 결과
 
 **Commit:** `feat: Express 비동기 인증 헬퍼의 검증 결과와 접근 흐름 연결`
 
-**Files / entry points:** `tests/code_worker/test_node_express_helper_auth.py; scan/node/engine/next_auth.py; scan/node/engine/express_auth.py`
+**Files / entry points:** `tests/code_worker/test_node_express_helper_auth.py; scan/node/engine/express_helper_auth.py; scan/node/engine/express_auth.py; scan/node/engine/node_handler.py`
 
 Track const ok=await ValidateSignature(req); if(ok)return next(); return res.status(403).json(...). Resolve actual source and verifier provenance, not helper spelling. Missing/invalid credentials reject. Unawaited promises, recovery catches, reassignment, early dispatch and unread callbacks cannot prove required.
 
-- [ ] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+- [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+
+Verified: 66 new public authentication regressions; 383 related focused checks; controller independently ran 108 authentication/header checks and the whole suite: 4317 passed, 167 skipped, 4 xfailed, 11 subtests passed. Final spec and quality reviews approved. Actual frozen target read in memory: 21 APIs, 11 required / 3 anonymous / 7 unknown; no old artifacts were overwritten. The new bounded JWT proof requires a confirmed, unpatched Express 4 application, awaited source helpers and original request/response semantics. Helpers are bounded to three levels, candidate/namespace walks to 2000/10000 nodes with the existing evaluator budget. Unsafe argument effects, namespace changes, prior framework-object mutations (including rebound aliases), getters and serialization effects remain unknown; observed evidence is preserved. A literal Authorization header requirement is represented as apiKey rather than assuming a Bearer prefix. Frozen gold and old-run tree hashes independently unchanged.
 
 ### 5. 업무 오류와 인증 오류
 

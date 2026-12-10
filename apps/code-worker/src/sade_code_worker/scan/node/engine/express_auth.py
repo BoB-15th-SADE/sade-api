@@ -3,7 +3,7 @@
 import re
 
 from .next_auth import auth_evidence as source_evidence
-from .node_eval import ArrV, CallV, Const, ExtV, FuncV, ObjV
+from .node_eval import ArrV, BudgetExceeded, CallV, Const, ExtV, FuncV, ObjV
 from .node_index import param_patterns, string_value, text
 
 
@@ -116,15 +116,48 @@ def library_policy(builder, descriptor):
     return result
 
 
+def framework_origin_policy(builder, policy, previous_sources):
+    if policy.get("requires_framework_objects"):
+        conditions = set().union(*(source_changes_framework_objects(builder, f) for f in previous_sources))
+        if conditions:
+            return {**policy, "mode": "unknown", "conditions": sorted(
+                (set(policy.get("conditions", [])) - {"request_ends_without_credential"}) | conditions)}
+    return policy
+
+
+def source_changes_framework_objects(builder, function):
+    params = param_patterns(function.node)
+    changes = set()
+    for index, condition in enumerate(("express_header_origin_unresolved", "express_response_origin_unresolved")):
+        if (function.is_bound or len(params) <= index or params[index][1] is None
+                or params[index][1].type != "identifier" or params[index][3] is not None):
+            changes.add(condition)
+            continue
+        frame = builder.ha.frame_for(function)
+        frame.request_effects_strict = True
+        if index == 1:
+            # Reuse the same owned-object/alias/helper effect proof for the response methods we rely on.
+            frame.req = set(frame.res)
+            frame.request_protected_members = {"status", "json", "jsonp", "send", "sendStatus", "end", "redirect", "[computed]"}
+        try:
+            if builder.ha.request_headers_changed(frame):
+                changes.add(condition)
+        except BudgetExceeded:
+            changes.add(condition)
+    return changes
+
+
 def analyze(builder, handler, middleware, auth_errors=None):
     declarations, checks, conditions = [], [], set()
     modes = []
     protected = False
+    previous_sources = []
     for descriptor in middleware:
         function = descriptor.get("func")
         policy = library_policy(builder, descriptor)
         if policy is None:
             policy = source_policy(builder, function, auth_errors, middleware=True)
+        policy = framework_origin_policy(builder, policy, previous_sources)
         mode = policy["mode"]
         modes.append(mode)
         descriptor["authentication_policy"] = policy
@@ -144,9 +177,12 @@ def analyze(builder, handler, middleware, auth_errors=None):
                            "kind": "401" if mode == "required" else "credential_read"})
         if mode == "required" and "unknown" not in modes:
             protected = True
+        if isinstance(function, FuncV):
+            previous_sources.append(function)
     if not protected:
         if isinstance(handler, FuncV):
             policy = source_policy(builder, handler, auth_errors)
+            policy = framework_origin_policy(builder, policy, previous_sources)
             modes.append(policy["mode"])
             checks.extend(policy.get("checks", []))
             conditions.update(policy.get("conditions", []))
@@ -204,6 +240,22 @@ def source_policy(builder, function, auth_errors=None, *, middleware=False):
     from .passport_callback import analyze as callback_policy
     policy = callback_policy(builder, function, auth_errors)
     if policy is not None:
+        return policy
+    from .express_helper_auth import analyze as helper_policy
+    try:
+        policy = helper_policy(builder, function, auth_errors)
+    except BudgetExceeded:
+        return {"mode": "unknown", "conditions": ["express_source_budget_exceeded"]}
+    if policy is not None:
+        if policy["mode"] == "unknown":
+            # Preserve observed reads while keeping this stronger control-flow proof unresolved.
+            try:
+                observed, _ = source_evidence(builder.a, builder.ha, [(function, set())], open_path=True,
+                                              express=True, express_middleware=middleware)
+            except BudgetExceeded:
+                return {**policy, "conditions": ["express_source_budget_exceeded"]}
+            policy = {**policy, "checks": observed.get("checks", []), "conditions": sorted(
+                (set(observed.get("conditions", [])) - {"request_ends_without_credential"}) | set(policy.get("conditions", [])))}
         return policy
     policy, _ = source_evidence(builder.a, builder.ha, [(function, set())], open_path=True,
                                 express=True, express_middleware=middleware)

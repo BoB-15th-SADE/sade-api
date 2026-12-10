@@ -630,7 +630,10 @@ class HandlerAnalyzer:
         if binding is None: return None
         if frame.file.rel not in self._request_rebindings:
             self._request_rebindings[frame.file.rel] = self.validation_writes(frame.file, members=False)
-        if (binding.node.id, name) in self._request_rebindings[frame.file.rel]: return None
+        # Effect queries retain the possible original owner; reads still reject rebound aliases.
+        if (binding.node.id, name) in self._request_rebindings[frame.file.rel] and not (
+                not check_writes and getattr(frame, 'request_effects_strict', False)):
+            return None
         if binding.kind == 'param' and binding.node == frame.func:
             if name in frame.req: return []
             arg = frame.subst.get(name)
@@ -647,6 +650,7 @@ class HandlerAnalyzer:
         """Request decoration is safe; header replacement or an unread request escape is not."""
         if hasattr(frame, 'headers_changed'): return frame.headers_changed
         frame.headers_changed = False
+        protected = getattr(frame, 'request_protected_members', ('headers', 'get', 'header', '[computed]'))
         body = frame.func.child_by_field_name('body')
         for node in self.request_header_nodes(body):
             target = None
@@ -657,7 +661,7 @@ class HandlerAnalyzer:
                 target = node.child_by_field_name('argument')
             for member in self.request_header_targets(target):
                 origin = self.request_header_origin(member, frame, check_writes=False)
-                if origin and origin[0] in ('headers', 'get', 'header', '[computed]'):
+                if origin and origin[0] in protected:
                     frame.headers_changed = True
             if node.type == 'call_expression':
                 args = self.ev.args_of(node)
@@ -714,6 +718,10 @@ class HandlerAnalyzer:
     def request_header_frame(self, callee, args, frame):
         sub = Frame(callee.file, callee.node, Ctx(callee.file, dict(callee.env), callee.this, 1),
                     parent=frame, depth=frame.depth + 1, label='header helper')
+        if hasattr(frame, 'request_protected_members'):
+            sub.request_protected_members = frame.request_protected_members
+        if getattr(frame, 'request_effects_strict', False):
+            sub.request_effects_strict = True
         params = param_patterns(callee.node)
         for i, arg in enumerate(args):
             if self.request_header_origin(arg, frame, check_writes=False) in ([], ['headers']) and (
