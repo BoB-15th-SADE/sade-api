@@ -147,7 +147,16 @@ class FlowTracer:
         """Bind this particular invocation, including destructured parameters and forwarded options."""
         args = self.ev.args_of(call)
         values = []
-        for arg in args:
+        for index, arg in enumerate(args):
+            if arg.type == "spread_element":
+                # f(...xs, 'b'): a known array spreads into its items; otherwise the positions of it and of every later
+                # argument are not known, so none of them binds a parameter
+                spread = self.ev.deref(self._value(arg, caller))
+                if not isinstance(spread, ArrV):
+                    values += [Unknown("spread argument")] * (len(args) - index)
+                    break
+                values += spread.items
+                continue
             value = self._value(arg, caller)
             if arg.type == "template_string" and not isinstance(value, Const):
                 template, known = self._template_path(arg, caller)

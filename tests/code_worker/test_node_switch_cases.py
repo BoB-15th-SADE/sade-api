@@ -80,11 +80,12 @@ export const mut = (o) => { o.kind = 'b'; switch (o.kind) { case 'a': return db.
 let mode = 'r';
 export const setMode = (m) => { mode = m; };
 export const run = () => { switch (mode) { case 'r': return db.selectFrom('mr').select('id').execute(); case 'w': return db.selectFrom('mw').select('id').execute(); } };
+export const sp = (a, kind) => { switch (kind) { case 'a': return db.selectFrom('spa').select('id').execute(); case 'b': return db.selectFrom('spb').select('id').execute(); } };
 export const ok = (kind) => { const k = kind; switch (k) { case 'a': return db.selectFrom('oka').select('id').execute(); case 'b': return db.selectFrom('okb').select('id').execute(); } };
 """
 
 REWRITE_APP = """import express from 'express';
-import { g, h, i, k2, mut, setMode, run, ok } from './lib';
+import { g, h, i, k2, mut, setMode, run, ok, sp } from './lib';
 const app = express();
 app.get('/g', async (req, res) => { await g('A'); res.json({}); });
 app.get('/h', async (req, res) => { await h(1); res.json({}); });
@@ -93,6 +94,8 @@ app.get('/k2', async (req, res) => { await k2('a'); res.json({}); });
 app.get('/mut', async (req, res) => { await mut({ kind: 'a' }); res.json({}); });
 app.post('/mode', async (req, res) => { setMode(req.body.m); await run(); res.json({}); });
 app.get('/ok', async (req, res) => { await ok('a'); res.json({}); });
+app.get('/spread', async (req, res) => { await sp(...req.body.xs, 'b'); res.json({}); });
+app.get('/spread-known', async (req, res) => { const pre = ['x']; await sp(...pre, 'b'); res.json({}); });
 app.listen(3000);
 """
 
@@ -117,4 +120,6 @@ def test_switch_on_a_rewritten_or_outer_binding_keeps_every_case():
         "/mut": {("mta", True), ("mtb", True)},
         "/mode": {("mr", True), ("mw", True)},
         "/ok": {("oka", False)},                                # a const copy of the parameter is still decided
+        "/spread": {("spa", True), ("spb", True)},              # after an unknown spread no argument has a known position
+        "/spread-known": {("spb", False)},                      # a known array spreads into its items
     }
