@@ -347,6 +347,10 @@ def _merge_privacy(first: dict, second: dict) -> dict:
     if not first or not second:
         return first or second
     transformations = [*first.get("transformations", []), *second.get("transformations", [])]
-    return {**first, "flows": [*first.get("flows", []), *second.get("flows", [])],
+    scope = first.get("scope", "")
+    if "Mongoose database documents" in second.get("scope", "") and "Mongoose database documents" not in scope:
+        scope += " Source-backed consumed Mongoose database documents are also followed by the Node.js analyzer; " \
+                 "their sources explicitly use kind=database_document."
+    return {**first, **({"scope": scope} if scope else {}), "flows": [*first.get("flows", []), *second.get("flows", [])],
             **({"transformations": transformations} if transformations else {}),
             "truncated": bool(first.get("truncated") or second.get("truncated"))}

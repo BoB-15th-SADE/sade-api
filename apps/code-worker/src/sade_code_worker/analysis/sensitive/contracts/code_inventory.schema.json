@@ -284,6 +284,14 @@
     "privacy_source": {
       "type": "object",
       "properties": {
+        "kind": {"enum": ["database_document"]},
+        "model": {"type": "string"},
+        "schema_field": {
+          "type": "object", "properties": {
+            "file": {"$ref": "#/$defs/source_path"},
+            "line": {"type": "integer", "minimum": 1}
+          }, "required": ["file", "line"], "additionalProperties": false
+        },
         "field": {
           "type": "string"
         },
@@ -1364,6 +1372,7 @@
                   "findings": {
                     "type": "array",
                     "items": {"type": "object", "properties": {
+                      "source": {"$ref": "#/$defs/privacy_source"},
                       "transformations": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/privacy_operation"}}
                     }}
                   },

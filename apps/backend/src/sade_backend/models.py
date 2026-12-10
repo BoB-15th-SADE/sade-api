@@ -307,6 +307,10 @@ class PrivacySource(Model):
     file: str
     line: int
     types: list[str] = Field(default_factory=list)   # Data Types rule ids the field matched
+    # Absent on legacy request-origin traces; a DB result is distinct from its lookup arguments.
+    kind: Literal["database_document"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    model: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    schema_field: SourceLocation | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class PrivacySink(Model):

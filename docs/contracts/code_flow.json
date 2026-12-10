@@ -296,7 +296,7 @@
                    "entry_apis": [{"service": "<string>", "method": "<string>", "path": "<string>"}]}],
     "edges": [{"from": "<integer>", "to": "<integer>", "line": "<integer>"}]
   },
-  "privacy_flows": {                        // 선택: 민감 요청 데이터 -> 로그·DB·외부 HTTP
+  "privacy_flows": {                        // 선택: 민감 요청값·근거 있는 DB 조회 결과 -> 로그·응답·DB·외부 HTTP
     "status": "<string>",
     "flows": [{"entry_api": {}, "source": {"parameter": "<string>"}, "types": ["<string>"],
                "sink": {"kind": "<log|database|http>", "call": "<string>", "file": "<string>", "line": "<integer>"},
@@ -310,6 +310,8 @@
     // flows[].transformations는 보존되는 값의 정적 JWT 연산 단계 배열(선택, 최대 8개).
     // token_sign/verify/decode는 서명·검증·디코딩 근거이며 암호화 판정이나 인증 성공 증거가 아님.
     // fragment/uncertain은 true일 때만 선택. 값·비밀키는 저장하지 않으며 해시 후 sink 연결을 뜻하지 않음.
+    // DB 조회 결과의 source는 kind:"database_document", model, schema_field:{file,line}을 선택적으로 포함.
+    // source.file/line은 조회 위치. 요청 source는 기존 형식을 유지하며 DB 조건값을 결과의 출처로 복사하지 않음.
     // API별 이벤트 한도는 unresolved=transformation_limit, 전역 이벤트 초과는 truncated=true로 표시.
   }
   // 세 필드 모두 소스 선언이며 실행 증거가 아니다.

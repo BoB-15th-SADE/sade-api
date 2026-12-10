@@ -120,6 +120,11 @@
           // JWT sign은 payload·공개 claim/header만 전달하며 key·제어 옵션은 제외. callback·미확인 옵션은 partial.
           // JWT 서명은 암호화가 아님. 문서가 담긴 plain wrapper는 기존 toJSON 마스크 적용, 루트 Document 입력은 partial.
           // findings·transformations의 fragment/uncertain은 true일 때만 선택: 일부 값/미확인 변환 경유
+          // 확인한 Mongoose 조회 결과의 source에는 kind:"database_document", model, schema_field:{file,line}을 추가.
+          // source.file/line은 실제 조회 위치, schema_field는 모델 필드 선언 근거. 기존 요청 source에는 세 필드가 없음.
+          // 조회 조건의 요청값과 조회 결과 필드를 연결하지 않음. 미소비 Query·미확인 타입/cast·projection/populate·find 배열은 partial.
+          // save는 조회 후 변경하지 않은 필드의 쓰기를 확정하지 않으며, 소비한 save 반환값은 응답 추적에 유지.
+          // await query 별칭의 save 문서 연결을 확인하지 못하면 partial로 남김.
           // 해시 결과를 원문 저장으로 보지 않으며 인자 값·비밀키·private 문서 태그는 기록하지 않음
         },
 

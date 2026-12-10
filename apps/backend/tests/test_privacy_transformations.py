@@ -22,3 +22,12 @@ def test_jwt_transform_steps_and_events_survive_response_roundtrip():
            "findings": [{"source": source, "sink": {"kind": "response", "file": "app.js", "line": 6}, "via": [],
                          "transformations": [step]}]}
     assert PrivacyTaint.model_validate(raw).model_dump(exclude_none=True, exclude_unset=True) == raw
+
+
+def test_database_origin_provenance_survives_findings_and_transformation_roundtrip():
+    source = {'field':'email', 'file':'repository.js', 'line':8, 'types':['email'], 'kind':'database_document',
+              'model':'Customer', 'schema_field':{'file':'model.js', 'line':3}}
+    step = {'kind':'token_sign', 'library':'jsonwebtoken', 'call':'sign', 'file':'token.js', 'line':2}
+    raw = {'status':'complete', 'unresolved':[], 'transformations':[{'source':source, 'operation':step, 'via':[]}],
+           'findings':[{'source':source, 'sink':{'kind':'response', 'file':'app.js', 'line':6}, 'via':[]}]}
+    assert PrivacyTaint.model_validate(raw).model_dump(exclude_none=True, exclude_unset=True) == raw

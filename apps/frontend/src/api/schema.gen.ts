@@ -3886,8 +3886,13 @@ export interface components {
       field: string;
       /** File */
       file: string;
+      /** Kind */
+      kind?: "database_document" | null;
       /** Line */
       line: number;
+      /** Model */
+      model?: string | null;
+      schema_field?: components["schemas"]["SourceLocation"] | null;
       /** Types */
       types?: string[];
     };
