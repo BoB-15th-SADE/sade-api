@@ -49,7 +49,8 @@ def computed_apis(ledger) -> list[dict]:
             found.append({**({"root_path": root_path} if root_path else {}),"service": {"name": item.service}, "method": route.method, "path": template,
                           "full_path": policy.templates(route.syntax, item.full)[:1] or [None] if item.full else [None],
                           "request_conditions": route.request_conditions,
-                          "code": {"file": route.location.file, "line": route.location.line,
+                          "code": {**({"match_kind": route.match_kind} if route.match_kind else {}),
+                                   "file": route.location.file, "line": route.location.line,
                                    "framework": route.framework,
                                    "access": auth.get(template, "unrecorded") if auth is not None else "unrecorded"}})
     return found

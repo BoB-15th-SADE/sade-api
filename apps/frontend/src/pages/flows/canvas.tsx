@@ -168,6 +168,7 @@ function FlowLine({ id, data, markerEnd, markerStart }: EdgeProps<Edge<LineData,
         markerEnd={markerEnd}
         markerStart={markerStart}
         interactionWidth={14}
+        aria-label={data.line.logicalReceiver ? t('Final receiver API connection') : undefined}
         style={{ stroke: data.color, strokeWidth: look.width + (strong ? 0.75 : 0), opacity: data.dim ? 0.12 : 0.9,
           // Dashed: the database or the caller is unknown, or code names this target only as a candidate.
           strokeDasharray: data.line.unresolvedDatabase || data.line.unknownCaller || data.line.candidate ? '4 4' : undefined }}
@@ -490,7 +491,7 @@ function Canvas({ view: whole, lines, focus, highlight: given, tone: givenTone, 
         type: 'line',
         // Lit lines go over the others, so a lit line inside a bundle shows whole.
         zIndex: lit ? 2 : 1,
-        data: { line: l, look, color, points, showCount: !l.unresolvedDatabase && !l.unknownCaller && countShown(l.id, { hovered, selected }), ...decor(l.id, lit) },
+        data: { line: l, look, color, points, showCount: !l.logicalReceiver && !l.unresolvedDatabase && !l.unknownCaller && countShown(l.id, { hovered, selected }), ...decor(l.id, lit) },
         markerEnd: marker,
         ...(l.both ? { markerStart: marker } : {}),
       }];

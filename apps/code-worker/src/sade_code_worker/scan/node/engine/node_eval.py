@@ -5,7 +5,7 @@ user classes, static array loops and callbacks are followed with bound arguments
 express() / express.Router() / Router() can be tracked across files (require / import / module.exports / class fields).
 Values it cannot determine stay Unknown with a reason; registrations with unknown paths are reported, never invented.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import itertools
 import json
 import posixpath
@@ -24,6 +24,7 @@ FEDERATED_STRATEGIES = {
 }
 MAX_DEPTH = 14
 MAX_STEPS = 400_000
+MAX_ARRAY_ITERATIONS = 200
 UNIT_STEPS = 150_000          # per-operation analysis budget after the registration pass
 APP_PARAM = r'(app|server|application|api|express(App)?)'
 ROUTER_PARAM = r'(router|routes?|r|apiRouter|v\d+Router)'
@@ -118,6 +119,10 @@ class Unknown(Val):
     node: object = None
 
 
+class UnresolvedArrayReduce(Unknown):
+    """An unresolved reduction whose result may be used as an Express mount."""
+
+
 @dataclass(eq=False)
 class ObjectChoice(Unknown):
     """A conditional receiver with multiple source-backed objects and no single selected value."""
@@ -163,6 +168,7 @@ class FuncV(Val):
     this: object = None
     name: str = ''
     cls: object = None
+    is_bound: bool = False
 
 
 @dataclass(eq=False)
@@ -174,6 +180,7 @@ class ModuleV(Val):
 class ExtV(Val):
     module: str
     path: tuple = ()
+    package: str | None = None   # scope of an imported Passport singleton
 
 
 @dataclass(eq=False)
@@ -287,6 +294,7 @@ def this_key(this):
     if this is None: return 0
     if isinstance(this, InstV): return ('i', this.serial)
     if isinstance(this, ClassV): return ('c', this.file.rel, this.node.id)
+    if isinstance(this, ModuleV): return ('module', this.file.rel)
     if isinstance(this, ObjV): return ('o', this.file.rel if this.file is not None else '', this.node.id if this.node is not None else id(this))
     return (type(this).__name__,)
 
@@ -311,6 +319,7 @@ class Evaluator:
         self.call_memo = {}
         self.active = set()
         self.assigned = {}
+        self.overwritten_parse_methods = set()
         self.interpreted = set()
         self.callbacks_run = set()
         self.steps = 0
@@ -321,6 +330,12 @@ class Evaluator:
         self.exceeded = {}            # code-worker: 'steps' | 'deadline' -> times a BudgetExceeded was raised
         self.call_sites = []          # files of the active call sites (innermost last)
         self.filled_exports = set()   # modules whose exported object was filled by its keyed assignments
+        self.commonjs_receivers = {}
+        self.commonjs_stability = {}
+        self.commonjs_revision = 0
+        self.commonjs_changed_properties = {}
+        self.commonjs_escaped = set()
+        self.commonjs_effects_seen = set()
         self.listings = []            # fs.readdirSync folders listed statically (route auto-loading)
         # code-worker: {package dir: {NAME: (value, source)}} for process.env.NAME; empty = environment unknown
         self.env_values = {}
@@ -333,6 +348,11 @@ class Evaluator:
         self.env_reads = []           # (file rel, line, NAME, resolved) for MAPPING_CONFIG_UNRESOLVED decisions
         self.connection_modules = frozenset()
         self.connection_calls = {}
+        self.passport_registrations = {}
+        self.modified_jwt_strategies = set()
+        self.modified_jwt_constructors = set()
+        self.modified_jwt_extractors = set()
+        self.module_loads = {}
         self.passport_strategies = {}
         self.startup_entries = {}
         self.startup_packages = set()
@@ -340,6 +360,13 @@ class Evaluator:
         self.nest_apps = []
         self.started_nest_apps = set()
         self.listening_apps = set()
+        self.listen_sites = []        # actual Express app.listen arguments on a selected startup path
+        self.startup_calls = []       # actual source calls, never callbacks merely found in declarations
+        self.modified_listen_apps = set()
+        self.modified_use_apps = set()
+        self.modified_dispatch_apps = set()
+        self.modified_gateway_modules = set()
+        self.startup_entry = None
         self.entry_exports = set()
         self.source_startup = False
         self.collect_startup = False
@@ -358,6 +385,7 @@ class Evaluator:
                 if self.budget_hit:
                     break
                 self.entry_directory = working_directory
+                self.startup_entry = rel
                 if self.entry_directory is None and is_package_entry:
                     pkg = self.ix.package_of(rel)
                     profile, source = self.env_values.get(pkg, {}).get('NODE_ENV', (None, {}))
@@ -370,6 +398,7 @@ class Evaluator:
                         self.collect_entry_export(rel)
                     except BudgetExceeded:
                         self.budget_hit = True
+            self.startup_entry = None
             # A Nest package whose entry starts its applications in other processes (fork / worker threads of a
             # computed path) leaves no NestFactory.create on the startup path: each file that creates one is its
             # own entry, read the same way.
@@ -404,7 +433,7 @@ class Evaluator:
             return
         f = self.ix.files[rel]
         self.evaluated_modules.add(rel)
-        ctx = Ctx(f, {})
+        ctx = self.top_ctx(f)
         for stmt in f.root.named_children:
             try:
                 if self.collect_startup and stmt.type in ('import_statement', 'export_statement'):
@@ -412,6 +441,7 @@ class Evaluator:
                     if source is not None and not re.match(r'(?:import|export)\s+type\b', text(stmt, f.src)):
                         target = self.ix.resolve_module(rel, string_value(source, f.src))
                         if target is not None:
+                            self.module_loads.setdefault(rel, set()).add(target)
                             self.run_module(target)
                 self.run_stmt(stmt, ctx, [])
             except BudgetExceeded:
@@ -454,7 +484,145 @@ class Evaluator:
             raise BudgetExceeded()
 
     def top_ctx(self, f):
-        return Ctx(f, {})
+        if f.rel not in self.commonjs_receivers:
+            self.commonjs_receivers[f.rel] = None
+            package = self.ix.packages.get(self.ix.package_of(f.rel), {})
+            esm = f.rel.endswith(('.mjs', '.mts')) or (package.get('type') == 'module' and not f.rel.endswith(('.cjs', '.cts')))
+            if (not esm and f.cjs_props and f.cjs_whole is None
+                    and not any(n.type in ('import_statement', 'export_statement') for n in f.root.named_children)
+                    and self.stable_commonjs_exports(f)):
+                # With keyed exports only, the original wrapper receiver is still module.exports.
+                self.commonjs_receivers[f.rel] = ModuleV(f)
+        return Ctx(f, {}, self.commonjs_receivers[f.rel])
+
+    def stable_commonjs_exports(self, f):
+        if f.rel in self.commonjs_stability:
+            return self.commonjs_stability[f.rel]
+        self.commonjs_stability[f.rel] = False
+        pending = [f.root]
+        while pending:
+            node = pending.pop()
+            self.tick()
+            pending.extend(node.named_children)
+            if node.type == 'identifier' and text(node, f.src) in {'module', 'exports'}:
+                name = text(node, f.src)
+                if self.ix.lookup(f, node, name) is not None:
+                    continue
+                parent = node.parent
+                if parent is None or parent.type != 'member_expression' or parent.child_by_field_name('object') != node:
+                    return False  # aliases or reassigned wrapper bindings need a fuller module model
+                if name == 'module' and text(parent.child_by_field_name('property'), f.src) == 'exports':
+                    outer = parent.parent
+                    if (outer is None or not (outer.type in ('member_expression', 'subscript_expression')
+                            and outer.child_by_field_name('object') == parent
+                            or outer.type == 'assignment_expression' and outer.child_by_field_name('left') == parent)):
+                        return False
+            if node.type == 'this' and (node.parent.type not in ('member_expression', 'subscript_expression')
+                                       or node.parent.child_by_field_name('object') != node):
+                return False
+            if node.type == 'unary_expression' and text(node.child_by_field_name('operator'), f.src) == 'delete':
+                return False
+            if node.type in {'assignment_expression', 'augmented_assignment_expression', 'update_expression'}:
+                target = node.child_by_field_name('left') or node.child_by_field_name('argument')
+                raw = text(target, f.src).replace(' ', '')
+                if raw.startswith('this.') or raw.startswith('this['): return False
+                if raw.startswith(('module.exports.', 'exports.', 'module.exports[', 'exports[')):
+                    parent = node.parent
+                    while parent is not None and parent.type in {'assignment_expression', 'sequence_expression', 'parenthesized_expression'}:
+                        parent = parent.parent
+                    if (node.type != 'assignment_expression' or '[' in raw or parent is None
+                            or parent.type != 'expression_statement' or parent.parent.type != 'program'):
+                        return False
+        self.commonjs_stability[f.rel] = True
+        return True
+
+    def call_target(self, node, ctx):
+        """Bind a normal source function only at an actual object-member call; arrows keep lexical this."""
+        target = self.deref(self.ev(node, ctx))
+        if isinstance(target, FuncV) and target.node.type != 'arrow_function' and not target.is_bound:
+            receiver = self.ev(node.child_by_field_name('object'), ctx) if node.type in ('member_expression', 'subscript_expression') else None
+            return replace(target, this=receiver)
+        return target
+
+    def invalidate_commonjs(self, f, prop=None):
+        if not f.cjs_props and f.cjs_whole is None:
+            return
+        if prop is None:
+            changed = f.rel not in self.commonjs_escaped
+            self.commonjs_escaped.add(f.rel)
+        else:
+            changed = prop not in self.commonjs_changed_properties.get(f.rel, ())
+            self.commonjs_changed_properties.setdefault(f.rel, set()).add(prop)
+        if changed: self.commonjs_revision += 1
+
+    def commonjs_wrapper_this(self, f, node):
+        if node is None or node.type != 'this' or f.cjs_whole is not None:
+            return False
+        package = self.ix.packages.get(self.ix.package_of(f.rel), {})
+        if (f.rel.endswith(('.mjs', '.mts')) or package.get('type') == 'module' and not f.rel.endswith(('.cjs', '.cts'))
+                or any(n.type in ('import_statement', 'export_statement') for n in f.root.named_children)):
+            return False
+        parent = node.parent
+        while parent is not None:
+            if parent.type in FUNCTION_TYPES and parent.type != 'arrow_function': return False
+            if parent.type in CLASS_TYPES: return False
+            parent = parent.parent
+        return True
+
+    def commonjs_property_unknown(self, f, prop):
+        """Do not reuse an indexed property after a write the evaluator cannot model."""
+        if f.rel not in self.commonjs_effects_seen:
+            self.commonjs_effects_seen.add(f.rel)
+            if f.cjs_props or f.cjs_whole is not None:
+                pending = [f.root]
+                while pending:
+                    node = pending.pop()
+                    self.tick()
+                    pending.extend(node.named_children)
+                    raw = text(node, f.src).replace(' ', '')
+                    if node.type == 'identifier' and raw == 'module' and self.ix.lookup(f, node, 'module') is None:
+                        parent = node.parent
+                        if (parent is None or parent.type != 'member_expression'
+                                or parent.child_by_field_name('object') != node):
+                            self.invalidate_commonjs(f)
+                    root = ('module' if node.type == 'member_expression' and raw == 'module.exports'
+                            else 'exports' if node.type == 'identifier' and raw == 'exports' else None)
+                    wrapper_this = self.commonjs_wrapper_this(f, node)
+                    if wrapper_this or root is not None and self.ix.lookup(f, node, root) is None:
+                        parent = node.parent
+                        if (raw == 'module.exports' and parent is not None and parent.type == 'assignment_expression'
+                                and parent.child_by_field_name('left') == node):
+                            outer = parent.parent
+                            while outer is not None and outer.type in {'assignment_expression', 'sequence_expression', 'parenthesized_expression'}:
+                                outer = outer.parent
+                            if outer is None or outer.type != 'expression_statement' or outer.parent.type != 'program':
+                                self.invalidate_commonjs(f)
+                        if (parent is None or not (
+                                parent.type in ('member_expression', 'subscript_expression') and parent.child_by_field_name('object') == node
+                                or raw == 'module.exports' and parent.type == 'assignment_expression' and parent.child_by_field_name('left') == node)):
+                            self.invalidate_commonjs(f)
+                    if node.type not in {'assignment_expression', 'augmented_assignment_expression', 'update_expression', 'unary_expression'}:
+                        continue
+                    if node.type == 'unary_expression' and text(node.child_by_field_name('operator'), f.src) != 'delete':
+                        continue
+                    target = node.child_by_field_name('left') or node.child_by_field_name('argument')
+                    if target is None or target.type not in ('member_expression', 'subscript_expression'):
+                        continue
+                    base = target.child_by_field_name('object')
+                    raw = text(base, f.src).replace(' ', '')
+                    root = 'module' if raw == 'module.exports' else 'exports' if raw == 'exports' else None
+                    wrapper_this = self.commonjs_wrapper_this(f, base)
+                    if not wrapper_this and (root is None or self.ix.lookup(f, target, root) is not None):
+                        continue
+                    key = (text(target.child_by_field_name('property'), f.src) if target.type == 'member_expression'
+                           else string_value(target.child_by_field_name('index'), f.src))
+                    parent = node.parent
+                    while parent is not None and parent.type in {'assignment_expression', 'sequence_expression', 'parenthesized_expression'}:
+                        parent = parent.parent
+                    if (wrapper_this or node.type != 'assignment_expression' or target.type != 'member_expression' or parent is None
+                            or parent.type != 'expression_statement' or parent.parent.type != 'program'):
+                        self.invalidate_commonjs(f, key)
+        return f.rel in self.commonjs_escaped or prop in self.commonjs_changed_properties.get(f.rel, ())
 
     def run_uncalled(self):
         """Functions with router-like calls that no scanned code calls (framework loaders, dynamic require)."""
@@ -683,11 +851,14 @@ class Evaluator:
         if key in router.keys: return
         router.keys.add(key)
         router.events.append({'kind': kind, 'method': method, 'paths': path_vals, 'args': args, 'node': call,
-                              'file': ctx.file, 'ctx': ctx, 'conditions': ctx.conditions, 'chain': chain})
+                              'file': ctx.file, 'ctx': ctx, 'conditions': ctx.conditions, 'chain': chain,
+                              'startup_entry': self.startup_entry if self.from_entry else None,
+                              'startup_calls': tuple(self.startup_calls)})
         return router.events[-1]
 
     def sig(self, v):
         if isinstance(v, Const): return ('c', repr(v.value))
+        if isinstance(v, ExtV): return ('external', v.module, v.path, v.package)
         if isinstance(v, ZodChoice): return ('zod-choice', v.source, id(v))
         if isinstance(v, ObjectChoice): return ('object-choice', v.source, tuple(self.sig(x) for x in v.alternatives))
         if isinstance(v, RouterV): return ('r', v.router.key)
@@ -875,7 +1046,7 @@ class Evaluator:
                         return typed
             return given if key in ctx.env else Unknown(b.kind + ' ' + name)
         if b.kind == 'var':
-            vctx = ctx if ctx.file is f and self.in_function(b.node) is not None else Ctx(f, {})
+            vctx = ctx if ctx.file is f and self.in_function(b.node) is not None else self.top_ctx(f)
             v = self.declarator_value(b.node, vctx)
             if b.path:
                 v = self.destructure(v, b.path, b.default, vctx)
@@ -914,6 +1085,9 @@ class Evaluator:
         obj.enum = True
         return obj
 
+    def imported_external(self, file, module, path=()):
+        return ExtV(module, path, self.ix.package_of(file.rel) if module in {'passport', 'passport-jwt'} else None)
+
     def import_value(self, f, b):
         mode = 'require' if b.imported == 'cjs' else 'import'
         target = self.ix.resolve_module(f.rel, b.spec, mode)
@@ -925,8 +1099,8 @@ class Evaluator:
             if data is not None:
                 v = self.json_value(data[1], f)
                 return v if b.imported in ('default', '*', 'cjs') else self.member(v, b.imported)
-            if b.imported in ('default', '*', 'cjs'): return ExtV(b.spec or '?', ())
-            return ExtV(b.spec or '?', (b.imported,))
+            if b.imported in ('default', '*', 'cjs'): return self.imported_external(f, b.spec or '?')
+            return self.imported_external(f, b.spec or '?', (b.imported,))
         if b.imported == 'cjs': return self.module_value(self.ix.files[target])
         return self.export_value(target, b.imported)
 
@@ -950,12 +1124,18 @@ class Evaluator:
             return self.export_entry(f, e, seen)
         if name == 'default':
             # `exports.default = router` (TypeScript / Babel CommonJS output): the default export is that property
-            if 'default' in f.cjs_props and f.cjs_whole is None: return self.ev(f.cjs_props['default'], self.top_ctx(f))
+            if 'default' in f.cjs_props and f.cjs_whole is None:
+                if self.commonjs_property_unknown(f, 'default'): return Unknown('CommonJS export may have changed')
+                return self.ev(f.cjs_props['default'], self.top_ctx(f))
             if f.cjs_whole is not None or f.cjs_props: return self.module_value(f)
             return Unknown('no default export in ' + rel)
         if name in f.cjs_props:
+            if self.commonjs_property_unknown(f, name):
+                return Unknown('CommonJS export may have changed')
             return self.ev(f.cjs_props[name], self.top_ctx(f))
         if f.cjs_whole is not None:
+            if self.commonjs_property_unknown(f, name):
+                return Unknown('CommonJS export may have changed')
             self.fill_exported_object(f)
             return self.member(self.ev(f.cjs_whole, self.top_ctx(f)), name)
         for spec in f.star_exports:
@@ -983,7 +1163,7 @@ class Evaluator:
             return self.ev(n, self.top_ctx(f))
         if e[0] == 'reexport':
             target = self.ix.resolve_module(f.rel, e[1])
-            if target is None: return ExtV(e[1], () if e[2] in ('default', '*') else (e[2],))
+            if target is None: return self.imported_external(f, e[1], () if e[2] in ('default', '*') else (e[2],))
             return self.export_value(target, e[2], seen)
         return Unknown('export')
 
@@ -991,10 +1171,13 @@ class Evaluator:
         """What `require(file)` returns when used as a value: module.exports, else the ES default export."""
         if f.cjs_whole is not None:
             self.fill_exported_object(f)
-            return self.ev(f.cjs_whole, self.top_ctx(f))
+            value = self.ev(f.cjs_whole, self.top_ctx(f))
+            if isinstance(value, ObjV): value.commonjs_exports = f
+            return value
         if f.cjs_props:
             obj = ObjV(None, f, self.top_ctx(f))
             obj.props = dict(f.cjs_props)
+            obj.commonjs_exports = f
             return obj
         if 'default' in f.es_exports:
             return self.export_value(f.rel, 'default')
@@ -1057,7 +1240,13 @@ class Evaluator:
                     return Const(ROOT_MARK + ('/' + d if d else ''))
                 return self.global_value(name)
             return self.binding_value(b, name, ctx)
-        if t == 'this': return ctx.this if ctx.this is not None else Unknown('this outside a class')
+        if t == 'this':
+            if isinstance(ctx.this, ModuleV) and (ctx.this.file.cjs_props or ctx.this.file.cjs_whole is not None):
+                file = ctx.this.file
+                if (file.rel in self.commonjs_escaped or not self.stable_commonjs_exports(file)
+                        or file.cjs_props and file.cjs_whole is not None):
+                    return Unknown('CommonJS receiver may have changed', node)
+            return ctx.this if ctx.this is not None else Unknown('this outside a class')
         if t == 'member_expression' and text(node, src) == 'import.meta.url':
             return Const(ROOT_MARK + '/' + f.rel)
         if t in ('parenthesized_expression', 'await_expression', 'non_null_expression', 'as_expression',
@@ -1143,20 +1332,34 @@ class Evaluator:
             return self.object(node, ctx)
         if t == 'array':
             items, complete = [], True
-            for c in node.named_children:
+            previous = '['
+            for c in node.children:
+                if c.type == 'comment':
+                    continue
+                if c.type in ('[', ']', ','):
+                    if c.type == ',' and previous in ('[', ','):
+                        complete = False
+                    previous = c.type
+                    continue
+                previous = c.type
                 if c.type == 'spread_element':
                     v = self.ev(c.named_children[0], ctx) if c.named_children else Unknown('spread')
                     v = self.deref(v)
-                    if isinstance(v, ArrV): items += v.items; complete &= v.complete
-                    else: complete = False; items.append(v)
-                elif c.type != 'comment':
+                    if isinstance(v, ArrV):
+                        items.extend(v.items)
+                        complete &= v.complete
+                    else:
+                        complete = False
+                        items.append(v)
+                else:
                     items.append(self.ev(c, ctx))
             arr = ArrV(items, node, complete)
             arr.file = f
             return arr
         if t in ('arrow_function', 'function_expression', 'function', 'generator_function'):
             nm = node.child_by_field_name('name')
-            return FuncV(node, f, ctx.env, ctx.this, text(nm, src) if nm is not None else self.assigned_name(node, f))
+            receiver = None if t != 'arrow_function' and isinstance(ctx.this, ModuleV) else ctx.this
+            return FuncV(node, f, ctx.env, receiver, text(nm, src) if nm is not None else self.assigned_name(node, f))
         if t in ('class', 'class_declaration'):
             nm = node.child_by_field_name('name')
             return ClassV(node, f, ctx.env, text(nm, src) if nm is not None else '')
@@ -1166,11 +1369,15 @@ class Evaluator:
             return self.new(node, ctx)
         if t == 'assignment_expression':
             return self.assign(node, ctx)
-        if t == 'augmented_assignment_expression':
-            return Unknown('augmented assignment')
+        if t in ('augmented_assignment_expression', 'update_expression'):
+            target = node.child_by_field_name('left' if t == 'augmented_assignment_expression' else 'argument')
+            self.mark_unmodelled_write(target, ctx, binding=True)
+            return Unknown(t, node)
         if t == 'unary_expression':
             operator = node.child_by_field_name('operator')
             op = text(operator, src)
+            if op == 'delete':
+                self.mark_unmodelled_write(node.child_by_field_name('argument'), ctx)
             if op == 'void':
                 self.ev(node.child_by_field_name('argument'), ctx)
                 return Const(None)
@@ -1394,6 +1601,9 @@ class Evaluator:
         return obj
 
     def obj_get(self, obj, name):
+        source = getattr(obj, 'commonjs_exports', None)
+        if source is not None and self.commonjs_property_unknown(source, name):
+            return Unknown('CommonJS export may have changed')
         if name in obj.cache: return obj.cache[name]
         if name in obj.props:
             conditions = self.schema_condition_count()
@@ -1434,6 +1644,7 @@ class Evaluator:
             if prop == 'default' and 'default' not in base.file.es_exports:
                 # require('./x').default: `exports.default = ...` is that value; otherwise module.exports itself
                 if 'default' in base.file.cjs_props and base.file.cjs_whole is None:
+                    if self.commonjs_property_unknown(base.file, 'default'): return Unknown('CommonJS export may have changed')
                     return self.ev(base.file.cjs_props['default'], self.top_ctx(base.file))
                 mv = self.module_value(base.file)
                 if isinstance(mv, ObjV) and 'default' in mv.props: return self.obj_get(mv, 'default')   # module.exports = { default: r }
@@ -1450,7 +1661,7 @@ class Evaluator:
         if isinstance(base, Const) and isinstance(base.value, str) and prop == 'length':
             return Const(len(base.value))
         if isinstance(base, ExtV):
-            return ExtV(base.module, base.path + (prop,))
+            return ExtV(base.module, base.path + (prop,), base.package)
         if isinstance(base, RouterV):
             return BoundV(base.router, prop)
         if isinstance(base, RouteChainV):
@@ -1639,7 +1850,7 @@ class Evaluator:
             return self.require(args, node, ctx)
         if fn.type == 'super':
             return self.super_call(args, node, ctx)
-        callee = self.ev(fn, ctx)
+        callee = self.call_target(fn, ctx)
         if isinstance(callee, ModuleV): callee = self.deref(callee)
         if isinstance(callee, BoundV):
             return self.router_call(callee, node, args, ctx)
@@ -1651,6 +1862,10 @@ class Evaluator:
                 if key else None
             if found is not None:
                 return found
+        if (isinstance(callee, MemberV) and callee.prop == 'reduce'
+                or isinstance(callee, ExtV) and callee.path[-1:] == ('reduce',)):
+            receiver = fn.child_by_field_name('object')
+            return self.array_reduce(callee.base if isinstance(callee, MemberV) else None, receiver, args, node, ctx)
         if isinstance(callee, ExtV):
             return self.ext_call(callee, node, args, ctx)
         if isinstance(callee, FuncV):
@@ -1680,8 +1895,11 @@ class Evaluator:
                  and base.callee.module == 'global'
                  and ((base.callee.path == ('Set',) and callee.prop in {'add', 'delete', 'clear'})
                       or (base.callee.path == ('Map',) and callee.prop in {'set', 'delete', 'clear'})))
-                    or (isinstance(base, ArrV) and callee.prop in {'pop', 'push', 'shift', 'splice', 'unshift', 'fill', 'copyWithin'})):
+                    or (isinstance(base, ArrV) and callee.prop in {'pop', 'push', 'shift', 'splice', 'unshift', 'fill',
+                                                                'copyWithin', 'reverse', 'sort'})):
                 base.membership_mutated = True
+                if isinstance(base, ArrV):
+                    base.complete = False
             # code-worker: new Set([...literals]).has(x) / [...literals].includes(x) with a known x
             if callee.prop in ('has', 'includes') and args:
                 members = self.literal_members(self.deref(base))
@@ -1713,20 +1931,32 @@ class Evaluator:
                     return Const(any(item.value == probe.value for item in items))
             if isinstance(base, ArrV) and callee.prop == 'concat':
                 items = list(base.items)
+                complete = base.complete
                 for a in args:
                     v = self.deref(self.ev(a, ctx))
-                    if isinstance(v, ArrV): items += v.items
-                    else: items.append(v)
-                return ArrV(items, node, base.complete)
+                    if isinstance(v, ArrV):
+                        items.extend(v.items)
+                        complete &= v.complete
+                    else:
+                        items.append(v)
+                return ArrV(items, node, complete)
             if isinstance(base, FuncV) and callee.prop in ('call', 'apply', 'bind'):
                 vals = self.arg_values(args, ctx)
-                if callee.prop == 'bind': return base
+                if callee.prop == 'bind': return replace(base, is_bound=True)
                 rest = vals[1:] if callee.prop == 'call' else (vals[1].items if len(vals) > 1 and isinstance(vals[1], ArrV) else [])
                 return self.call_func(FuncV(base.node, base.file, base.env, vals[0] if vals else None, base.name, base.cls), rest, node, ctx)
         self.side_effect_args(args, ctx, callee)
         return self.external_call(node, ctx, callee, args)
 
+    def escape_commonjs_arguments(self, args, ctx):
+        """An unmodelled call can mutate a source module's exported receiver."""
+        for arg in args:
+            value = self.ev(arg, ctx)
+            if isinstance(value, ModuleV) and (value.file.cjs_props or value.file.cjs_whole is not None):
+                self.invalidate_commonjs(value.file)
+
     def external_call(self, node, ctx, callee, args, *, new=False):
+        self.escape_commonjs_arguments(args, ctx)
         value = CallV(node, ctx.file, ctx, callee, args, new=new)
         if isinstance(callee, ExtV) and callee.module in self.connection_modules:
             key = (ctx.file.rel, node.id)
@@ -1814,8 +2044,13 @@ class Evaluator:
         for a in args:
             if a.type == 'spread_element':
                 v = self.deref(self.ev(a.named_children[0] if a.named_children else None, ctx))
-                if isinstance(v, ArrV): vals += v.items
-                else: vals.append(v)
+                if isinstance(v, ArrV):
+                    if v.complete:
+                        vals.extend(v.items)
+                    else:
+                        vals.append(Unknown('incomplete spread arguments', a))
+                else:
+                    vals.append(v)
             else:
                 vals.append(self.ev(a, ctx))
         return vals
@@ -1842,25 +2077,227 @@ class Evaluator:
         cb = self.ev(args[0], ctx) if args else None
         if not isinstance(cb, FuncV): return MemberV(arr, op)
         results = []
-        for i, item in enumerate(arr.items[:200]):
+        for i, item in enumerate(arr.items[:MAX_ARRAY_ITERATIONS]):
             results.append(self.call_func(cb, [item, Const(i)], args[0], ctx, memo=False))
+        complete = arr.complete and len(results) == len(arr.items)
         if op in ('map', 'flatMap'):
-            out = ArrV(results, args[0], arr.complete)
+            out = ArrV(results, args[0], complete)
             if getattr(arr, 'listing', None) and all(isinstance(r, Const) for r in results): out.listing = arr.listing
             return out
         if op in ('some', 'every'):
             # code-worker: a list of literals tested with a callback that gives literals (redaction key lists)
-            if arr.complete and all(isinstance(r, Const) for r in results):
+            if complete and all(isinstance(r, Const) for r in results):
                 hits = [r.value not in (None, False, 0, '') for r in results]
                 return Const(any(hits) if op == 'some' else all(hits))
             return Unknown(op + ' over values not known statically')
         if op == 'filter':
             if all(isinstance(r, Const) for r in results):
-                out = ArrV([x for x, r in zip(arr.items, results) if r.value not in (None, False, 0, '')], args[0], arr.complete)
+                out = ArrV([x for x, r in zip(arr.items, results) if r.value not in (None, False, 0, '')], args[0], complete)
                 if getattr(arr, 'listing', None): out.listing = arr.listing
                 return out
             if getattr(arr, 'listing', None): return Unknown('directory listing filtered by a predicate not known statically')
+            if not complete:
+                return ArrV(arr.items, args[0], False)
         return arr
+
+    def array_reduce(self, arr, receiver, args, node, ctx):
+        from .passport_strategies import reassigned_binding
+
+        callback_node = self.unwrap_parentheses(args[0]) if args else None
+        definitions = self.reduce_definitions(callback_node, ctx.file, callback=True)
+        if (not isinstance(arr, ArrV) or not arr.complete or len(arr.items) > MAX_ARRAY_ITERATIONS
+                or reassigned_binding(self, receiver, ctx)
+                or any(not isinstance(self.deref(item), (Const, ObjV, ArrV, FuncV, RouterV)) for item in arr.items)):
+            return UnresolvedArrayReduce('Array.reduce receiver is not a complete static array of at most 200 items', node)
+        array_file = getattr(arr, 'file', None)
+        if (array_file is None or (array_file.rel, arr.node.id) not in self.reduce_definitions(receiver, ctx.file)
+                or not self.simple_reduce_value(arr.node)):
+            return UnresolvedArrayReduce('Array.reduce receiver does not resolve to a static array literal', node)
+        if len(args) != 2 or any(arg.type == 'spread_element' for arg in args):
+            return UnresolvedArrayReduce('Array.reduce requires an explicit initial Router', node)
+        if (not definitions or callback_node.type not in
+                FUNCTION_TYPES | {'identifier', 'member_expression', 'subscript_expression'}):
+            return UnresolvedArrayReduce('Array.reduce callback is not a supported synchronous source function', node)
+        callback = self.deref(self.ev(callback_node, ctx))
+        if not isinstance(callback, FuncV):
+            return UnresolvedArrayReduce('Array.reduce callback is not a supported synchronous source function', node)
+        callback_key = (callback.file.rel, callback.node.id)
+        self.interpreted.add(callback_key)
+        if callback_key not in definitions or reassigned_binding(self, callback_node, ctx) or not self.simple_reducer(callback):
+            return UnresolvedArrayReduce('Array.reduce callback is not a supported synchronous source function', node)
+        factory_node = self.reduce_initial_factory(args[1], ctx)
+        if (factory_node is None or reassigned_binding(self, args[1], ctx)
+                or reassigned_binding(self, factory_node, ctx)):
+            return UnresolvedArrayReduce('Array.reduce initial value is not a known Router', node)
+        factory = self.deref(self.ev(factory_node, ctx))
+        if (not isinstance(factory, ExtV) or factory.module not in EXPRESS_MODULES
+                or factory.path not in ((), ('Router',), ('default',), ('default', 'Router'))):
+            return UnresolvedArrayReduce('Array.reduce initial value is not a known Router', node)
+        accumulator = self.deref(self.ev(args[1], ctx))
+        if not isinstance(accumulator, RouterV):
+            return UnresolvedArrayReduce('Array.reduce initial value is not a known Router', node)
+        for index, item in enumerate(arr.items):
+            if not arr.complete:
+                return UnresolvedArrayReduce('Array.reduce source array was modified', node)
+            result = self.call_func(callback, [accumulator, item, Const(index), arr], node, ctx, memo=False)
+            accumulator = self.deref(result)
+            if not isinstance(accumulator, RouterV):
+                return UnresolvedArrayReduce('Array.reduce callback does not return a known Router', node)
+        return accumulator
+
+    def reduce_initial_factory(self, node, ctx):
+        """Find the direct Express constructor behind a possible chain of local Router aliases."""
+        for _ in range(16):
+            node = self.unwrap_parentheses(node)
+            if node is None: break
+            if node.type == 'call_expression': return node.child_by_field_name('function')
+            if node.type == 'new_expression': return node.child_by_field_name('constructor')
+            if node.type != 'identifier': break
+            binding = self.ix.lookup(ctx.file, node, text(node, ctx.file.src))
+            if binding is None or binding.kind != 'var' or binding.path: break
+            node = binding.node.child_by_field_name('value')
+        return None
+
+    @staticmethod
+    def unwrap_parentheses(node):
+        while node is not None and node.type == 'parenthesized_expression':
+            node = next((child for child in node.named_children if child.type != 'comment'), None)
+        return node
+
+    def reduce_definitions(self, node, f, *, callback=False):
+        """Find literal source definitions without interpreting a factory or choosing a branch."""
+        pending, seen, definitions = [(f, node, (), True)], set(), set()
+
+        def push_binding(binding, path, direct):
+            if binding is None: return
+            if binding.kind == 'import':
+                mode = 'require' if binding.imported == 'cjs' else 'import'
+                prefix = () if binding.imported in ('*', 'cjs') else (binding.imported,)
+                push_module(binding.file, binding.spec, mode, prefix + path, direct)
+            elif binding.kind == 'decl':
+                pending.append((binding.file, binding.node, path, direct))
+            elif binding.kind == 'var':
+                pending.append((binding.file, binding.node.child_by_field_name('value'), binding.path + path, direct))
+
+        def push_module(source, spec, mode, path, direct):
+            rel = self.ix.resolve_module(source.rel, spec, mode) if spec else None
+            if rel is None: return
+            module = self.ix.files[rel]
+            if path:
+                name, rest = path[0], path[1:]
+                export = module.es_exports.get(name)
+                if export and export[0] == 'local':
+                    local = self.ix.scope_names(module, module.root).get(export[1])
+                    if local is not None and local.kind in ('var', 'decl'):
+                        push_binding(local, rest, direct)
+                elif export and export[0] == 'node':
+                    pending.append((module, export[1], rest, direct))
+                elif name in module.cjs_props:
+                    pending.append((module, module.cjs_props[name], rest, direct))
+                elif module.cjs_whole is not None:
+                    pending.append((module, module.cjs_whole, rest if name == 'default' else path, direct))
+            elif module.cjs_whole is not None:
+                pending.append((module, module.cjs_whole, (), direct))
+
+        while pending:
+            source, candidate, path, direct = pending.pop()
+            if candidate is None or len(path) > 8 or (not direct and not callback): continue
+            key = source.rel, candidate.id, path, direct
+            if key in seen: continue
+            seen.add(key)
+            self.tick()
+            src = source.src
+            if callback and candidate.type in FUNCTION_TYPES and not path:
+                key = (source.rel, candidate.id)
+                self.interpreted.add(key)
+                if direct: definitions.add(key)
+            elif not callback and candidate.type == 'array' and not path:
+                definitions.add((source.rel, candidate.id))
+            elif candidate.type in ('identifier', 'shorthand_property_identifier'):
+                push_binding(self.ix.lookup(source, candidate, text(candidate, src)), path, direct)
+            elif candidate.type in ('member_expression', 'subscript_expression'):
+                prop = candidate.child_by_field_name('property')
+                index = candidate.child_by_field_name('index')
+                name = text(prop, src) if prop is not None else string_value(index, src)
+                receiver = candidate.child_by_field_name('object')
+                pending.append((source, receiver, (name,) + path, direct and name is not None))
+            elif candidate.type == 'object':
+                for member in candidate.named_children:
+                    name = member.child_by_field_name('key') or member.child_by_field_name('name') or member
+                    value = member.child_by_field_name('value') if member.type == 'pair' else member
+                    if not path or path[0] is None or (string_value(name, src) or text(name, src)) == path[0]:
+                        pending.append((source, value, path[1:], direct and bool(path)))
+            elif candidate.type == 'call_expression':
+                args = self.args_of(candidate)
+                fn = candidate.child_by_field_name('function')
+                if (fn is not None and fn.type == 'identifier' and text(fn, src) == 'require'
+                        and len(args) == 1 and self.is_require(source, fn)):
+                    push_module(source, string_value(args[0], src), 'require', path, direct)
+                else:
+                    pending.extend((source, arg, (), False) for arg in args)
+                    if fn is not None and fn.type == 'member_expression' and text(fn.child_by_field_name('property'), src) == 'bind':
+                        pending.append((source, fn.child_by_field_name('object'), path, False))
+            elif candidate.type in ('parenthesized_expression', 'as_expression', 'non_null_expression'):
+                pending.extend((source, child, path, direct) for child in candidate.named_children)
+            elif candidate.type in ('binary_expression', 'ternary_expression', 'spread_element', 'array'):
+                pending.extend((source, child, path, False) for child in candidate.named_children)
+        return definitions
+
+    def simple_reducer(self, callback):
+        # The registration interpreter visits both arms of unsupported control flow. Only linear reducers
+        # with an explicit result on the supplied Router are safe to replay with concrete arguments.
+        if callback.is_bound or any(child.type in ('async', '*') for child in callback.node.children):
+            return False
+        params = param_patterns(callback.node)
+        if not params or params[0][1] is None or params[0][1].type != 'identifier':
+            return False
+        src = callback.file.src
+        for _, pattern, _, default, _ in params:
+            if (pattern is None or default is not None or pattern.type == 'rest_pattern'
+                    or any(d is not None or '...' in path for _, path, d, _ in pattern_names(pattern, src))):
+                return False
+        name = text(params[0][1], src)
+        body = callback.node.child_by_field_name('body')
+        if body is None: return False
+        if body.type == 'statement_block':
+            statements = [child for child in body.named_children if child.type != 'comment']
+            if not statements or statements[-1].type != 'return_statement': return False
+            for statement in statements[:-1]:
+                if statement.type in ('lexical_declaration', 'variable_declaration'):
+                    if not self.simple_reduce_value(statement): return False
+                elif statement.type == 'expression_statement':
+                    if not self.reducer_method(statement.named_children[0], name, src): return False
+                else:
+                    return False
+            body = next((child for child in statements[-1].named_children if child.type != 'comment'), None)
+        body = self.unwrap_parentheses(body)
+        return body is not None and (body.type == 'identifier' and text(body, src) == name
+                                     or self.reducer_method(body, name, src))
+
+    def reducer_method(self, node, accumulator, src):
+        node = self.unwrap_parentheses(node)
+        if node is None or node.type != 'call_expression': return False
+        function = node.child_by_field_name('function')
+        if function is None or function.type not in ('member_expression', 'subscript_expression'): return False
+        receiver = function.child_by_field_name('object')
+        prop = function.child_by_field_name('property')
+        return (receiver is not None and receiver.type == 'identifier' and text(receiver, src) == accumulator
+                and (prop is None or text(prop, src) in ROUTER_METHODS)
+                and self.simple_reduce_value(function) and all(self.simple_reduce_value(arg) for arg in self.args_of(node)))
+
+    @staticmethod
+    def simple_reduce_value(node):
+        pending = [node]
+        while pending:
+            child = pending.pop()
+            if child.type in ('call_expression', 'new_expression', 'assignment_expression', 'augmented_assignment_expression',
+                              'update_expression', 'await_expression', 'yield_expression', 'sequence_expression', 'class'):
+                return False
+            if child.type == 'unary_expression' and any(token.type == 'delete' for token in child.children):
+                return False
+            if child.type not in FUNCTION_TYPES:
+                pending.extend(child.named_children)
+        return True
 
     def require(self, args, node, ctx):
         if not args: return Unknown('require without argument')
@@ -1880,8 +2317,14 @@ class Evaluator:
             data = self.ix.json_module(ctx.file.rel, spec)
             if data is not None: return self.json_value(data[1], ctx.file)
             if spec != v.value: return Unknown('module path outside the scanned source', node)
-            return ExtV(v.value, ())
+            return self.imported_external(ctx.file, v.value)
         if self.collect_startup:
+            parent = node.parent
+            while parent is not None and parent.type in {'member_expression', 'variable_declarator',
+                    'lexical_declaration', 'variable_declaration', 'expression_statement'}:
+                parent = parent.parent
+            if not ctx.conditions and parent is not None and parent.type == 'program' and mode == 'require':
+                self.module_loads.setdefault(ctx.file.rel, set()).add(target)
             self.run_module(target)
         return ModuleV(self.ix.files[target])
 
@@ -1902,7 +2345,7 @@ class Evaluator:
         caller = self.ix.package_of(ctx.file.rel) if ctx.file is not None else None
         key = (fv.file.rel, fv.node.id, this_key(fv.this), env_sig(fv.env), tuple(self.sig(v) for v in vals),
                caller if caller != self.ix.package_of(fv.file.rel) else None,
-               (ctx.file.rel, node.id) if self.collect_startup and node is not None else None)
+               (ctx.file.rel, node.id) if self.collect_startup and node is not None else None, self.commonjs_revision)
         if memo and key in self.call_memo: return self.call_memo[key]
         if key in self.active: return Unknown('recursive call')
         self.active.add(key)
@@ -1922,11 +2365,15 @@ class Evaluator:
                     continue
                 env[(f.rel, fv.node.id, name)] = self.destructure(v, path, dv, Ctx(f, env, fv.this, ctx.depth + 1))
         self.interpreted.add((f.rel, fv.node.id))
+        from .passport_strategies import reassigned_binding
+        stable = not reassigned_binding(self, node.child_by_field_name('function') if node is not None else None, ctx)
+        self.startup_calls.append((node, ctx.file, fv.node, f, tuple(ctx.conditions), stable))
         try:
             result = self._run_function(fv, env, Ctx(f, env, fv.this, ctx.depth + 1, ctx.conditions))
         finally:
             self.active.discard(key)
             self.call_sites.pop()
+            self.startup_calls.pop()
         if memo: self.call_memo[key] = result
         return result
 
@@ -2002,7 +2449,11 @@ class Evaluator:
             if cv.module in EXPRESS_MODULES and cv.path in (('Router',), ()):
                 return self.new_router('router' if cv.path else 'app', node, ctx)
             self.side_effect_args(args, ctx, cv)
-            return self.external_call(node, ctx, cv, args, new=True)
+            instance = self.external_call(node, ctx, cv, args, new=True)
+            if (cv.module, cv.path) == ('passport-jwt', ('Strategy',)) and cv.package not in self.modified_jwt_constructors:
+                from .passport_strategies import snapshot_extractor
+                snapshot_extractor(self, instance)
+            return instance
         self.side_effect_args(args, ctx, cv)
         return CallV(node, ctx.file, ctx, cv, args, new=True)
 
@@ -2021,31 +2472,89 @@ class Evaluator:
             sup = self.superclass(cls)
             if isinstance(sup, ClassV): self.construct(sup, inst, vals, node, ctx)
 
+    def mark_unmodelled_write(self, target, ctx, *, binding=False):
+        if target is None: return
+        if target.type in ('member_expression', 'subscript_expression'):
+            base = self.ev(target.child_by_field_name('object'), ctx)
+            if isinstance(base, RouterV):
+                prop = (text(target.child_by_field_name('property'), ctx.file.src) if target.type == 'member_expression'
+                        else string_value(target.child_by_field_name('index'), ctx.file.src))
+                if prop in {'listen', None}:
+                    self.modified_listen_apps.add(base.router.key)
+                if prop in {'use', None}:
+                    self.modified_use_apps.add(base.router.key)
+                if prop is None or prop in (*HTTP_VERBS, 'route', 'use'):
+                    self.modified_dispatch_apps.add(base.router.key)
+            if isinstance(base, ExtV) and base.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
+                self.modified_gateway_modules.add((base.module, base.package))
+            if isinstance(base, ModuleV):
+                prop = (text(target.child_by_field_name('property'), ctx.file.src) if target.type == 'member_expression'
+                        else string_value(target.child_by_field_name('index'), ctx.file.src))
+                self.invalidate_commonjs(base.file, prop)
+            if isinstance(base, ArrV):
+                base.membership_mutated = True
+                base.complete = False
+        elif binding and target.type == 'identifier':
+            b = self.ix.lookup(ctx.file, target, text(target, ctx.file.src))
+            if b is not None and b.kind in ('var', 'decl') and not b.path:
+                key = (b.file.rel, b.node.id, self.activation(ctx, b.node, b.file) if b.file is ctx.file else 0)
+                if b.kind == 'decl' or isinstance(self.var_memo.get(key), (ArrV, FuncV, RouterV)):
+                    self.assigned[key] = Unknown('unmodelled write', target)
+
     def assign(self, node, ctx):
         left = node.child_by_field_name('left')
         right = node.child_by_field_name('right')
         v = self.ev(right, ctx)
         f = ctx.file
         if left is None: return v
-        if left.type == 'member_expression':
-            obj = left.child_by_field_name('object')
-            prop = text(left.child_by_field_name('property'), f.src)
-            if obj.type == 'this' and isinstance(ctx.this, InstV):
-                ctx.this.fields[prop] = v
+        if left.type in ('member_expression', 'subscript_expression'):
+            if left.type == 'member_expression':
+                prop = text(left.child_by_field_name('property'), f.src)
             else:
-                base = self.ev(obj, ctx)
-                if isinstance(base, InstV): base.fields[prop] = v
-                elif isinstance(base, ObjV): base.cache[prop] = v
-        elif left.type == 'subscript_expression':
-            # db[model.name] = model: a key the evaluator knows is a plain member assignment; any other key is not kept
-            key = self.deref(self.ev(left.child_by_field_name('index'), ctx))
-            if isinstance(key, Const) and isinstance(key.value, str):
-                base = self.ev(left.child_by_field_name('object'), ctx)
-                if isinstance(base, InstV): base.fields[key.value] = v
-                elif isinstance(base, ObjV): base.cache[key.value] = v
+                key = self.deref(self.ev(left.child_by_field_name('index'), ctx))
+                prop = key.value if isinstance(key, Const) and isinstance(key.value, str) else None
+            base = self.ev(left.child_by_field_name('object'), ctx)
+            if isinstance(base, ModuleV):
+                self.invalidate_commonjs(base.file, prop)
+            if isinstance(base, InstV) and prop is not None: base.fields[prop] = v
+            elif isinstance(base, ObjV):
+                if prop is not None:
+                    base.cache[prop] = v
+                if prop == 'jwtFromRequest':
+                    base.jwt_extractor_assignment = (right, ctx)
+                if prop in {'jwtFromRequest', 'failWithError', None} and (
+                        prop is None or ctx.conditions or node.parent.type != 'expression_statement'
+                        or node.parent.parent.type != 'program'):
+                    base.uncertain_auth_options = True
+            elif isinstance(base, ArrV):
+                base.membership_mutated = True
+                base.complete = False
+            elif isinstance(base, CallV) and prop in ('parse', 'parseAsync'):
+                self.overwritten_parse_methods.add((base.file.rel, base.node.id, prop))
+            target = self.deref(base)
+            if isinstance(target, RouterV) and prop in {'listen', None}:
+                self.modified_listen_apps.add(target.router.key)
+            if isinstance(target, RouterV) and prop in {'use', None}:
+                self.modified_use_apps.add(target.router.key)
+            if isinstance(target, RouterV) and (prop is None or prop in (*HTTP_VERBS, 'route', 'use')):
+                self.modified_dispatch_apps.add(target.router.key)
+            if isinstance(target, ExtV) and target.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
+                self.modified_gateway_modules.add((target.module, target.package))
+            if isinstance(target, ExtV) and (target.module, target.path) == ('passport', ()) and prop in {
+                    'authenticate', 'use', 'unuse', None}:
+                self.passport_registrations.setdefault(target.package, {})[None] = {}
+            elif isinstance(target, ExtV) and target.module == 'passport-jwt':
+                if not target.path and prop in {'Strategy', None}:
+                    self.modified_jwt_constructors.add(target.package)
+                if (not target.path and prop in {'ExtractJwt', None} or target.path == ('ExtractJwt',)
+                        and prop in {'fromAuthHeaderAsBearerToken', 'fromExtractors', None}):
+                    self.modified_jwt_extractors.add(target.package)
+            elif (isinstance(target, CallV) and target.new and isinstance(target.callee, ExtV)
+                  and (target.callee.module, target.callee.path) == ('passport-jwt', ('Strategy',))):
+                self.modified_jwt_strategies.add(self.sig(target))
         elif left.type == 'identifier':
             b = self.ix.lookup(f, left, text(left, f.src))
-            if b is not None and b.kind == 'var' and not b.path:
+            if b is not None and b.kind in ('var', 'decl') and not b.path:
                 key = (b.file.rel, b.node.id, self.activation(ctx, b.node, b.file) if b.file is f else 0)
                 self.assigned[key] = v
                 if key in self.var_memo and is_unknown(self.var_memo[key]): self.var_memo[key] = v
@@ -2066,6 +2575,23 @@ class Evaluator:
             scope = self.ix.package_of(ctx.file.rel)
             key = name.value if isinstance(name, Const) and isinstance(name.value, str) else None
             self.passport_strategies.setdefault((scope, key), set()).add(None if ctx.conditions else package)
+        if (mod, path) == ('global', ('Object', 'assign')) and args:
+            receiver = self.deref(self.ev(args[0], ctx))
+            if isinstance(receiver, ExtV) and receiver.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
+                self.modified_gateway_modules.add((receiver.module, receiver.package))
+            if isinstance(receiver, RouterV):
+                for arg in args[1:]:
+                    keys = self.object_keys(self.deref(self.ev(arg, ctx)))
+                    if keys is None or 'listen' in keys:
+                        self.modified_listen_apps.add(receiver.router.key)
+                    if keys is None or 'use' in keys:
+                        self.modified_use_apps.add(receiver.router.key)
+                    if keys is None or set(keys).intersection((*HTTP_VERBS, 'route', 'use')):
+                        self.modified_dispatch_apps.add(receiver.router.key)
+        if mod == 'passport' and path in {('use',), ('unuse',)}:
+            from .passport_strategies import observe
+            observe(self, callee, node, args, ctx)
+            return ExtV('passport', package=callee.package)
         if mod in ('url', 'node:url') and path == ('fileURLToPath',) and len(args) == 1:
             value = self.ev(args[0], ctx)
             if isinstance(value, Const) and isinstance(value.value, str) and value.value.startswith(ROOT_MARK + '/'):
@@ -2175,6 +2701,7 @@ class Evaluator:
             if path == ('default',):
                 return self.new_router('app', node, ctx)
         self.side_effect_args(args, ctx, callee)
+        self.escape_commonjs_arguments(args, ctx)
         return CallV(node, ctx.file, ctx, callee, args)
 
     @staticmethod
@@ -2219,10 +2746,16 @@ class Evaluator:
             self.record(router, 'use', 'use', [], node, vals, ctx)
             return RouterV(router)
         if method == 'param':
+            if args:
+                self.record(router, 'param', 'param', self.path_values(args[0], self.ev(args[0], ctx), ctx),
+                            node, [(a, self.ev(a, ctx)) for a in args[1:]], ctx)
             return RouterV(router)
         if method in ('listen', 'set', 'enable', 'disable', 'engine', 'disable'):
             if method == 'listen' and self.collect_startup:
                 self.listening_apps.add(router.key)
+                if self.from_entry and router.framework == 'express' and router.kind == 'app':
+                    self.listen_sites.append((router, self.arg_values(args, ctx), ctx.file, node, ctx.conditions,
+                                              self.startup_entry, tuple(self.startup_calls)))
             self.side_effect_args(args, ctx, None)
             return RouterV(router) if method != 'listen' else Unknown('server')
         return MemberV(RouterV(router), method, node)

@@ -109,6 +109,31 @@
         // handler는 코드 상세 표시용 근거
         // API 식별자로 사용하지 않으며 추측해서 채우지 않음
 
+        "privacy_taint": {                  // 선택: 정적 개인정보 추적, 실행 증거 아님
+          "status": "<complete|partial|not_analyzed>", "findings": [], "unresolved": [],
+          "transformations": [{             // 선택: source→hash/compare/JWT 연산 근거, 원문 sink finding과 별개
+            "source": {"field": "<string>", "file": "<string>", "line": "<integer>", "types": []},
+            "operation": {"kind": "<hash|compare|token_sign|token_verify|token_decode>", "library": "<string>", "call": "<string>",
+                          "file": "<string>", "line": "<integer>"}, "via": []
+          }]
+          // findings[].transformations는 값이 통과한 정적 연산 단계 배열(선택, 최대 8개, 동일 위치 반복은 합침).
+          // JWT sign은 payload·공개 claim/header만 전달하며 key·제어 옵션은 제외. callback·미확인 옵션은 partial.
+          // JWT 서명은 암호화가 아님. 문서가 담긴 plain wrapper는 기존 toJSON 마스크 적용, 루트 Document 입력은 partial.
+          // findings·transformations의 fragment/uncertain은 true일 때만 선택: 일부 값/미확인 변환 경유
+          // 확인한 Mongoose 조회 결과의 source에는 kind:"database_document", model, schema_field:{file,line}을 추가.
+          // source.file/line은 실제 조회 위치, schema_field는 모델 필드 선언 근거. 기존 요청 source에는 세 필드가 없음.
+          // 조회 조건의 요청값과 조회 결과 필드를 연결하지 않음. 미소비 Query·미확인 타입/cast·projection/lean은 partial.
+          // populate는 default 연결의 실제 ref 모델과 literal 최상위 경로만 연결. 동적 경로·옵션·다중 ref 후보는 partial.
+          // source.model은 필드 schema 모델이며 person-owned 우편주소 문맥은 현재 use별로 판단하고 공유 모델에 저장하지 않음.
+          // 선택한 child 문서는 자기 toJSON/toObject를 적용하며 scalar 읽기와 배열 index 경계는 별도로 유지.
+          // find·모델 필드 배열은 전체 값/명시 index를 구분하며 array.email은 요소 필드로 해석하지 않음.
+          // sync map/filter/find는 요소 경계를 보존. async map의 Promise 배열·미확인 spread/index/연산은 partial.
+          // literal 배열 callback의 반환은 index별 근거를 확인할 때까지 partial이며 내부 로그 등은 별도 추적.
+          // save는 조회 후 변경하지 않은 필드의 쓰기를 확정하지 않으며, 소비한 save 반환값은 응답 추적에 유지.
+          // await query 별칭의 save 문서 연결을 확인하지 못하면 partial로 남김.
+          // 해시 결과를 원문 저장으로 보지 않으며 인자 값·비밀키·private 문서 태그는 기록하지 않음
+        },
+
         "access": [                         // 필수 array|null
           {
             "name": "<string>",             // 필수: 접근 제어 선언 이름

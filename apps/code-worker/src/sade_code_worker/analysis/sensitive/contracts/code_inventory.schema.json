@@ -281,6 +281,130 @@
     }
   ],
   "$defs": {
+    "privacy_source": {
+      "type": "object",
+      "properties": {
+        "in": {"enum": ["body", "query", "path", "header", "cookie", "form", "file"]},
+        "kind": {"enum": ["database_document"]},
+        "model": {"type": "string"},
+        "schema_field": {
+          "type": "object", "properties": {
+            "file": {"$ref": "#/$defs/source_path"},
+            "line": {"type": "integer", "minimum": 1}
+          }, "required": ["file", "line"], "additionalProperties": false
+        },
+        "field": {
+          "type": "string"
+        },
+        "file": {
+          "$ref": "#/$defs/source_path"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "field",
+        "file",
+        "line",
+        "types"
+      ],
+      "additionalProperties": false
+    },
+    "privacy_operation": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "hash",
+            "compare",
+            "token_sign",
+            "token_verify",
+            "token_decode"
+          ]
+        },
+        "library": {
+          "type": "string",
+          "minLength": 1
+        },
+        "call": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/source_path"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "library",
+        "call",
+        "file",
+        "line"
+      ],
+      "additionalProperties": false
+    },
+    "privacy_via": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/source_path"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "handler": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "handler"
+      ],
+      "additionalProperties": false
+    },
+    "privacy_transformation": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/privacy_source"
+        },
+        "operation": {
+          "$ref": "#/$defs/privacy_operation"
+        },
+        "via": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/privacy_via"
+          }
+        },
+        "fragment": {
+          "const": true
+        },
+        "uncertain": {
+          "const": true
+        }
+      },
+      "required": [
+        "source",
+        "operation",
+        "via"
+      ],
+      "additionalProperties": false
+    },
     "build_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "library_archive": {"type": "string", "pattern": "^BOOT-INF/lib/[A-Za-z0-9][A-Za-z0-9._+!-]{0,230}\\.jar$"},
     "build_capture": {
@@ -1101,6 +1225,10 @@
                 "python"
               ]
             },
+            "match_kind": {
+              "description": "A terminal Express use handler accepts this path prefix and its descendants for every method.",
+              "enum": ["prefix_handler"]
+            },
             "framework": {
               "description": "Web framework that registers the API. Absent on Spring APIs; express, nestjs, fastify or node-http (built-in http.createServer) for Node.js; laravel, symfony or slim for PHP, php for PHP files served without a framework; fastapi for Python.",
               "enum": [
@@ -1242,7 +1370,17 @@
                 "type": "object",
                 "properties": {
                   "status": {"enum": ["complete", "partial", "not_analyzed"]},
-                  "findings": {"type": "array"},
+                  "findings": {
+                    "type": "array",
+                    "items": {"type": "object", "properties": {
+                      "source": {"$ref": "#/$defs/privacy_source"},
+                      "transformations": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/privacy_operation"}}
+                    }}
+                  },
+                  "transformations": {
+                    "description": "Source-to-operation evidence; does not assert plaintext reached a sink.",
+                    "type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/privacy_transformation"}
+                  },
                   "unresolved": {"type": "array", "items": {"type": "string"}}
                 },
                 "required": ["status", "findings", "unresolved"],

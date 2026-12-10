@@ -111,6 +111,13 @@ def rename_services(code: MappingInputs, rename: dict[str, str]) -> MappingInput
             entry = edge.get("entry_api") or {}
             if entry.get("service") in rename:
                 entry["service"] = rename[entry["service"]]
+            forwarding = (edge.get("http_call") or {}).get("forwarding") or {}
+            if forwarding.get("service") in rename:
+                forwarding["service"] = rename[forwarding["service"]]
+            for hop in forwarding.get("hops") or []:
+                for key in ("gateway", "target"):
+                    if hop.get(key) in rename:
+                        hop[key] = rename[hop[key]]
         for function in (flow.get("call_graph") or {}).get("functions") or []:
             for entry in function.get("entry_apis") or []:
                 if entry.get("service") in rename:

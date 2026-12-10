@@ -53,6 +53,14 @@ PRISMA_TYPES = {'String': {'type': 'string'}, 'Int': {'type': 'integer', 'format
 VALIDATOR_LIBS = {'joi': 'joi', '@hapi/joi': 'joi', 'joi-browser': 'joi', 'celebrate': 'joi', 'zod': 'zod', 'yup': 'yup',
                   'express-validator': 'express-validator', 'express-validator/check': 'express-validator', 'class-validator': 'class-validator'}
 
+ZOD_CONSTRUCTORS = {
+    'string', 'number', 'bigint', 'boolean', 'date', 'any', 'unknown', 'null', 'object', 'strictObject',
+    'looseObject', 'array', 'enum', 'nativeEnum', 'literal', 'union', 'discriminatedUnion', 'record', 'int',
+    'email', 'url', 'uuid', 'uuidv4', 'uuidv6', 'uuidv7', 'guid', 'cuid', 'cuid2', 'ulid', 'nanoid',
+    'iso.datetime', 'iso.date', 'iso.time', 'iso.duration', 'lazy', 'preprocess', 'pipe', 'transform',
+    'coerce.string', 'coerce.number', 'coerce.boolean', 'coerce.bigint', 'coerce.date',
+}
+
 
 # base classes of packages that add no data members to a DTO / entity
 # decorator packages that never register class-validator metadata: a property carrying only these is stripped by
@@ -139,6 +147,13 @@ def nullable(schema):
     return schema
 
 
+class TypeEnvironment(dict):
+    """Schemas plus original type arguments for source-sensitive key resolution."""
+    def __init__(self, schemas, sources):
+        super().__init__(schemas)
+        self.sources = sources
+
+
 class NodeSchemas:
     def __init__(self, index, evaluator):
         self.ix = index
@@ -146,10 +161,13 @@ class NodeSchemas:
         self.components = {}
         self.names = {}             # (rel, node id) / ('prisma', name) / ('model', key) -> component name
         self.building = set()
+        self.augmented_interfaces = None
         self.prisma_models, self.prisma_enums = {}, {}
         self.prisma_files = {}
         self._parse_prisma()
         self.model_registry = None
+        self.mongoose_registry = None
+        self.mongoose_models = {}
         self.validated = {}         # (rel, class node id) -> {property: decorator names that may register class-validator metadata} | None
 
     # ---------- components ----------
@@ -317,9 +335,15 @@ class NodeSchemas:
         if tt == 'lookup_type':
             base, key = t.named_children[0], t.named_children[-1]
             bs = self.deref(self.ts(base, f, tv, depth + 1))
-            k = string_value(key.named_children[0], src) if key.type == 'literal_type' and key.named_children else None
-            if k is not None and k in (bs.get('properties') or {}): return copy.deepcopy(bs['properties'][k])
             if key.type == 'predefined_type' and text(key, src) == 'number' and bs.get('type') == 'array': return bs.get('items') or {}
+            keys = self.index_keys(key, f, tv, depth + 1)
+            props = bs.get('properties') or {}
+            # Read literal keys before schema conversion can discard undefined/void alternatives.
+            if keys and all(isinstance(k, str) and k in props for k in keys):
+                schemas = []
+                for k in keys:
+                    if props[k] not in schemas: schemas.append(copy.deepcopy(props[k]))
+                return schemas[0] if len(schemas) == 1 else {'anyOf': schemas}
             return unknown('indexed-access-type', 'Indexed access type ' + text(t, src)[:80] + ' not resolved.')
         if tt == 'index_type_query':
             bs = self.deref(self.ts(t.named_children[0], f, tv, depth + 1))
@@ -328,6 +352,113 @@ class NodeSchemas:
         if tt in ('function_type', 'constructor_type'):
             return unknown('function-type')
         return unknown('type-syntax ' + tt, 'Type expression `' + text(t, src)[:80] + '` is not modelled.')
+
+    def index_keys(self, t, f, tv, depth):
+        """Finite string keys from source aliases; schema conversion erases void alternatives."""
+        if t is None or depth > 14: return None
+        children = [c for c in t.named_children if c.type != 'comment']
+        if t.type == 'literal_type' and children:
+            key = string_value(children[0], f.src)
+            return [key] if isinstance(key, str) else None
+        if t.type == 'parenthesized_type' and len(children) == 1:
+            return self.index_keys(children[0], f, tv, depth + 1)
+        if t.type == 'index_type_query' and len(children) == 1:
+            return self.declared_keys(children[0], f, tv, depth + 1)
+        if t.type == 'union_type':
+            out = []
+            for child in children:
+                keys = self.index_keys(child, f, tv, depth + 1)
+                if not keys: return None
+                out += keys
+            return list(dict.fromkeys(out)) or None
+        if t.type == 'type_identifier':
+            name = text(t, f.src)
+            if name in tv:
+                bound = tv.sources.get(name) if isinstance(tv, TypeEnvironment) else None
+                return self.index_keys(bound[0], bound[1], bound[2], depth + 1) if bound else None
+            found = self.find_type(f, t, name)
+            if found is not None and found[0] != 'external':
+                node, df = found
+                if node.type == 'type_alias_declaration' and node.child_by_field_name('type_parameters') is None:
+                    return self.index_keys(node.child_by_field_name('value'), df, {}, depth + 1)
+        return None
+
+    def declared_keys(self, t, f, tv, depth):
+        """Closed source object keys; merged schemas can lose open index signatures."""
+        if t is None or depth > 14: return None
+        children = [c for c in t.named_children if c.type != 'comment']
+        if t.type == 'parenthesized_type' and len(children) == 1:
+            return self.declared_keys(children[0], f, tv, depth + 1)
+        if t.type in ('object_type', 'interface_body'):
+            keys = []
+            for member in children:
+                if member.type != 'property_signature': return None
+                name = member.child_by_field_name('name')
+                if name is None or name.type not in ('property_identifier', 'identifier', 'string'): return None
+                key = string_value(name, f.src) if name.type == 'string' else text(name, f.src)
+                if key in keys: return None
+                keys.append(key)
+            return keys
+        if t.type == 'type_identifier':
+            name = text(t, f.src)
+            if name in tv:
+                bound = tv.sources.get(name) if isinstance(tv, TypeEnvironment) else None
+                return self.declared_keys(bound[0], bound[1], bound[2], depth + 1) if bound else None
+            found = self.find_type(f, t, name)
+            if found is not None and found[0] != 'external':
+                node, df = found
+                return self.declared_keys(node, df, {}, depth + 1)
+        if t.type == 'type_alias_declaration' and t.child_by_field_name('type_parameters') is None:
+            return self.declared_keys(t.child_by_field_name('value'), f, tv, depth + 1)
+        if t.type == 'interface_declaration' and t.child_by_field_name('type_parameters') is None:
+            if self.interface_augmented(t, f): return None
+            wrappers = ('export_statement', 'ambient_declaration')
+            scope = t.parent
+            while scope is not None and scope.type in wrappers: scope = scope.parent
+            siblings = []
+            for child in scope.named_children if scope is not None else []:
+                while child.type in wrappers and child.named_children: child = child.named_children[-1]
+                siblings.append(child)
+            name = text(t.child_by_field_name('name'), f.src)
+            if sum(c.type in ('interface_declaration', 'class_declaration') and
+                   text(c.child_by_field_name('name'), f.src) == name for c in siblings) != 1:
+                return None
+            parts = [t.child_by_field_name('body')]
+            for child in children:
+                if child.type == 'extends_type_clause':
+                    parts += [c for c in child.named_children if c.type != 'comment']
+        elif t.type == 'intersection_type':
+            parts = children
+        else:
+            return None
+        keys = []
+        for part in parts:
+            selected = self.declared_keys(part, f, tv, depth + 1)
+            if selected is None or any(key in keys for key in selected): return None
+            keys += selected
+        return keys
+
+    def interface_augmented(self, node, f):
+        if self.augmented_interfaces is None:
+            self.augmented_interfaces = set()
+            wrappers = ('export_statement', 'ambient_declaration')
+            for source in self.ix.files.values():
+                for declaration in source.root.named_children:
+                    while declaration.type in wrappers and declaration.named_children:
+                        declaration = declaration.named_children[-1]
+                    if declaration.type != 'module': continue
+                    spec = string_value(declaration.child_by_field_name('name'), source.src)
+                    target = self.ix.resolve_module(source.rel, spec) if spec is not None else None
+                    if target is None: continue
+                    body = declaration.child_by_field_name('body')
+                    for member in body.named_children if body is not None else []:
+                        while member.type in wrappers and member.named_children: member = member.named_children[-1]
+                        if member.type != 'interface_declaration': continue
+                        name = text(member.child_by_field_name('name'), source.src)
+                        found = self.export_decl(self.ix.files[target], name, set())
+                        if found is not None and found[0] != 'external':
+                            self.augmented_interfaces.add((found[1].rel, found[0].start_byte))
+        return (f.rel, node.start_byte) in self.augmented_interfaces
 
     def flatten(self, t, kind):
         out = []
@@ -394,9 +525,21 @@ class NodeSchemas:
             return out
         if last in PASS_THROUGH:
             return a(0) if args else unknown('raw ' + last)
+        if args and args[0].type == 'type_query':
+            qualifier, _, member = name.partition('.')
+            binding = self.ix.lookup(f, at, qualifier)
+            utilities = ('input', 'output', 'infer')
+            if binding is not None and binding.kind == 'import' and binding.spec == 'zod':
+                utility = member if binding.imported in ('z', '*', 'default') else binding.imported if not member else None
+                if utility in utilities:
+                    target = next(iter(args[0].named_children), None)
+                    value = self.ev.ev(target, Ctx(f, {}))
+                    if isinstance(value, CallV):
+                        schema = self.zod_value_schema(value, 'input' if utility == 'input' else 'output', depth + 1)
+                        if schema is not None: return schema
+                    return unknown('zod-type-operand')
+                if last in utilities: return unknown('zod-type-utility')
         if last in ('infer', 'input', 'output', 'InferType', 'TypeOf', 'Infer', 'InferAttributes', 'InferCreationAttributes', 'Static'):
-            if args and args[0].type == 'type_query':
-                return self.ts(args[0], f, tv, depth + 1)
             return a(0) if args else unknown(last)
         if last in ('Types.ObjectId', 'ObjectId'): return dict(OBJECT_ID)
         return self.named(name, f, at, args, tv, depth)
@@ -426,25 +569,38 @@ class NodeSchemas:
     def decl_schema(self, node, df, args, tv, depth, name='', use_file=None):
         t = node.type
         argschemas = [self.ts(x, use_file or df, tv, depth + 1) for x in args] if args else []
+        params = self.type_params(node, df)
+        env = TypeEnvironment({p: unknown('unbound-type-parameter ' + p) for p in params}, {})
+        tp = node.child_by_field_name('type_parameters')
+        parameters = [c for c in tp.named_children if c.type == 'type_parameter'] if tp is not None else []
+        for i, (p, parameter) in enumerate(zip(params, parameters)):
+            if i < len(args):
+                env[p] = argschemas[i]
+                env.sources[p] = (args[i], use_file or df, tv)
+                continue
+            default = parameter.child_by_field_name('value')
+            if default is not None and default.named_children:
+                value = default.named_children[-1]
+                # Defaults see earlier bindings only; later assignments must not alter their source scope.
+                prior = TypeEnvironment(dict(env), dict(env.sources))
+                env[p] = self.ts(value, df, prior, depth + 1)
+                env.sources[p] = (value, df, prior)
         if t == 'enum_declaration':
             return self.enum_schema(node, df)
         if t == 'interface_declaration':
-            params = self.type_params(node, df)
-            if params and argschemas:
-                return self.interface_inline(node, df, dict(zip(params, argschemas)), depth)
-            return self.component_for(node, df, lambda: self.interface_inline(node, df, {p: unknown('unbound-type-parameter ' + p) for p in params}, depth))
+            if env.sources:
+                return self.interface_inline(node, df, env, depth)
+            return self.component_for(node, df, lambda: self.interface_inline(node, df, env, depth))
         if t == 'type_alias_declaration':
-            params = self.type_params(node, df)
             value = node.child_by_field_name('value')
-            env = dict(zip(params, argschemas)) if params else {}
-            for p in params: env.setdefault(p, unknown('unbound-type-parameter ' + p))
-            if value is not None and value.type in ('object_type', 'intersection_type') and not (params and argschemas):
+            if value is not None and value.type in ('object_type', 'intersection_type') and not env.sources:
                 return self.component_for(node, df, lambda: self.ts(value, df, env, depth + 1))
             return self.ts(value, df, env, depth + 1)
         if t in CLASS_TYPES:
-            params = self.type_params(node, df)
-            if params and argschemas:
-                return self.class_inline(node, df, dict(zip(params, argschemas)), depth)
+            if env.sources:
+                return self.class_inline(node, df, env, depth)
+            if params:
+                return self.component_for(node, df, lambda: self.class_inline(node, df, env, depth))
             return self.class_ref(node, df)
         if t == 'variable_declarator':
             # `export const UserSchema = z.object(...)` used as a type via z.infer, or a const object enum
@@ -982,14 +1138,14 @@ class NodeSchemas:
         return s, required
 
     # ---------- evaluated values (validation libraries, ORM schemas, classes) ----------
-    def value_schema(self, v, depth=0):
+    def value_schema(self, v, depth=0, direction=None):
         if depth > 10: return unknown('schema-depth-limit')
         v = self.ev.deref(v) if isinstance(v, ModuleV) else v
         if isinstance(v, ClassV): return self.class_ref(v.node, v.file)
         if isinstance(v, CallV):
             lib = self.library_of(v)
             if lib in ('joi', 'zod', 'yup'):
-                return self.chain_schema(v.node, v.ctx, depth)
+                return self.chain_schema(v.node, v.ctx, depth, direction)
             if lib == 'mongoose-schema':
                 return self.mongoose_schema(v, depth)
             if lib == 'mongoose-model':
@@ -1017,18 +1173,19 @@ class NodeSchemas:
 
     def library_of(self, v):
         if not isinstance(v, CallV): return None
+        callee = self.ev.deref(v.callee)
+        if isinstance(callee, ExtV) and callee.module == 'mongoose':
+            if callee.path in (('Schema',), ('default', 'Schema')): return 'mongoose-schema'
+            if not v.new and callee.path in (('model',), ('default', 'model')): return 'mongoose-model'
         root_node, root = self.root_ext(v.node, v.ctx)
         if isinstance(root, ExtV):
             mod = root.module
             if mod in VALIDATOR_LIBS: return VALIDATOR_LIBS[mod]
-            if mod == 'mongoose':
-                if v.new or re.search(r'\bSchema\s*\(', text(v.node, v.file.src)[:200]):
-                    if re.match(r'(new\s+)?(mongoose\.)?Schema\b', text(v.node, v.file.src)): return 'mongoose-schema'
-                if re.match(r'(mongoose\.)?model\s*[<(]', text(v.node, v.file.src)): return 'mongoose-model'
             if mod == 'global' and root.path and root.path[0] in ('z', 'Joi', 'yup'):
                 return {'z': 'zod', 'Joi': 'joi', 'yup': 'yup'}[root.path[0]]
         if isinstance(root, CallV) and root is not v:
-            return self.library_of(root)
+            library = self.library_of(root)
+            if library not in ('mongoose-model', 'mongoose-schema'): return library
         # code-worker: a namespace import member (import * as auth … auth.RequestCodeBody.pick({…}))
         if isinstance(root, ModuleV) and root_node is not None and root_node.parent is not None \
                 and root_node.parent.type == 'member_expression':
@@ -1083,12 +1240,12 @@ class NodeSchemas:
                 return v, calls, ctx, False
             return self.ev.ev(cur, ctx), calls, ctx, False
 
-    def chain_schema(self, node, ctx, depth=0):
+    def chain_schema(self, node, ctx, depth=0, direction=None):
         root, calls, ctx0, _ = self.chain(node, ctx)
         lib = None
         if isinstance(root, ExtV):
             lib = VALIDATOR_LIBS.get(root.module) or ({'z': 'zod', 'Joi': 'joi', 'yup': 'yup'}.get(root.path[0]) if root.module == 'global' and root.path else None)
-        if lib == 'zod': return self.zod(_iso(root, calls), ctx0, depth)
+        if lib == 'zod': return self.zod(_zod_calls(root, calls), ctx0, depth, direction)
         if lib == 'yup': return self.yup(calls, ctx0, depth)
         return self.joi(calls, ctx0, depth)
 
@@ -1220,10 +1377,20 @@ class NodeSchemas:
             return self.object_fields(v, depth + 1, self.joi_field)
         return unknown('schema-reference', 'Field schema `' + text(node, ctx.file.src)[:60] + '` not resolved.')
 
-    def zod(self, calls, ctx, depth):
+    def zod(self, calls, ctx, depth, direction=None):
+        if direction and (not calls or calls[0][0] not in ZOD_CONSTRUCTORS):
+            return unknown('zod-schema-constructor')
         s, optional = {}, False
         for name, args in calls:
             if name == '__ctx__': ctx = args; continue
+            if name.startswith('coerce.'):
+                if direction == 'input':
+                    s = unknown('zod-coercion-input')
+                    continue
+                name = name[7:]
+            if s.get('x-sade-unknown') == 'zod-coercion-input' and name not in (
+                    'array', 'nullable', 'nullish', 'optional', 'default', 'describe'):
+                continue
             if name == 'string': s.update({'type': 'string'})
             elif name == 'number': s.update({'type': 'number'})
             elif name == 'bigint': s.update({'type': 'integer', 'format': 'int64'})
@@ -1236,9 +1403,9 @@ class NodeSchemas:
                 if args:
                     o = self._obj_arg(args[0], ctx)
                     if o is not None:
-                        s.update(self.zod_object(o, depth))
+                        s.update(self.zod_object(o, depth, direction))
             elif name in ('extend', 'merge', 'augment') and args:
-                more = self._zod_extension(args[0], ctx, depth)
+                more = self._zod_extension(args[0], ctx, depth, direction)
                 s.setdefault('properties', {}).update(more.get('properties') or {})
                 if 'properties' not in more or 'additionalProperties' in more:
                     s['additionalProperties'] = more.get('additionalProperties', unknown('schema-extension'))
@@ -1254,15 +1421,28 @@ class NodeSchemas:
                 keep = [k for k in props if (k in keys) == (name == 'pick')]
                 s['properties'] = {k: props[k] for k in keep}
                 if s.get('required'): s['required'] = [r for r in s['required'] if r in keep]
-            elif name == 'partial':
-                s.pop('required', None)
-            elif name == 'required' and s.get('properties'):
-                s['required'] = list(s['properties'])
+            elif name in ('partial', 'required'):
+                props = s.get('properties') or {}
+                selected = set(props)
+                if args:
+                    mask = self._obj_arg(args[0], ctx)
+                    if mask is None or not mask.complete or mask.spreads or any(k not in props for k in mask.props):
+                        s = unknown('validation-mask-unresolved'); continue
+                    selected = set()
+                    for key in mask.props:
+                        value = self.ev.deref(self.ev.obj_get(mask, key))
+                        if not isinstance(value, Const) or type(value.value) is not bool:
+                            s = unknown('validation-mask-unresolved'); break
+                        if value.value: selected.add(key)
+                    if s.get('x-sade-unknown') == 'validation-mask-unresolved': continue
+                required = set(s.get('required') or [])
+                required = required - selected if name == 'partial' else required | selected
+                s['required'] = [k for k in props if k in required]
             elif name == 'array':
-                if 'type' in s and s.get('type') != 'array':
+                if s and not args:
                     s = {'type': 'array', 'items': s}
                 else:
-                    s = {'type': 'array', 'items': self._zod_arg(args[0], ctx, depth) if args else {}}
+                    s = {'type': 'array', 'items': self._zod_arg(args[0], ctx, depth, direction) if args else {}}
             elif name in ('enum', 'nativeEnum', 'literal'):
                 vals = self._vals(args, ctx)
                 if not vals and args:
@@ -1275,9 +1455,9 @@ class NodeSchemas:
             elif name in ('union', 'discriminatedUnion') and args:
                 arr = self.ev.ev(args[-1], ctx)
                 items = arr.items if isinstance(arr, ArrV) else []
-                s['anyOf'] = [self.value_schema(i, depth + 1) for i in items]
+                s['anyOf'] = [self.value_schema(i, depth + 1, direction) for i in items]
             elif name == 'record':
-                s.update({'type': 'object', 'additionalProperties': self._zod_arg(args[-1], ctx, depth) if args else True})
+                s.update({'type': 'object', 'additionalProperties': self._zod_arg(args[-1], ctx, depth, direction) if args else True})
             elif name == 'int': s['type'] = 'integer'
             elif name == 'email': s['format'] = 'email'; s.setdefault('type', 'string')      # z.email() in zod 4
             elif name == 'url': s['format'] = 'uri'; s.setdefault('type', 'string')
@@ -1305,60 +1485,110 @@ class NodeSchemas:
                 if name == 'nullish': s = nullable(s)
             elif name == 'nullable': s = nullable(s)
             elif name == 'default':
-                optional = True
+                optional = direction != 'output'
                 v = self._vals(args[:1], ctx)
                 if v and not isinstance(v[0], (dict, list)) and v[0] is not None: s['default'] = v[0]
             elif name == 'describe' and args:
                 v = self.ev.ev(args[0], ctx)
                 if isinstance(v, Const) and isinstance(v.value, str): s['description'] = v.value; s['x-sade-description-origin'] = 'decorator-argument'
-            elif name == 'coerce':
-                pass
-            # code-worker: wrappers whose schema is an argument. z.lazy(() => X) is X (a self reference stops at the
-            # depth limit), z.preprocess(fn, X) is X, z.pipe(A, B) is A (the input it parses); A.pipe(B) and
-            # A.transform(fn) keep A, as every other unknown chain method does
-            elif name in ('lazy', 'preprocess', 'pipe') and args and not s:
-                target = args[1] if name == 'preprocess' and len(args) > 1 else args[0]
-                if name == 'lazy':
-                    target = _returned(target)
+            elif name == 'transform' and direction == 'output':
+                s = self.zod_transform(args[0], ctx, s) if args else unknown('zod-transform-output')
+            elif name in ('lazy', 'preprocess', 'pipe') and args:
+                if name == 'preprocess' and direction == 'input':
+                    s = unknown('zod-preprocess-input')
+                    continue
+                if name == 'pipe' and s and direction != 'output': continue
+                target = args[-1] if name == 'preprocess' or (name == 'pipe' and direction == 'output') else args[0]
+                if name == 'lazy': target = _returned(target)
                 if target is None or depth > 12:
                     s = unknown('schema-reference', 'z.' + name + '(…) could not be followed.')
                     continue
-                inner = self.deref(self._zod_arg(target, ctx, depth))
-                inner = dict(inner) if isinstance(inner, dict) else {}
-                inner.pop('x-required', None)
-                s.update(inner)
+                s = dict(self.deref(self._zod_arg(target, ctx, depth, direction)))
+                required = s.pop('x-required', False)
+                if direction: optional = not required
+            elif direction == 'output' and name not in ('brand', 'readonly', 'strict', 'strip'):
+                return unknown('zod-method-output')
         if not optional: s['x-required'] = True
         return s
 
-    def _zod_extension(self, node, ctx, depth):
+    def zod_transform(self, callback, ctx, schema):
+        """Infer only inline synchronous callbacks with one side-effect-free return expression."""
+        unresolved = unknown('zod-transform-output')
+        if callback.type not in ('arrow_function', 'function_expression') or any(c.type == 'async' for c in callback.children):
+            return unresolved
+        params = param_patterns(callback)
+        if any(pattern is None or pattern.type != 'identifier' or default is not None or decorators
+               for _, pattern, _, default, decorators in params):
+            return unresolved
+        body = callback.child_by_field_name('body')
+        if body is not None and body.type == 'statement_block':
+            statements = [s for s in body.named_children if s.type != 'comment']
+            if len(statements) != 1 or statements[0].type != 'return_statement': return unresolved
+            body = next((c for c in statements[0].named_children if c.type != 'comment'), None)
+        while body is not None and body.type == 'parenthesized_expression':
+            body = next((c for c in body.named_children if c.type != 'comment'), None)
+        if body is None: return unresolved
+        src = ctx.file.src
+        if body.type == 'number':
+            if text(body, src).endswith('n'): return unresolved
+            return {'type': 'integer' if re.fullmatch(r'\d+', text(body, src)) else 'number'}
+        literals = {'string': 'string', 'true': 'boolean', 'false': 'boolean', 'null': 'null'}
+        if body.type in literals: return {'type': literals[body.type]}
+        if not params: return unresolved
+        param = text(params[0][1], src)
+        if body.type == 'identifier' and text(body, src) == param: return schema
+        if body.type == 'member_expression' and schema.get('type') in ('string', 'array') and schema.get('format') != 'date-time' and (
+                text(body.child_by_field_name('object'), src) == param and text(body.child_by_field_name('property'), src) == 'length'):
+            return {'type': 'integer'}
+        if body.type == 'call_expression':
+            fn = body.child_by_field_name('function')
+            args = self.ev.args_of(body)
+            if (fn.type == 'identifier' and text(fn, src) == 'Number' and len(args) == 1 and
+                    text(args[0], src) == param and self.ix.lookup(ctx.file, fn, 'Number') is None and
+                    schema.get('type') in ('string', 'number', 'integer', 'boolean', 'null')):
+                return {'type': 'number'}
+        return unresolved
+
+    def zod_value_schema(self, value, direction, depth=0):
+        root, calls, start, direct = self.chain(value.node, value.ctx)
+        if not isinstance(root, ExtV) or root.module != 'zod' or not calls: return None
+        path = root.path
+        if path[:1] in (('z',), ('default',)): path = path[1:]
+        if path not in ((), ('iso',), ('coerce',)):
+            # A directly imported constructor can have a local alias.
+            if not direct or len(path) != 1 or path[0] not in ZOD_CONSTRUCTORS: return None
+            calls = [(path[0], calls[0][1]), *calls[1:]]
+        return self.zod(_zod_calls(root, calls), start, depth, direction)
+
+    def _zod_extension(self, node, ctx, depth, direction=None):
         value = self.ev.deref(self.ev.ev(node, ctx))
         if isinstance(value, ObjV):
-            return self.zod_object(value, depth)
+            return self.zod_object(value, depth, direction)
         if isinstance(value, MemberV) and value.prop == 'shape':
             schema = value.base
             if depth < 24 and isinstance(schema, CallV) and self.library_of(schema) == 'zod':
-                return self.chain_schema(schema.node, schema.ctx, depth + 1)
+                return self.chain_schema(schema.node, schema.ctx, depth + 1, direction)
             return unknown('schema-extension')
-        return self.deref(self._zod_arg(node, ctx, depth))
+        return self.deref(self._zod_arg(node, ctx, depth, direction))
 
-    def _zod_arg(self, node, ctx, depth):
+    def _zod_arg(self, node, ctx, depth, direction=None):
+        if depth > 14: return unknown('schema-depth-limit')
         v = self.ev.ev(node, ctx)
-        # the chain may start in another file (auth.Me.nullable() -> z.object({...}) in auth.ts): its calls are read
-        # in the context the chain returns, the later ones switch back through the '__ctx__' markers
-        if isinstance(v, CallV):
+        if isinstance(v, CallV) or node.type == 'call_expression':
+            if not isinstance(v, CallV): v = CallV(node, ctx.file, ctx, None)
+            if direction:
+                schema = self.zod_value_schema(v, direction, depth + 1)
+                return schema if schema is not None else unknown('schema-reference')
             root, calls, start, _ = self.chain(v.node, v.ctx)
-            return self.zod(_iso(root, calls), start, depth + 1)
-        if node.type == 'call_expression':
-            root, calls, start, _ = self.chain(node, ctx)
-            return self.zod(_iso(root, calls), start, depth + 1)
-        if isinstance(v, ObjV): return self.zod_object(v, depth + 1)
+            return self.zod(_zod_calls(root, calls), start, depth + 1)
+        if isinstance(v, ObjV) and not direction: return self.zod_object(v, depth + 1)
         return unknown('schema-reference')
 
-    def zod_object(self, o, depth):
+    def zod_object(self, o, depth, direction=None):
         props, required = {}, []
         for k, n in o.props.items():
             if not hasattr(n, 'type'): continue
-            s = self._zod_arg(n, o.ctx, depth)
+            s = self._zod_arg(n, o.ctx, depth, direction)
             s = dict(s)
             if s.pop('x-required', False): required.append(k)
             if '$ref' not in s: s.setdefault('x-sade-evidence', [o.file.evidence(n, 'validation-schema-field')])
@@ -1500,7 +1730,7 @@ class NodeSchemas:
                 if d is not None and not isinstance(d, (dict, list)): s['default'] = d
                 if get('select') is False: s['writeOnly'] = True
                 ref = get('ref')
-                if isinstance(ref, str): s['x-sade-ref-model'] = ref
+                if isinstance(ref, str) and 'refPath' not in val.props: s['x-sade-ref-model'] = ref
                 m = get('match')
                 if 'match' in val.props:
                     mn = val.props['match']
@@ -1517,9 +1747,11 @@ class NodeSchemas:
         """mongoose.model('Name', schema) -> component."""
         args = v.args
         name = self.ev.ev(args[0], v.ctx) if args else None
-        cname = name.value if isinstance(name, Const) and isinstance(name.value, str) else 'Model'
+        if not isinstance(name, Const) or not isinstance(name.value, str): return unknown('mongoose-model-name')
+        cname = name.value
         key = ('mongoose', v.file.rel, v.node.id)
         comp = self.component_name(cname, key)
+        self.mongoose_models[comp] = v
         if comp in self.components: return self.ref(comp)
         if len(args) > 1:
             self.components[comp] = {'type': 'object'}
@@ -1531,6 +1763,7 @@ class NodeSchemas:
             else:
                 schema = unknown('mongoose-schema-not-resolved', 'Schema passed to mongoose.model is not resolvable from source.')
             schema = dict(schema)
+            schema.setdefault('title', cname)
             schema['x-sade-evidence'] = [v.file.evidence(v.node, 'mongoose-model')]
             schema['x-sade-model'] = 'mongoose ' + cname
             self.components[comp] = schema
@@ -1538,6 +1771,35 @@ class NodeSchemas:
         reg = self.models().get(cname)
         if reg: return reg()
         return unknown('mongoose-model ' + cname)
+
+    def mongoose_ref_model(self, name, owner):
+        """Resolve populate refs only to a unique, actual Mongoose model declaration."""
+        if owner not in self.ix.files: return unknown('mongoose-populate-model-scope')
+        if self.mongoose_registry is None:
+            reg = {}
+            for f in self.ix.files.values():
+                stack = [f.root]
+                while stack:
+                    n = stack.pop()
+                    stack.extend(n.named_children)
+                    if n.type != 'call_expression': continue
+                    ctx = Ctx(f, {})
+                    callee = self.ev.deref(self.ev.ev(n.child_by_field_name('function'), ctx))
+                    if not isinstance(callee, ExtV) or callee.module != 'mongoose' or \
+                            callee.path not in (('model',), ('default', 'model')): continue
+                    v = self.ev.ev(n, ctx)
+                    if not isinstance(v, CallV) or len(v.args) < 2: continue
+                    model_name = self.ev.ev(v.args[0], v.ctx)
+                    if isinstance(model_name, Const) and isinstance(model_name.value, str):
+                        scope = (self.ix.package_of(f.rel), f.service, model_name.value)
+                        reg.setdefault(scope, []).append(v)
+            self.mongoose_registry = reg
+        scope = (self.ix.package_of(owner), self.ix.files[owner].service, name)
+        models = self.mongoose_registry.get(scope, [])
+        if len(models) != 1: return unknown('mongoose-populate-ref-model')
+        schema = self.mongoose_model_ref(models[0])
+        if self.deref(schema).get('type') != 'object': return unknown('mongoose-populate-ref-schema')
+        return schema
 
     # ---------- sequelize ----------
     def sequelize_attributes(self, obj, ctx, model_name, opts=None, evidence=None):
@@ -1762,10 +2024,10 @@ class NodeSchemas:
         return build
 
 
-def _iso(root, calls):
-    """code-worker: zod 4 z.iso.datetime() / date() / time() / duration() are ISO strings, not Date objects."""
-    if isinstance(root, ExtV) and root.path and root.path[-1] == 'iso' and calls:
-        return [('iso.' + calls[0][0], calls[0][1])] + calls[1:]
+def _zod_calls(root, calls):
+    """Keep namespaces that change the meaning of the first constructor."""
+    if isinstance(root, ExtV) and root.path and root.path[-1] in ('iso', 'coerce') and calls:
+        return [(root.path[-1] + '.' + calls[0][0], calls[0][1])] + calls[1:]
     return calls
 
 

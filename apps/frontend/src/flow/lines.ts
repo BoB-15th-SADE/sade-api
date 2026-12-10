@@ -1,8 +1,9 @@
 // The lines the canvas draws: one per pair of drawn nodes. Every view edge between the two (any
 // kind, either way) becomes that one line; when edges run both ways it gets an arrow at each end.
-import { mergeEdges, type FlowView, type ViewEdge } from './view';
+import { logicalReceiverOnly, mergeEdges, type FlowView, type ViewEdge } from './view';
 
 export interface DrawnLine {
+  logicalReceiver?: true;
   id: string;
   // The way the line is drawn (and laid out). For a both-ways line, the left end comes first.
   source: string;
@@ -44,6 +45,7 @@ export function drawnLines(view: FlowView): DrawnLine[] {
       source,
       target,
       edges: [...edges].sort((x, y) => (x.id < y.id ? -1 : 1)),
+      ...(edges.every(e => logicalReceiverOnly(e.parts)) ? { logicalReceiver: true as const } : {}),
       both: fromA && fromB,
       observed: edges.some(e => e.observed),
       count: edges.reduce((sum, e) => sum + e.count, 0),

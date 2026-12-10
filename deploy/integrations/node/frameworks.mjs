@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { routeMethods } from './registration.mjs';
 
 function stack(router) {
   return router.stack ?? router._router?.stack ?? appStack(router);
@@ -44,12 +45,21 @@ export function captureExpress(app, capture) {
     if (parents.has(router)) { capture.incomplete(); return; }
     const chain = new Set(parents).add(router);
     for (const layer of stack(router)) {
-      if (layer.route) {
-        for (const path of [layer.route.path].flat()) {
+      const route = layer.route;
+      if (route) {
+        let methods;
+        if (route.methods._all) {
+          capture.incomplete(); // Express accepts verbs beyond the receipt's method set.
+          methods = routeMethods.map(method => method.toLowerCase());
+        } else {
+          methods = Object.keys(route.methods).filter(method => route.methods[method]);
+          if (route.methods.get && !route.methods.head) methods.push('head');
+        }
+        for (const path of [route.path].flat()) {
           if (typeof path !== 'string' || /[{}]/.test(path)) { capture.incomplete(); continue; }
-          for (const [method, enabled] of Object.entries(layer.route.methods)) {
-            if (!enabled) continue;
-            const chain = layer.route.stack.filter(item => !item.method || item.method === method);
+          for (const method of methods) {
+            const dispatchMethod = method === 'head' && !route.methods.head ? 'get' : method;
+            const chain = route.stack.filter(item => !item.method || item.method === dispatchMethod);
             const handler = chain.at(-1)?.handle;
             capture.add(method, joinRoute(prefix, path), handler);
           }

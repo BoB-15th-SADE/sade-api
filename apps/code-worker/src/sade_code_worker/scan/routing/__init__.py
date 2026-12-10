@@ -8,6 +8,8 @@ Spring Cloud Gateway and Zuul routes written in application*.yml / *.properties 
 Everything is read from files: declarations, not proof of traffic.
 """
 
+import hashlib
+import json
 import re
 
 from sade_code_worker.scan.compose_config import analyze_compose
@@ -52,7 +54,13 @@ def _route_edge(rule: dict, nodes: dict[str, dict], route_map: dict) -> dict:
         nodes.setdefault(from_id, {"kind": "service", "name": gateway, "evidence": evidence[:1]})
     target = rule.get("target_service")
     to_id, resolution, basis = None, "unresolved", None
-    if target:
+    endpoint = rule.get("target_endpoint")
+    if endpoint:
+        identity = json.dumps([endpoint["scheme"], endpoint["host"], endpoint["port"]], separators=(",", ":"))
+        to_id = "http_route_" + hashlib.sha256(identity.encode()).hexdigest()[:24]
+        nodes.setdefault(to_id, {"kind": "http_endpoint", **endpoint, "evidence": evidence[:1]})
+        resolution, basis = "resolved", "route_rule"
+    elif target:
         services = [node_id for node_id, node in nodes.items()
                     if node["kind"] == "service" and str(node["name"]).lower() == str(target).lower()]
         if len(services) == 1:
@@ -74,6 +82,8 @@ def _route_edge(rule: dict, nodes: dict[str, dict], route_map: dict) -> dict:
     route = {"match": match_value, "rewrite": flow_rewrite(rule.get("rewrite")), "payload_passthrough": rule.get("payload_passthrough"),
              "gateway_kind": first["kind"], **{key: first[key] for key in ROUTE_KEYS if key in first},
              **({"conditions": rule["conditions"]} if rule.get("conditions") else {})}
+    if rule.get('service_target'):
+        route['service_target'] = rule['service_target']
     if match_value:
         edge_scope, why = edge_of(gateway, rule, route_map["gateways"], route_map["catalog"])
         scope = "unknown"
@@ -141,10 +151,17 @@ def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, no
                                                                      else {})}, repo_label,
                                   {"routing_declaration_text": declaration} if declaration is not None else None,
                                   code_routes=code_routes)
+    compose = analyze_compose(files)
     if extra:      # rules a language analyzer read from code (Express proxy middleware): same shape, same handling
+        from sade_code_worker.scan.routing.proxy_targets import service_target
+        for rule in extra.get('rules') or []:
+            if rule.get('target_endpoint'):
+                rule['service_target'] = service_target(rule, extra, compose)
+                # A transport host (including a package name) is not proof of a logical service.
+                rule['target_service'] = (rule['service_target'].get('service')
+                                          if rule['service_target']['resolution'] == 'resolved' else None)
         route_map["rules"] = [*route_map["rules"], *extra.get("rules", [])]
         route_map["skipped"] = [*(route_map.get("skipped") or []), *extra.get("skipped", [])]
-    compose = analyze_compose(files)
     for rule in route_map["rules"]:
         source = rule["evidence"][0]
         if source["kind"] != "nginx":
@@ -161,6 +178,16 @@ def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, no
             continue               # the analyzer's _gateway_edges / _zuul_edges already wrote it
         edges.append(_route_edge(rule, nodes, route_map))
         written[id(edges[-1])] = rule
+    if extra:
+        from sade_code_worker.scan.routing.proxy_receivers import enrich_receivers
+        enrich_receivers(apis, nodes, edges, extra, compose)
+        # A confirmed proxy receiver has forwarding evidence, not a direct target_api on the transport edge.
+        confirmed = {f"/edges/{index}/target_api": f"/edges/{index}/http_call/forwarding"
+                     for index, edge in enumerate(edges) if "target_api" not in edge
+                     and (edge.get("http_call") or {}).get("forwarding", {}).get("resolution") == "resolved"}
+        for issue in issues:
+            if issue["code"] == "TARGET_API_UNRESOLVED" and issue["at"] in confirmed:
+                issue["at"] = confirmed[issue["at"]]
     _entry_edges(route_map, nodes, edges, written)
     for op_id, value in exposure(route_map, operations).items():
         apis[int(op_id)]["exposure"] = _drop_nulls(value)

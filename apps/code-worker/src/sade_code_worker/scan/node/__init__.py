@@ -62,7 +62,7 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings], next_ap
     from sade_code_worker.scan.node.express_version import package_versions, versions as express_versions
     limit = sys.getrecursionlimit()
     with tempfile.TemporaryDirectory(prefix="sade-node-") as folder:
-        root = Path(folder)
+        root = Path(folder).resolve()
         entry_files = extensionless_entries(files)
         _materialize(files, root, entry_files)
         config = {"service_roots": {directory: settings.name for directory, settings in services.items()},
@@ -418,9 +418,57 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                         openapi_meta=metas, openapi_constraints=constraints, definition_sources=sources,
                         api_history_eligible=eligible, call_graph=call_graph, privacy_flows=privacy.output(),
                         active_profiles=profiles)
-    from sade_code_worker.scan.node.gateway import proxy_rules
+    from sade_code_worker.scan.node.gateway import listener_facts, proxy_rules
     rules, skipped = proxy_rules(adapter, services, packages)
-    return NodeScan(analysis, packages, services, report, {"rules": rules, "skipped": skipped}, ledger)
+    gateway = {"rules": rules, "skipped": skipped, "listeners": listener_facts(adapter),
+               "container_services": {s.name: s.compose.key for s in services.values() if s.compose is not None}}
+    from sade_code_worker.scan.routing.proxy_receivers import transport_key
+    from sade_code_worker.scan.node.gateway import _native_method_blocks, _selected_entries, _straight_startup
+    gateway['http_transports'] = [
+        {'key': transport_key(nodes[e['from']]['name'], e),
+         'endpoint': {k: nodes[e['to']][k] for k in ('scheme', 'host', 'port')}}
+        for e in edges if e['kind'] == 'http_call' and e.get('to') in nodes
+        and nodes[e['to']]['kind'] == 'http_endpoint']
+    apps = {}
+    # A second active app remains ambiguous even when its port/startup condition is unresolved.
+    for router, _, _, _, _, entry, _ in adapter.ev.listen_sites:
+        entries = _selected_entries(adapter, router)
+        if len(entries) == 1 and entry in entries:
+            service = adapter.service_of(router.site or router.file.rel)
+            apps.setdefault(service, set()).add(router.key)
+    gateway['app_counts'] = {service: len(keys) for service, keys in apps.items()}
+    selected_apps = set().union(*apps.values()) if apps else set()
+    gateway['receiver_registrations'] = set()
+    registrations = {}
+    method_blocks = {}
+    for router in adapter.ev.routers.values():
+        if router.framework != 'express' or router.key not in selected_apps:
+            continue
+        service = adapter.service_of(router.site or router.file.rel)
+        entries = _selected_entries(adapter, router)
+        opaque = router.key in adapter.ev.modified_dispatch_apps
+        blocked_methods = set()
+        for event in router.events:
+            if event['kind'] not in {'route', 'use'}:
+                continue
+            file, node = event['file'], event['node']
+            if event['kind'] == 'route' and not isinstance(event.get('method'), str):
+                continue
+            method = '*' if event['kind'] == 'use' else event['method'].upper()
+            key = (service, file.rel, node.start_point[0] + 1, method)
+            entry = event.get('startup_entry')
+            registrations.setdefault(key, []).append(not opaque and not event['conditions'] and len(entries) == 1
+                and entry in entries and _straight_startup(adapter, file, node, entry, event.get('startup_calls', ())))
+            method_blocks.setdefault(key, set()).update(blocked_methods)
+            if event['kind'] == 'use':
+                blocks = _native_method_blocks(adapter, event)
+                if blocks is None:
+                    opaque = True
+                else:
+                    blocked_methods.update(blocks)
+    gateway['receiver_registrations'] = {key for key, proofs in registrations.items() if all(proofs)}
+    gateway['receiver_method_blocks'] = method_blocks
+    return NodeScan(analysis, packages, services, report, gateway, ledger)
 
 
 def _nest_scope(applications, controllers, issues) -> dict | None:

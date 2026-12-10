@@ -3471,5 +3471,6 @@
    "^Some broker addresses Kafka hands back cannot be reached from the SADE server: (.+)\\. Partitions led by them cannot be read \\(advertised\\.listeners\\)\\.$",
    "브로커 주소 일부에 닿지 않습니다: $1. 그 브로커의 파티션은 읽지 못합니다(advertised.listeners)."
   ]
- ]
+ ],
+ "Final receiver API connection": "최종 수신 API 연결"
 }

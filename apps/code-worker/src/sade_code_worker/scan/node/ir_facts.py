@@ -129,10 +129,12 @@ class ExpressRecorder:
         route = self.ledger.route(Route(f"{f.rel}:{e['node'].start_byte}:{verb}:{raw_rel}", "express", router.key, verb,
                                         [Literal(raw_rel)], Location(f.rel, line_of(e["node"]), e["node"].start_byte),
                                         conditions=list(e["conditions"]),
-                                        syntax="express" + (str(major) if major else "")))
-        # code.access of each listed path of this chain, exactly as the Express analysis writes it into the inventory
+                                        syntax="express" + (str(major) if major else ""), match_kind=e.get("match_kind")))
+        # Keep the inventory's auth judgement for each listed path of this chain.
         from sade_code_worker.scan.node.convert import access
-        route.auth.setdefault(chain_key(stack, prefix), {op["path"]: auth(access(op)[0]) for op in ops})
+        route.auth.setdefault(chain_key(stack, prefix), {
+            op["path"]: auth(access(op)[0], op.get("auth_evidence")) for op in ops
+        })
 
 
 def express_recorder(builder, ledger):

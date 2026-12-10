@@ -8,8 +8,8 @@
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
-   "declared": 2,
-   "none_declared": 3
+   "anonymous": 3,
+   "required": 2
   },
   "privacy_flows": 2,
   "privacy_sinks": [
@@ -17,7 +17,7 @@
    "log users-api/src/routes/users.js:12 -> null"
   ],
   "issues": {
-   "TYPE_UNRESOLVED": 6
+   "TYPE_UNRESOLVED": 8
   }
  },
  "fastify_shop": {
@@ -71,7 +71,8 @@
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
-   "none_declared": 11
+   "anonymous": 5,
+   "none_declared": 6
   },
   "privacy_flows": 0,
   "privacy_sinks": [],
@@ -80,7 +81,7 @@
    "RESPONSE_HEADERS_UNRESOLVED": 2,
    "SERVICE_TARGET_AMBIGUOUS": 1,
    "SERVICE_TARGET_UNVERIFIED": 3,
-   "TYPE_UNRESOLVED": 7
+   "TYPE_UNRESOLVED": 12
   }
  },
  "name_clash_shop": {
@@ -92,7 +93,8 @@
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
-   "none_declared": 5
+   "anonymous": 1,
+   "none_declared": 4
   },
   "privacy_flows": 0,
   "privacy_sinks": [],
@@ -101,7 +103,7 @@
    "RESPONSES_UNRESOLVED": 2,
    "RESPONSE_HEADERS_UNRESOLVED": 1,
    "SERVICE_NAME_FALLBACK": 2,
-   "TYPE_UNRESOLVED": 4
+   "TYPE_UNRESOLVED": 5
   }
  },
  "nest_shop": {
@@ -152,7 +154,8 @@
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
-   "none_declared": 6
+   "anonymous": 2,
+   "none_declared": 4
   },
   "privacy_flows": 2,
   "privacy_sinks": [
@@ -162,7 +165,7 @@
   "issues": {
    "MEDIA_TYPE_UNRESOLVED": 2,
    "RESPONSE_HEADERS_UNRESOLVED": 1,
-   "TYPE_UNRESOLVED": 7
+   "TYPE_UNRESOLVED": 8
   }
  },
  "slim_shop": {

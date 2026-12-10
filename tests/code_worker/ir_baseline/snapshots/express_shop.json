@@ -22,6 +22,11 @@
     },
     {
      "code": "TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/response_evidence/0/responses/0/body/content/0/schema/properties/user",
+     "detail": "Source type could not be resolved at orders-api/src/routes/orders.js:14"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
      "at": "/apis/2/fields/request/body/content/0/schema/properties/email",
      "detail": "Source type could not be resolved at users-api/src/routes/users.js:10"
     },
@@ -33,6 +38,11 @@
     {
      "code": "TYPE_UNRESOLVED",
      "at": "/apis/2/fields/responses/0/body/content/0/schema/properties/name",
+     "detail": "Source type could not be resolved at users-api/src/routes/users.js:10"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/response_evidence/0/responses/0/body/content/0/schema/properties/name",
      "detail": "Source type could not be resolved at users-api/src/routes/users.js:10"
     }
    ]
@@ -51,7 +61,15 @@
     "path": "/api/v1/orders",
     "fields": {
      "request": {
-      "parameters": [],
+      "parameters": [
+       {
+        "in": "header",
+        "name": "authorization",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
       "body": {
        "content": [
         {
@@ -101,6 +119,59 @@
         "state": "absent"
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "orders-api/src/routes/orders.js",
+        "line": 18
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "ok": {
+               "type": "boolean"
+              },
+              "user": {
+               "state": "unresolved"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "basis": "handler",
+       "source": {
+        "file": "orders-api/src/routes/orders.js",
+        "line": 9
+       },
+       "responses": [
+        {
+         "status_code": "401",
+         "headers": [],
+         "body": {
+          "state": "absent"
+         }
+        }
+       ],
+       "conditions": [
+        "!req.headers.authorization",
+        "middleware: checkToken"
+       ]
+      }
      ]
     },
     "code": {
@@ -137,6 +208,34 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [
+       "authorization_header"
+      ],
+      "declarations": [
+       {
+        "name": "checkToken",
+        "values": [],
+        "source": {
+         "file": "orders-api/src/routes/orders.js",
+         "line": 14
+        }
+       }
+      ],
+      "checks": [
+       {
+        "file": "orders-api/src/routes/orders.js",
+        "line": 8,
+        "kind": "401"
+       },
+       {
+        "file": "orders-api/src/routes/orders.js",
+        "line": 8,
+        "kind": "credential_read"
+       }
+      ]
+     },
      "registration_chain": [
       {
        "kind": "mount",
@@ -247,6 +346,36 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "orders-api/src/routes/orders.js",
+        "line": 22
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
      ]
     },
     "code": {
@@ -260,6 +389,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "mount",
@@ -357,6 +492,39 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "users-api/src/routes/users.js",
+        "line": 13
+       },
+       "responses": [
+        {
+         "status_code": "201",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "integer"
+              },
+              "name": {
+               "state": "unresolved"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
      ]
     },
     "code": {
@@ -370,6 +538,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "mount",
@@ -492,6 +666,62 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "users-api/src/routes/users.js",
+        "line": 7
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "basis": "conditional",
+       "source": {
+        "file": "users-api/src/routes/users.js",
+        "line": 6
+       },
+       "responses": [
+        {
+         "status_code": "401",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "text/plain",
+            "schema": {
+             "type": "string"
+            }
+           }
+          ]
+         }
+        }
+       ],
+       "conditions": [
+        "passport.authenticate rejects unauthenticated requests"
+       ]
+      }
      ]
     },
     "code": {
@@ -532,6 +762,29 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "passport.authenticate('jwt', { session: false })",
+        "values": [
+         "jwt"
+        ],
+        "source": {
+         "file": "users-api/src/routes/users.js",
+         "line": 6
+        }
+       }
+      ],
+      "checks": [
+       {
+        "file": "users-api/src/routes/users.js",
+        "line": 6,
+        "kind": "401"
+       }
+      ]
+     },
      "registration_chain": [
       {
        "kind": "mount",
@@ -611,6 +864,36 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "users-api/src/app.js",
+        "line": 8
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "ok": {
+               "type": "boolean"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
      ]
     },
     "code": {
@@ -624,6 +907,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "declaration",
@@ -1003,6 +1292,16 @@
        "description": ""
       }
      },
+     "parameters": [
+      {
+       "in": "header",
+       "name": "authorization",
+       "schema": {
+        "type": "string"
+       },
+       "required": false
+      }
+     ],
      "requestBody": {
       "content": {
        "application/json": {
@@ -1019,7 +1318,8 @@
         }
        }
       }
-     }
+     },
+     "x-sade-authentication": "required"
     }
    },
    "/api/v1/orders/{id}": {
@@ -1050,7 +1350,8 @@
        },
        "required": true
       }
-     ]
+     ],
+     "security": []
     }
    }
   },
@@ -1069,12 +1370,7 @@
      {
       "code": "SECURITY_UNRESOLVED",
       "at": "/paths/~1api~1v1~1orders/post",
-      "detail": "Security requirements are not confirmed by the scanned source"
-     },
-     {
-      "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1api~1v1~1orders~1{id}/get",
-      "detail": "Security requirements are not confirmed by the scanned source"
+      "detail": "The authentication scheme is not confirmed by the scanned source"
      },
      {
       "code": "SERVERS_UNRESOLVED",
@@ -1135,7 +1431,8 @@
         }
        }
       }
-     }
+     },
+     "security": []
     }
    },
    "/api/users/{id}": {
@@ -1176,7 +1473,8 @@
        },
        "required": true
       }
-     ]
+     ],
+     "x-sade-authentication": "required"
     }
    },
    "/health": {
@@ -1197,7 +1495,8 @@
         }
        }
       }
-     }
+     },
+     "security": []
     }
    }
   },
@@ -1215,18 +1514,8 @@
      },
      {
       "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1api~1users/post",
-      "detail": "Security requirements are not confirmed by the scanned source"
-     },
-     {
-      "code": "SECURITY_UNRESOLVED",
       "at": "/paths/~1api~1users~1{id}/get",
-      "detail": "Security requirements are not confirmed by the scanned source"
-     },
-     {
-      "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1health/get",
-      "detail": "Security requirements are not confirmed by the scanned source"
+      "detail": "The authentication scheme is not confirmed by the scanned source"
      },
      {
       "code": "SERVERS_UNRESOLVED",

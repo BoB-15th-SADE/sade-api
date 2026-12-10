@@ -129,7 +129,22 @@
       "http_call": {                        // kind=http_call일 때 필수
         "method": "<string|null>",          // 필수: 호출 코드의 Method
         "path": "<string|null>",            // 필수: 호출 코드의 경로·템플릿
-        "library": "<string>"               // 선택: 확인된 호출 라이브러리
+        "library": "<string>",              // 선택: 확인된 호출 라이브러리
+        "transport": {"scheme": "<http|https>", "host": "<string>", "port": "<integer|null>"}, // proxy 단계의 원래 주소. userinfo 제외
+        "forwarding": {                     // 선택: 이 HTTP 요청의 구체적 method/path를 따라간 별도 논리 단계
+          "resolution": "<resolved|candidate|unresolved>",
+          "service": "<string>", "path": "<forwarded path>",
+          "receiver": {"method": "<string>", "path": "<Inventory path>"}, // resolved만
+          "receiver_candidate": {"method": "<string>", "path": "<Inventory path>"}, // candidate만. 확정 API로 소비 금지
+          "conditions": ["<string>"], "evidence": [{"file": "<string>", "line": "<integer|null>"}],
+          "hops": [{"gateway": "<string>", "target": "<string>", "path": "<input path>",
+                    "forwarded_path": "<string>", "resolution": "<resolved|candidate>",
+                    "evidence": [{"file": "<string>", "line": "<integer|null>"}]}]
+        }                                   // edge.to·target_api·http_call.path는 원래 transport/direct 의미를 유지한다.
+                                            // 실제 선택된 단일 app/포트와 직선 등록만 지원. 조건·cycle·모호 목적지·미지원 rewrite는 unresolved.
+                                            // 선행 기본 middleware: 실제 express/cors identity가 안정적일 때만 분석한다.
+                                            // json의 limit, urlencoded의 limit/extended 직접 리터럴 옵션만 지원. callback·spread·다른 옵션은 보류한다.
+                                            // 옵션 없는 static(root)는 non-GET/HEAD, cors()는 non-OPTIONS만 통과 근거로 쓴다.
       },
 
       "route": {                            // kind=route일 때 필수
@@ -151,6 +166,19 @@
                                             //   Traefik middleware, HTTPRoute headers/queryParams.
                                             //   annotation이 가리키는 플러그인·middleware를 스캔에서 못 찾으면
                                             //   kong-plugin / traefik-middleware로 남긴다(무엇을 하는지 모름).
+        "service_target": {                // 선택: 프록시 논리 서비스 단계. edge.to의 transport endpoint와 별도다.
+          "resolution": "<resolved|candidate|unresolved>",
+          "service": "<string>", "basis": "<listen_port|compose_network>", // candidate: listen 포트, resolved: 공유 Compose 네트워크와 실제 listen 일치
+          "candidates": ["<string>"],        // unresolved 복수 후보. service와 함께 쓰지 않는다.
+          "conditions": ["shared_runtime_network_unverified"], // 포트 후보는 네트워크 미확정. resolved는 []
+          "evidence": [{"file": "<string>", "line": "<integer>"}]
+        },                                  // 정적 선언의 연결이며 실제 실행을 보장하지 않는다. extra_hosts 충돌·command/entrypoint·Dockerfile CMD/ENTRYPOINT override는 미지원.
+                                            // 선택 entry의 직접 listen과 실제 호출된 재대입 없는 직선 source 함수(최대3단계), listen 후 .on('error',callback)만 지원한다.
+                                            // network_mode·extends 경고 파일, generator·조건부·루프·외부callback startup은 미지원. 서비스 확정과 최종 수신 API 연결은 별개다.
+        // Express proxy는 실제 app.use 이벤트와 선택된 직선 startup으로 등록 근거를 확인한다.
+        // proxy_registration_unverified / preceding_middleware_unmodelled 조건이면 forwarding 확정 근거가 아니다.
+        // EHP1/2는 target URL path를 무시하고 mount를 제거한다. HPM2는 mount를 유지하고 HPM3는 제거한다.
+        // 지원 factory/정적 options 외의 hooks·pathFilter·모호한 major 범위는 추정하지 않는다.
         "gateway_kind": "<string>",        // 선택: nginx, kong, kubernetes-ingress, kubernetes-httproute,
                                             //   spring-cloud-gateway(RouteLocatorBuilder 코드)
         "env": "<string>", "stage": "<live|dev>", // 선택: 파일 경로·프로필로 읽은 환경
@@ -268,11 +296,23 @@
                    "entry_apis": [{"service": "<string>", "method": "<string>", "path": "<string>"}]}],
     "edges": [{"from": "<integer>", "to": "<integer>", "line": "<integer>"}]
   },
-  "privacy_flows": {                        // 선택: 민감 요청 데이터 -> 로그·DB·외부 HTTP
+  "privacy_flows": {                        // 선택: 민감 요청값·근거 있는 DB 조회 결과 -> 로그·응답·DB·외부 HTTP
     "status": "<string>",
     "flows": [{"entry_api": {}, "source": {"parameter": "<string>"}, "types": ["<string>"],
                "sink": {"kind": "<log|database|http>", "call": "<string>", "file": "<string>", "line": "<integer>"},
-               "via": []}]
+               "via": []}],
+    "transformations": [{                  // 선택: inventory의 독립 변환 이벤트 + entry_api, 원문 flow 수와 별개
+      "entry_api": {"service": "<string>", "method": "<string>", "path": "<string>"},
+      "source": {"field": "<string>", "file": "<string>", "line": "<integer>", "types": []},
+      "operation": {"kind": "<hash|compare|token_sign|token_verify|token_decode>", "library": "<string>", "call": "<string>",
+                    "file": "<string>", "line": "<integer>"}, "via": []
+    }]
+    // flows[].transformations는 보존되는 값의 정적 JWT 연산 단계 배열(선택, 최대 8개).
+    // token_sign/verify/decode는 서명·검증·디코딩 근거이며 암호화 판정이나 인증 성공 증거가 아님.
+    // fragment/uncertain은 true일 때만 선택. 값·비밀키는 저장하지 않으며 해시 후 sink 연결을 뜻하지 않음.
+    // DB 조회 결과의 source는 kind:"database_document", model, schema_field:{file,line}을 선택적으로 포함.
+    // source.file/line은 조회 위치. 요청 source는 기존 형식을 유지하며 DB 조건값을 결과의 출처로 복사하지 않음.
+    // API별 이벤트 한도는 unresolved=transformation_limit, 전역 이벤트 초과는 truncated=true로 표시.
   }
   // 세 필드 모두 소스 선언이며 실행 증거가 아니다.
 }

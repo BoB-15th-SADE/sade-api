@@ -307,6 +307,10 @@ class PrivacySource(Model):
     file: str
     line: int
     types: list[str] = Field(default_factory=list)   # Data Types rule ids the field matched
+    # Absent on legacy request-origin traces; a DB result is distinct from its lookup arguments.
+    kind: Literal["database_document"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    model: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    schema_field: SourceLocation | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class PrivacySink(Model):
@@ -337,6 +341,14 @@ class PrivacySink(Model):
     guessed: bool | None = None
 
 
+class PrivacyOperation(Model):
+    kind: Literal["hash", "compare", "token_sign", "token_verify", "token_decode"]
+    library: str
+    call: str
+    file: str
+    line: int
+
+
 class PrivacyTrace(Model):
     source: PrivacySource
     sink: PrivacySink
@@ -344,12 +356,24 @@ class PrivacyTrace(Model):
     # Only a part of the value reaches the sink (substring, slice, replace ...). The code worker writes it only when
     # true and drops it once the whole value reaches the same sink, so absent stays None and reads back as written.
     fragment: bool | None = None
+    uncertain: bool | None = None
+    transformations: list[PrivacyOperation] | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None)
+
+
+class PrivacyTransformation(Model):
+    source: PrivacySource
+    operation: PrivacyOperation
+    via: list[Evidence]
+    fragment: bool | None = None
+    uncertain: bool | None = None
 
 
 class PrivacyTaint(Model):
     status: Literal["complete", "partial", "not_analyzed"]
     findings: list[PrivacyTrace]
     unresolved: list[str]
+    # Source -> operation evidence, not an assertion that plaintext reached any sink.
+    transformations: list[PrivacyTransformation] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class RequestVersion(Model):
@@ -1373,6 +1397,7 @@ class FlowEdge(Model):
     source: str
     target: str
     kind: EdgeKind
+    stage: Literal['logical_receiver'] | None = Field(default=None, exclude_if=_omit_none)
     code: Literal["resolved", "candidate"] | None
     observed: bool
     count: int

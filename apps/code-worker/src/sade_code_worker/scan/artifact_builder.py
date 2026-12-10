@@ -134,6 +134,22 @@ def _request_required(schema: dict, declaration: dict) -> None:
                 _request_required(child, original)
 
 
+def _response_model_titles(schema: dict, declaration: dict) -> None:
+    """Restore source model titles at body roots, through arrays and exact union branches only."""
+    if not isinstance(declaration, dict) or '$ref' in schema or 'x-sade-unknown' in schema:
+        return
+    title = declaration.get('title')
+    if isinstance(title, str) and title:
+        schema['title'] = title
+    if isinstance(schema.get('items'), dict) and isinstance(declaration.get('items'), dict):
+        _response_model_titles(schema['items'], declaration['items'])
+    for kind in ('allOf', 'anyOf', 'oneOf'):
+        branches = declaration.get(kind)
+        if isinstance(branches, list) and len(branches) == len(schema.get(kind, [])):
+            for child, original in zip(schema.get(kind, []), branches):
+                _response_model_titles(child, original)
+
+
 def _openapi_content(body: dict, infer_json: bool) -> dict:
     entries = body.get("content", [])
     content = {item["media_type"]: {"schema": _openapi_schema(item["schema"])}
@@ -293,6 +309,13 @@ def _openapi_operation(api: dict, template: str, canonical: str, meta: dict | No
                       and headers is not None
                       and not any(header["name"] == "content-type" for header in headers))
         if content := _openapi_content(response["body"], infer_json):
+            for media, entry in content.items():
+                declarations = [item for item in meta.get('response_schemas', [])
+                                if item['status_code'] == response['status_code'] and item['media_type'] == media]
+                # Same-status/media source variants can collapse during type
+                # projection. Their model identity must not be guessed back.
+                if len(declarations) == 1 and _openapi_schema(declarations[0]['type_schema']) == entry['schema']:
+                    _response_model_titles(entry['schema'], declarations[0]['schema'])
             value["content"] = content
         previous = operation["responses"].get(code)
         if previous is None:
@@ -338,6 +361,19 @@ def _openapi_operation(api: dict, template: str, canonical: str, meta: dict | No
 
 def _openapi_security(document: dict, operation_security: dict, issues: list[dict]) -> None:
     schemes: dict = {}
+
+    def register(scheme):
+        key = next((name for name, value in schemes.items() if value == scheme), None)
+        if key is None:
+            if scheme["type"] == "http":
+                key = "BasicAuth" if scheme["scheme"] == "basic" else "BearerAuth"
+                if key in schemes:
+                    key += str(len(schemes) + 1)
+            else:
+                key = f"CookieAuth{len(schemes) + 1}"
+            schemes[key] = scheme
+        return key
+
     for (path, method), (operation_at, security) in operation_security.items():
         if security is None:
             issues.append({"code": "SECURITY_UNRESOLVED", "at": operation_at,
@@ -355,6 +391,14 @@ def _openapi_security(document: dict, operation_security: dict, issues: list[dic
         if security["mode"] == "denied":
             operation["x-sade-authentication"] = "denied"
             continue
+        if "requirements" in security:
+            requirements = []
+            for group in security["requirements"]:
+                item = {register(scheme): [] for scheme in group}
+                if item not in requirements:
+                    requirements.append(item)
+            operation["security"] = requirements
+            continue
         if not (scheme := security.get("scheme")):
             operation["x-sade-authentication"] = security["mode"]
             issues.append({"code": "SECURITY_UNRESOLVED", "at": operation_at,
@@ -362,15 +406,7 @@ def _openapi_security(document: dict, operation_security: dict, issues: list[dic
                                       if mechanism == "oauth2-login" else
                                       "The authentication scheme is not confirmed by the scanned source")})
             continue
-        key = next((name for name, value in schemes.items() if value == scheme), None)
-        if key is None:
-            if scheme["type"] == "http":
-                key = "BasicAuth" if scheme["scheme"] == "basic" else "BearerAuth"
-                if key in schemes:
-                    key += str(len(schemes) + 1)
-            else:
-                key = f"CookieAuth{len(schemes) + 1}"
-            schemes[key] = scheme
+        key = register(scheme)
         operation["security"] = ([{}, {key: []}] if security["mode"] == "optional" else [{key: []}])
     if schemes:
         document.setdefault("components", {})["securitySchemes"] = schemes
@@ -769,6 +805,11 @@ def _assemble(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, build_
             if api["service"]["name"] != service:
                 continue
             path, method = api["path"], api["method"]
+            if api["code"].get("match_kind") == "prefix_handler":
+                doc.setdefault("x-sade-prefix-handlers", []).append({"method": method, "path": path, "inventory_index": index})
+                issues.append({"code": "OPENAPI_MAPPING_UNRESOLVED", "at": "/paths",
+                               "detail": f"Inventory API {index} is a prefix handler, represented in x-sade-prefix-handlers"})
+                continue
             if path not in service_paths or method not in _OAS_METHODS:
                 issues.append({"code": "OPENAPI_MAPPING_UNRESOLVED", "at": "/paths",
                                "detail": f"Cannot represent Inventory API {index} at "

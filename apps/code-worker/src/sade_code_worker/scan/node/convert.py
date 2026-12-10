@@ -197,6 +197,9 @@ def access(op: dict) -> tuple[list[dict], list[dict]]:
         values = [str(value) for value in wrapper.get("values") or [] if str(value)]
         item = {"name": _declared_name(name), "arguments": values or _call_arguments(name), "source": source}
         declarations.append({**item, "scope": scopes.get(wrapper.get("scope"), "route_class"), "declared_at": source})
+        if framework == "express" and kind in {"authentication", "authorization", "credentials"} and (
+                wrapper.get("optional") or wrapper.get("authentication_mode") != "required"):
+            continue
         # NestJS: a guard counts once it is classified as access control (node_nest.guard_info); an unclassified guard
         # (read-only mode, impersonation, feature flag) or a public decorator is declared but does not demand a credential
         if (kind in NEST_ACCESS_KINDS if framework == "nestjs" else wrapper.get("basis") in {"library", "source"}):
@@ -315,6 +318,8 @@ def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict
                     "access": confirmed,
                     "access_declarations": {"schema_version": "code-access-declarations-v1", "items": declarations},
                     "language": language, "framework": op.get("framework") or "express"}}
+    if op.get("match_kind") == "prefix_handler":
+        api["code"]["match_kind"] = "prefix_handler"
     if "next_route" in op:
         api["code"]["next_route"] = op["next_route"]
         if not op["next_route"]["handler_resolved"]:
@@ -334,9 +339,16 @@ def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict
     if evidence := op.get("response_evidence"):
         api["fields"]["response_evidence"] = response_evidence_rows(evidence)
     meta: dict = {"parameters_required": required_flags}
-    if op.get("framework") == "fastify":
+    if op.get("framework") in {"express", "fastify"}:
         meta["security"] = op.get("openapi_security")
+    if op.get("framework") in {"express", "fastify"}:
         meta["request_schemas"] = {_media(media): schema for media, schema in bodies.items()}
+    meta["response_schemas"] = [
+        {"status_code": _status(status), "media_type": _media(variant.get("media_type")),
+         "schema": variant["schema"], "type_schema": type_node(variant["schema"])}
+        for status, variants in (op.get("responses") or {}).items()
+        for variant in (variants if isinstance(variants, list) else [variants])
+        if isinstance(variant, dict) and isinstance(variant.get("schema"), dict)]
     if content and op.get("request_body_required") is not None:
         meta["body_required"] = bool(op["request_body_required"])
     conditions = [item.get("condition") for item in op.get("conditional") or [] if item.get("condition")]

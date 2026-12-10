@@ -96,6 +96,30 @@ def test_only_drizzle_s_embedded_branch_is_postgresql_too():
     assert sink["system"] == "postgresql"
 
 
+def test_imported_predicate_aliases_and_composition_reach_only_the_actual_query():
+    files = _files(PGLITE)
+    files["src/app.ts"] = files["src/app.ts"].replace("import { eq }", "import { eq as equal, and }").replace(
+        "eq(user.email, req.body.email)", "and(equal(user.email, req.body.email), equal(user.name, 'fixed'))")
+    artifacts = scan_snapshot(SourceSnapshot("example/shop-api", "https://github.com/example/shop-api", "c" * 40,
+                                             None, files), "predicates")
+    api = next(api for api in artifacts["code_inventory.json"]["apis"] if api["path"] == "/users/lookup")
+    finding, = api["code"]["privacy_taint"]["findings"]
+    assert finding["source"]["field"] == "email"
+    assert (finding["sink"]["repository"], finding["sink"]["table"], finding["sink"]["system"]) == (
+        "drizzle", "user", "postgresql")
+    assert ".where(" in files[finding["sink"]["file"]].splitlines()[finding["sink"]["line"] - 1]
+
+
+def test_local_predicate_name_does_not_borrow_the_imported_library_model():
+    files = _files(PGLITE)
+    files["src/app.ts"] = files["src/app.ts"].replace("import { eq } from 'drizzle-orm';",
+                                                   "function eq(column, value) { return 'fixed'; }")
+    artifacts = scan_snapshot(SourceSnapshot("example/shop-api", "https://github.com/example/shop-api", "c" * 40,
+                                             None, files), "local-predicate")
+    api = next(api for api in artifacts["code_inventory.json"]["apis"] if api["path"] == "/users/lookup")
+    assert api["code"]["privacy_taint"]["findings"] == []
+
+
 def _transaction(fallback: str):
     files = _files(fallback)
     files["src/app.ts"] = files["src/app.ts"].replace(

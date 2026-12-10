@@ -3,11 +3,30 @@
 from copy import deepcopy
 
 import pytest
+from jsonschema import Draft202012Validator, ValidationError
 
 from sade_code_worker.analysis.sensitive.pipeline import analyze
+from sade_code_worker.analysis.sensitive.validation import validator
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.contract_validation import validate_flow
+
+
+@pytest.mark.parametrize("kind", ["inventory", "flow"])
+def test_privacy_source_keeps_legacy_request_locations_and_strict_provenance(kind):
+    contract = validator(kind).schema
+    source_contract = Draft202012Validator({"$defs": contract["$defs"], "$ref": "#/$defs/privacy_source"})
+    source = {"field": "email", "file": "main.py", "line": 1, "types": ["email"]}
+    source_contract.validate(source)
+    for location in ("body", "query", "path", "header", "cookie", "form", "file"):
+        source_contract.validate({**source, "in": location})
+    database = {**source, "kind": "database_document", "model": "Person",
+                "schema_field": {"file": "models.js", "line": 3}}
+    source_contract.validate(database)
+    for invalid in ({**source, "unexpected": True}, {**source, "in": "response"},
+                    {**database, "schema_field": {"file": "models.js", "line": 0}}):
+        with pytest.raises(ValidationError):
+            source_contract.validate(invalid)
 
 
 def test_generated_scan_can_be_classified():

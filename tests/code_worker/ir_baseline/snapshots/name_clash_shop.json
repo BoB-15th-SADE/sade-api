@@ -37,6 +37,11 @@
     },
     {
      "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/response_evidence/0/responses/0/body/content/0/schema",
+     "detail": "Source type could not be resolved at bff/src/app.js:7"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
      "at": "/apis/3/fields/request/parameters/0/schema",
      "detail": "Source type could not be resolved at cart-api/public/index.php:6"
     },
@@ -239,6 +244,31 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "bff/src/app.js",
+        "line": 9
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "state": "unresolved"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
      ]
     },
     "code": {
@@ -252,6 +282,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "declaration",
@@ -670,7 +706,8 @@
        },
        "required": true
       }
-     ]
+     ],
+     "security": []
     }
    }
   },
@@ -681,11 +718,6 @@
     "id": "ir-name_clash_shop",
     "status": "partial",
     "issues": [
-     {
-      "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1api~1orders~1{id}/get",
-      "detail": "Security requirements are not confirmed by the scanned source"
-     },
      {
       "code": "SERVERS_UNRESOLVED",
       "at": "",

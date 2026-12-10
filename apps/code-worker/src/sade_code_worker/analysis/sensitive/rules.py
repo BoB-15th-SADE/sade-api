@@ -111,6 +111,7 @@ class Field:
     peers: tuple = ()
     derived: bool = False
     root_name_owner: str | None = None
+    owner_model: str | None = None
 
     @property
     def name(self):
@@ -155,18 +156,21 @@ def root_name_owner(declaration):
     if not is_root_body_name(target['location'], target.get('path')):
         return None
     if declaration.owner_model:
-        # Recognize DTO wrappers, but keep UserPreferences distinct from UserSummary.
-        wrappers = {'create', 'update', 'read', 'summary', 'detail', 'details', 'request',
-                    'response', 'input', 'output', 'dto', 'model', 'in', 'out'}
-        words = [word for word in normalize(declaration.owner_model).split('_') if word not in wrappers]
-        if words:
-            return '_'.join(words)
+        if role := model_role(declaration.owner_model):
+            return role
     if target['location'] == 'response.body' and not str(target.get('status_code')).startswith('2'):
         return None
     segments = (target['api'].get('path') or '').rstrip('/').split('/')
     if re.fullmatch(r'\{[^{}/]+\}', segments[-1]):
         segments.pop()
     return segments[-1].lower() if segments else None
+
+
+def model_role(model):
+    # Recognize DTO wrappers, but keep UserPreferences distinct from UserSummary.
+    wrappers = {'create', 'update', 'read', 'summary', 'detail', 'details', 'request',
+                'response', 'input', 'output', 'dto', 'model', 'in', 'out'}
+    return '_'.join(word for word in normalize(model).split('_') if word not in wrappers) or None
 
 
 def uncertain_context(field, kind, names):
@@ -210,6 +214,9 @@ def builtin(field, kind, names, hint, binding=False, *, contextual=False):
         owner = field.root_name_owner
     peer_keys = {normalize(k) for k in field.peers}
     person = person_context(owner, peer_keys)
+    if kind == 'address' and (not parents or len(parents) == 1 and parents[0] in aliases & {'address', 'addr'}):
+        person = person or field.owner_model in PERSON
+        nonperson = nonperson or field.owner_model in NONPERSON
     financial = bool(set(parents) & {"refund", "payment", "settlement", "bank", "bank_account"} or
                      {normalize(k) for k in field.peers} & {"bank_code", "bank_name", "routing_number"})
     match = name_key(key) in alias_keys or bool({name_key(p) for p in path_aliases} & alias_keys)
@@ -266,7 +273,8 @@ def classify(declaration, cfg, analysis_date):
     concrete = api["method"] not in (None, "*") and api["path"] is not None
     api_scope = f'{api["service"]}::{api["method"]} {api["path"]}'
     f = Field(declaration.target["location"], declaration.tokens, None, declaration.peers,
-              root_name_owner=root_name_owner(declaration))
+              root_name_owner=root_name_owner(declaration),
+              owner_model=model_role(declaration.owner_model) if declaration.owner_model else None)
 
     def in_scope(rule):
         if not concrete and rule.get("api", "*") != "*":

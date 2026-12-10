@@ -9,7 +9,7 @@ import { codeView, EXTERNAL_COLOR, FLOW_VIEW, LINE_GREY, type LineFlow } from '.
 import { accessReading, databaseReading, peers, serviceName, type PeerRow, type SelectedApi } from '../../flow/panels';
 import type { SummaryItem, SummaryRow } from '../../flow/summary';
 import { hasTracePath, traceKey } from '../../flow/trace';
-import { unresolvedTotal, type ViewNode } from '../../flow/view';
+import { logicalReceiverOnly, unresolvedTotal, type ViewNode } from '../../flow/view';
 import { Icon } from '../../components/Icon';
 import { KeyValue, KeyValueList } from '../../components/section';
 import { ErrorState, Loading } from '../../components/states';
@@ -196,9 +196,10 @@ function PeerTable({ title, rows, nodes, labelOf, onPick, onConnection }: { titl
       <div className="grid grid-cols-[minmax(0,1fr)_5rem_4.25rem] items-start gap-2">
         <div className="min-w-0">
           <button type="button" className="text-left font-medium [overflow-wrap:anywhere] hover:underline" onClick={() => onPick(r.id)}>{labelOf(r.id)}</button>
+          {r.logicalReceiver && <span className="block text-[13px] text-muted-foreground">{t('Final receiver API connection')}</span>}
           {nodes.some(n => n.id === r.id && n.type === 'database') && <span className="ml-1.5 inline-block whitespace-nowrap rounded-sm bg-muted px-1 text-[12px] text-muted-foreground">{t('Data store')}</span>}
         </div>
-        <span className="text-right text-[13px] whitespace-nowrap tabular-nums text-muted-foreground" title={t(r.calls === null ? 'Not seen in logs, so calls are not counted.' : 'Service log aggregate')}>{r.calls === null ? t('Calls unknown') : t(r.calls === 1 ? '1 call' : '{n} calls', { n: r.calls.toLocaleString('en-US') })}</span>
+        {!r.logicalReceiver ? <span className="text-right text-[13px] whitespace-nowrap tabular-nums text-muted-foreground" title={t(r.calls === null ? 'Not seen in logs, so calls are not counted.' : 'Service log aggregate')}>{r.calls === null ? t('Calls unknown') : t(r.calls === 1 ? '1 call' : '{n} calls', { n: r.calls.toLocaleString('en-US') })}</span> : <span />}
         <button type="button" className="text-right text-[13px] whitespace-nowrap text-primary-text hover:underline" onClick={() => onConnection(r.id)} aria-label={t('View {direction} connection with {name}', { direction: t(title), name: labelOf(r.id) })}>{t('View Details')}</button>
       </div>
     </div>
@@ -468,7 +469,7 @@ export function EdgePanel({ parts, title, flow, external = false, labelOf, onClo
   back?: ReactNode;
 }) {
   const t = useT();
-  const kicker = flow ? (
+  const kicker = logicalReceiverOnly(parts) ? t('Final receiver API connection') : flow ? (
     <>
       <span className="h-[3px] w-4 rounded" style={{ background: external ? EXTERNAL_COLOR : LINE_GREY }} />
       {t(FLOW_VIEW[flow].label)}
@@ -479,14 +480,14 @@ export function EdgePanel({ parts, title, flow, external = false, labelOf, onClo
       {back}
       <PanelHead kicker={kicker} title={title} onClose={onClose} />
       <KeyValueList><KeyValue label={t('Source')}>
-        {parts.some(p => p.code !== null || p.observed) ? [parts.some(p => p.code !== null) ? t('Code') : null, parts.some(p => p.observed) ? t('Log') : null].filter(Boolean).join(', ') : <NoValue why="No source recorded for this relationship." />}
+        {parts.some(p => p.code !== null || p.observed) ? [parts.some(p => p.code !== null) ? t('Code') : null, parts.some(p => p.stage !== 'logical_receiver' && p.observed) ? t('Log') : null].filter(Boolean).join(', ') : <NoValue why="No source recorded for this relationship." />}
       </KeyValue></KeyValueList>
       {parts.length === 0 && <p className="px-5 py-3 text-muted-foreground" role="status">{t('No relations for this API in the current view.')}</p>}
       {parts.length > 0 && <PanelList title="Relationships" items={parts} keyOf={p => p.id} searchText={p => `${labelOf(p.source)} ${labelOf(p.target)} ${p.kind}`} empty="No relations for this API in the current view.">{p => (
-        <section key={p.id} className="border-t border-line px-5 py-4" aria-label={`${labelOf(p.source)} → ${labelOf(p.target)} (${t(UNRESOLVED_KIND_LABEL[p.kind])})`} data-relation={p.id}>
+        <section key={p.id} className="border-t border-line px-5 py-4" aria-label={`${labelOf(p.source)} → ${labelOf(p.target)} (${t(p.stage === 'logical_receiver' ? 'Final receiver API connection' : UNRESOLVED_KIND_LABEL[p.kind])})`} data-relation={p.id}>
           <h4 className="mb-3 flex flex-wrap items-baseline gap-1.5 text-[14px] font-semibold [overflow-wrap:anywhere]">
             {labelOf(p.source)} → {labelOf(p.target)}
-            <span className="text-[13px] font-normal text-muted-foreground">{t(UNRESOLVED_KIND_LABEL[p.kind])}</span>
+            <span className="text-[13px] font-normal text-muted-foreground">{t(p.stage === 'logical_receiver' ? 'Final receiver API connection' : UNRESOLVED_KIND_LABEL[p.kind])}</span>
           </h4>
           {p.apis.length > 0 ? (
             <PanelList title="APIs on This Line" items={p.apis.map((api, index) => ({ api, index }))} keyOf={a => String(a.index)} searchText={({ api }) => `${api.from_api ?? ''} ${api.to_api ?? ''}`}>{({ api: a }) => (
@@ -524,8 +525,8 @@ export function EdgePanel({ parts, title, flow, external = false, labelOf, onClo
             </div>
           )}
           <p className="m-0 flex flex-wrap items-center gap-2 text-[13px] tabular-nums text-muted-foreground">
-            <Evidence code={p.code} observed={p.observed} />
-            {p.observed ? t(p.count === 1 ? '1 call' : '{n} calls', { n: p.count.toLocaleString('en-US') }) : t('Calls unknown')}
+            <Evidence code={p.code} observed={p.stage !== 'logical_receiver' && p.observed} />
+            {p.stage !== 'logical_receiver' && (p.observed ? t(p.count === 1 ? '1 call' : '{n} calls', { n: p.count.toLocaleString('en-US') }) : t('Calls unknown'))}
           </p>
         </section>
       )}</PanelList>}

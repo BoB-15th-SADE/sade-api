@@ -2,6 +2,8 @@
 import {writeFileSync, renameSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 
+export const routeMethods = Object.freeze(['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','TRACE']);
+
 export function captureRoutes({repo, commit, service, buildId, environment, deploymentVersion, implementation}) {
   const identity = [repo, commit, service, buildId, environment, deploymentVersion];
   if (identity.some(value => typeof value !== 'string' || !value)) throw Error('Missing deployment identity');
@@ -12,7 +14,7 @@ export function captureRoutes({repo, commit, service, buildId, environment, depl
     if (typeof rawPath !== 'string' || typeof method !== 'string') { partial = true; return; }
     const path = rawPath.replace(/:([a-zA-Z_][\w]*)\b/g, '{$1}'), verb = method.toUpperCase();
     const segment = /^(?:[A-Za-z0-9._~-]|\{[A-Za-z_][A-Za-z0-9_.-]*\})+$/;
-    if (!['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','TRACE'].includes(verb) ||
+    if (!routeMethods.includes(verb) ||
         !path.startsWith('/') || path.length > 512 || path !== '/' &&
         path.slice(1).replace(/\/$/, '').split('/').some(s => !segment.test(s) || s === '..' || s === '.') ||
         routes.size >= 5000) { partial = true; return; }

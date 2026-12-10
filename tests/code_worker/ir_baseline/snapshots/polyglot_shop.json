@@ -17,6 +17,11 @@
     },
     {
      "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/response_evidence/0/responses/0/body/content/0/schema/properties/invoice",
+     "detail": "Source type could not be resolved at bff/src/app.js:8"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
      "at": "/apis/3/fields/request/body/content/0/schema/properties/email",
      "detail": "Source type could not be resolved at bff/src/app.js:13"
     },
@@ -247,6 +252,39 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "bff/src/app.js",
+        "line": 10
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string"
+              },
+              "invoice": {
+               "state": "unresolved"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
      ]
     },
     "code": {
@@ -260,6 +298,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "declaration",
@@ -346,6 +390,36 @@
         ]
        }
       }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "bff/src/app.js",
+        "line": 16
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "ok": {
+               "type": "boolean"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
      ]
     },
     "code": {
@@ -359,6 +433,12 @@
      },
      "language": "javascript",
      "framework": "express",
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "registration_chain": [
       {
        "kind": "declaration",
@@ -1038,7 +1118,8 @@
        },
        "required": true
       }
-     ]
+     ],
+     "security": []
     }
    },
    "/api/checkout": {
@@ -1073,7 +1154,8 @@
         }
        }
       }
-     }
+     },
+     "security": []
     }
    }
   },
@@ -1088,16 +1170,6 @@
       "code": "REQUIRED_UNRESOLVED",
       "at": "/paths/~1api~1checkout/post/requestBody",
       "detail": "Request body requiredness is not declared in source"
-     },
-     {
-      "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1api~1carts~1{id}/get",
-      "detail": "Security requirements are not confirmed by the scanned source"
-     },
-     {
-      "code": "SECURITY_UNRESOLVED",
-      "at": "/paths/~1api~1checkout/post",
-      "detail": "Security requirements are not confirmed by the scanned source"
      },
      {
       "code": "SERVERS_UNRESOLVED",

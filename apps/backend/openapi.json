@@ -6341,6 +6341,18 @@
             "title": "Source",
             "type": "string"
           },
+          "stage": {
+            "anyOf": [
+              {
+                "const": "logical_receiver",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
           "tables": {
             "items": {
               "$ref": "#/components/schemas/EdgeTable"
@@ -10523,6 +10535,46 @@
         "title": "PriorityWindow",
         "type": "object"
       },
+      "PrivacyOperation": {
+        "properties": {
+          "call": {
+            "title": "Call",
+            "type": "string"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "hash",
+              "compare",
+              "token_sign",
+              "token_verify",
+              "token_decode"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "library": {
+            "title": "Library",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "library",
+          "call",
+          "file",
+          "line"
+        ],
+        "title": "PrivacyOperation",
+        "type": "object"
+      },
       "PrivacySink": {
         "properties": {
           "call": {
@@ -10705,9 +10757,42 @@
             "title": "File",
             "type": "string"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "const": "database_document",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
           "line": {
             "title": "Line",
             "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "schema_field": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceLocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "types": {
             "items": {
@@ -10742,6 +10827,20 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "transformations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PrivacyTransformation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transformations"
           },
           "unresolved": {
             "items": {
@@ -10778,6 +10877,32 @@
           "source": {
             "$ref": "#/components/schemas/PrivacySource"
           },
+          "transformations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PrivacyOperation"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transformations"
+          },
+          "uncertain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncertain"
+          },
           "via": {
             "items": {
               "$ref": "#/components/schemas/Evidence"
@@ -10792,6 +10917,52 @@
           "via"
         ],
         "title": "PrivacyTrace",
+        "type": "object"
+      },
+      "PrivacyTransformation": {
+        "properties": {
+          "fragment": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fragment"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/PrivacyOperation"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PrivacySource"
+          },
+          "uncertain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncertain"
+          },
+          "via": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "title": "Via",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "operation",
+          "via"
+        ],
+        "title": "PrivacyTransformation",
         "type": "object"
       },
       "Problem": {

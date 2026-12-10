@@ -16,6 +16,7 @@ from sade_code_worker.scan.ir.shadow import REPORTS, computed_apis
 from sade_code_worker.scan.ir.values import resolve
 
 from .ir_baseline_harness import BASELINE, files, scan
+from .test_node_express_auth import rows as express_rows, scan as scan_express
 
 HERE = Location("app.js", 1)
 
@@ -169,6 +170,23 @@ def test_api_matching_reports_in_the_target_framework_words_and_keeps_its_issue_
 
 
 # ---------- shadow mode on the IR fixtures ----------
+
+def test_express_shadow_preserves_optional_and_unknown_auth_evidence_per_mount(monkeypatch):
+    monkeypatch.setenv("SADE_IR_SHADOW", "express")
+    REPORTS.clear()
+    artifacts = scan_express("""
+const {expressjwt: jwt} = require('express-jwt');
+const router = express.Router();
+router.get('/items', (req, res) => res.json({ok:true}));
+app.use('/optional', jwt({credentialsRequired:false}), router);
+app.use('/unknown', jwt({credentialsRequired:runtimeFlag}), router);
+""")
+    assert {path: api["code"]["auth_evidence"]["mode"] for path, api in express_rows(artifacts).items()} == {
+        "/optional/items": "optional", "/unknown/items": "unknown",
+    }
+    report, = REPORTS
+    assert report["diffs"] == []
+
 
 @pytest.mark.parametrize("name", ["express_shop", "nest_shop", "polyglot_shop", "spring_shop", "name_clash_shop",
                                   "link_rules_shop", "fastify_shop", "next_shop", "laravel_shop", "symfony_shop",

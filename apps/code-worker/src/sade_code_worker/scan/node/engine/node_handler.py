@@ -11,7 +11,7 @@ import re
 
 from .node_index import text, line_of, string_value, param_patterns, pattern_names, FUNCTION_TYPES
 from .node_eval import (Ctx, Const, Unknown, ObjV, ArrV, FuncV, ExtV, ClassV, InstV, CallV, MemberV, is_unknown, activate)
-from .node_schema import unknown, nullable, merge_object, OBJECT_ID, decorators_of, decorator_parts
+from .node_schema import unknown, nullable, merge_object, OBJECT_ID, VALIDATOR_LIBS, decorators_of, decorator_parts
 
 STATUS_NAMES = {'CONTINUE': 100, 'SWITCHING_PROTOCOLS': 101, 'OK': 200, 'CREATED': 201, 'ACCEPTED': 202,
                 'NON_AUTHORITATIVE_INFORMATION': 203, 'NO_CONTENT': 204, 'RESET_CONTENT': 205, 'PARTIAL_CONTENT': 206,
@@ -66,6 +66,12 @@ MULTER_FILE = {'fieldname': {'type': 'string'}, 'originalname': {'type': 'string
 SHORT_MEDIA = {'json': 'application/json', 'html': 'text/html', 'text': 'text/plain', 'txt': 'text/plain', 'xml': 'application/xml',
                'csv': 'text/csv', 'pdf': 'application/pdf', 'js': 'application/javascript', 'png': 'image/png', 'bin': 'application/octet-stream'}
 REQ_LOCATIONS = {'params': 'path', 'query': 'query', 'body': 'body', 'headers': 'header', 'cookies': 'cookie', 'signedCookies': 'cookie'}
+VALIDATION_METHODS = {
+    'joi': {'validate', 'validateAsync'},
+    'zod': {'parse', 'safeParse', 'parseAsync', 'safeParseAsync'},
+    'yup': {'validate', 'validateSync', 'isValid', 'isValidSync', 'cast'},
+}
+SCHEMA_METHODS = set().union(*VALIDATION_METHODS.values())
 
 
 def merge_nested(a, b, depth=0):
@@ -115,6 +121,9 @@ class Frame:
     parent: object = None
     depth: int = 0
     label: str = ''
+    validation_detached: bool = False
+    argument_depths: dict = field(default_factory=dict)  # caller depths for function-result actual arguments
+    argument_call: object = None
 
 
 @dataclass
@@ -129,14 +138,21 @@ class HandlerFacts:
     query_whole: bool = False
     uses_user: bool = False
     typed_response: object = None
+    validation_origins: set = field(default_factory=set)
 
 
 class HandlerAnalyzer:
-    def __init__(self, index, evaluator, schemas):
+    def __init__(self, index, evaluator, schemas, *, response_evidence=False):
         self.ix = index
         self.ev = evaluator
         self.sc = schemas
         self._class_status_cache = {}
+        self._validation_writes = {}
+        self._request_rebindings = {}
+        self._source_return_depth = 0
+        self.response_evidence = response_evidence
+        from .node_mongoose_serialization import MongooseSerialization
+        self.mongoose_serialization = MongooseSerialization(schemas)
 
     # ---------- entry ----------
     def frame_for(self, fv, label=''):
@@ -253,14 +269,17 @@ class HandlerAnalyzer:
         return cur
 
     # ---------- body walk ----------
-    def walk(self, root, frame, facts):
+    def walk(self, root, frame, facts, *, validation_only=False):
         stack = [root]
         skip = frame.__dict__.get('skip')
         while stack:
             n = stack.pop()
             if skip and n.id in skip: continue
             t = n.type
-            if t == 'member_expression' or t == 'subscript_expression':
+            if validation_only:
+                if t in FUNCTION_TYPES: continue
+                if t == 'call_expression': self.call(n, frame, facts, validation_only=True)
+            elif t == 'member_expression' or t == 'subscript_expression':
                 if self.request_member(n, frame, facts): continue
             elif t == 'call_expression':
                 self.call(n, frame, facts)
@@ -275,13 +294,11 @@ class HandlerAnalyzer:
                 self.cast(n, frame, facts)
             stack.extend(reversed(n.named_children))
 
-    def req_root(self, node, frame):
-        """`req.<loc>...` -> (loc, [names after loc], chain nodes) | None."""
+    def req_root(self, node, frame, *, follow_arguments=False):
+        """Return the location and member path under `req`, optionally through helper arguments."""
         names = []
         cur = node
-        chain = []
         while cur is not None and cur.type in ('member_expression', 'subscript_expression', 'non_null_expression', 'parenthesized_expression'):
-            chain.append(cur)
             if cur.type == 'member_expression':
                 names.insert(0, text(cur.child_by_field_name('property'), frame.file.src))
                 cur = cur.child_by_field_name('object')
@@ -295,9 +312,16 @@ class HandlerAnalyzer:
         if cur is None: return None
         if cur.type == 'identifier':
             name = text(cur, frame.file.src)
+            if follow_arguments and self.own_param(cur, frame):
+                if frame.depth and self.validation_binding_written(cur, frame.file): return None
+                arg = frame.subst.get(name)
+                if arg is not None and arg[1] is not frame:  # defaults do not inherit request provenance
+                    if names: return None
+                    origin = self.req_root(*arg, follow_arguments=True)
+                    return origin if origin in (['body'], ['query']) else None
             if name in frame.req and self.own_param(cur, frame):
                 return names
-            if name in frame.aliases:
+            if name in frame.aliases and (not follow_arguments or names):
                 return [frame.aliases[name]] + names
         return None
 
@@ -514,11 +538,22 @@ class HandlerAnalyzer:
         self.add_param(facts, where, name, s, ev, 'destructured req.' + loc)
 
     # ---------- calls inside the handler ----------
-    def call(self, n, frame, facts):
+    def call(self, n, frame, facts, *, validation_only=False):
         f = frame.file
         fn = n.child_by_field_name('function')
         if fn is None: return
         args = self.ev.args_of(n)
+        method = text(fn.child_by_field_name('property') if fn.type == 'member_expression' else fn, f.src)
+        if args and fn.type == 'member_expression' and method in SCHEMA_METHODS:
+            if self.validation_call(fn.child_by_field_name('object'), args[0], method, n, frame, facts): return
+        if method == 'validate' and len(args) >= 2 and self.req_root(args[0], frame, follow_arguments=True) is not None:
+            # Joi.validate(input, schema) and its destructured equivalent.
+            callee = self.ev.deref(self.ev.ev(fn, frame.ctx))
+            if isinstance(callee, ExtV) and VALIDATOR_LIBS.get(callee.module) == 'joi' and callee.path[-1:] == ('validate',):
+                if self.validation_call(args[1], args[0], method, n, frame, facts): return
+        if validation_only:
+            self.follow_validation_helper(n, fn, args, frame, facts)
+            return
         if fn.type == 'member_expression':
             obj = fn.child_by_field_name('object')
             prop = text(fn.child_by_field_name('property'), f.src)
@@ -535,9 +570,6 @@ class HandlerAnalyzer:
                 p = string_value(args[0], f.src)
                 if p: self.add_param(facts, 'query', p, {'type': 'string'}, f.evidence(n, 'req.param'), 'req.param')
                 return
-            # validation: schema.validate(req.body) / parse / safeParse / validateAsync
-            if prop in ('validate', 'validateAsync', 'parse', 'safeParse', 'parseAsync', 'safeParseAsync', 'validateSync', 'isValid', 'cast') and args:
-                if self.validation_call(obj, args, n, frame, facts): return
             if self.is_res_chain(n, frame):
                 self.response_chain(n, frame, facts)
                 return
@@ -573,50 +605,265 @@ class HandlerAnalyzer:
                 return
             if name in ('validationResult',) and args:
                 facts.diagnostics.append({'code': 'EXPRESS_VALIDATOR_RESULT', 'message': 'Handler checks express-validator results.'})
-            if name == 'validate' and len(args) >= 2 and frame.depth == 0:
-                # Joi.validate(req.body, schema) legacy form
-                names = self.req_root(args[0], frame) if args[0].type in ('member_expression',) else None
-                if names: self.validation_call(args[1], args[:1], n, frame, facts)
-        # helpers that receive `res` (sendResponse(res, 200, data))
+        # Helpers that receive `res` (sendResponse(res, 200, data)) can also validate the request.
         if frame.res and frame.depth < 3 and any(a.type == 'identifier' and text(a, f.src) in frame.res for a in args):
-            self.res_helper(n, fn, args, frame, facts)
-        elif frame.res and frame.depth < 3 and fn.type == 'member_expression' and \
-                text(fn.child_by_field_name('property'), f.src) in ('send', 'respond', 'sendResponse', 'json', 'toResponse', 'reply') and \
-                any(a.type == 'identifier' and text(a, f.src) in frame.res for a in args):
-            self.res_helper(n, fn, args, frame, facts)
+            self.source_helper(n, fn, args, frame, facts)
+        else:
+            self.follow_validation_helper(n, fn, args, frame, facts)
+        if self.validation_scope(n, frame):
+            self.request_header_helper(n, fn, args, frame, facts)
 
-    def validation_call(self, obj, args, n, frame, facts):
-        f = frame.file
-        target = args[0]
-        while target.type in ('parenthesized_expression', 'as_expression', 'spread_element'):
+    def request_header_origin(self, node, frame, *, seen=None, check_writes=True):
+        """A request/header argument's real owner, through lexical aliases and helper parameters."""
+        if node is None: return None
+        seen = set() if seen is None else seen
+        key = (id(frame), node.id)
+        if key in seen or len(seen) >= 24: return None
+        seen = seen | {key}
+        if check_writes and self.request_headers_changed(frame): return None
+        src = frame.file.src
+        if node.type in ('parenthesized_expression', 'as_expression', 'non_null_expression'):
+            return self.request_header_origin(node.named_children[0], frame, seen=seen, check_writes=check_writes)
+        if node.type in ('member_expression', 'subscript_expression'):
+            origin = self.request_header_origin(node.child_by_field_name('object'), frame, seen=seen, check_writes=check_writes)
+            name = (text(node.child_by_field_name('property'), src) if node.type == 'member_expression'
+                    else string_value(node.child_by_field_name('index'), src) or '[computed]')
+            return origin + [name] if origin is not None else None
+        if node.type != 'identifier': return None
+        name = text(node, src)
+        binding = self.ix.lookup(frame.file, node, name)
+        if binding is None: return None
+        if frame.file.rel not in self._request_rebindings:
+            self._request_rebindings[frame.file.rel] = self.validation_writes(frame.file, members=False)
+        # Effect queries retain the possible original owner; reads still reject rebound aliases.
+        if (binding.node.id, name) in self._request_rebindings[frame.file.rel] and not (
+                not check_writes and getattr(frame, 'request_effects_strict', False)):
+            return None
+        if binding.kind == 'param' and binding.node == frame.func:
+            if name in frame.req: return []
+            arg = frame.subst.get(name)
+            if arg is not None and arg[1] is not frame:
+                return self.request_header_origin(*arg, seen=seen, check_writes=check_writes)
+        if binding.kind == 'var' and binding.node.end_byte < node.start_byte:
+            value = binding.node.child_by_field_name('value')
+            origin = self.request_header_origin(value, frame, seen=seen, check_writes=check_writes)
+            if origin is not None and all(isinstance(k, str) for k in binding.path):
+                return origin + list(binding.path)
+        return None
+
+    def request_headers_changed(self, frame):
+        """Request decoration is safe; header replacement or an unread request escape is not."""
+        if hasattr(frame, 'headers_changed'): return frame.headers_changed
+        frame.headers_changed = False
+        protected = getattr(frame, 'request_protected_members', ('headers', 'get', 'header', '[computed]'))
+        body = frame.func.child_by_field_name('body')
+        for node in self.request_header_nodes(body):
+            target = None
+            if node.type in ('assignment_expression', 'augmented_assignment_expression', 'for_in_statement'):
+                target = node.child_by_field_name('left')
+            elif node.type == 'update_expression' or (node.type == 'unary_expression' and
+                    text(node.child_by_field_name('operator'), frame.file.src) == 'delete'):
+                target = node.child_by_field_name('argument')
+            for member in self.request_header_targets(target):
+                origin = self.request_header_origin(member, frame, check_writes=False)
+                if origin and origin[0] in protected:
+                    frame.headers_changed = True
+            if node.type == 'call_expression':
+                args = self.ev.args_of(node)
+                callee = self.request_header_callee(node.child_by_field_name('function'), frame)
+                receives_request = any(self.request_header_origin(arg, frame, check_writes=False) in ([], ['headers']) for arg in args)
+                # A called closure can mutate its captured request even without an argument.
+                # Do not assume a closure's effect is empty merely because it has no formal request parameter.
+                captures_request = isinstance(callee, FuncV) and callee.file is frame.file and any(
+                    child.type == 'identifier' and self.request_header_origin(child, frame, check_writes=False) in ([], ['headers'])
+                    for child in self.request_header_nodes(callee.node.child_by_field_name('body')))
+                if captures_request or receives_request and (frame.depth >= 3 or not isinstance(callee, FuncV) or callee.is_bound or
+                        self.request_headers_changed(self.request_header_frame(callee, args, frame))):
+                    frame.headers_changed = True
+        return frame.headers_changed
+
+    def request_header_nodes(self, body):
+        """Own helper nodes, stopping a straight block at its unconditional return or throw."""
+        stack = [body] if body is not None else []
+        while stack:
+            node = stack.pop()
+            if node.type in FUNCTION_TYPES: continue
+            yield node
+            children = node.named_children
+            if node.type == 'statement_block':
+                for i, child in enumerate(children):
+                    if child.type in ('return_statement', 'throw_statement'):
+                        children = children[:i + 1]
+                        break
+            stack.extend(reversed(children))
+
+    def request_header_targets(self, target):
+        stack = [target] if target is not None else []
+        while stack:
+            node = stack.pop()
+            if node.type in ('member_expression', 'subscript_expression'):
+                yield node
+            elif node.type in ('assignment_pattern', 'object_assignment_pattern'):
+                stack.append(node.child_by_field_name('left'))
+            elif node.type == 'pair_pattern':
+                stack.append(node.child_by_field_name('value'))
+            elif node.type in ('object_pattern', 'array_pattern', 'rest_pattern', 'parenthesized_expression'):
+                stack.extend(node.named_children)
+
+    def request_header_callee(self, fn, frame):
+        from .passport_strategies import reassigned_binding
+        root = fn
+        while root is not None and root.type in ('member_expression', 'subscript_expression'):
+            root = root.child_by_field_name('object')
+        if (reassigned_binding(self.ev, fn, frame.ctx) or root is not None and root.type == 'identifier'
+                and self.validation_binding_written(root, frame.file)):
+            return None
+        return self.ev.call_target(fn, frame.ctx)
+
+    def request_header_frame(self, callee, args, frame):
+        sub = Frame(callee.file, callee.node, Ctx(callee.file, dict(callee.env), callee.this, 1),
+                    parent=frame, depth=frame.depth + 1, label='header helper')
+        if hasattr(frame, 'request_protected_members'):
+            sub.request_protected_members = frame.request_protected_members
+        if getattr(frame, 'request_effects_strict', False):
+            sub.request_effects_strict = True
+        params = param_patterns(callee.node)
+        for i, arg in enumerate(args):
+            if self.request_header_origin(arg, frame, check_writes=False) in ([], ['headers']) and (
+                    i >= len(params) or params[i][1] is None or params[i][1].type != 'identifier'):
+                sub.headers_changed = True  # An unread parameter shape is not proof of no request effect.
+        for i, pattern, _, _, _ in params:
+            if i < len(args) and pattern is not None and pattern.type == 'identifier':
+                sub.subst[text(pattern, callee.file.src)] = (args[i], frame)
+        return sub
+
+    def request_header_helper(self, n, fn, args, frame, facts):
+        """Read headers only: following a request helper must not invent response or validation facts."""
+        if not args or any(a.type == 'spread_element' for a in args): return
+        if not any(self.request_header_origin(a, frame, check_writes=False) in ([], ['headers']) for a in args): return
+        callee = self.request_header_callee(fn, frame)
+        ancestor = frame
+        recursive = False
+        while ancestor is not None:
+            recursive |= isinstance(callee, FuncV) and callee.file is ancestor.file and callee.node == ancestor.func
+            ancestor = ancestor.parent
+        if frame.depth >= 3 or recursive or not isinstance(callee, FuncV) or callee.is_bound:
+            facts.diagnostics.append({'code': 'REQUEST_HELPER_UNRESOLVED',
+                                      'message': 'Request header helper is unresolved, recursive or exceeds the source depth limit.',
+                                      'line': line_of(n)})
+            return
+        sub = self.request_header_frame(callee, args, frame)
+        body = callee.node.child_by_field_name('body')
+        for node in self.request_header_nodes(body):
+            if node.type in ('member_expression', 'subscript_expression'):
+                parent = node.parent
+                if not (parent is not None and parent.type in ('member_expression', 'subscript_expression')
+                        and parent.child_by_field_name('object') == node or parent is not None
+                        and parent.type == 'call_expression' and parent.child_by_field_name('function') == node):
+                    origin = self.request_header_origin(node, sub)
+                    if origin is not None and len(origin) == 2 and origin[0] == 'headers' and origin[1] != '[computed]':
+                        self.request_read(origin, node, sub, facts)
+            elif node.type == 'call_expression':
+                target = node.child_by_field_name('function')
+                call_args = self.ev.args_of(node)
+                if target is not None and target.type == 'member_expression' and call_args:
+                    origin = self.request_header_origin(target.child_by_field_name('object'), sub)
+                    method = text(target.child_by_field_name('property'), sub.file.src)
+                    name = string_value(call_args[0], sub.file.src)
+                    if origin == [] and method in ('get', 'header') and name:
+                        self.add_param(facts, 'header', name.lower(), {'type': 'string'}, sub.file.evidence(node, 'req.get'), 'req.get')
+                self.request_header_helper(node, target, call_args, sub, facts)
+
+    def follow_validation_helper(self, n, fn, args, frame, facts):
+        if frame.depth < 3 and any(self.req_root(a, frame, follow_arguments=True) in (['body'], ['query']) for a in args) and self.validation_scope(n, frame):
+            self.source_helper(n, fn, args, frame, facts, validation_only=True)
+
+    def validation_scope(self, node, frame):
+        if frame.validation_detached: return False
+        while node is not None and node != frame.func:
+            if node.type in FUNCTION_TYPES: return False
+            node = node.parent
+        return True
+
+    def validation_call(self, obj, target, method, n, frame, facts):
+        while target.type in ('parenthesized_expression', 'as_expression'):
             target = target.named_children[0]
-        names = self.req_root(target, frame) if target.type in ('member_expression', 'subscript_expression') else None
-        whole_req = target.type == 'identifier' and text(target, f.src) in frame.req
+        names = self.req_root(target, frame, follow_arguments=True)
+        whole_req = names == []
         if target.type == 'object':
             names = None
             for c in target.named_children:
                 if c.type == 'spread_element' and c.named_children:
                     names = self.req_root(c.named_children[0], frame)
-        if names is None and not whole_req: return False
-        val = self.ev.ev(obj, frame.ctx)
+        if names is None or not self.validation_scope(n, frame): return False
+        obj, schema_frame = self.validation_schema_argument(obj, frame)
+        if obj is None: return False
+        val = self.ev.ev(obj, schema_frame.ctx)
         lib = self.sc.library_of(val) if isinstance(val, CallV) else None
-        if lib not in ('joi', 'zod', 'yup'):
-            if obj.type in ('call_expression', 'member_expression') and self.sc.library_of(CallV(obj, f, frame.ctx, None)) in ('joi', 'zod', 'yup'):
-                schema = self.sc.chain_schema(obj, frame.ctx)
-            else:
-                return False
-        else:
-            schema = self.sc.chain_schema(val.node, val.ctx)
-        schema = self.sc.strip_required_markers(copy.deepcopy(schema))
-        ev = f.evidence(n, 'validation-' + (lib or 'schema'))
+        if lib not in VALIDATION_METHODS and obj.type in ('call_expression', 'member_expression'):
+            val = CallV(obj, schema_frame.file, schema_frame.ctx, None)
+            lib = self.sc.library_of(val)
+        if method not in VALIDATION_METHODS.get(lib, ()): return False
+        if frame.depth:
+            root, _, _, _ = self.sc.chain(val.node, val.ctx)
+            if not isinstance(root, ExtV) or VALIDATOR_LIBS.get(root.module) != lib: return False
+        where = REQ_LOCATIONS.get(names[0]) if names else None
+        if not whole_req and where is None: return False
+        schema = self.sc.strip_required_markers(copy.deepcopy(self.sc.chain_schema(val.node, val.ctx, direction='input')))
+        origin = 'validation-' + lib
+        ev = frame.file.evidence(n, origin)
+        facts.validation_origins.add(origin)
         if whole_req:
-            self.segmented(schema, facts, ev, 'validation-' + (lib or 'schema'))
-            return True
-        loc = names[0] if names else 'body'
-        where = REQ_LOCATIONS.get(loc)
-        if where == 'body': self.body_schema(schema, facts, ev, 'validation-' + (lib or 'schema'))
-        elif where: self.location_schema(schema, where, facts, ev, 'validation-' + (lib or 'schema'))
+            self.segmented(schema, facts, ev, origin)
+        elif where == 'body':
+            self.body_schema(schema, facts, ev, origin)
+        else:
+            self.location_schema(schema, where, facts, ev, origin)
         return True
+
+    def validation_schema_argument(self, node, frame):
+        seen = set()
+        while True:
+            while node.type in ('parenthesized_expression', 'non_null_expression'):
+                node = node.named_children[0]
+            if node.type != 'identifier': break
+            if self.validation_binding_written(node, frame.file): return None, frame
+            if not self.own_param(node, frame): break
+            name = text(node, frame.file.src)
+            key = (id(frame), name)
+            if key in seen:
+                return None, frame
+            seen.add(key)
+            arg = frame.subst.get(name)
+            if arg is None: break
+            node, frame = arg
+        return node, frame
+
+    def parsed_receiver(self, node, frame):
+        node, frame = self.validation_schema_argument(node, frame)
+        if node is None: return None
+        value = self.ev.ev(node, frame.ctx)
+        if not isinstance(value, CallV): return None
+        # The evaluator follows source factories. Their returned value can still be wrapped in a Promise.
+        seen = set()
+        while node is not None and node.id not in seen:
+            seen.add(node.id)
+            if node.type == 'identifier':
+                if self.validation_binding_written(node, frame.file): return None
+                binding = self.ix.lookup(frame.file, node, text(node, frame.file.src))
+                if binding is None or binding.kind != 'var' or binding.path: break
+                node = binding.node.child_by_field_name('value')
+            elif node.type == 'call_expression':
+                fn = node.child_by_field_name('function')
+                if isinstance(self.ev.deref(self.ev.ev(fn, frame.ctx)), FuncV): return None
+                node = fn
+            elif node.type in ('member_expression', 'subscript_expression'):
+                node = node.child_by_field_name('object')
+            elif node.type in ('parenthesized_expression', 'non_null_expression', 'as_expression'):
+                node = node.named_children[0]
+            else:
+                break
+        return value
 
     def segmented(self, schema, facts, ev, origin):
         """{body: ..., query: ..., params: ...} validation schemas (zod / Joi request-segment objects)."""
@@ -787,10 +1034,13 @@ class HandlerAnalyzer:
                     before = len(facts.responses)
                     sub = Frame(frame.file, frame.func, frame.ctx, frame.subst, frame.req, frame.res, frame.nxt, frame.aliases, frame.parent, frame.depth, frame.label)
                     sub.media_override = mt
+                    if self.response_evidence:
+                        sub.response_root = fnode
+                        sub.response_call_site = (n, frame)
                     body = fnode.child_by_field_name('body')
                     if body is not None: self.walk(body, sub, facts)
                     if len(facts.responses) == before:
-                        self.add_response(facts, status if isinstance(status, int) else 200, mt, {}, ev, 'res.format ' + k, {})
+                        self.add_response(facts, status if isinstance(status, int) else 200, mt, {}, ev, 'res.format ' + k, {}, node=n, frame=frame)
                 return
             elif name == 'pipe' or name == 'stream':
                 body_seen = True
@@ -800,13 +1050,13 @@ class HandlerAnalyzer:
         if calls and calls[0][0] in ('cookie', 'clearCookie', 'set', 'header', 'setHeader', 'append', 'location', 'vary', 'links', 'locals', 'on', 'once', 'getHeader', 'removeHeader', 'writeHead'):
             if calls[0][0] == 'writeHead' and calls[0][1]:
                 st = self.status_value(calls[0][1][0], frame)
-                if st and not body_seen: self.add_response(facts, st, None, None, ev, 'res.writeHead', {'placeholder': True})
+                if st and not body_seen: self.add_response(facts, st, None, None, ev, 'res.writeHead', {'placeholder': True}, node=n, frame=frame)
             if not body_seen: return
         if not body_seen:
             if status is not None and calls and calls[-1][0] == 'status':
                 # res.status(x) as a statement: the body follows elsewhere
                 facts.diagnostics.append({'code': 'RESPONSE_STATUS_ONLY', 'message': 'res.status(...) set without a body in the same expression.', 'line': line_of(n)})
-                if isinstance(status, int): self.add_response(facts, status, None, None, ev, 'res.status', {})
+                if isinstance(status, int): self.add_response(facts, status, None, None, ev, 'res.status', {}, node=n, frame=frame)
             return
         if override and media is not None: media = override
         ctype = extra.get('content_type') or frame.__dict__.get('content_type')
@@ -821,7 +1071,9 @@ class HandlerAnalyzer:
             facts.diagnostics.append({'code': 'DYNAMIC_STATUS', 'message': 'Status code expression not statically known: ' + extra.get('status_expression', ''), 'line': line_of(n)})
             st = 'default'
         if schema is not None and schema.get('x-sade-void'): schema, media = None, None
-        self.add_response(facts, st, media, schema, ev, origin, extra)
+        if schema is not None and media == 'application/json':
+            schema = self.mongoose_serialization.serialize(schema)
+        self.add_response(facts, st, media, schema, ev, origin, extra, node=n, frame=frame)
 
     def stringified(self, node, f):
         """`JSON.stringify(x)` -> x (the body is x serialised as JSON)."""
@@ -840,7 +1092,7 @@ class HandlerAnalyzer:
         if st in ('integer', 'number', 'boolean'): return 'application/json'
         return 'application/json'
 
-    def add_response(self, facts, status, media, schema, ev, origin, extra, reachability=None):
+    def add_response(self, facts, status, media, schema, ev, origin, extra, reachability=None, *, node=None, frame=None):
         item = {'status': str(status), 'media_type': media if schema is not None or media else None, 'schema': schema if media else None,
                 'evidence': [ev], 'origin': origin}
         if extra.get('placeholder'): item['placeholder'] = True
@@ -850,21 +1102,36 @@ class HandlerAnalyzer:
         if reachability: item['reachability'] = reachability
         for k in ('location',):
             if extra.get(k): item[k] = extra[k]
+        if self.response_evidence:
+            from .express_responses import annotate
+            annotate(item, node, frame)
         facts.responses.append(item)
 
-    def res_helper(self, n, fn, args, frame, facts):
-        """A function receiving `res` (helper / response utility): analyse its body with its parameters bound."""
+    def source_helper(self, n, fn, args, frame, facts, *, validation_only=False):
+        """Analyse a source helper with its actual arguments bound to its parameters."""
         f = frame.file
+        has_spread = any(a.type == 'spread_element' for a in args)
+        if validation_only and has_spread: return
         callee = self.ev.ev(fn, frame.ctx)
         callee = self.ev.deref(callee)
         if not isinstance(callee, FuncV):
             if isinstance(callee, MemberV) and isinstance(callee.base, InstV) and isinstance(callee.base.cls, ClassV):
                 callee = self.ev.inst_member(callee.base, callee.prop, None)
             if not isinstance(callee, FuncV):
-                facts.diagnostics.append({'code': 'RESPONSE_HELPER_UNRESOLVED', 'message': 'res is passed to `' + text(fn, f.src)[:60] + '`, which is not resolvable from source.', 'line': line_of(n)})
+                if not validation_only:
+                    facts.diagnostics.append({'code': 'RESPONSE_HELPER_UNRESOLVED', 'message': 'res is passed to `' + text(fn, f.src)[:60] + '`, which is not resolvable from source.', 'line': line_of(n)})
                 return
+        if validation_only:
+            if callee.is_bound: return
+            ancestor = frame
+            while ancestor is not None:
+                if callee.file is ancestor.file and callee.node == ancestor.func: return
+                ancestor = ancestor.parent
         sub = Frame(callee.file, callee.node, Ctx(callee.file, dict(callee.env), callee.this, 1), parent=frame, depth=frame.depth + 1,
                     label='helper ' + (callee.name or ''))
+        sub.validation_detached = has_spread or callee.is_bound or not self.validation_scope(n, frame)
+        if self.response_evidence and not validation_only:
+            sub.response_call_site = (n, frame)
         for i, pattern, tnode, default, decs in param_patterns(callee.node):
             if pattern is None or pattern.type != 'identifier': continue
             pname = text(pattern, callee.file.src)
@@ -884,9 +1151,117 @@ class HandlerAnalyzer:
                 if isinstance(inst, InstV): sub.ctx = Ctx(callee.file, dict(callee.env), inst, 1); sub.instance_args = (obj, frame)
         before = len(facts.responses)
         body = callee.node.child_by_field_name('body')
-        if body is not None: self.walk(body, sub, facts)
+        if body is not None:
+            self.walk(body, sub, facts, validation_only=validation_only)
         for r in facts.responses[before:]:
             r['origin'] = r['origin'] + ' via ' + (callee.name or text(fn, f.src)[:40])
+
+    def validation_bindings(self, node, file, *, follow_aliases):
+        """Follow simple identifier aliases within the same file, retaining lexical scope."""
+        seen = set()
+        while node is not None and node.type in ('identifier', 'shorthand_property_identifier', 'shorthand_property_identifier_pattern'):
+            name = text(node, file.src)
+            binding = self.ix.lookup(file, node, name)
+            if binding is None: break
+            key = (binding.node.id, name)
+            if key in seen: break
+            seen.add(key)
+            yield key
+            if not follow_aliases or binding.kind != 'var' or binding.path: break
+            node = binding.node.child_by_field_name('value')
+
+    def member_path(self, node, file):
+        path = []
+        while node is not None and node.type in ('member_expression', 'subscript_expression'):
+            path.append(text(node.child_by_field_name('property'), file.src) if node.type == 'member_expression'
+                        else string_value(node.child_by_field_name('index'), file.src))
+            node = node.child_by_field_name('object')
+        return node, tuple(reversed(path))
+
+    def member_write_matches(self, written, read):
+        return len(written) <= len(read) and all(a is None or b is None or a == b for a, b in zip(written, read))
+
+    def validation_binding_written(self, node, file, *, member_path=None, follow_aliases=True):
+        cache_key = file.rel if member_path is None else (file.rel, member_path)
+        if cache_key not in self._validation_writes:
+            self._validation_writes[cache_key] = self.validation_writes(file, member_path=member_path)
+        return any(key in self._validation_writes[cache_key]
+                   for key in self.validation_bindings(node, file, follow_aliases=follow_aliases))
+
+    def validation_writes(self, file, *, members=True, member_path=None):
+        """Index writes by lexical binding, including assignments to a schema's parse method."""
+        names = set()
+        stack = [file.root]
+        while stack:
+            node = stack.pop()
+            target = None
+            if node.type in ('assignment_expression', 'augmented_assignment_expression', 'for_in_statement'):
+                target = node.child_by_field_name('left')
+            elif node.type == 'update_expression' or (node.type == 'unary_expression' and
+                    text(node.child_by_field_name('operator'), file.src) == 'delete'):
+                target = node.child_by_field_name('argument')
+            if target is not None:
+                through_member = target.type in ('member_expression', 'subscript_expression')
+                if through_member and not members:
+                    stack.extend(node.named_children)
+                    continue
+                if through_member and member_path is not None:
+                    _, written = self.member_path(target, file)
+                    if not self.member_write_matches(written, member_path):
+                        stack.extend(node.named_children)
+                        continue
+                pending = [target]
+                while pending:
+                    target = pending.pop()
+                    if target is None: continue
+                    if target.type in ('member_expression', 'subscript_expression'):
+                        if not members: continue
+                        pending.append(target.child_by_field_name('object'))
+                    elif target.type in ('assignment_pattern', 'object_assignment_pattern'):
+                        pending.append(target.child_by_field_name('left'))
+                    elif target.type == 'pair_pattern':
+                        pending.append(target.child_by_field_name('value'))
+                    elif target.type in ('object_pattern', 'array_pattern', 'rest_pattern', 'parenthesized_expression'):
+                        pending.extend(target.named_children)
+                    elif target.type in ('identifier', 'shorthand_property_identifier_pattern'):
+                        names.update(self.validation_bindings(target, file, follow_aliases=through_member))
+            stack.extend(node.named_children)
+        return names
+
+    def source_call_effects(self, call, fn, frame):
+        binding, path = self.member_path(fn, frame.file)
+        if not path:
+            return False
+        keys = set(self.validation_bindings(binding, frame.file, follow_aliases=True))
+        body = frame.func.child_by_field_name('body') if frame.func is not None else frame.file.root
+        for node in self.request_header_nodes(body):
+            if node.type != 'call_expression' or node.end_byte > call.start_byte:
+                continue
+            args = self.ev.args_of(node)
+            target = node.child_by_field_name('function')
+            native_assign = (text(target, frame.file.src) == 'Object.assign'
+                             and self.ix.lookup(frame.file, target, 'Object') is None)
+            for index, arg in enumerate(args):
+                root, argument_path = self.member_path(arg, frame.file)
+                if not keys.intersection(self.validation_bindings(root, frame.file, follow_aliases=True)):
+                    continue
+                if not self.member_write_matches(argument_path, path):
+                    continue
+                if native_assign and index == 0:
+                    changed = set()
+                    for source in args[1:]:
+                        if source.type != 'object' or any(c.type not in ('pair', 'shorthand_property_identifier', 'comment')
+                                                          for c in source.named_children):
+                            return True
+                        value = self.ev.deref(self.ev.ev(source, frame.ctx))
+                        properties = self.ev.object_keys(value)
+                        if not isinstance(value, ObjV) or not value.complete or properties is None:
+                            return True
+                        changed.update(properties)
+                    if not any(self.member_write_matches((*argument_path, name), path) for name in changed):
+                        continue
+                return True
+        return False
 
     # ---------- errors ----------
     def error_response(self, node, frame, facts, how):
@@ -897,8 +1272,14 @@ class HandlerAnalyzer:
         if st == 'generic':
             facts.responses.append({'status': '500', 'media_type': None, 'schema': None, 'evidence': [ev],
                                     'origin': label + ' (' + how + '; default error handler status)', 'reachability': 'possible', 'error': True})
+            if self.response_evidence:
+                from .express_responses import annotate
+                annotate(facts.responses[-1], node, frame)
             return
         facts.responses.append({'status': str(st), 'media_type': None, 'schema': None, 'evidence': [ev], 'origin': label + ' (' + how + ')', 'error': True})
+        if self.response_evidence:
+            from .express_responses import annotate
+            annotate(facts.responses[-1], node, frame)
 
     def error_status(self, node, frame, depth=0):
         f = frame.file
@@ -1071,7 +1452,7 @@ class HandlerAnalyzer:
         return self.class_error_status(cls, args, fr, depth)
 
     # ---------- value shapes ----------
-    def infer(self, node, frame, depth=0):
+    def infer(self, node, frame, depth=0, *, awaited=False):
         """Schema of the value an expression produces (response bodies)."""
         if node is None: return None
         if depth > 8: return unknown('inference-depth-limit')
@@ -1079,14 +1460,14 @@ class HandlerAnalyzer:
         src = f.src
         t = node.type
         if t in ('parenthesized_expression', 'await_expression', 'non_null_expression'):
-            return self.infer(node.named_children[0] if node.named_children else None, frame, depth + 1)
+            return self.infer(node.named_children[0] if node.named_children else None, frame, depth + 1, awaited=awaited or t == 'await_expression')
         if t in ('as_expression', 'satisfies_expression'):
             target = node.named_children[-1]
             if len(node.named_children) == 1 or text(target, src) in ('any', 'unknown', 'const') or t == 'satisfies_expression':
-                return self.infer(node.named_children[0], frame, depth + 1)
-            return self.sc.ts(target, f)
+                return self.infer(node.named_children[0], frame, depth + 1, awaited=awaited)
+            return self.response_type(target, f, awaited)
         if t == 'type_assertion':
-            return self.sc.ts(node.named_children[0], f)
+            return self.response_type(node.named_children[0], f, awaited)
         if t in ('string', 'template_string'): return {'type': 'string'}
         if t == 'number':
             return {'type': 'integer'} if re.fullmatch(r'-?\d+', text(node, src)) else {'type': 'number'}
@@ -1102,8 +1483,8 @@ class HandlerAnalyzer:
                 if i and i not in uniq: uniq.append(i)
             return {'type': 'array', 'items': uniq[0] if len(uniq) == 1 else ({'anyOf': uniq} if uniq else {})}
         if t == 'ternary_expression':
-            return self.union([self.infer(node.child_by_field_name('consequence'), frame, depth + 1),
-                               self.infer(node.child_by_field_name('alternative'), frame, depth + 1)])
+            return self.union([self.infer(node.child_by_field_name('consequence'), frame, depth + 1, awaited=awaited),
+                               self.infer(node.child_by_field_name('alternative'), frame, depth + 1, awaited=awaited)])
         if t == 'binary_expression':
             op = text(node.child_by_field_name('operator'), src)
             if op in ('||', '??'):
@@ -1124,7 +1505,7 @@ class HandlerAnalyzer:
             if text(node, src).startswith('typeof'): return {'type': 'string'}
             return {'type': 'number'}
         if t == 'identifier' or t == 'shorthand_property_identifier':
-            return self.infer_identifier(node, frame, depth)
+            return self.infer_identifier(node, frame, depth, awaited=awaited)
         if t == 'member_expression':
             return self.infer_member(node, frame, depth)
         if t == 'subscript_expression':
@@ -1139,7 +1520,7 @@ class HandlerAnalyzer:
                 except (ValueError, IndexError): pass
             return unknown('computed-member')
         if t in ('call_expression',):
-            return self.infer_call(node, frame, depth)
+            return self.infer_call(node, frame, depth, awaited=awaited)
         if t == 'new_expression':
             ctor = node.child_by_field_name('constructor')
             name = text(ctor, src)
@@ -1148,7 +1529,7 @@ class HandlerAnalyzer:
             if isinstance(v, ClassV):
                 return self.class_value(v, node, frame)
             if isinstance(v, CallV) and self.sc.library_of(v) == 'mongoose-model':
-                return self.sc.mongoose_model_ref(v)
+                return self.mongoose_serialization.document(self.sc.mongoose_model_ref(v))
             if isinstance(v, ExtV) and v.path and v.path[-1] in ('Map',): return {'type': 'object'}
             if isinstance(v, ExtV) and v.path and v.path[-1] in ('Set', 'Array'): return {'type': 'array'}
             return unknown('constructed-external ' + name[:60])
@@ -1191,7 +1572,10 @@ class HandlerAnalyzer:
                 name = text(c, f.src)
                 s = self.infer_identifier(c, frame, depth + 1) or {}
             elif c.type == 'spread_element':
-                inner = self.sc.deref(self.infer(c.named_children[0], frame, depth + 1) or {})
+                inner = self.infer(c.named_children[0], frame, depth + 1) or {}
+                if self.mongoose_serialization.is_document(inner):
+                    return unknown('mongoose-document-spread')
+                inner = self.sc.deref(inner)
                 if inner.get('properties'):
                     for k2, v2 in inner['properties'].items():
                         props[k2] = v2
@@ -1219,12 +1603,23 @@ class HandlerAnalyzer:
     def binding_frame(self, b, frame):
         return frame if b.file is frame.file else Frame(b.file, None, Ctx(b.file, {}))
 
-    def infer_identifier(self, node, frame, depth):
+    def infer_identifier(self, node, frame, depth, *, awaited=False):
         f = frame.file
         name = text(node, f.src)
-        if name in frame.subst:
+        if name in frame.subst and self.own_param(node, frame):
+            if self.response_evidence and self.validation_binding_written(node, f):
+                return unknown('modified-helper-parameter')
             n2, fr2 = frame.subst[name]
-            return self.infer(n2, fr2, depth + 1)
+            if self.response_evidence and name in frame.argument_depths:
+                actual = n2
+                while actual.type in ('parenthesized_expression', 'as_expression', 'non_null_expression'):
+                    actual = actual.named_children[0]
+                if (self.validation_binding_written(actual, fr2.file) or self.response_argument_effects(frame, allow_producers=True) or
+                        (actual.type == 'identifier' and self.response_argument_effects(fr2, exclude=frame.argument_call,
+                                                                                     allow_producers=True))):
+                    return unknown('unresolved-argument-effects')
+            # Re-enter the caller expression at its own depth, not the callee return's depth.
+            return self.infer(n2, fr2, frame.argument_depths.get(name, depth + 1), awaited=awaited)
         if name == 'undefined': return {'x-sade-void': True}
         b = self.ix.lookup(f, node, name)
         if b is None:
@@ -1233,14 +1628,19 @@ class HandlerAnalyzer:
             d = b.node
             ta = d.child_by_field_name('type')
             if ta is not None and not b.path:
-                return self.sc.ts(ta, b.file)
+                return self.response_type(ta, b.file, awaited)
             value = d.child_by_field_name('value')
             if value is None:
                 # let x; ... x = expr
                 assigned = self.last_assignment(d, name, b.file)
-                if assigned is not None: return self.infer(assigned, self.binding_frame(b, frame), depth + 1)
+                if assigned is not None: return self.infer(assigned, self.binding_frame(b, frame), depth + 1, awaited=awaited)
                 return unknown('declared-without-value ' + name)
             fr = self.binding_frame(b, frame)
+            if self.response_evidence and self.validation_binding_written(node, f):
+                initial = value
+                while initial.type in ('parenthesized_expression', 'await_expression', 'as_expression', 'non_null_expression'):
+                    initial = initial.named_children[0]
+                if initial.type == 'call_expression': return unknown('reassigned-call-result')
             if b.path:
                 # const [a, b] = await Promise.all([...]) / const { data } = await x
                 base = self.infer(value, fr, depth + 1)
@@ -1259,7 +1659,11 @@ class HandlerAnalyzer:
                             return unknown('destructured-property ' + p)
                 return base
             if value.type in ('arrow_function', 'function_expression'): return unknown('function-value')
-            return self.infer(value, fr, depth + 1)
+            shape = self.infer(value, fr, depth + 1, awaited=awaited)
+            if self.mongoose_serialization.contains_document(shape) and (self.validation_binding_written(node, f)
+                    or self.mongoose_instance_changed(node, frame)):
+                return unknown('modified-mongoose-document')
+            return shape
         if b.kind == 'param':
             fn = b.node
             # callback parameter: .then(x => ...), .map(x => ...), Model.find({}, (err, docs) => ...)
@@ -1277,12 +1681,12 @@ class HandlerAnalyzer:
                         return arr.get('items') or unknown('array-item')
                     if b.index == 1 and len(self.ev.args_of(call)) >= 1 and self.ev.args_of(call)[-1] == fn:
                         # node-style callback: Model.findById(id, (err, doc) => ...)
-                        shape = self.model_call_shape(call, self.binding_frame(b, frame), depth)
+                        shape = self.model_call_shape(call, self.binding_frame(b, frame), depth, awaited=True)
                         if shape is not None: return shape
             # typed parameter
             for i, pattern, tnode, default, decs in param_patterns(fn):
                 if i == b.index and tnode is not None and not b.path:
-                    return self.sc.ts(tnode, b.file)
+                    return self.response_type(tnode, b.file, awaited)
             if frame.parent is not None and fn == frame.func:
                 pass
             return unknown('parameter ' + name)
@@ -1295,6 +1699,41 @@ class HandlerAnalyzer:
             arr = self.sc.deref(self.infer(right, self.binding_frame(b, frame), depth + 1) or {})
             return arr.get('items') or unknown('loop-item')
         return unknown('binding ' + b.kind)
+
+    def mongoose_instance_changed(self, value, frame):
+        """A member alias or an unread helper must not preserve stale serializer deletions."""
+        serialization = self.mongoose_serialization
+        identities = serialization.instance_identities(self.ev.ev(value, frame.ctx))
+        if identities is None: return True
+        if not identities: return False
+        return self.mongoose_instance_effects(identities, frame)
+
+    def mongoose_instance_effects(self, identities, frame, sources=()):
+        serialization = self.mongoose_serialization
+        body = frame.func.child_by_field_name('body') if frame.func is not None else frame.file.root
+        for node in self.request_header_nodes(body):
+            target = None
+            if node.type in ('assignment_expression', 'augmented_assignment_expression'):
+                target = node.child_by_field_name('left')
+            elif node.type == 'update_expression' or (node.type == 'unary_expression' and
+                    text(node.child_by_field_name('operator'), frame.file.src) == 'delete'):
+                target = node.child_by_field_name('argument')
+            while target is not None:
+                if serialization.identity(self.ev.deref(self.ev.ev(target, frame.ctx))) in identities: return True
+                target = target.child_by_field_name('object') if target.type in ('member_expression', 'subscript_expression') else None
+            if node.type != 'call_expression' or self.is_res_chain(node, frame): continue
+            callee = self.ev.call_target(node.child_by_field_name('function'), frame.ctx)
+            if isinstance(callee, FuncV) and any(default is not None for _,_,_,default,_ in param_patterns(callee.node)):
+                return True
+            for argument in self.ev.args_of(node):
+                actual = serialization.instance_identities(self.ev.ev(argument, frame.ctx))
+                if actual is None or identities.intersection(actual): return True
+            if isinstance(callee, FuncV):
+                key = (callee.file.rel, callee.node.id)
+                if len(sources) >= 3 or key in sources or callee.is_bound: return True
+                sub = Frame(callee.file, callee.node, Ctx(callee.file, dict(callee.env), callee.this, 1), parent=frame)
+                if self.mongoose_instance_effects(identities, sub, (*sources, key)): return True
+        return False
 
     def last_assignment(self, d, name, f):
         scope = d.parent.parent if d.parent is not None else None
@@ -1368,13 +1807,31 @@ class HandlerAnalyzer:
             return unknown('member ' + text(node, f.src)[:60])
         return unknown('member ' + prop + ' not in inferred shape')
 
-    def infer_call(self, node, frame, depth):
+    def infer_call(self, node, frame, depth, *, awaited=False):
         f = frame.file
         src = f.src
         fn = node.child_by_field_name('function')
         args = self.ev.args_of(node)
         ftext = text(fn, src)
         last = ftext.rsplit('.', 1)[-1]
+        if fn.type == 'member_expression' and last in ('toJSON', 'toObject'):
+            shape = self.infer(fn.child_by_field_name('object'), frame, depth + 1)
+            if self.mongoose_serialization.is_document(shape):
+                if args: return unknown('mongoose-serialization-call-options')
+                return self.mongoose_serialization.serialize(shape, last)
+        callee = self.ev.call_target(fn, frame.ctx)
+        if isinstance(callee, MemberV) and isinstance(callee.base, InstV):
+            method = self.ev.inst_member(callee.base, callee.prop, None)
+            if isinstance(method, FuncV):
+                callee = method
+        if isinstance(callee, FuncV):
+            binding, path = self.member_path(fn, f)
+            if self.response_evidence and self.validation_binding_written(binding, f, member_path=path,
+                                                                          follow_aliases=bool(path)):
+                return unknown('modified-source-call')
+            if self.response_evidence and self.source_call_effects(node, fn, frame):
+                return unknown('unresolved-source-call-effects')
+            return self.function_result(callee, node, args, frame, depth, awaited)
         if ftext in ('String',) or last in STRING_METHODS or (last == 'sign' and 'jwt' in ftext.lower()) or \
                 (last in ('hash', 'hashSync') and 'bcrypt' in ftext.lower()):
             return {'type': 'string'}
@@ -1388,14 +1845,31 @@ class HandlerAnalyzer:
         if ftext in ('Object.assign',) and args:
             parts = [self.sc.deref(self.infer(a, frame, depth + 1) or {}) for a in args]
             return merge_object([p for p in parts if p.get('properties')]) if any(p.get('properties') for p in parts) else unknown('object-assign')
+        if self.response_evidence and ftext in ('Promise.all', 'Promise.allSettled', 'Promise.resolve'):
+            if self.ix.lookup(f, fn, 'Promise') is not None: return unknown('shadowed-promise-constructor')
+            if not awaited: return unknown('unawaited-promise')
         if ftext in ('Promise.all', 'Promise.allSettled') and args and args[0].type == 'array':
-            items = [self.infer(c, frame, depth + 1) for c in args[0].named_children]
-            return {'type': 'array', 'prefixItems': items}
-        if ftext in ('Promise.resolve',) and args: return self.infer(args[0], frame, depth + 1)
+            consume_items = awaited and ftext == 'Promise.all'
+            items = [self.infer(c, frame, depth + 1, awaited=consume_items) for c in args[0].named_children if c.type != 'comment']
+            result = {'type': 'array', 'prefixItems': items}
+            if consume_items and items and all(item == items[0] for item in items):
+                result['items'] = items[0]
+            return result
+        if ftext in ('Promise.resolve',) and args: return self.infer(args[0], frame, depth + 1, awaited=awaited)
         if ftext in ('Array.from',) and args: return {'type': 'array'}
         if last in ('uuid', 'v4', 'uuidv4', 'randomUUID'): return {'type': 'string', 'format': 'uuid'}
         if fn.type == 'member_expression':
             obj = fn.child_by_field_name('object')
+            if last in ('parse', 'parseAsync') and args and self.validation_scope(node, frame):
+                value = self.parsed_receiver(obj, frame)
+                if value is not None:
+                    if (value.file.rel, value.node.id, last) in self.ev.overwritten_parse_methods:
+                        return unknown('zod-method-overwritten')
+                    schema = self.sc.zod_value_schema(value, 'output')
+                    if schema is not None:
+                        if last == 'parseAsync' and not awaited:
+                            return unknown('unawaited-zod-parse')
+                        return self.sc.strip_required_markers(schema)
             if obj.type == 'identifier' and (text(obj, src) in frame.req or frame.aliases.get(text(obj, src)) in ('get', 'header')) and last in ('get', 'header'):
                 return {'type': 'string'}
             if last == 'array' and obj.type == 'call_expression' and text(obj.child_by_field_name('function'), src).endswith('validationResult'):
@@ -1407,7 +1881,7 @@ class HandlerAnalyzer:
                     return dict(EXPRESS_VALIDATOR_ERRORS)
             if last in ('toJSON', 'toObject', 'get', 'lean', 'exec', 'populate', 'select', 'sort', 'limit', 'skip', 'orFail', 'then') and \
                     not (last == 'get' and args and string_value(args[0], src) not in (None,) and not text(args[0], src).startswith('{')):
-                shape = self.model_call_shape(node, frame, depth)
+                shape = self.model_call_shape(node, frame, depth, awaited=awaited)
                 if shape is not None: return shape
                 return self.infer(obj, frame, depth + 1)
             if last in ('map', 'flatMap') and args:
@@ -1425,32 +1899,161 @@ class HandlerAnalyzer:
                 if arr.get('type') == 'array': return arr.get('items') or {}
             if last in ('includes', 'some', 'every', 'has', 'startsWith', 'endsWith', 'test'): return {'type': 'boolean'}
             if last in ('reduce',): return unknown('reduce-result')
-            shape = self.model_call_shape(node, frame, depth)
+            shape = self.model_call_shape(node, frame, depth, awaited=awaited)
             if shape is not None: return shape
-        callee = self.ev.deref(self.ev.ev(fn, frame.ctx))
-        if isinstance(callee, FuncV):
-            return self.function_result(callee, args, frame, depth)
-        if isinstance(callee, MemberV) and isinstance(callee.base, InstV):
-            m = self.ev.inst_member(callee.base, callee.prop, None)
-            if isinstance(m, FuncV): return self.function_result(m, args, frame, depth)
         if isinstance(callee, ExtV):
             return unknown('external-call ' + ftext[:60], 'Value returned by external function `' + ftext[:60] + '` is not determinable from source.')
         return unknown('call ' + ftext[:60], 'Value returned by `' + ftext[:60] + '` is not determinable from source.')
 
-    def function_result(self, fv, args, frame, depth):
+    def response_type(self, annotation, file, awaited):
+        node = annotation
+        while node.type in ('type_annotation', 'parenthesized_type') and node.named_children:
+            node = node.named_children[-1]
+        if self.response_evidence and not awaited and node.type == 'generic_type':
+            if text(node.child_by_field_name('name'), file.src) in ('Promise', 'PromiseLike'):
+                return unknown('unawaited-promise')
+        return self.sc.ts(annotation, file)
+
+    def fresh_response_value(self, node, frame, sources=(), depth=0):
+        """A closed data expression, without getters, callbacks or captured mutable values."""
+        if node is None or depth > 8: return False
+        kind = node.type
+        if kind in ('number', 'string', 'true', 'false', 'null'): return True
+        if kind in ('parenthesized_expression', 'await_expression', 'as_expression', 'non_null_expression'):
+            return bool(node.named_children) and self.fresh_response_value(node.named_children[0], frame, sources, depth + 1)
+        if kind == 'array':
+            return all(self.fresh_response_value(c, frame, sources, depth + 1)
+                       for c in node.named_children if c.type != 'comment')
+        if kind == 'object':
+            for child in node.named_children:
+                if child.type == 'comment': continue
+                if child.type == 'pair':
+                    key = child.child_by_field_name('key')
+                    if key.type not in ('property_identifier', 'string', 'number'): return False
+                    value = child.child_by_field_name('value')
+                elif child.type == 'shorthand_property_identifier':
+                    value = child
+                else:
+                    return False
+                if not self.fresh_response_value(value, frame, sources, depth + 1): return False
+            return True
+        if kind in ('identifier', 'shorthand_property_identifier'):
+            if self.validation_binding_written(node, frame.file): return False
+            name = text(node, frame.file.src)
+            if name in frame.subst and self.own_param(node, frame):
+                actual, caller = frame.subst[name]
+                return self.fresh_response_value(actual, caller, sources, depth + 1)
+            binding = self.ix.lookup(frame.file, node, name)
+            if binding is None or binding.kind != 'var' or binding.path: return False
+            owner = binding.node.parent
+            while owner is not None and owner.type not in FUNCTION_TYPES:
+                owner = owner.parent
+            # Globals and closure captures can be changed by calls outside this body.
+            if binding.file is not frame.file or owner != frame.func: return False
+            return self.fresh_response_value(binding.node.child_by_field_name('value'), frame, sources, depth + 1)
+        if kind == 'call_expression':
+            return self.pure_response_producer(node, frame, sources)
+        return False
+
+    def pure_response_producer(self, call, frame, sources=()):
+        """Prove only straight-line source functions that build and return closed data."""
+        if len(sources) >= 5 or not self.validation_scope(call, frame): return False
+        fn = call.child_by_field_name('function')
+        target = self.ev.call_target(fn, frame.ctx)
+        if not isinstance(target, FuncV) or target.is_bound or any(c.type == '*' for c in target.node.children):
+            return False
+        key = (target.file.rel, target.node.id)
+        if key in sources: return False
+        binding, path = self.member_path(fn, frame.file)
+        if (self.validation_binding_written(binding, frame.file, member_path=path, follow_aliases=bool(path))
+                or self.source_call_effects(call, fn, frame)): return False
+        args = self.ev.args_of(call)
+        if not all(self.fresh_response_value(arg, frame, sources) for arg in args): return False
+        sub = Frame(target.file, target.node, Ctx(target.file, dict(target.env), target.this, 1), parent=frame)
+        for i, pattern, annotation, default, decorators in param_patterns(target.node):
+            if pattern is None or pattern.type != 'identifier': return False
+            if i < len(args): sub.subst[text(pattern, target.file.src)] = (args[i], frame)
+            # An unread default still executes and can mutate earlier arguments.
+            # Parameter initializers are outside this straight-line body proof.
+            else: return False
+        sources = (*sources, key)
+        body = target.node.child_by_field_name('body')
+        if body is None: return False
+        if body.type != 'statement_block': return self.fresh_response_value(body, sub, sources)
+        for statement in body.named_children:
+            if statement.type == 'comment': continue
+            if statement.type in ('lexical_declaration', 'variable_declaration'):
+                for declaration in statement.named_children:
+                    if declaration.type == 'comment': continue
+                    name = declaration.child_by_field_name('name')
+                    if (declaration.type != 'variable_declarator' or name is None or name.type != 'identifier'
+                            or not self.fresh_response_value(declaration.child_by_field_name('value'), sub, sources)):
+                        return False
+            elif statement.type == 'return_statement':
+                values = [c for c in statement.named_children if c.type != 'comment']
+                return len(values) == 1 and self.fresh_response_value(values[0], sub, sources)
+            else:
+                return False
+        return False
+
+    def response_argument_effects(self, frame, *, exclude=None, allow_producers=False):
+        """Object-wrapper propagation needs a body without unread normal-path calls."""
+        if frame.func is None: return True
+        enclosing = set()
+        while exclude is not None and exclude != frame.func:
+            enclosing.add(exclude.id)
+            exclude = exclude.parent
+        for node in self.request_header_nodes(frame.func.child_by_field_name('body')):
+            if node.type in ('try_statement', 'assignment_expression', 'augmented_assignment_expression',
+                             'update_expression', 'for_in_statement'): return True
+            if node.type == 'unary_expression' and text(node.child_by_field_name('operator'), frame.file.src) == 'delete':
+                return True
+            # Enclosing calls execute after the handoff argument has been evaluated.
+            if node.id in enclosing or node.type not in ('call_expression', 'new_expression'): continue
+            parent = node.parent
+            while parent is not None and parent != frame.func and parent.type != 'throw_statement':
+                parent = parent.parent
+            if parent is None or parent.type != 'throw_statement':
+                if allow_producers and node.type == 'call_expression' and self.pure_response_producer(node, frame):
+                    continue
+                return True
+        return False
+
+    def function_result(self, fv, call, args, frame, depth, awaited):
+        if any(c.type == '*' for c in fv.node.children): return unknown('generator-result')
+        unawaited = any(c.type == 'async' for c in fv.node.children) and not awaited
+        detached = (fv.is_bound or unawaited or any(arg.type == 'spread_element' for arg in args)
+                    or not self.validation_scope(call, frame))
+        if self.response_evidence and detached:
+            return unknown('unresolved-helper-result')
         rt = fv.node.child_by_field_name('return_type')
         if rt is not None:
-            s = self.sc.ts(rt, fv.file)
+            s = self.response_type(rt, fv.file, awaited)
+            if s.get('x-sade-unknown') == 'unawaited-promise': return s
             if not s.get('x-sade-unknown') and not s.get('x-sade-void'): return s
-        if depth > 5: return unknown('call-depth-limit')
+        if self._source_return_depth >= 5: return unknown('call-depth-limit')
         sub = Frame(fv.file, fv.node, Ctx(fv.file, dict(fv.env), fv.this, 1), parent=frame, depth=frame.depth + 1)
+        sub.validation_detached = detached
+        sub.argument_call = call
         for i, pattern, tnode, default, decs in param_patterns(fv.node):
-            if pattern is not None and pattern.type == 'identifier' and i < len(args):
+            if pattern is None or pattern.type != 'identifier': continue
+            if i < len(args):
                 sub.subst[text(pattern, fv.file.src)] = (args[i], frame)
+                sub.argument_depths[text(pattern, fv.file.src)] = depth + 1
+            elif default is not None:
+                sub.subst[text(pattern, fv.file.src)] = (default, sub)
         rets = self.return_exprs(fv.node)
         if not rets: return {'x-sade-void': True} if fv.node.child_by_field_name('body') is not None and \
             fv.node.child_by_field_name('body').type == 'statement_block' else unknown('no-return')
-        shapes = [self.infer(r, sub, depth + 2) for r in rets[:6]]
+        if len(rets) > 6: return unknown('return-alternative-limit')
+        self._source_return_depth += 1
+        try:
+            # Each source body has its own expression budget; source calls are bounded separately.
+            shapes = [self.infer(r, sub, 0, awaited=awaited) for r in rets]
+        finally:
+            self._source_return_depth -= 1
+        if any(s is None or s.get('x-sade-unknown') for s in shapes):
+            return unknown('unresolved-return-alternative')
         known = [s for s in shapes if s and not s.get('x-sade-unknown') and not s.get('x-sade-void')]
         return self.union(known) if known else (shapes[0] if shapes else unknown('function-result'))
 
@@ -1461,13 +2064,24 @@ class HandlerAnalyzer:
     def model_value(self, node, frame):
         """Expression -> ('mongoose'|'sequelize'|'prisma'|'typeorm'|'name', schema thunk) when it denotes a model / repository."""
         v = self.ev.deref(self.ev.ev(node, frame.ctx))
-        return self.model_of_value(v, node, frame)
+        model = self.model_of_value(v, node, frame)
+        if model is not None and model[0] == 'mongoose-document':
+            # Evaluator source returns erase Promise consumption; verify the actual receiver expression too.
+            shape = self.infer(node, frame)
+            if shape is None or shape.get('x-sade-unknown'): return None
+        return model
 
     def model_of_value(self, v, node=None, frame=None):
         sc = self.sc
         if isinstance(v, CallV):
             lib = sc.library_of(v)
-            if lib == 'mongoose-model': return ('mongoose', lambda: sc.mongoose_model_ref(v))
+            if lib == 'mongoose-model':
+                name = self.ev.ev(v.args[0], v.ctx) if v.args else None
+                if isinstance(name, Const) and isinstance(name.value, str):
+                    return ('mongoose', lambda: sc.mongoose_model_ref(v))
+                return None
+            document = self.mongoose_document_model(v)
+            if document is not None: return ('mongoose-document', lambda: sc.mongoose_model_ref(document))
             ft = text(v.node.child_by_field_name('function') or v.node, v.file.src) if v.node.type == 'call_expression' else ''
             if ft.endswith('.define'):
                 args = self.ev.args_of(v.node)
@@ -1478,9 +2092,6 @@ class HandlerAnalyzer:
                 if args:
                     ent = self.ev.deref(self.ev.ev(args[0], v.ctx))
                     if isinstance(ent, ClassV): return ('typeorm', lambda: sc.class_ref(ent.node, ent.file))
-            if isinstance(v.callee, CallV) is False and ft.endswith('.model') and self.ev.args_of(v.node):
-                name = string_value(self.ev.args_of(v.node)[0], v.file.src)
-                if name and name in sc.models(): return ('mongoose', sc.models()[name])
         if isinstance(v, ClassV):
             reg = sc.models()
             if v.name in reg: return ('class', lambda: sc.class_ref(v.node, v.file) if self.is_decorated_model(v) else reg[v.name]())
@@ -1499,16 +2110,40 @@ class HandlerAnalyzer:
                 if name: return ('prisma', lambda: sc.prisma_model(name))
             # db.User / models.User (dynamic sequelize index) -> registry by name
             if re.fullmatch(r'[A-Z]\w*', v.prop or '') and v.prop in sc.models():
-                return ('name', sc.models()[v.prop])
+                return self.registry_model(v.prop)
         if isinstance(v, (Unknown, ExtV)) and node is not None and node.type == 'identifier' and frame is not None:
             name = text(node, frame.file.src)
-            if re.fullmatch(r'[A-Z]\w*', name) and name in sc.models(): return ('name', sc.models()[name])
+            if re.fullmatch(r'[A-Z]\w*', name) and name in sc.models(): return self.registry_model(name)
         if isinstance(v, Unknown) and node is not None and node.type == 'member_expression' and frame is not None:
             prop = text(node.child_by_field_name('property'), frame.file.src)
             if sc.prisma_models and re.search(r'prisma', text(node.child_by_field_name('object'), frame.file.src), re.I):
                 name = sc.prisma_name(prop)
                 if name: return ('prisma', lambda: sc.prisma_model(name))
-            if re.fullmatch(r'[A-Z]\w*', prop) and prop in sc.models(): return ('name', sc.models()[prop])
+            if re.fullmatch(r'[A-Z]\w*', prop) and prop in sc.models(): return self.registry_model(prop)
+        return None
+
+    def registry_model(self, name):
+        thunk = self.sc.models()[name]
+        if self.sc.deref(thunk()).get('x-sade-model', '').startswith('mongoose '): return None
+        return ('name', thunk)
+
+    def mongoose_document_model(self, value):
+        """A constructed document or consumed single-document query retains its model identity."""
+        if value.new:
+            model = self.ev.deref(value.callee)
+            return model if self.sc.library_of(model) == 'mongoose-model' else None
+        parent = value.node.parent
+        while parent is not None and parent.type == 'parenthesized_expression': parent = parent.parent
+        if parent is None or parent.type != 'await_expression': return None
+        current = value
+        for _ in range(8):
+            callee = current.callee
+            if not isinstance(callee, MemberV): return None
+            base = self.ev.deref(callee.base)
+            if callee.prop in ('findOne', 'findById') and self.sc.library_of(base) == 'mongoose-model':
+                return base
+            if callee.prop not in QUERY_PASS - {'lean', 'then', 'catch', 'finally'} or not isinstance(base, CallV): return None
+            current = base
         return None
 
     def is_decorated_model(self, cls):
@@ -1536,7 +2171,7 @@ class HandlerAnalyzer:
         if isinstance(v, Unknown): return False
         return False
 
-    def model_call_shape(self, node, frame, depth):
+    def model_call_shape(self, node, frame, depth, *, awaited=False):
         """`Model.find(...)...exec()` -> schema with inferred confidence, or None."""
         f = frame.file
         calls = []
@@ -1555,10 +2190,16 @@ class HandlerAnalyzer:
             else:
                 cur = cur.named_children[0] if cur.named_children else None
         if not calls or cur is None: return None
-        if cur.type == 'new_expression':
+        model = self.model_value(cur, frame)
+        if model is None and cur.type == 'new_expression':
             cur = cur.child_by_field_name('constructor')
             if cur is None: return None
-        model = self.model_value(cur, frame)
+            model = self.model_value(cur, frame)
+            constructor = self.ev.deref(self.ev.ev(cur, frame.ctx))
+            if model is not None and model[0] == 'mongoose' and isinstance(constructor, InstV) and \
+                    isinstance(constructor.cls, ExtV) and constructor.cls.module == 'mongoose' and \
+                    constructor.cls.path[-1:] == ('Model',) and constructor.fields.get('__type_node__') is not None:
+                model = ('mongoose-document', model[1])
         if model is None: return None
         kind, thunk = model
         primary = None
@@ -1567,6 +2208,33 @@ class HandlerAnalyzer:
             primary = (name, args, n); break
         if primary is None: return None
         name, args, n = primary
+        query_lean = False
+        if kind in ('mongoose', 'mongoose-document'):
+            if self.response_evidence and not awaited: return unknown('unawaited-mongoose-result')
+            if kind == 'mongoose-document':
+                return self.inferred(self.mongoose_serialization.document(thunk()), 'mongoose document save') if name == 'save' and len(calls) == 1 else unknown('mongoose-document-call')
+            if name == 'save': return None
+            following = calls[calls.index(primary) + 1:]
+            for method, arguments, _ in following:
+                if method != 'lean': continue
+                if not arguments: query_lean = True
+                elif len(arguments) == 1:
+                    flag = self.ev.ev(arguments[0], frame.ctx)
+                    if not isinstance(flag, Const) or not isinstance(flag.value, bool): return unknown('mongoose-lean-options')
+                    query_lean = flag.value
+                else: return unknown('mongoose-lean-options')
+            if any(method not in QUERY_PASS - {'then', 'catch', 'finally'} for method, _, _ in following):
+                return unknown('mongoose-query-chain')
+            if any(method == 'populate' for method, _, _ in following):
+                if name not in ('find', 'findOne', 'findById'): return unknown('mongoose-populate-query')
+                if len(args) > 1 or any(method in ('select', 'setOptions') for method, _, _ in following):
+                    return unknown('mongoose-populate-query-options')
+                populated = self.mongoose_populate_shape(thunk(), following, frame, lean=query_lean)
+                if populated.get('x-sade-unknown'): return populated
+                if not query_lean:
+                    populated = self.mongoose_serialization.document(populated)
+                s = {'type': 'array', 'items': populated} if name == 'find' else nullable(populated)
+                return self.inferred(s, 'mongoose model ' + name + ' populate')
         if kind == 'prisma':
             include = select = None
             if args:
@@ -1593,9 +2261,15 @@ class HandlerAnalyzer:
             else: return None
             return self.inferred(s, 'prisma-client ' + name)
         if name in MANY:
-            s = {'type': 'array', 'items': thunk()}
+            base = thunk()
+            if kind == 'mongoose' and name == 'find' and not query_lean:
+                base = self.mongoose_serialization.document(base)
+            s = {'type': 'array', 'items': base}
         elif name in ONE or (name == 'update' and kind in ('typeorm',)):
             s = thunk()
+            if kind == 'mongoose' and not query_lean:
+                s = self.mongoose_serialization.document(s)
+            if kind == 'mongoose' and name in ('findOne', 'findById'): s = nullable(s)
         elif name in COUNTS:
             s = {'type': 'integer'}
         elif name == 'findAndCountAll':
@@ -1609,6 +2283,31 @@ class HandlerAnalyzer:
         else:
             return None
         return self.inferred(s, kind + ' model ' + name)
+
+    def mongoose_populate_shape(self, schema, calls, frame, *, lean=False):
+        # shortcut: only literal top-level paths; add nested paths/options with their own evidence rules.
+        out = copy.deepcopy(self.sc.deref(schema))
+        owner = next((e.get('file') for e in out.get('x-sade-evidence', []) if e.get('rule') == 'mongoose-model'), None)
+        props = out.get('properties')
+        if not isinstance(props, dict): return unknown('mongoose-populate-parent')
+        source_props = dict(props)
+        for method, args, _ in calls:
+            if method != 'populate': continue
+            path = string_value(args[0], frame.file.src) if len(args) == 1 else None
+            if not path or not re.fullmatch(r'[A-Za-z_$][\w$]*', path) or path not in props:
+                return unknown('mongoose-populate-path-or-options')
+            field = self.sc.deref(source_props[path])
+            array = field.get('type') == 'array'
+            target = self.sc.deref(field.get('items', {})) if array else field
+            ref = field.get('x-sade-ref-model') or target.get('x-sade-ref-model')
+            populated = self.sc.mongoose_ref_model(ref, owner) if isinstance(ref, str) else unknown('mongoose-populate-ref')
+            if not lean:
+                populated = self.mongoose_serialization.document(populated)
+            if array:
+                props[path] = {**field, 'items': populated}
+            else:
+                props[path] = nullable(populated)
+        return out
 
     def inferred(self, s, how):
         s = dict(s)

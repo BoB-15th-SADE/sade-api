@@ -2,6 +2,7 @@
 // The panels draw these; the tests check them against every fake dataset.
 import type { ApiListItem, EdgeTable, FlowEdge, FlowNode, SourceName } from '../api/types';
 import { externalOrigin, gatewayServices } from './grouping';
+import { logicalReceiverOnly } from './view';
 
 // The service name behind a service node: ids are 'svc:{service}' (result_flow.json).
 export const serviceName = (node: FlowNode): string | null =>
@@ -49,6 +50,7 @@ export function accessReading(id: string, nodes: readonly FlowNode[], edges: rea
 // line to it was seen in logs), and the sensitive labels going either way on those lines.
 export interface PeerRow {
   id: string;
+  logicalReceiver?: true;
   calls: number | null;
   labels: string[];
   estimated: boolean;
@@ -63,10 +65,13 @@ function peerRows(lines: readonly FlowEdge[], other: (e: FlowEdge) => string): P
   return [...by]
     .map(([id, es]) => ({
       id,
-      calls: es.some(e => e.observed) ? es.reduce((sum, e) => sum + e.count, 0) : null,
+      calls: es.some(e => e.stage !== 'logical_receiver' && e.observed)
+        ? es.filter(e => e.stage !== 'logical_receiver').reduce((sum, e) => sum + e.count, 0) : null,
+      ...(logicalReceiverOnly(es) ? { logicalReceiver: true as const } : {}),
       labels: union(es.map(labelsOn)),
       estimated: es.some(e => (e.labels.length > 0 && e.labels_estimated) || e.apis.some(a => a.estimated)),
-      sources: [...(es.some(e => e.code !== null) ? ['code' as const] : []), ...(es.some(e => e.observed) ? ['log' as const] : [])],
+      sources: [...(es.some(e => e.code !== null) ? ['code' as const] : []),
+        ...(es.some(e => e.stage !== 'logical_receiver' && e.observed) ? ['log' as const] : [])],
     }))
     .sort((a, b) => (b.calls ?? -1) - (a.calls ?? -1) || (a.id < b.id ? -1 : 1));
 }

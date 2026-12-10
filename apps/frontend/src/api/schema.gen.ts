@@ -2567,6 +2567,8 @@ export interface components {
       sites?: components["schemas"]["FlowSite"][] | null;
       /** Source */
       source: string;
+      /** Stage */
+      stage?: "logical_receiver" | null;
       /** Tables */
       tables: components["schemas"]["EdgeTable"][];
       /** Target */
@@ -3824,6 +3826,22 @@ export interface components {
       /** To */
       to: string | null;
     };
+    /** PrivacyOperation */
+    PrivacyOperation: {
+      /** Call */
+      call: string;
+      /** File */
+      file: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "hash" | "compare" | "token_sign" | "token_verify" | "token_decode";
+      /** Library */
+      library: string;
+      /** Line */
+      line: number;
+    };
     /** PrivacySink */
     PrivacySink: {
       /** Call */
@@ -3868,8 +3886,13 @@ export interface components {
       field: string;
       /** File */
       file: string;
+      /** Kind */
+      kind?: "database_document" | null;
       /** Line */
       line: number;
+      /** Model */
+      model?: string | null;
+      schema_field?: components["schemas"]["SourceLocation"] | null;
       /** Types */
       types?: string[];
     };
@@ -3882,6 +3905,8 @@ export interface components {
        * @enum {string}
        */
       status: "complete" | "partial" | "not_analyzed";
+      /** Transformations */
+      transformations?: components["schemas"]["PrivacyTransformation"][] | null;
       /** Unresolved */
       unresolved: string[];
     };
@@ -3891,6 +3916,21 @@ export interface components {
       fragment?: boolean | null;
       sink: components["schemas"]["PrivacySink"];
       source: components["schemas"]["PrivacySource"];
+      /** Transformations */
+      transformations?: components["schemas"]["PrivacyOperation"][] | null;
+      /** Uncertain */
+      uncertain?: boolean | null;
+      /** Via */
+      via: components["schemas"]["Evidence"][];
+    };
+    /** PrivacyTransformation */
+    PrivacyTransformation: {
+      /** Fragment */
+      fragment?: boolean | null;
+      operation: components["schemas"]["PrivacyOperation"];
+      source: components["schemas"]["PrivacySource"];
+      /** Uncertain */
+      uncertain?: boolean | null;
       /** Via */
       via: components["schemas"]["Evidence"][];
     };
