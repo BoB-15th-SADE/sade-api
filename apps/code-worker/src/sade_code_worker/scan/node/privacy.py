@@ -259,7 +259,8 @@ class _Review:
                 dotted = ".".join(prefix)
                 if _gone(dotted, item.removed):
                     continue
-                types = self.e.types_of(name, item.owner if len(prefix) == 1 else None)
+                types = self.header_types(name, node, file) if item.location == "header" and len(prefix) == 1 \
+                    else self.e.types_of(name, item.owner if len(prefix) == 1 else None)
                 if not types and item.fields and dotted in item.fields:
                     # a member the request's schema lists as personal (people.name of a body owned by a person type)
                     types = self.e.types_of(name, item.owner) or frozenset({"personal"})
@@ -276,6 +277,21 @@ class _Review:
             elif not item.path:
                 out.add(item)                          # a member of a personal value (email.length, phone.number)
         return frozenset(out)
+
+    def header_types(self, name: str, node, file) -> frozenset:
+        types = self.e.types_of(name)
+        if name.lower() != "authorization" or types:
+            return types
+        self.touched = True
+        evidence = self.api.get("code", {}).get("auth_evidence") or {}
+        if (evidence.get("mode") in {"required", "optional"}
+                and {"authorization_header", "token_verification"} <= set(evidence.get("conditions") or [])
+                and any(check.get("kind") == "credential_read" and check.get("file") == file
+                        and check.get("line") == line_of(node) for check in evidence.get("checks") or [])):
+            # Reuse the enabled field rule; authentication must not restore a disabled data type or rule.
+            return self.e.types_of("access_token") & frozenset({"access_token"})
+        self.unresolved.add("request_fields_partial")
+        return frozenset()
 
     def request_part(self, name: str, node, file) -> frozenset:
         """request.body / .query / ... as a Bag, request.url as the personal path and query values it carries."""
@@ -1138,9 +1154,11 @@ class _Review:
             name = string_value(args[0], src)
             if name is None:
                 self.unresolved.add("dynamic_property_access")
-            elif self.e.types_of(name):
-                self.sourced = self.touched = True
-                out.add(Trace(name, self.e.types_of(name), frame.file.rel, line_of(node)))
+            else:
+                types = self.header_types(name, node, frame.file.rel)
+                if types:
+                    self.sourced = self.touched = True
+                    out.add(Trace(name, types, frame.file.rel, line_of(node)))
         if RESPONSE in receiver:
             values = self.response_values(args, [self.value(arg, frame) for arg in args], frame)
             if values:              # res.status(400).json(body), res.cookie('k', v), res.redirect(url): the reply
