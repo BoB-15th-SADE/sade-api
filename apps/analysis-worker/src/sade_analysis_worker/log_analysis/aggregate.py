@@ -539,13 +539,26 @@ def flow(job_id: str, window: dict, hosts: list[dict], egress: list[dict], spans
         else:
             add(r["src"], r["dst"], "service", int(r["n"]))
 
-    targets = {dst for (_, dst, to_type) in calls if to_type == "service"}
+    paired = {}
+    for r in proxies:
+        paired[r["dst"]] = paired.get(r["dst"], 0) + int(r.get("paired_traced") or 0)
+    incoming = {}
+    for (_, dst, kind), edge in calls.items():
+        if kind == "service":
+            incoming[dst] = incoming.get(dst, 0) + edge["count"]
+    traced_incoming = {}
+    untraced = {}
     clients = {}
     for r in entries:
         if r["svc"] in databases:
             continue
-        root = (r["has_trace"] and not r["has_parent"]) or (not r["has_trace"] and r["svc"] not in targets)
-        if not root:
+        if not r["has_trace"] and r["svc"] in incoming:
+            untraced[r["svc"]] = untraced.get(r["svc"], 0) + int(r["n"])
+            continue
+        if r["has_trace"] and (r["has_parent"] or int(r.get("forwarded") or 0)):
+            traced_incoming[r["svc"]] = traced_incoming.get(r["svc"], 0) + int(r["n"])
+            continue
+        if int(r.get("behind_gateway") or 0):
             continue
         entry = clients.setdefault(r["svc"], {"to": r["svc"], "ips": set(), "count": 0,
                                              "ip_counts": {}, "unattributed_count": 0})
@@ -562,13 +575,26 @@ def flow(job_id: str, window: dict, hosts: list[dict], egress: list[dict], spans
             entry["unattributed_count"] += count
         else:
             entry["ip_counts"][ip] = entry["ip_counts"].get(ip, 0) + count
+    # Counts share a window, but individual untraced ingress and egress cannot be paired by IP.
+    for svc, received in untraced.items():
+        # Proxy pairs and traced recipients can describe the same calls.
+        explained = max(traced_incoming.get(svc, 0), paired.get(svc, 0))
+        residual = received - max(0, incoming[svc] - explained)
+        if residual <= 0:
+            continue
+        entry = clients.setdefault(svc, {"to": svc, "ips": set(), "count": 0,
+                                         "ip_counts": {}, "unattributed_count": 0})
+        entry["count"] += residual
+        entry["unattributed_count"] += residual
+        entry["estimated_count"] = residual
     client_rows = []
     for entry in sorted(clients.values(), key=lambda e: -e["count"]):
         origins = sorted(entry["ip_counts"].items())
         client_rows.append({"to": entry["to"], "ips": sorted(entry["ips"])[:MAX_IPS], "count": entry["count"],
                             "ip_counts": [{"ip": ip, "count": n} for ip, n in origins],
                             "ip_counts_complete": True,
-                            "unattributed_count": entry["unattributed_count"]})
+                            "unattributed_count": entry["unattributed_count"],
+                            **({"estimated_count": entry["estimated_count"]} if "estimated_count" in entry else {})})
 
     ordered = [{"from": "clients", "to": c["to"], "to_type": "service", "count": c["count"]} for c in client_rows]
     ordered += sorted(calls.values(), key=lambda c: (-c["count"], c["from"], c["to"]))

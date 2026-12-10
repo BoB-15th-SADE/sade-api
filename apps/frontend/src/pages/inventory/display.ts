@@ -109,6 +109,7 @@ export const BASE_URL_FROM: Record<BaseUrl['from'], string> = {
 export function callsLook(usage: ApiListItem['usage']): Look {
   const hint =
     usage.reason === 'no_logs_for_service' ? 'No logs for this service, so calls cannot be counted.'
+    : usage.reason === 'route_not_found' ? 'Only 404 or 405 responses were observed.'
     : usage.reason === 'not_called' ? 'This service has logs, but no call to this API.'
     : usage.reason === 'undetermined' ? 'Several repositories declare this API under the service name the logs carry, so which one was called is unknown.'
     : usage.undetermined === 'language_analysis_failed' ? 'A code analysis of this repository failed, so whether the code declares this API is unknown.'

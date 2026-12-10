@@ -134,7 +134,7 @@ def test_local_context_labels_are_stored_and_remapped_without_changing_originals
     assert conn.execute('SELECT status FROM ops.jobs WHERE id=%s', (job['id'],)).fetchone()[0] == 'done'
     stored, payload = conn.execute('SELECT analysis,payload FROM staging.sensitive_result WHERE parent_id=%s',
         (target,)).fetchone()
-    assert stored['report']['engine_version'] == 'sade-code-sensitive-1.0.11'
+    assert stored['report']['engine_version'] == 'sade-code-sensitive-1.0.13'
     assert set(label for row in payload for label in row['labels']) >= {'name', 'address', 'password', 'access_token'}
     assert not next(row for row in payload if row['field_path'] == ['user', 'items', '[]', 'name'])['labels']
     assert not next(row for row in payload if row['field_path'] == ['user', 'token'])['labels']

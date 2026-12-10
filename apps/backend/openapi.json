@@ -3555,7 +3555,8 @@
                 "missing_or_invalid_ip",
                 "settings_unavailable",
                 "legacy_input",
-                "incomplete_ip_counts"
+                "incomplete_ip_counts",
+                "untraced_ingress_estimate"
               ],
               "type": "string"
             },
@@ -15219,6 +15220,7 @@
           },
           "reason": {
             "enum": [
+              "route_not_found",
               "ok",
               "no_logs_for_service",
               "not_called",
@@ -15280,6 +15282,7 @@
           },
           "reason": {
             "enum": [
+              "route_not_found",
               "ok",
               "no_logs_for_service",
               "not_called",
@@ -17015,7 +17018,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
+                  "pattern": "^(ok|not_called|route_not_found|no_logs_for_service|undetermined)(,(ok|not_called|route_not_found|no_logs_for_service|undetermined))*$",
                   "type": "string"
                 },
                 {
@@ -17601,7 +17604,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
+                  "pattern": "^(ok|not_called|route_not_found|no_logs_for_service|undetermined)(,(ok|not_called|route_not_found|no_logs_for_service|undetermined))*$",
                   "type": "string"
                 },
                 {

@@ -102,9 +102,13 @@ class ExposureJudge:
         self.partner = _networks(p.get("cidr") for p in settings.get("partner_ips") or [] if p.get("cidr"))
         self.client_ips: dict[str, set[str]] = {}
         clients = (inputs.log_flow or {}).get("sade.clients") or []
+        self.estimated_origins = set()
         for client in clients:
+            if client.get("estimated_count") and client["estimated_count"] == client.get("count"):
+                self.estimated_origins.add(names.group(client["to"]))
+                continue
             self.client_ips.setdefault(names.group(client["to"]), set()).update(client.get("ips") or [])
-        self.has_clients = bool(clients)
+        self.has_clients = bool(self.client_ips)
         # services the logs saw a gateway call: they are reached through it
         self.behind_gateway = {names.group(call["to"]) for call in (inputs.log_flow or {}).get("sade.calls") or []
                                if call.get("to_type") == "service" and names.group(call.get("from") or "") in gateways}
@@ -333,6 +337,8 @@ class ExposureJudge:
             bypass = False  # the gateway itself
         elif group in self.client_ips:
             bypass = True  # clients called the service directly
+        elif group in self.estimated_origins:
+            bypass = None  # unmatched ingress counts do not identify a direct caller
         elif group in self.behind_gateway or group in self.fronted:
             bypass = False  # the logs saw the gateway call it, or a gateway in the code is in front of it
         else:

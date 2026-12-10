@@ -811,7 +811,10 @@ class InventoryBuilder:
                 code = "not_declared"
         elif entry.code:
             values = [(ref.api.get("code") or {}).get("access") for ref in entry.codes]
-            if all(value == values[0] for value in values):
+            # Location identifies the declaration, not its guard policy. Preserve evaluation order.
+            policies = [None if access is None else [(guard["name"], guard.get("arguments")) for guard in access]
+                        for access in values]
+            if all(policy == policies[0] for policy in policies):
                 access = values[0]
                 # An empty extraction does not establish absence of a global
                 # security policy. Keep raw access unchanged in the code block.
@@ -999,7 +1002,13 @@ class InventoryBuilder:
             template = entry.log_template
 
         if entry.usage.calls > 0:
-            reason = "ok"
+            statuses = entry.usage.status_counts
+            missed = (entry.spec and not entry.codes and self.names.has(entry.group, "code")
+                      and entry.group not in (self._language_failed or ()) and entry.key not in self._undetermined
+                      and all(entry.usage is not via for via in entry.forwarded.values())
+                      and set(statuses) <= {"404", "405"}
+                      and sum(statuses.values()) == entry.usage.calls)
+            reason = "route_not_found" if missed else "ok"
         elif entry.key in self._undetermined:
             reason = "undetermined"
         elif not self.names.has(entry.group, "log") and entry.group not in self._log_resolved:

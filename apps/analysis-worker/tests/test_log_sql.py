@@ -175,7 +175,10 @@ def test_flow_lines(stack):
     assert calls[("istio-ingressgateway", "frontend")]["count"] == 2
     assert ("frontend", "catalog") in calls
     assert ("istio-ingressgateway", "catalog") not in calls  # the proxy is not the parent of frontend's calls
-    assert ("clients", "frontend") not in calls  # frontend's copies of the proxy's requests are not first requests
+    # Both traced proxy copies were paired. Four additional untraced requests remain, with unknown origin.
+    assert calls[("clients", "frontend")]["count"] == 4
+    client = next(row for row in doc["sade.clients"] if row["to"] == "frontend")
+    assert client["estimated_count"] == 4 and client["ip_counts"] == []
     assert calls[("order", "cart-db")]["to_type"] == "database"
     assert calls[("order", "ledger")]["to_type"] == "database"
     assert calls[("order", "pg-api")]["to_type"] == "external"

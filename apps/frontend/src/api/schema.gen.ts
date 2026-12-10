@@ -1758,7 +1758,7 @@ export interface components {
       /** Partner Name */
       partner_name: string | null;
       /** Reasons */
-      reasons: ("ambiguous_partner" | "missing_or_invalid_ip" | "settings_unavailable" | "legacy_input" | "incomplete_ip_counts")[];
+      reasons: ("ambiguous_partner" | "missing_or_invalid_ip" | "settings_unavailable" | "legacy_input" | "incomplete_ip_counts" | "untraced_ingress_estimate")[];
       /**
        * Scope
        * @enum {string}
@@ -5260,7 +5260,7 @@ export interface components {
        * Reason
        * @enum {string}
        */
-      reason: "ok" | "no_logs_for_service" | "not_called" | "undetermined";
+      reason: "route_not_found" | "ok" | "no_logs_for_service" | "not_called" | "undetermined";
       /** Status Counts */
       status_counts: {
         [key: string]: number;
@@ -5278,7 +5278,7 @@ export interface components {
        * Reason
        * @enum {string}
        */
-      reason: "ok" | "no_logs_for_service" | "not_called" | "undetermined";
+      reason: "route_not_found" | "ok" | "no_logs_for_service" | "not_called" | "undetermined";
       /** Undetermined */
       undetermined?: ("same_name_repositories" | "language_analysis_failed") | null;
     };

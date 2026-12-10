@@ -122,7 +122,7 @@ class SortKey:
 
 # models.api_state `value` in SQL, for the list filter, the sort and the counts.
 STATE_SQL = (
-    "CASE WHEN payload -> 'sade.usage' ->> 'reason' = 'not_called' THEN 'zombie'"
+    "CASE WHEN payload -> 'sade.usage' ->> 'reason' IN ('not_called', 'route_not_found') THEN 'zombie'"
     " WHEN status = 'shadow' OR (status = 'not_in_spec' AND payload -> 'sade.usage' ->> 'reason' = 'ok') THEN 'shadow'"
     " ELSE 'none' END"
 )

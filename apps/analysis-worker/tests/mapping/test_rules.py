@@ -843,6 +843,18 @@ def test_6_sensitive_states():
 # ---- chapter 7: auth ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("last_name,last_args,expected", [
+    ("AuthGuard", ["jwt"], "declared"), ("RolesGuard", ["jwt"], "unknown"),
+    ("AuthGuard", ["local"], "unknown"),
+])
+def test_alternative_controllers_compare_guard_policy(last_name, last_args, expected):
+    refs = [code_api("s", "POST", "/upload", access=[{"name": name, "arguments": args,
+                    "source": {"file": f"controller{i}.ts", "line": i + 1}}])
+            for i, (name, args) in enumerate([("AuthGuard", ["jwt"]), ("AuthGuard", ["jwt"]), (last_name, last_args)])]
+    inv, _ = run(code_inventory=inventory(*refs))
+    assert apis(inv)["s:POST:/upload"]["sade.access"]["auth"]["code"] == expected
+
+
 def test_7_auth_from_code_and_spec():
     access = [{"name": "Secured", "arguments": [], "source": {"file": None, "line": None}}]
     inv, _ = run(
@@ -903,6 +915,20 @@ def test_8_status_order_and_usage_reason():
     assert found["logonly:GET:/x"]["sade.status"] == "unknown"
     assert found["codeonly:GET:/c"]["sade.usage"]["reason"] == "not_called"
     assert found["withspec:GET:/doc"]["sade.usage"]["reason"] == "not_called"
+
+
+@pytest.mark.parametrize("code_path,statuses,calls,expected", [
+    ("/other", {"404": 6, "405": 1}, 7, "route_not_found"),
+    ("/probe", {"404": 7}, 7, "ok"), (None, {"405": 7}, 7, "ok"),
+    ("/other", {"404": 6, "200": 1}, 7, "ok"), ("/other", {"401": 7}, 7, "ok"),
+    ("/other", {"403": 7}, 7, "ok"), ("/other", {"404": 6}, 7, "ok"),
+])
+def test_spec_only_usage_preserves_failed_attempts(code_path, statuses, calls, expected):
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", code_path)) if code_path else None,
+                 spec_uploads=[SpecUpload("s", spec({"/probe": {"get": {"responses": {}}}}))],
+                 log_inventory=logs(log_api("s", "GET", "/probe", status_counts=statuses, calls=calls)))
+    usage = apis(inv)["s:GET:/probe"]["sade.usage"]
+    assert (usage["reason"], usage["calls"], usage["status_counts"]) == (expected, calls, statuses)
 
 
 def test_8_no_logs_for_service():
@@ -1416,6 +1442,13 @@ def test_11_another_repositorys_gateway_says_nothing_about_a_service_it_does_not
     # the gateway repository's own services keep their gateway judgement
     assert exposure_of(got["b:GET:/b/items"]) == ("unknown", True, False, ["code_route"])
     assert exposure_of(got["c:GET:/c/x"]) == ("unknown", False, False, ["code_route"])  # behind gw, no route to it
+
+
+def test_estimated_client_ingress_does_not_establish_gateway_bypass():
+    clients = [{"to": "gw", "ips": ["203.0.113.2"], "count": 1},
+               {"to": "b", "ips": [], "count": 2, "estimated_count": 2}]
+    got, _ = exposure_run([route_edge({"kind": "segment_prefix", "path": "/b"})], clients=clients)
+    assert got["b:GET:/b/items"]["sade.gateway_bypass"] is None
 
 
 def test_11_bypass_needs_a_gateway_in_front_and_direct_client_calls():
@@ -2411,4 +2444,3 @@ def test_auth_observations_of_logs_reach_the_api_usage_only_when_observed():
     found = apis(inv)
     assert found["shop:GET:/api/orders/{}"]["sade.usage"]["auth_observed"] == {"credential": 3, "none": 2}
     assert "auth_observed" not in found["shop:GET:/health"]["sade.usage"]
-

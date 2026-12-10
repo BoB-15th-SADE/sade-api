@@ -362,7 +362,10 @@ class FlowBuilder:
             ips[canonical] = count(row["count"], positive=True)
         if sum(ips.values()) + remainder != total:
             raise ValueError("Client origin counts disagree with the root total")
-        return ips, complete, remainder
+        estimated = count(client.get("estimated_count", 0))
+        if estimated > remainder:
+            raise ValueError("Estimated client count exceeds the unattributed remainder")
+        return ips, complete, remainder, estimated
 
     def _add_client_origins(self, clients, calls):
         extended = {}
@@ -374,13 +377,13 @@ class FlowBuilder:
                     raise ValueError("Client origins require a target service")
                 if sum(c.get("to") == target for c in clients) != 1:
                     raise ValueError("Duplicate client origin target")
-                ips, complete, remainder = self._client_extension(client)
+                ips, complete, remainder, estimated = self._client_extension(client)
                 root_calls = [c for c in calls if c.get("from") == "clients" and c.get("to") == target
                               and c.get("to_type") == "service"]
                 if (len(root_calls) != 1 or type(root_calls[0].get("count")) is not int
                         or root_calls[0]["count"] != client["count"]):
                     raise ValueError("Client origins need one matching root call")
-                extended[target] = (ips, complete, remainder)
+                extended[target] = (ips, complete, remainder, estimated)
             else:
                 self._origin("legacy", ips=[ip for ip in client.get("ips") or [] if isinstance(ip, str)],
                              complete=False, reasons=["legacy_input"], unknown_total=True)
@@ -399,12 +402,17 @@ class FlowBuilder:
                 self.legacy_reconciled = False
 
         networks = self._origin_networks() if extended else None
-        for target, (ips, complete, remainder) in sorted(extended.items()):
+        for target, (ips, complete, remainder, estimated) in sorted(extended.items()):
             reasons = [] if complete else ["incomplete_ip_counts"]
+            remainder_reasons = list(reasons)
+            if estimated:
+                remainder_reasons.append("untraced_ingress_estimate")
+            if complete and remainder > estimated:
+                remainder_reasons.append("missing_or_invalid_ip")
             target_node = self._call_target(target)
             if networks is None:
                 source = self._origin("unknown", ips=ips, complete=complete,
-                    reasons=[*reasons, "settings_unavailable"], unknown_total=not complete,
+                    reasons=[*remainder_reasons, "settings_unavailable"] if estimated else [*reasons, "settings_unavailable"], unknown_total=not complete,
                     unattributed_count=remainder)
                 if self.origin_address_sink is not None:
                     for ip, n in sorted(ips.items()):
@@ -432,7 +440,6 @@ class FlowBuilder:
                 if self.origin_address_sink is not None:
                     self.origin_address_sink(OriginAddress(source, ip, n))
             if remainder or not ips:
-                remainder_reasons = [*reasons, "missing_or_invalid_ip"] if complete and remainder else reasons
                 source = self._origin("unknown", complete=complete, reasons=remainder_reasons,
                                       unknown_total=not complete, unattributed_count=remainder)
                 self._observe(source, target_node, "http", remainder)

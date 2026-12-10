@@ -878,3 +878,12 @@ def test_a_regex_literal_tests_or_matches_a_personal_value():
     assert [finding.get("fragment") for finding in taints["/exec"]["findings"]] == [True]
     # a regex the scan did not see written: its method is not known
     assert taints["/built"]["status"] == "partial"
+
+
+def test_token_aliases_propagate_from_requests_to_logs():
+    code = EXPRESS["src/app.js"].replace("const { email, password, nickname } = req.body;",
+        "const { email, password, nickname, authToken, sessionToken, pageToken } = req.body;"
+        "logger.info(authToken); logger.info(sessionToken); logger.info(pageToken);")
+    taints, _ = _taint({**EXPRESS, "src/app.js": code})
+    fields = {field for field, sink in _sinks(taints[("POST", "/signup")]) if sink == "log"}
+    assert fields == {"email", "authToken", "sessionToken"}
