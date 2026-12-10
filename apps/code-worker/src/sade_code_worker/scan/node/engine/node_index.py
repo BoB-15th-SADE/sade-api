@@ -18,6 +18,7 @@ from .source_io import read_bytes, to_utf8
 
 LANGUAGES = {'js': ts.Language(tsjs.language()), 'ts': ts.Language(tsts.language_typescript()),
              'tsx': ts.Language(tsts.language_tsx())}
+PRISMA_CONFIG_EXTENSIONS = ('ts', 'js', 'mts', 'cts', 'mjs', 'cjs')
 SOURCE_EXT = {'.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'js', '.ts': 'ts', '.mts': 'ts', '.cts': 'ts', '.tsx': 'tsx'}
 RESOLVE_EXT = ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.d.ts')
 EXCLUDED_DIRS = {'node_modules', 'dist', 'build', 'coverage', 'out', '.next', '.nuxt', '.output', '.svelte-kit',
@@ -292,7 +293,14 @@ class NodeIndex:
             for p in entries:
                 if p.is_symlink(): continue
                 if p.is_dir():
-                    if not self._skip_dir(p.name, p): stack.append(p)
+                    if not self._skip_dir(p.name, p):
+                        stack.append(p)
+                    elif p.name == '.config' and (d / 'package.json').is_file():
+                        # Index only Prisma's supported config files in this hidden folder.
+                        for ext in PRISMA_CONFIG_EXTENSIONS:
+                            config = p / ('prisma.' + ext)
+                            if not config.is_symlink() and config.is_file():
+                                sources.append(config)
                     continue
                 name = p.name
                 if name == 'package.json':
