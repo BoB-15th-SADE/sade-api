@@ -152,12 +152,13 @@
                                             //   annotation이 가리키는 플러그인·middleware를 스캔에서 못 찾으면
                                             //   kong-plugin / traefik-middleware로 남긴다(무엇을 하는지 모름).
         "service_target": {                // 선택: 프록시 논리 서비스 단계. edge.to의 transport endpoint와 별도다.
-          "resolution": "<candidate|unresolved>",
-          "service": "<string>", "basis": "listen_port", // candidate일 때: 선택 entry 최상위 직선 app.listen 포트 근거
+          "resolution": "<resolved|candidate|unresolved>",
+          "service": "<string>", "basis": "<listen_port|compose_network>", // candidate: listen 포트, resolved: 공유 Compose 네트워크와 실제 listen 일치
           "candidates": ["<string>"],        // unresolved 복수 후보. service와 함께 쓰지 않는다.
-          "conditions": ["shared_runtime_network_unverified"], // 포트만 일치하면 공동 실행 네트워크는 미확정
+          "conditions": ["shared_runtime_network_unverified"], // 포트 후보는 네트워크 미확정. resolved는 []
           "evidence": [{"file": "<string>", "line": "<integer>"}]
-        },                                  // 함수·조건식·루프의 listen은 경로 증명 미지원. 이 후보만으로 API 수신·외부 노출을 확정하지 않는다.
+        },                                  // 정적 선언의 연결이며 실제 실행을 보장하지 않는다. extra_hosts 충돌·command/entrypoint·Dockerfile CMD/ENTRYPOINT override는 미지원.
+                                            // network_mode·extends 경고 파일과 함수·조건식·루프 listen도 미지원. 서비스 확정과 최종 수신 API 연결은 별개다.
         "gateway_kind": "<string>",        // 선택: nginx, kong, kubernetes-ingress, kubernetes-httproute,
                                             //   spring-cloud-gateway(RouteLocatorBuilder 코드)
         "env": "<string>", "stage": "<live|dev>", // 선택: 파일 경로·프로필로 읽은 환경

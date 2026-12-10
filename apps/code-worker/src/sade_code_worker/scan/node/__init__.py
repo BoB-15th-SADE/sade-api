@@ -418,7 +418,7 @@ def _analyze(files, packages, supported, services, adapter, report, applications
     from sade_code_worker.scan.node.gateway import listener_facts, proxy_rules
     rules, skipped = proxy_rules(adapter, services, packages)
     gateway = {"rules": rules, "skipped": skipped, "listeners": listener_facts(adapter),
-               "container_services": [s.name for s in services.values() if s.compose is not None]}
+               "container_services": {s.name: s.compose.key for s in services.values() if s.compose is not None}}
     return NodeScan(analysis, packages, services, report, gateway, ledger)
 
 

@@ -151,16 +151,17 @@ def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, no
                                                                      else {})}, repo_label,
                                   {"routing_declaration_text": declaration} if declaration is not None else None,
                                   code_routes=code_routes)
+    compose = analyze_compose(files)
     if extra:      # rules a language analyzer read from code (Express proxy middleware): same shape, same handling
-        from sade_code_worker.scan.routing.proxy_targets import local_service_target
+        from sade_code_worker.scan.routing.proxy_targets import service_target
         for rule in extra.get('rules') or []:
             if rule.get('target_endpoint'):
-                rule['service_target'] = local_service_target(rule, extra)
+                rule['service_target'] = service_target(rule, extra, compose)
                 # A transport host (including a package name) is not proof of a logical service.
-                rule['target_service'] = None
+                rule['target_service'] = (rule['service_target'].get('service')
+                                          if rule['service_target']['resolution'] == 'resolved' else None)
         route_map["rules"] = [*route_map["rules"], *extra.get("rules", [])]
         route_map["skipped"] = [*(route_map.get("skipped") or []), *extra.get("skipped", [])]
-    compose = analyze_compose(files)
     for rule in route_map["rules"]:
         source = rule["evidence"][0]
         if source["kind"] != "nginx":

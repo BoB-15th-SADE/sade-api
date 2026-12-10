@@ -30,6 +30,9 @@ class ComposeService:
     hostname: str | None = None
     # build.args: one shared Dockerfile per folder of services (context ./services, args SERVICE=order)
     build_args: dict[str, str] = field(default_factory=dict)
+    network_mode: str | None = None       # non-default modes need a separate network reachability model
+    extra_host_names: set[str] | None = field(default_factory=set)
+    startup_overridden: bool = False
 
 
 @dataclass
@@ -38,6 +41,7 @@ class ComposeIndex:
     issues: list[dict[str, str]] = field(default_factory=list)
     unread_files: set[str] = field(default_factory=set)
     invalid_modules: set[str] = field(default_factory=set)
+    unresolved_network_files: set[str] = field(default_factory=set)
 
     def host_candidates(self, caller: str, host: str) -> set[str]:
         origin = self.services.get(caller)
@@ -151,8 +155,24 @@ def _build_paths(path, spec):
     return context, dockerfile
 
 
+def _extra_host_names(value):
+    if value is None:
+        return set()
+    names = value.keys() if isinstance(value, dict) else value if isinstance(value, list) else None
+    if names is None:
+        return None
+    out = set()
+    for item in names:
+        name = re.split(r'[=:]', item, maxsplit=1)[0] if isinstance(item, str) else ''
+        if not re.fullmatch(r'[A-Za-z0-9_.-]+', name):
+            return None
+        out.add(name.lower().rstrip('.'))
+    return out
+
+
 def _add_service(index, files, path, lines, key, spec, context, dockerfile):
     if spec.get("extends"):
+        index.unresolved_network_files.add(path)
         index.issues.append({"code": "COMPOSE_EXTENDS_UNRESOLVED", "at": "/nodes",
                              "detail": f"Compose extends is not resolved for {key} in {path}"})
     environment: dict[str, str | None] = {}
@@ -183,6 +203,8 @@ def _add_service(index, files, path, lines, key, spec, context, dockerfile):
         networks = {name: {} for name in networks}
     aliases = {network: set(_as_list((settings or {}).get("aliases")))
                for network, settings in networks.items()}
+    dockerfile_source = files.get(dockerfile or (
+        str(PurePosixPath(context) / "Dockerfile") if context is not None else ''), '')
     index.services[key] = ComposeService(
         key=key, file=path, line=lines.get(f"services.{key}", 1),
         build_context=context if isinstance(context, str) else None,
@@ -195,6 +217,10 @@ def _add_service(index, files, path, lines, key, spec, context, dockerfile):
         container_name=spec.get("container_name") if isinstance(spec.get("container_name"), str) else None,
         hostname=spec.get("hostname") if isinstance(spec.get("hostname"), str) else None,
         build_args=_build_args(spec.get("build")),
+        network_mode=str(spec["network_mode"]) if "network_mode" in spec else None,
+        extra_host_names=_extra_host_names(spec.get("extra_hosts")),
+        startup_overridden=("command" in spec or "entrypoint" in spec or bool(re.search(
+            r'^\s*(?:CMD|ENTRYPOINT)\b', dockerfile_source, re.I | re.M))),
     )
 
 

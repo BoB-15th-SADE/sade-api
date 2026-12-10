@@ -178,9 +178,12 @@ Match a proxy address to actual listen/config/deployment evidence with service-l
 
 - [x] 12a — `feat: Express listen 근거로 프록시 서비스 후보 표시`: selected startup app.listen address evidence and explicitly conditional localhost service candidates; transport endpoint preserved.
 
-12a verified: 14 new public regressions and 128 related focused checks; spec review independently passed 152 checks, quality review approved. Whole suite: 4419 passed, 167 skipped, 4 xfailed, 11 subtests passed. Only explicit top-level straight-line selected-entry listen calls are currently supported; actual source startup functions are reserved for 12c. One synthetic unit expectation intentionally changes name-only EXPOSED to UNKNOWN. Frozen gold75/oldrun1765 tree hashes unchanged.
+12a commit: `17eb5ac`. Verified: 14 new public regressions and 128 related focused checks; spec review independently passed 152 checks, quality review approved. Whole suite: 4419 passed, 167 skipped, 4 xfailed, 11 subtests passed. Only explicit top-level straight-line selected-entry listen calls are currently supported; actual source startup functions are reserved for 12c. One synthetic unit expectation intentionally changes name-only EXPOSED to UNKNOWN. Frozen gold75/oldrun1765 tree hashes unchanged.
 
-- [ ] 12b — `feat: 프록시 목적지와 서비스 포트 근거 연결`: confirm only when Compose network/address/port and compatible listener evidence agree.
+- [x] 12b — `feat: 프록시 목적지와 서비스 포트 근거 연결`: confirm only when Compose network/address/port and compatible listener evidence agree.
+
+12b verified: 10 new public regressions; final controller focused gate 129 passed, independent final spec/quality gate 24 passed. Shared network, unique Compose DNS target and compatible selected source HTTP listen are required. Literal/loopback DNS aliases, network_mode, unresolved extends files, affected extra_hosts and unverified Compose/Dockerfile startup overrides cannot establish the proof. Other gateway/common host policy remains unchanged. This is static declaration linkage, not execution verification. Whole suite is deferred to final Task 13 as instructed. Frozen gold75 and old-run1765 full-tree hashes unchanged.
+
 - [ ] 12c — `feat: 선택된 Express 시작 함수의 listen 근거 추적`: preserve actual active source-call ancestry for straight-line startup functions only; conditional/opaque callbacks remain unsupported.
 - [ ] Spec/quality review and appropriate tests for each subcommit; whole suite after shared evaluator changes and final Task 13 changes, without repeating stable gates unnecessarily.
 

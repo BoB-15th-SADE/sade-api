@@ -660,11 +660,12 @@
           }
         },
         "service_target": {
-          "description": "Logical service stage, distinct from the resolved transport endpoint in edge.to. A listen-port candidate does not establish a shared runtime network or receiver API.",
+          "description": "Logical service stage, distinct from the resolved transport endpoint in edge.to. Resolved requires a shared Compose network and compatible source listen evidence; a port candidate proves neither a shared network nor a receiver API.",
           "type": "object",
           "properties": {
             "resolution": {
               "enum": [
+                "resolved",
                 "candidate",
                 "unresolved"
               ]
@@ -675,7 +676,8 @@
             },
             "basis": {
               "enum": [
-                "listen_port"
+                "listen_port",
+                "compose_network"
               ]
             },
             "candidates": {
@@ -693,7 +695,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "minItems": 1,
+              "minItems": 0,
               "uniqueItems": true
             },
             "evidence": {
@@ -728,6 +730,14 @@
                   "required": [
                     "candidates"
                   ]
+                },
+                "properties": {
+                  "basis": {
+                    "const": "listen_port"
+                  },
+                  "conditions": {
+                    "minItems": 1
+                  }
                 }
               }
             },
@@ -752,6 +762,39 @@
                         "basis"
                       ]
                     }
+                  ]
+                },
+                "properties": {
+                  "conditions": {
+                    "minItems": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "resolution": {
+                    "const": "resolved"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "service",
+                  "basis"
+                ],
+                "properties": {
+                  "basis": {
+                    "const": "compose_network"
+                  },
+                  "conditions": {
+                    "maxItems": 0
+                  }
+                },
+                "not": {
+                  "required": [
+                    "candidates"
                   ]
                 }
               }
