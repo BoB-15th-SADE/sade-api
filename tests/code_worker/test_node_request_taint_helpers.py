@@ -117,3 +117,33 @@ app.post('/unknown', (req,res) => { send(req.body.url,req); res.end(); });
     assert known['kind'] == 'http' and known['method'] == 'POST' and known['path'] == '/known'
     assert unknown['kind'] == 'http' and unknown['method'] == 'POST'
     assert 'path' not in unknown and 'target' not in unknown
+
+
+def test_tableless_redis_metadata_stays_on_compatible_unambiguous_sinks():
+    taints, _ = _taint(_express(MODEL + """
+import Redis from 'ioredis';
+const cache=new Redis(process.env.REDIS_URL);
+const first=new Redis('redis://first-cache:6379/1');
+const second=new Redis('redis://second-cache:6379/2');
+function identity(value){console.log(value);return value;}
+app.post('/mixed',(req,res)=>{
+  const email=req.body.email;
+  identity(email);cache.set('key',email);Customer.create({email});
+  res.end();
+});
+app.post('/ambiguous',(req,res)=>{
+  const email=req.body.email;
+  first.set('key',email);second.set('key',email);
+  res.end();
+});
+""", {'mongoose': '8', 'axios': '1', 'ioredis': '5'}))
+    findings = taints[('POST', '/mixed')]['findings']
+    redis, = [f['sink'] for f in findings if f['sink'].get('repository') == 'redis']
+    model, = [f['sink'] for f in findings if f['sink'].get('table') == 'Customer']
+    logged, = [f['sink'] for f in findings if f['sink']['kind'] == 'log']
+    assert redis['system'] == 'redis' and 'database' not in redis and 'table' not in redis
+    assert (model['system'], model['database']) == ('mongodb', 'records')
+    assert 'system' not in logged and 'database' not in logged
+    ambiguous = taints[('POST', '/ambiguous')]['findings']
+    assert len(ambiguous) == 2
+    assert all(f['sink']['repository'] == 'redis' and 'database' not in f['sink'] for f in ambiguous)

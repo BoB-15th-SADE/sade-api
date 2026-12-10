@@ -136,6 +136,7 @@ QUEUE_PACKAGES = {"bull", "bullmq", "@nestjs/bull", "@nestjs/bullmq"}
 # schema validators: parse / validate give back the value they checked
 SCHEMA_PASS = {"parse", "parseAsync", "safeParse", "safeParseAsync", "spa", "validate", "validateAsync", "validateSync",
                "cast"}
+DRIZZLE_PREDICATES = {"eq", "ne", "gt", "gte", "lt", "lte", "and", "or", "not"}
 ONE_WAY_PACKAGE_CALLS = {"hash", "hashSync", "compare", "compareSync", "verify", "genSalt", "genSaltSync", "needsRehash"}
 JWT_PUBLIC_OPTIONS = {"subject", "issuer", "audience", "jwtid", "header"}
 JWT_CONTROL_OPTIONS = {"algorithm", "expiresIn", "notBefore", "noTimestamp", "mutatePayload", "encoding",
@@ -1144,6 +1145,8 @@ class _Review:
             return frozenset()                         # super.canActivate(context) of a package guard
         library = self.e.library(fn, frame)
         if (carried or receiver) and library is not None and library[1]:
+            if library[0] == "drizzle-orm" and len(library[1]) == 1 and library[1][0] in DRIZZLE_PREDICATES:
+                return self.document_plain_values(carried)  # SQL predicates retain bound values for the query sink.
             known = VALUE_PACKAGES.get(library[0].split("/", 1)[0] if not library[0].startswith("@") else library[0])
             name = library[1][-1]
             if known == "hash" and name in ONE_WAY_PACKAGE_CALLS:
@@ -4125,7 +4128,7 @@ class NodePrivacy:
                 if path is not None:
                     found["path"] = path
             found = {k: v for k, v in found.items() if v is not None} if found else None
-            if found and (found.get("table") if found["kind"] == "database" else found.get("path")):
+            if found and (found["kind"] == "database" or found.get("path")):
                 candidates = [candidate for candidate in self.sinks.get((frame.file.rel, line_of(top)), [])
                               if all(candidate.get(key) in (None, value) for key, value in found.items()
                                      if key != "library")]
