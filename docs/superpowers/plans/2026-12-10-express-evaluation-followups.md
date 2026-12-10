@@ -11,7 +11,7 @@
 ## Execution constraints
 
 - Starting branch: feat/express; base commit: 4004725. Continue the user-selected checkout.
-- Latest user instruction resumes all remaining Tasks 6–18. Split large items into independently reviewable subcommits; keep unsupported syntax unknown/partial instead of broadening an increment indefinitely.
+- Latest user instruction prioritizes Tasks 11 → 12 → 13 only before continuing the remaining backlog. Complete and review these increments, then wait for user direction. Split large items into independently reviewable subcommits; keep unsupported syntax unknown/partial instead of broadening an increment indefinitely.
 - Product paths below are relative to apps/code-worker/src/sade_code_worker unless explicitly prefixed. Resolve the existing projection/contract entry points before changing them.
 - For each step: reproduce the supported missing case (or verify a behavior already corrected), add meaningful positive and negative regressions, implement minimally, run focused checks, spec review, then correctness review, and commit the exact message below.
 - Root and its explicitly delegated controller own this plan. Implementation workers must not change it or commit files. Only one implementation worker mutates source at a time.
@@ -164,7 +164,9 @@ Preserve source-backed customer/address model and usage context for street/posta
 
 Keep scheme/host/port from proxy URLs through route rules and endpoint node identity. localhost:8001 and localhost:8003 remain distinct. Preserve explicit ports, IPv6 and unresolved values without changing existing name-based matching for other gateways.
 
-- [ ] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+- [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+
+Verified: 11 new endpoint regressions, 111 related focused checks; spec and quality reviews approved. Whole suite: 4405 passed, 167 skipped, 4 xfailed, 11 subtests passed. Express target scheme/full host/effective port survives to a distinct transport node; malformed addresses and incomplete HTTPS options stay skipped, credentials stay out of routing diagnostics. Service/network and receiver proof are explicitly deferred to Tasks 12/13. Frozen gold75 and old-run1765 tree hashes are unchanged.
 
 ### 12. 프록시 서비스 연결
 

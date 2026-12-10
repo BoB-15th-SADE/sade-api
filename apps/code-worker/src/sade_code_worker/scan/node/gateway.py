@@ -11,10 +11,11 @@ target that is not static is not guessed: the rule is skipped with the reason (G
 """
 
 import re
+from urllib.parse import urlsplit
 
 from sade_code_worker.scan.node.engine.node_eval import Const, Ctx, ExtV, ObjV
 from sade_code_worker.scan.node.engine.node_index import line_of, string_value, text
-from sade_code_worker.scan.routing.gateway_routes import Rewrite, host_of
+from sade_code_worker.scan.routing.gateway_routes import Rewrite
 
 KIND = "express-proxy"
 HPM = {"createProxyMiddleware", "legacyCreateProxyMiddleware", "proxy", "default"}
@@ -68,7 +69,7 @@ def proxy_rules(adapter, services: dict, packages: list) -> tuple[list[dict], li
                     rules.append(rule)
                 else:
                     skipped.append({"kind": KIND, "file": rel, "line": where["line"], "reason": reason,
-                                    "text": text(node, f.src)[:200]})
+                                    "text": "proxy registration (see source location)"})
     return rules, skipped
 
 
@@ -109,9 +110,30 @@ def _rule(adapter, f, call, target, mount, manifest, gateway, where):
         strips = major >= 3 and mount is not None
     if address is None:
         return None, "proxy target is not static"
-    host, port, base, problem = host_of(str(address))
-    if problem or not host:
-        return None, problem or "proxy target has no host"
+    address = str(address)
+    if "$" in address:
+        return None, "proxy target contains an unresolved variable"
+    try:
+        parsed = urlsplit(address if "://" in address else "http://" + address)
+        host, port, base = parsed.hostname, parsed.port, parsed.path
+        if (parsed.scheme not in ("http", "https") or not host or any(c.isspace() for c in address)
+                or port is not None and not 1 <= port <= 65535):
+            return None, "proxy target is not a supported HTTP(S) address"
+    except ValueError:
+        return None, "proxy target is not a valid HTTP(S) address"
+    scheme = parsed.scheme
+    if target.module == "express-http-proxy" and scheme != "https" and len(values) > 1:
+        if not isinstance(options, ObjV) or not options.complete or options.spreads:
+            return None, "proxy HTTPS option is not static"
+        if "https" in options.props:
+            secure = ev.deref(ev.obj_get(options, "https"))
+            if not isinstance(secure, Const) or type(secure.value) is not bool:
+                return None, "proxy HTTPS option is not a static boolean"
+            if secure.value:
+                scheme = "https"
+    # An omitted port and the scheme's explicit default identify the same transport endpoint.
+    endpoint = {"scheme": scheme, "host": host, "port": port if port is not None else
+                443 if scheme == "https" else 80}
     prefix = (mount or path_filter or "/").rstrip("/") or "/"
     if path_filter and mount and not path_filter.startswith("/"):
         return None, "path filter is not a path"
@@ -133,7 +155,7 @@ def _rule(adapter, f, call, target, mount, manifest, gateway, where):
         rewrite.prefix(base)
     if rewrite.problem:
         return None, rewrite.problem
-    rule = {"from_service": gateway[:100], "match": matcher, "target_service": host.split(".")[0][:100],
+    rule = {"from_service": gateway[:100], "match": matcher, "target_service": host, "target_endpoint": endpoint,
             "payload_passthrough": True, "evidence": [{"file": where["file"], "line": where["line"], "kind": KIND}]}
     out = rewrite.emit()
     if out:

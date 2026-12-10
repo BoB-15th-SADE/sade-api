@@ -8,6 +8,8 @@ Spring Cloud Gateway and Zuul routes written in application*.yml / *.properties 
 Everything is read from files: declarations, not proof of traffic.
 """
 
+import hashlib
+import json
 import re
 
 from sade_code_worker.scan.compose_config import analyze_compose
@@ -52,7 +54,13 @@ def _route_edge(rule: dict, nodes: dict[str, dict], route_map: dict) -> dict:
         nodes.setdefault(from_id, {"kind": "service", "name": gateway, "evidence": evidence[:1]})
     target = rule.get("target_service")
     to_id, resolution, basis = None, "unresolved", None
-    if target:
+    endpoint = rule.get("target_endpoint")
+    if endpoint:
+        identity = json.dumps([endpoint["scheme"], endpoint["host"], endpoint["port"]], separators=(",", ":"))
+        to_id = "http_route_" + hashlib.sha256(identity.encode()).hexdigest()[:24]
+        nodes.setdefault(to_id, {"kind": "http_endpoint", **endpoint, "evidence": evidence[:1]})
+        resolution, basis = "resolved", "route_rule"
+    elif target:
         services = [node_id for node_id, node in nodes.items()
                     if node["kind"] == "service" and str(node["name"]).lower() == str(target).lower()]
         if len(services) == 1:
