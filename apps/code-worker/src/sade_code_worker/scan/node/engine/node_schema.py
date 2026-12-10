@@ -1171,18 +1171,19 @@ class NodeSchemas:
 
     def library_of(self, v):
         if not isinstance(v, CallV): return None
+        callee = self.ev.deref(v.callee)
+        if isinstance(callee, ExtV) and callee.module == 'mongoose':
+            if callee.path in (('Schema',), ('default', 'Schema')): return 'mongoose-schema'
+            if not v.new and callee.path in (('model',), ('default', 'model')): return 'mongoose-model'
         root_node, root = self.root_ext(v.node, v.ctx)
         if isinstance(root, ExtV):
             mod = root.module
             if mod in VALIDATOR_LIBS: return VALIDATOR_LIBS[mod]
-            if mod == 'mongoose':
-                if v.new or re.search(r'\bSchema\s*\(', text(v.node, v.file.src)[:200]):
-                    if re.match(r'(new\s+)?(mongoose\.)?Schema\b', text(v.node, v.file.src)): return 'mongoose-schema'
-                if re.match(r'(mongoose\.)?model\s*[<(]', text(v.node, v.file.src)): return 'mongoose-model'
             if mod == 'global' and root.path and root.path[0] in ('z', 'Joi', 'yup'):
                 return {'z': 'zod', 'Joi': 'joi', 'yup': 'yup'}[root.path[0]]
         if isinstance(root, CallV) and root is not v:
-            return self.library_of(root)
+            library = self.library_of(root)
+            if library not in ('mongoose-model', 'mongoose-schema'): return library
         # code-worker: a namespace import member (import * as auth … auth.RequestCodeBody.pick({…}))
         if isinstance(root, ModuleV) and root_node is not None and root_node.parent is not None \
                 and root_node.parent.type == 'member_expression':
@@ -1744,7 +1745,8 @@ class NodeSchemas:
         """mongoose.model('Name', schema) -> component."""
         args = v.args
         name = self.ev.ev(args[0], v.ctx) if args else None
-        cname = name.value if isinstance(name, Const) and isinstance(name.value, str) else 'Model'
+        if not isinstance(name, Const) or not isinstance(name.value, str): return unknown('mongoose-model-name')
+        cname = name.value
         key = ('mongoose', v.file.rel, v.node.id)
         comp = self.component_name(cname, key)
         if comp in self.components: return self.ref(comp)
