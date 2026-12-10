@@ -1846,7 +1846,10 @@ class HandlerAnalyzer:
         rets = self.return_exprs(fv.node)
         if not rets: return {'x-sade-void': True} if fv.node.child_by_field_name('body') is not None and \
             fv.node.child_by_field_name('body').type == 'statement_block' else unknown('no-return')
-        shapes = [self.infer(r, sub, depth + 2, awaited=awaited) for r in rets[:6]]
+        if len(rets) > 6: return unknown('return-alternative-limit')
+        shapes = [self.infer(r, sub, depth + 2, awaited=awaited) for r in rets]
+        if any(s is None or s.get('x-sade-unknown') for s in shapes):
+            return unknown('unresolved-return-alternative')
         known = [s for s in shapes if s and not s.get('x-sade-unknown') and not s.get('x-sade-void')]
         return self.union(known) if known else (shapes[0] if shapes else unknown('function-result'))
 

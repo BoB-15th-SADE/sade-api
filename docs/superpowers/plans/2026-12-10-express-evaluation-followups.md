@@ -101,12 +101,18 @@ Follow await service.method(), returned object wrappers and destructured data in
 #### 6a. Pure object-wrapper actual arguments
 
 - [x] Reproduced, implemented, focused checks, spec review, quality review, whole suite, commit.
-- Commit message: `feat: Express 객체 래퍼 인자의 응답 타입 전파 보강`.
+- Commit: `9774f90` — `feat: Express 객체 래퍼 인자의 응답 타입 전파 보강`.
 - Supported: consumed async service return through a pure source object wrapper or simple guard; actual arguments re-enter their caller frame at the call-site depth. Existing direct scalar/object identity returns remain supported.
 - Unknown boundaries: shadowed/written parameters, changed arguments, unread wrapper/caller effects, caught throws, assignments and deep/recursive/unawaited values. No general effect/alias/CFG, source producer, ORM or library model was added. Source-method heuristics and opaque return alternatives remain separate.
 - Validation: 15 new public regressions; 305 related focused checks; controller independently reran 15 and the whole suite: 4391 passed, 167 skipped, 4 xfailed, 11 subtests passed. Spec and quality reviews approved. Frozen gold/old-run full tree hashes unchanged.
 
-- [ ] 6b: preserve opaque normal return alternatives.
+#### 6b. Opaque normal return alternatives
+
+- [x] Reproduced, implemented, focused checks, spec review, quality review, whole suite, commit.
+- Commit message: `fix: Express 미해결 반환 분기의 응답 타입 확정 방지`.
+- Supported: explicit unresolved normal return alternatives keep the complete function result unresolved; more than six alternatives also remain unresolved. Existing all-known unions and explicit return annotations retain their priority. No CFG, implicit fallthrough, void or library support was added.
+- Validation: 3 new public regressions; 272 related focused checks; independent spec 213 checks and quality 18 service-return checks approved. Root reran the whole suite: 4394 passed, 167 skipped, 4 xfailed, 11 subtests passed. Frozen gold 75 files and old-run 1765 files retain their full-tree hashes.
+
 - [ ] 6c: resolved source methods before name-only library heuristics.
 - [ ] 6d: independently reproduce and scope source-producer/hop-depth propagation; do not widen 6a for it.
 

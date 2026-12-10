@@ -89,3 +89,25 @@ def test_assignment_through_wrapper_container_does_not_keep_original_shape():
     schema = response("function wrap(data){const container={data};container.data.count='str';return {data}}"
                       "exports.load=async()=>wrap({count:1});")
     assert schema.get("properties", {}).get("count", {}).get("type") is None
+
+
+def test_opaque_return_alternative_does_not_confirm_known_response_shape():
+    schema = response("exports.load=async flag=>{if(flag)return {count:1};return opaque()};",
+                      body="res.json(await svc.load(req.query.mode))")
+    assert schema == {"state": "unresolved"}
+
+
+def test_known_return_alternatives_preserve_existing_union():
+    schema = response("exports.load=async flag=>{if(flag)return {count:1};return {label:'x'}};",
+                      body="res.json(await svc.load(req.query.mode))")
+    alternatives = schema["anyOf"]
+    assert {"type": "object", "properties": {"count": {"type": "integer"}}} in alternatives
+    assert {"type": "object", "properties": {"label": {"type": "string"}}} in alternatives
+    assert len(alternatives) == 2
+
+
+def test_return_analysis_budget_does_not_silently_drop_alternatives():
+    branches = "".join("if(flag===" + str(i) + ")return {count:1};" for i in range(6))
+    schema = response("exports.load=async flag=>{" + branches + "return opaque()};",
+                      body="res.json(await svc.load(req.query.mode))")
+    assert schema == {"state": "unresolved"}
