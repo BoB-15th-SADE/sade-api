@@ -1026,6 +1026,25 @@
             ],
             "title": "Mismatch"
           },
+          "observation_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "only_404_405",
+                  "static_mount",
+                  "framework_doc",
+                  "unsupported_method",
+                  "static_file",
+                  "scanner_probe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Reason"
+          },
           "owner_assignment": {
             "$ref": "#/components/schemas/OwnerAssignment"
           },
@@ -1142,6 +1161,7 @@
           "reachable",
           "gateway_bypass",
           "usage",
+          "observation_reason",
           "gateway_probe",
           "history",
           "state",
@@ -1181,6 +1201,13 @@
               "$ref": "#/components/schemas/FacetValue"
             },
             "title": "Methods",
+            "type": "array"
+          },
+          "observation_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            },
+            "title": "Observation Reasons",
             "type": "array"
           },
           "usage": {
@@ -1582,6 +1609,25 @@
             "title": "Method",
             "type": "string"
           },
+          "observation_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "only_404_405",
+                  "static_mount",
+                  "framework_doc",
+                  "unsupported_method",
+                  "static_file",
+                  "scanner_probe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Reason"
+          },
           "path_template": {
             "title": "Path Template",
             "type": "string"
@@ -1684,6 +1730,7 @@
           "reachable",
           "gateway_bypass",
           "usage",
+          "observation_reason",
           "gateway_probe",
           "history",
           "state"
@@ -6912,6 +6959,67 @@
         "title": "FrameworkRef",
         "type": "object"
       },
+      "GatewayCoverage": {
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "gateway": {
+            "title": "Gateway",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          }
+        },
+        "required": [
+          "gateway",
+          "path",
+          "environment",
+          "start",
+          "end",
+          "complete"
+        ],
+        "title": "GatewayCoverage",
+        "type": "object"
+      },
       "GatewayRule": {
         "additionalProperties": false,
         "properties": {
@@ -7000,7 +7108,6 @@
         "type": "object"
       },
       "HiddenCounts": {
-        "description": "Stored rows the inventory list and the other counts leave out (GET /apis?kind= shows them).",
         "properties": {
           "external_target": {
             "title": "External Target",
@@ -7008,6 +7115,11 @@
           },
           "gateway_probe": {
             "title": "Gateway Probe",
+            "type": "integer"
+          },
+          "observation": {
+            "default": 0,
+            "title": "Observation",
             "type": "integer"
           }
         },
@@ -15658,6 +15770,20 @@
             ],
             "title": "First Seen"
           },
+          "gateway_coverage": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GatewayCoverage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Coverage"
+          },
           "last_seen": {
             "anyOf": [
               {
@@ -15672,6 +15798,9 @@
           },
           "reason": {
             "enum": [
+              "route_not_found",
+              "gateway_not_called",
+              "gateway_scope_incomplete",
               "ok",
               "no_logs_for_service",
               "not_called",
@@ -15719,6 +15848,20 @@
             "title": "Calls",
             "type": "integer"
           },
+          "gateway_coverage": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GatewayCoverage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Coverage"
+          },
           "last_seen": {
             "anyOf": [
               {
@@ -15733,6 +15876,9 @@
           },
           "reason": {
             "enum": [
+              "route_not_found",
+              "gateway_not_called",
+              "gateway_scope_incomplete",
               "ok",
               "no_logs_for_service",
               "not_called",
@@ -17468,7 +17614,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
+                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined|route_not_found|gateway_not_called|gateway_scope_incomplete)(,(ok|not_called|no_logs_for_service|undetermined|route_not_found|gateway_not_called|gateway_scope_incomplete))*$",
                   "type": "string"
                 },
                 {
@@ -17539,7 +17685,7 @@
             }
           },
           {
-            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -17547,14 +17693,14 @@
               "anyOf": [
                 {
                   "maxLength": 200,
-                  "pattern": "^(api|gateway_probe|external_target)(,(api|gateway_probe|external_target))*$",
+                  "pattern": "^(api|gateway_probe|external_target|observation)(,(api|gateway_probe|external_target|observation))*$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
               "title": "Kind"
             }
           }
@@ -18054,7 +18200,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
+                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined|route_not_found|gateway_not_called|gateway_scope_incomplete)(,(ok|not_called|no_logs_for_service|undetermined|route_not_found|gateway_not_called|gateway_scope_incomplete))*$",
                   "type": "string"
                 },
                 {
@@ -18125,7 +18271,7 @@
             }
           },
           {
-            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -18133,14 +18279,14 @@
               "anyOf": [
                 {
                   "maxLength": 200,
-                  "pattern": "^(api|gateway_probe|external_target)(,(api|gateway_probe|external_target))*$",
+                  "pattern": "^(api|gateway_probe|external_target|observation)(,(api|gateway_probe|external_target|observation))*$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
               "title": "Kind"
             }
           }

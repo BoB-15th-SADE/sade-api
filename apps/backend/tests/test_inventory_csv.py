@@ -70,6 +70,7 @@ def test_one_row_per_api_with_everything_the_inventory_shows():
         "Handler": "UserController.get", "Code Location": "src/UserController.java:40",
         "Priority": "", "Priority Status": "unassessed", "Priority Reasons": "LEGACY_PRIORITY_MISSING",
         "Priority Rule Version": "",
+        "Call observation": "",
     }
     assert rows[2][3:6] == ["", "✓", ""]
 

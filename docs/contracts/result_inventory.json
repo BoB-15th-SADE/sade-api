@@ -167,7 +167,9 @@
         "last_seen": "<datetime | null>",
         "status_counts": { "<상태 코드>": "<int>" },   // 11-05 추가. log_inventory.json sade.status_counts
         "auth_observed": { "credential": "<int>", "none": "<int>" },   // 12-01 선택. log_inventory.json sade.auth_observed, 관측한 줄이 없으면 이 칸이 없다
-        "reason": "<'ok' | 'no_logs_for_service' | 'not_called' | 'undetermined'>",   // [화면: 'No logs for service']
+        "reason": "<'ok' | 'no_logs_for_service' | 'not_called' | 'undetermined' | 'route_not_found' | 'gateway_not_called' | 'gateway_scope_incomplete'>",   // [화면: 'No logs for service']
+        // gateway_not_called는 확인된 게이트웨이 경로·환경·기간에 한정한 0건이다. 내부 호출이나 서비스 전체의 Zombie를 뜻하지 않는다.
+        "gateway_coverage": [{"gateway":"edge","path":"/users/{id}","environment":"prod","start":"<datetime | null>","end":"<datetime | null>","complete":true}],
         // 12-06 선택: 'same_name_repositories'(reason이 'undetermined'일 때만) = 로그의 서비스 이름을 쓰는 저장소 여러 곳이
         // 이 메서드와 경로를 모두 선언해 어느 쪽 호출인지 모름. 그런 로그는 Shadow도 'not_called'도 아니다
         // 12-08 추가: 'language_analysis_failed'(reason은 'ok') = 저장소의 언어 분석 하나가 실패해(LANGUAGE_ANALYSIS_FAILED)
@@ -177,7 +179,12 @@
       },
       // 11-27 선택: 게이트웨이가 직접 답했고 코드·명세에 없는 API 모양 요청(POST /api/graphql). true일 때만 있다 (mapping_rules.md 4장)
       // sade.log_via[].matched_by에는 11-27부터 'gateway_answered'(게이트웨이가 직접 답한 요청이 이 API에 붙음)도 온다
-      "sade.gateway_probe": true
+      "sade.gateway_probe": true,
+      // 매퍼가 결정한 행 종류. 제품 총계는 api만 포함한다. 기존 run은 저장된 예전 표시 필드를 읽는다.
+      "sade.row_kind": "<api | observation | gateway_probe | external_target>",
+      // 선택. 등록 근거가 없는 경로의 응답 분포, 메서드, 정적 파일·문서 경로 또는 스캔한 마운트 선언에 따른 분류.
+      // 호출은 보존하며 제품 API 집계에서 제외한다. Inventory와 엑셀의 기타 관측에서 조회한다.
+      "sade.observation_reason": "<only_404_405 | unsupported_method | scanner_probe | static_file | static_mount | framework_doc>"
     }
   ]
 }

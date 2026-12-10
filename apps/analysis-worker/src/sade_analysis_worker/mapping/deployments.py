@@ -5,6 +5,7 @@ from datetime import datetime
 from sade_common.paths import make_path_key
 
 from .hosts import REQUEST_HOST
+from .deployment_state import _coverage_reason
 from .inventory import Usage
 from .paths import declared_match
 
@@ -77,6 +78,42 @@ class DeploymentEvidence:
             except (KeyError, TypeError, ValueError):
                 return None
         return observation
+
+    def gateway_usage(self, api, entry, builder):
+        """A gateway zero describes one ingress, never the deployment as a whole."""
+        usage = api["sade.usage"]
+        if usage["calls"] or usage["reason"] not in ("no_logs_for_service", "not_called") or not (
+                entry.codes or entry.spec or entry.deployment_template):
+            return
+        evidence = []
+        for (_, source, env), rule in builder.gateway_witnesses.items():
+            if rule.service != entry.group:
+                continue
+            gateway = builder.names.display(source)
+            for path in rule.coverage_route.outside_paths(entry.method, entry.path_key, api["sade.path_template"]):
+                if (builder.rewriter.coverage_rule(source, entry.method, path) is not rule or
+                        make_path_key(rule.rewrite(path), "declared") != entry.path_key):
+                    continue
+                scope = self.scopes.get(gateway, {}).get(env)
+                obs = self._observation(scope) if scope else None
+                ambiguous = self.unassigned_truncated or any(
+                    (declared_match(p, make_path_key(path, "declared")) is not None or
+                     declared_match(p, entry.path_key) is not None)
+                    for p in self.unassigned.get(entry.method, ()))
+                logs = self.inputs.log_inventory or {}
+                ambiguous |= bool((logs.get("sade.gateway_answered") or {}).get("truncated"))
+                window = logs.get("sade.window") or {}
+                within_window = bool(obs and window.get("from") and window.get("to") and
+                                     _instant(window["from"]) <= _instant(obs["start"]) and
+                                     _instant(obs["end"]) <= _instant(window["to"]))
+                evidence.append({"gateway": gateway, "path": path, "environment": env,
+                                 "start": obs["start"] if obs else None, "end": obs["end"] if obs else None,
+                                 "complete": within_window and not ambiguous and _coverage_reason(obs) is None})
+        if evidence:
+            usage["gateway_coverage"] = evidence
+            if usage["reason"] == "no_logs_for_service":
+                usage["reason"] = ("gateway_not_called" if all(e["complete"] for e in evidence)
+                                   else "gateway_scope_incomplete")
 
     def attach(self, api, entry):
         service = api["sade.service"]

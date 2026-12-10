@@ -309,7 +309,7 @@ def inventory(job_id: str, window: dict, rows: list[dict], labels: list[dict] = 
             scoped["last_seen"] = iso_utc(scoped["last_seen"])
         api["sade.first_seen"] = iso_utc(api["sade.first_seen"])
         api["sade.last_seen"] = iso_utc(api["sade.last_seen"])
-    ordered = sorted((a for a in apis.values() if not is_probe(a) and not is_static(a)),
+    ordered = sorted(apis.values(),
                      key=lambda a: (a["sade.service"], a["sade.path_template"], a["http.request.method"]))
     return {"sade.job_id": job_id, "sade.window": window, "sade.environment_usage_version": 1, "sade.apis": ordered}
 
@@ -336,7 +336,7 @@ API_SEGMENT = re.compile(r"(^|/)api(/|$)", re.IGNORECASE)
 def is_static(api: dict) -> bool:
     """A static file served as it is (STATIC_PATH, GET or HEAD): not an API. Not when the path has {id} or /api/."""
     template = api["sade.path_template"]
-    if "{id}" in template or API_SEGMENT.search(template):
+    if "{" in template or API_SEGMENT.search(template):
         return False
     return api["http.request.method"] in ("GET", "HEAD") and bool(STATIC_PATH.search(template))
 
@@ -351,7 +351,7 @@ def is_probe(api: dict) -> bool:
     any other answer (a 200 on /.env, a 302 or 401 on /login.jsp, a 500 on /wp-login.php) stay. Without status
     codes it stays."""
     statuses = [int(s) for s in api["sade.status_counts"] if s.isdigit()]
-    if not statuses or any(s not in PROBE_MISSES for s in statuses):
+    if not statuses or len(statuses) != len(api["sade.status_counts"]) or any(s not in PROBE_MISSES for s in statuses):
         return False
     return bool(PROBE_PATH.search(api["sade.path_template"]))
 

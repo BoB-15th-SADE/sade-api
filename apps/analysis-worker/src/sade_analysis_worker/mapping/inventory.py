@@ -77,6 +77,10 @@ class LogApi:
     path_key: str
 
 
+def only_not_found_or_method_not_allowed(calls: int, statuses: Mapping[str, int]) -> bool:
+    return calls > 0 and set(statuses) <= {"404", "405"} and sum(statuses.values()) == calls
+
+
 @dataclass
 class Usage:
     calls: int = 0
@@ -104,6 +108,7 @@ class Entry:
     codes: list[CodeRef] = field(default_factory=list)
     spec: SpecRef | None = None
     spec_input_refs: set[str] = field(default_factory=set)
+    deployment_template: str | None = None
     log_template: str | None = None
     usage: Usage = field(default_factory=Usage)
     log_labels: set[str] | None = None  # None = no log row carried `sade.sensitive_labels`
@@ -222,6 +227,7 @@ class InventoryBuilder:
         # log of that name is matched per API to the one repository whose code has the API (_find).
         self._scoped = {names.group(name): [names.group(item) for item in scoped]
                         for name, scoped in (scoped_names or {}).items()}
+        self.gateway_witnesses = {}  # (rule identity, gateway, environment) -> forwarding rule
         self._log_resolved: set[str] = set()   # scoped groups at least one log API was matched to
         # Declared APIs of several such repositories that one log API matched: called, but which one is unknown.
         self._ambiguous_logs: dict[int, list[Entry]] = {}
@@ -389,6 +395,17 @@ class InventoryBuilder:
                 if entry.spec is None:
                     entry.spec = SpecRef(upload, path, operation, full_path)
 
+    def add_registered_routes(self) -> None:
+        for scope in self.inputs.settings.get("deployment_scopes") or ():
+            if not scope.get("deployment_ref"):
+                continue
+            for route in scope.get("registered_routes") or ():
+                path = route["path"]
+                entry = self._entry(self.names.group(scope["service"]), route["method"].upper(),
+                                    make_path_key(path, "declared"))
+                if not entry.deployment_template or path < entry.deployment_template:
+                    entry.deployment_template = path
+
     # ---- logs ---------------------------------------------------------------------------------
 
     def _candidates(self, group: str, method: str, observed_key: str, fixed_first: bool, counted: bool = False) -> list[Entry]:
@@ -398,7 +415,7 @@ class InventoryBuilder:
         fold = self._ignore_case(group)
         matched, next_matches = [], []
         for entry in self.entries.values():
-            if entry.group == group and (entry.code or entry.spec):
+            if entry.group == group and (entry.code or entry.spec or entry.deployment_template):
                 route = next((ref.api["code"]["next_route"] for ref in entry.codes if "next_route" in ref.api["code"]), None)
                 catch_all = route.get("catch_all") if route else None
                 taken = declared_match(observed_key, entry.path_key, fold, self._tail and route is None,
@@ -562,6 +579,15 @@ class InventoryBuilder:
         if matched_by == "same_path_and_call":
             extras = replace(extras, priority_ambiguous=True)
         calls = row.get("sade.calls") or 0
+        if calls and matched_by in ("settings", "route"):
+            rule = self.rewriter.coverage_rule(log.group, log.method, log.template)
+            if rule and rule.service == entry.group:
+                groups = row.get("sade.environment_usage") or {}
+                envs = list(groups)
+                if sum(g["calls"] for g in groups.values()) != calls or not envs:
+                    envs.append(None)
+                for env in envs:
+                    self.gateway_witnesses[id(rule), log.group, env] = rule
         self._attach(entry, calls, row.get("sade.status_counts") or {}, row.get("sade.first_seen"), row.get("sade.last_seen"), extras,
                      usage=entry.forwarded.setdefault(log.group, Usage()))
         via = (self.names.display(log.group), matched_by)
@@ -662,7 +688,7 @@ class InventoryBuilder:
                 traffic = self.gateway_traffic.get(log.group)
                 if traffic is not None:
                     traffic["declared_calls"] += calls
-            elif kind == "api":
+            elif kind == "api" or only_not_found_or_method_not_allowed(calls, row.get("sade.status_counts") or {}):
                 self._attach_log_only(log, calls, row.get("sade.status_counts") or {}, row.get("sade.first_seen"),
                                       row.get("sade.last_seen"), extras)
                 self._entry(log.group, log.method, log.path_key).gateway_probe = True
@@ -999,7 +1025,7 @@ class InventoryBuilder:
         elif entry.spec:
             template = entry.spec.full_path
         else:
-            template = entry.log_template
+            template = entry.deployment_template or entry.log_template
 
         if entry.usage.calls > 0:
             reason = "ok"
@@ -1083,8 +1109,13 @@ class InventoryBuilder:
     def build(self) -> Json:
         self.add_code()
         self.add_specs()
+        self.add_registered_routes()
         self.add_logs()
         self.add_gateway_answered()
+        # A registration can attribute log calls on its own; untouched deployment-only candidates
+        # are not additional source inventory rows.
+        self.entries = {k: e for k, e in self.entries.items()
+                        if not e.deployment_template or e.code or e.spec or e.has_log or e.forwarded}
         self._language_failed = self._language_failed_groups()
         for entry in self.entries.values():
             if entry.usage.calls == 0 and entry.forwarded:

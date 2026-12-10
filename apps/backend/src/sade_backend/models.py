@@ -23,7 +23,7 @@ from pydantic import (
 ApiStatus = Literal["documented", "not_in_spec", "shadow", "unknown"]
 Auth = Literal["declared", "not_declared", "unknown"]
 SensitiveState = Literal["analyzed", "not_analyzed", "value_unavailable"]
-UsageReason = Literal["ok", "no_logs_for_service", "not_called", "undetermined"]
+UsageReason = Literal["route_not_found", "gateway_not_called", "gateway_scope_incomplete", "ok", "no_logs_for_service", "not_called", "undetermined"]
 # undetermined: the logs cannot tell whether this API was called. same_name_repositories: several scanned repositories
 # declare this method and path under the service name the logs carry (reason undetermined).
 # language_analysis_failed: a language analysis of the repository failed (LANGUAGE_ANALYSIS_FAILED), so whether its code
@@ -125,7 +125,17 @@ class LogVia(Model):
     matched_by: Literal["route", "settings", "same_path_and_call", "gateway_answered"]
 
 
+class GatewayCoverage(Model):
+    gateway: str
+    path: str
+    environment: str | None
+    start: datetime | None
+    end: datetime | None
+    complete: bool
+
+
 class UsageSummary(Model):
+    gateway_coverage: list[GatewayCoverage] | None = None
     calls: int
     last_seen: datetime | None
     reason: UsageReason
@@ -442,7 +452,7 @@ def api_history(usage: dict[str, Any], stored: dict[str, Any] | None) -> dict[st
                   "last_called_at": usage.get("last_seen") if called else None}
     if stored.get("last_called_at"):
         last_call = "called"
-    elif usage.get("reason") in ("no_logs_for_service", "undetermined"):
+    elif usage.get("reason") in ("no_logs_for_service", "undetermined", "gateway_scope_incomplete", "gateway_not_called"):
         last_call = "unknown"
     else:
         last_call = "not_called"
@@ -871,6 +881,8 @@ class ApiListItem(ResponseWithDefaults):
     usage: UsageSummary = Field(validation_alias="sade.usage")
     # 11-27: an API-looking request a gateway answered itself that no code or spec declares (POST /api/graphql).
     # Rows written before read as false
+    observation_reason: Literal["only_404_405", "static_mount", "framework_doc", "unsupported_method", "static_file", "scanner_probe"] | None = Field(
+        default=None, validation_alias="sade.observation_reason")
     gateway_probe: bool = Field(default=False, validation_alias="sade.gateway_probe")
     history: ApiHistory  # ops.api_history: kept across mapping runs and after the stored logs are gone (#87)
     state: ApiState
@@ -937,6 +949,7 @@ class ApiFacets(Model):
     methods: list[FacetValue]
     usage: list[FacetValue]
     kinds: list[FacetValue]
+    observation_reasons: list[FacetValue] = Field(default_factory=list)
 
 
 # GET /sensitive/types, /sensitive/types/{label}
@@ -1037,6 +1050,7 @@ class AnalysisCounts(Model):
 
 
 class HiddenCounts(Model):
+    observation: int = 0
     """Stored rows the inventory list and the other counts leave out (GET /apis?kind= shows them)."""
 
     gateway_probe: int  # requests the gateway answered itself for a path no code or spec declares

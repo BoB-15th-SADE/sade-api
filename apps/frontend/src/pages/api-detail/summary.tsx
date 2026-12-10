@@ -15,6 +15,10 @@ import { Input } from '@/components/ui/input';
 import { codeFileUrl } from './code-link';
 import { AUTH_MODE, evidenceLocation } from './evidence';
 
+const viaLabels = {
+  gateway_answered: 'Gateway response', route: 'Forwarded by gateway route',
+  settings: 'Forwarded by routing settings', same_path_and_call: 'Matched by path and service call',
+} as const;
 const mono = 'font-mono';
 const WORD = { code: 'Code', spec: 'Spec', log: 'Log' } as const;
 
@@ -334,9 +338,16 @@ function Facts({ api, runId, narrow }: { api: ApiDetail; runId: string | null; n
         ? <a title={location} className={cn('underline decoration-input underline-offset-[3px] hover:decoration-foreground', mono)} href={fileUrl} target="_blank" rel="noreferrer noopener">{location}</a>
         : <span className={mono} title={location}>{location}</span> : <Dash why={code ? 'File not recorded' : 'Not in the code'} />}</Fact>
       <Fact icon={Activity} label="Calls">
-        {usage.reason === 'ok' || usage.reason === 'not_called'
-          ? <span className="tabular-nums">{usage.reason === 'ok' ? t(usage.calls === 1 ? '1 call' : '{n} calls', { n: usage.calls.toLocaleString('en-US') }) : t(USAGE_EMPTY.not_called.label)}</span>
+        {usage.reason === 'ok' || usage.reason === 'route_not_found' || usage.reason === 'not_called'
+          ? <span className="tabular-nums">{usage.reason !== 'not_called' ? t(usage.calls === 1 ? '1 call' : '{n} calls', { n: usage.calls.toLocaleString('en-US') }) : t(USAGE_EMPTY.not_called.label)}</span>
           : <Dash why={USAGE_EMPTY[usage.reason].hint} />}
+        {usage.reason === 'route_not_found' && <div>{t('Spec only · 404/405')}</div>}
+        {(usage.reason === 'gateway_scope_incomplete' || usage.reason === 'gateway_not_called') && <div>{t(USAGE_EMPTY[usage.reason].label)}</div>}
+        {api.log_via?.map(v => <div key={v.service + v.matched_by}>{t(viaLabels[v.matched_by])} · {v.service} · {t('{n} calls', { n: v.calls.toLocaleString('en-US') })}</div>)}
+        {usage.gateway_coverage?.map(c => <div key={[c.gateway, c.environment, c.path].join('/')}>
+          {c.gateway} · {c.path} · {c.environment ?? DASH} · {t(c.complete ? 'Coverage verified' : 'Gateway coverage incomplete')}
+          {c.start && c.end && <div>{c.start} – {c.end}</div>}
+        </div>)}
         {usage.last_seen && <span className="ml-2 text-[12.5px] text-muted-foreground">{t('Last call')} <Time value={usage.last_seen} why="Not recorded" /></span>}
       </Fact>
       <Fact icon={UserRound} label="Owners"><Owners api={api} runId={runId} /></Fact>

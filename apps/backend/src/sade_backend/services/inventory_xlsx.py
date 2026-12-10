@@ -101,7 +101,7 @@ def _sheet(header: tuple[str, ...], rows: list[list[str | int | None]], styles: 
     )
 
 
-def _summary_sheet(payloads: list[Mapping[str, Any]], lang: Lang, priority_version: str | None) -> str:
+def _summary_sheet(payloads: list[Mapping[str, Any]], lang: Lang, priority_version: str | None, observations: int = 0) -> str:
     """Two small tables: APIs per grade, then the missing data and how many APIs it could change."""
     w = inventory_priority.SUMMARY_WORDS[lang]
     s = inventory_priority.summary(payloads, lang, priority_version)
@@ -128,6 +128,9 @@ def _summary_sheet(payloads: list[Mapping[str, Any]], lang: Lang, priority_versi
         [(w["highest"], _NOTE)],
         [(w["calls"], _NOTE)],
     ]
+    if observations:
+        lines.append([("Other observations" if lang == "en" else "기타 관측", _BOLD), (None, _TEXT),
+                      (observations, _BOLD_NUMBER)])
     tall = ' ht="26" customHeight="1"'  # the title row
     body = "".join(
         f'<row r="{n}"{tall if n == 1 else ""}>'
@@ -192,7 +195,15 @@ _STYLES = (
 def render(payloads: Iterable[Mapping[str, Any]], lang: Lang = "en", utc_offset: int = 0,
            *, priority_version: str | None = None) -> bytes:
     """The workbook bytes. It opens on the Summary; the Priority rows go by grade, the Inventory keeps the order given."""
-    payloads = list(payloads)
+    inventory_rows, observations = [], []
+    for payload in payloads:
+        kind = payload.get("sade.row_kind")
+        if kind == "observation" or (kind is None and payload.get("sade.observation_reason")
+                                      and not payload.get("sade.external_target")):
+            observations.append(payload)
+        else:
+            inventory_rows.append(payload)
+    payloads = inventory_rows
     header = inventory_csv.HEADER[lang]
     rows = [inventory_csv.values(p, lang, utc_offset) for p in payloads]
     p_header = inventory_priority.HEADER[lang]
@@ -203,6 +214,9 @@ def render(payloads: Iterable[Mapping[str, Any]], lang: Lang = "en", utc_offset:
         (inventory_priority.SHEET_NAME[lang], "sheet2.xml", "rId3", (len(p_header), len(p_rows))),
         (SHEET_NAME[lang], "sheet1.xml", "rId1", (len(header), len(rows))),
     ]
+    if observations:
+        tabs.append(("Other observations" if lang == "en" else "기타 관측", "sheet4.xml", "rId5",
+                     (len(header) + 1, len(observations))))
     sheet_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
     files = {
         "[Content_Types].xml": (
@@ -243,8 +257,22 @@ def render(payloads: Iterable[Mapping[str, Any]], lang: Lang = "en", utc_offset:
         "xl/worksheets/sheet2.xml": _sheet(p_header, p_rows, _styles(
             inventory_priority.HEADER["en"], inventory_priority.CHECK_COLUMNS, inventory_priority.NUMBER_COLUMNS,
             inventory_priority.GRADE_COLUMN)),
-        "xl/worksheets/sheet3.xml": _summary_sheet(payloads, lang, priority_version),
+        "xl/worksheets/sheet3.xml": _summary_sheet(payloads, lang, priority_version, len(observations)),
     }
+    if observations:
+        reasons = {
+            "only_404_405": ("Only 404 or 405 responses", "404·405 응답만 관측"),
+            "unsupported_method": ("Unsupported method observed", "미지원 메서드 요청"),
+            "scanner_probe": ("Probe pattern observed", "탐색 패턴 요청"),
+            "static_file": ("Static file request", "정적 파일 요청"),
+            "static_mount": ("Static web content", "정적 웹 콘텐츠"),
+            "framework_doc": ("Framework documentation", "프레임워크 문서"),
+        }
+        other_rows = [[*inventory_csv.values(p, lang, utc_offset), reasons.get(p.get("sade.observation_reason"), ("—", "—"))[lang == "ko"]]
+                      for p in observations]
+        styles = _styles(inventory_csv.HEADER["en"], inventory_csv.CHECK_COLUMNS, inventory_csv.NUMBER_COLUMNS)
+        files["xl/worksheets/sheet4.xml"] = _sheet((*header, "Reason" if lang == "en" else "분류 근거"),
+                                                  other_rows, [*styles, _TEXT])
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name, text in files.items():

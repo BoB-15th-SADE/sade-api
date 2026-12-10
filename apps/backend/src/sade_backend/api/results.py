@@ -1,6 +1,7 @@
 """Result APIs: GET /status, /apis, /apis/{api_ref}, /services, /flow, /flow/explore (api.md 3장)."""
 
 import logging
+from dataclasses import replace
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -67,12 +68,12 @@ _EXTERNAL_PATTERN = r"^(public|none|unknown)(,(public|none|unknown))*$"
 _EXPOSURE_PATTERN = r"^(public|partner|internal|unknown)(,(public|partner|internal|unknown))*$"
 _AUTH_PATTERN = r"^(required|none|mismatch|unknown)(,(required|none|mismatch|unknown))*$"
 # `*` = any method (mapping_rules.md 3장: a code route without a method keeps `*`)
-_USAGE_PATTERN = r"^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$"
+_USAGE_PATTERN = r"^(ok|not_called|no_logs_for_service|undetermined|route_not_found|gateway_not_called|gateway_scope_incomplete)(,(ok|not_called|no_logs_for_service|undetermined|route_not_found|gateway_not_called|gateway_scope_incomplete))*$"
 _STATE_PATTERN = r"^(shadow|zombie|none)(,(shadow|zombie|none))*$"
 _METHOD_PATTERN = r"^([A-Za-z]+|\*)(,([A-Za-z]+|\*))*$"
 _PRIORITY_GRADE_PATTERN = r"^P[1-5](,P[1-5])*$"
 _PRIORITY_STATUS_PATTERN = r"^(evaluated|provisional|unassessed)(,(evaluated|provisional|unassessed))*$"
-_KIND_PATTERN = r"^(api|gateway_probe|external_target)(,(api|gateway_probe|external_target))*$"
+_KIND_PATTERN = r"^(api|gateway_probe|external_target|observation)(,(api|gateway_probe|external_target|observation))*$"
 
 
 def _run_or_404(conn: psycopg.Connection, run_id: str | None) -> Run | None:
@@ -302,7 +303,7 @@ def _api_filters(
                                                 description="Stored evaluation statuses, comma separated (OR)")] = None,
     kind: Annotated[str | None, Query(pattern=_KIND_PATTERN, max_length=200, description=(
         "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself"
-        " for a path no code or spec declares; external_target: calls to hosts outside our services"))] = None,
+        " for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests"))] = None,
 ) -> ApiFilters:
     """The inventory filters of a request: GET /apis and GET /apis/export read the same query (#119)."""
     for key in ("priority_grade", "priority_status", "kind"):
@@ -443,8 +444,11 @@ def export_apis(
     with db.connection() as conn:
         run = _run_or_404(conn, run_id)
         # with_history: the State column needs the history and the service's sources, as the list (12-06).
+        export_filters = filters
+        if file_format == "xlsx" and not filters.kind:
+            export_filters = replace(filters, kind=("api", "observation"))
         payloads = [results.with_history(row["payload"], row["history"], row["service_sources"])
-                    for row in results.all_apis(conn, run.run_id, filters, sort, run.priority_rule_version)] if run else []
+                    for row in results.all_apis(conn, run.run_id, export_filters, sort, run.priority_rule_version)] if run else []
         for payload in payloads:
             payload["sade.sources"] = read_sources(payload.get("sade.sources")).model_dump()
     name = (f"sade-inventory-{run.run_id}" if run else "sade-inventory") + f".{file_format}"

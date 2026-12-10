@@ -215,6 +215,9 @@ export function Sensitive({ labels, state }: { labels: string[]; state: Sensitiv
 
 // ---------- calls (usage.reason, mapping_rules.md 8장) ----------
 export const USAGE_EMPTY: Record<Exclude<ApiUsage['reason'], 'ok'>, { label: string; hint: string }> = {
+  route_not_found: { label: 'Spec only · 404/405', hint: 'Listed in the specification. Only 404 or 405 responses were observed.' },
+  gateway_not_called: { label: 'No calls at gateway', hint: 'No calls in the verified gateway observation window.' },
+  gateway_scope_incomplete: { label: 'Gateway coverage incomplete', hint: 'Gateway traffic was observed. Coverage for this route is incomplete.' },
   not_called: { label: 'Not Called', hint: 'This service has logs, but no call to this API.' },
   no_logs_for_service: { label: 'No Service Logs', hint: 'No logs for this service, so calls cannot be counted.' },
   undetermined: { label: 'Cannot Tell', hint: 'Several repositories declare this API under the service name the logs carry, so which one was called is unknown.' },
@@ -231,7 +234,7 @@ export function UsageState({ reason }: { reason: Exclude<ApiUsage['reason'], 'ok
 }
 
 export function Usage({ usage }: { usage: ApiUsage }) {
-  if (usage.reason !== 'ok') return <UsageState reason={usage.reason} />;
+  if (usage.reason !== 'ok' && usage.reason !== 'route_not_found') return <UsageState reason={usage.reason} />;
   return (
     <span className="inline-flex flex-col items-end">
       <span className="text-sm tabular-nums">{usage.calls.toLocaleString('en-US')}</span>

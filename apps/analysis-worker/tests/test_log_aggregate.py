@@ -524,11 +524,11 @@ def test_collapsed_apis_keep_labels_ips_and_filters_on_the_collapsed_key():
     assert api["sade.client_ips"] == {"ips": ["203.0.113.9"], "truncated": False}
 
 
-def test_probe_filter_runs_after_collapsing():
-    # A scanner trying 21 different .php names that all got 404: collapsed to /{id}.php, still a probe, left out.
+def test_probe_candidates_keep_their_counts_after_collapsing():
+    # A scanner trying 21 different .php names that all got 404: collapsed to /{id}.php, still available for the mapper to compare with declarations.
     rows = _ids("web", "GET", "", [f"x{v}.php" for v in SHORT], status="404")
     doc = aggregate.inventory("j", WINDOW, rows)
-    assert doc["sade.apis"] == []
+    assert sum(row["sade.calls"] for row in doc["sade.apis"]) == len(rows)
     # john.doe is a name, not a file: no type kept.
     assert aggregate.collapse("u", "GET", "/u/john.doe", {("u", "GET", ("", "u"))}) == "/u/{id}"
 

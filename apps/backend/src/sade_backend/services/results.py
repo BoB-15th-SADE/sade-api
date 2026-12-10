@@ -86,13 +86,15 @@ class ApiFilters:
 # result.inventory for Flow and API details, but the list and every count leave them out unless asked:
 # - gateway_probe: a request the gateway answered itself for a path no code or spec declares (a scanner probe);
 # - external_target: a call our services made to a host outside them (Flow's External edge reads these).
-ROW_KINDS = ("api", "gateway_probe", "external_target")
+ROW_KINDS = ("api", "gateway_probe", "external_target", "observation")
 HIDDEN_KINDS = ROW_KINDS[1:]
-_FLAG_SQL = {kind: f"COALESCE((payload ->> 'sade.{kind}')::boolean, false)" for kind in HIDDEN_KINDS}
+_FLAG_SQL = {kind: f"COALESCE((payload ->> 'sade.{kind}')::boolean, false)" for kind in ("gateway_probe", "external_target")}
+_FLAG_SQL["observation"] = "(payload ->> 'sade.observation_reason') IS NOT NULL"
 # One kind per row; a row that is both is an external target.
-ROW_KIND_SQL = (f"CASE WHEN {_FLAG_SQL['external_target']} THEN 'external_target'"
-                f" WHEN {_FLAG_SQL['gateway_probe']} THEN 'gateway_probe' ELSE 'api' END")
-LISTED_SQL = "NOT (" + " OR ".join(_FLAG_SQL.values()) + ")"
+ROW_KIND_SQL = (f"COALESCE(payload ->> 'sade.row_kind', CASE WHEN {_FLAG_SQL['external_target']} THEN 'external_target'"
+                f" WHEN {_FLAG_SQL['observation']} THEN 'observation'"
+                f" WHEN {_FLAG_SQL['gateway_probe']} THEN 'gateway_probe' ELSE 'api' END)")
+LISTED_SQL = f"({ROW_KIND_SQL} = 'api')"
 
 
 _LABELS_SQL = "COALESCE(payload -> 'sade.sensitive_labels', '[]'::jsonb)"
@@ -430,10 +432,13 @@ def api_facets(conn: psycopg.Connection, run_id: str) -> dict[str, list[dict[str
         " SELECT 'usage', payload -> 'sade.usage' ->> 'reason', count(*) FROM result.inventory"
         f"  WHERE run_id = %(run)s AND {LISTED_SQL} AND payload -> 'sade.usage' ->> 'reason' IS NOT NULL GROUP BY 2"
         " UNION ALL"
+        " SELECT 'observation_reasons', payload ->> 'sade.observation_reason', count(*) FROM result.inventory"
+        f" WHERE run_id = %(run)s AND {ROW_KIND_SQL} = 'observation' AND payload ->> 'sade.observation_reason' IS NOT NULL GROUP BY 2"
+        " UNION ALL"
         f" SELECT 'kinds', {ROW_KIND_SQL}, count(*) FROM result.inventory WHERE run_id = %(run)s GROUP BY 2",
         {"run": run_id},
     ).fetchall()
-    out: dict[str, list[dict[str, Any]]] = {"labels": [], "methods": [], "usage": [], "kinds": []}
+    out: dict[str, list[dict[str, Any]]] = {"labels": [], "methods": [], "usage": [], "kinds": [], "observation_reasons": []}
     for row in sorted(rows, key=lambda r: (-r["count"], r["value"])):
         out[row["kind"]].append({"value": row["value"], "count": row["count"]})
     return out
