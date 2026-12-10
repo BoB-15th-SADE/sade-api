@@ -659,6 +659,105 @@
             "additionalProperties": false
           }
         },
+        "service_target": {
+          "description": "Logical service stage, distinct from the resolved transport endpoint in edge.to. A listen-port candidate does not establish a shared runtime network or receiver API.",
+          "type": "object",
+          "properties": {
+            "resolution": {
+              "enum": [
+                "candidate",
+                "unresolved"
+              ]
+            },
+            "service": {
+              "type": "string",
+              "minLength": 1
+            },
+            "basis": {
+              "enum": [
+                "listen_port"
+              ]
+            },
+            "candidates": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 2,
+              "uniqueItems": true
+            },
+            "conditions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/source"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "resolution",
+            "conditions",
+            "evidence"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "resolution": {
+                    "const": "candidate"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "service",
+                  "basis"
+                ],
+                "not": {
+                  "required": [
+                    "candidates"
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "resolution": {
+                    "const": "unresolved"
+                  }
+                }
+              },
+              "then": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "service"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "basis"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
         "gateway_kind": {
           "type": "string",
           "minLength": 1

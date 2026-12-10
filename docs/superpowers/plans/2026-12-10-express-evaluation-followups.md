@@ -166,7 +166,7 @@ Keep scheme/host/port from proxy URLs through route rules and endpoint node iden
 
 - [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
 
-Verified: 11 new endpoint regressions, 111 related focused checks; spec and quality reviews approved. Whole suite: 4405 passed, 167 skipped, 4 xfailed, 11 subtests passed. Express target scheme/full host/effective port survives to a distinct transport node; malformed addresses and incomplete HTTPS options stay skipped, credentials stay out of routing diagnostics. Service/network and receiver proof are explicitly deferred to Tasks 12/13. Frozen gold75 and old-run1765 tree hashes are unchanged.
+Commit: `824891f`. Verified: 11 new endpoint regressions, 111 related focused checks; spec and quality reviews approved. Whole suite: 4405 passed, 167 skipped, 4 xfailed, 11 subtests passed. Express target scheme/full host/effective port survives to a distinct transport node; malformed addresses and incomplete HTTPS options stay skipped, credentials stay out of routing diagnostics. Service/network and receiver proof are explicitly deferred to Tasks 12/13. Frozen gold75 and old-run1765 tree hashes are unchanged.
 
 ### 12. 프록시 서비스 연결
 
@@ -176,7 +176,13 @@ Verified: 11 new endpoint regressions, 111 related focused checks; spec and qual
 
 Match a proxy address to actual listen/config/deployment evidence with service-local port and network scope. Same localhost alone is insufficient; conflicting or absent port evidence remains ambiguous. Reuse existing target and routing rules.
 
-- [ ] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+- [x] 12a — `feat: Express listen 근거로 프록시 서비스 후보 표시`: selected startup app.listen address evidence and explicitly conditional localhost service candidates; transport endpoint preserved.
+
+12a verified: 14 new public regressions and 128 related focused checks; spec review independently passed 152 checks, quality review approved. Whole suite: 4419 passed, 167 skipped, 4 xfailed, 11 subtests passed. Only explicit top-level straight-line selected-entry listen calls are currently supported; actual source startup functions are reserved for 12c. One synthetic unit expectation intentionally changes name-only EXPOSED to UNKNOWN. Frozen gold75/oldrun1765 tree hashes unchanged.
+
+- [ ] 12b — `feat: 프록시 목적지와 서비스 포트 근거 연결`: confirm only when Compose network/address/port and compatible listener evidence agree.
+- [ ] 12c — `feat: 선택된 Express 시작 함수의 listen 근거 추적`: preserve actual active source-call ancestry for straight-line startup functions only; conditional/opaque callbacks remain unsupported.
+- [ ] Spec/quality review and appropriate tests for each subcommit; whole suite after shared evaluator changes and final Task 13 changes, without repeating stable gates unnecessarily.
 
 ### 13. 최종 수신 API
 

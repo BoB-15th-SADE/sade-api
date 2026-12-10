@@ -354,6 +354,9 @@ class Evaluator:
         self.nest_apps = []
         self.started_nest_apps = set()
         self.listening_apps = set()
+        self.listen_sites = []        # actual Express app.listen arguments on a selected startup path
+        self.modified_listen_apps = set()
+        self.startup_entry = None
         self.entry_exports = set()
         self.source_startup = False
         self.collect_startup = False
@@ -372,6 +375,7 @@ class Evaluator:
                 if self.budget_hit:
                     break
                 self.entry_directory = working_directory
+                self.startup_entry = rel
                 if self.entry_directory is None and is_package_entry:
                     pkg = self.ix.package_of(rel)
                     profile, source = self.env_values.get(pkg, {}).get('NODE_ENV', (None, {}))
@@ -384,6 +388,7 @@ class Evaluator:
                         self.collect_entry_export(rel)
                     except BudgetExceeded:
                         self.budget_hit = True
+            self.startup_entry = None
             # A Nest package whose entry starts its applications in other processes (fork / worker threads of a
             # computed path) leaves no NestFactory.create on the startup path: each file that creates one is its
             # own entry, read the same way.
@@ -2455,6 +2460,11 @@ class Evaluator:
         if target is None: return
         if target.type in ('member_expression', 'subscript_expression'):
             base = self.ev(target.child_by_field_name('object'), ctx)
+            if isinstance(base, RouterV):
+                prop = (text(target.child_by_field_name('property'), ctx.file.src) if target.type == 'member_expression'
+                        else string_value(target.child_by_field_name('index'), ctx.file.src))
+                if prop in {'listen', None}:
+                    self.modified_listen_apps.add(base.router.key)
             if isinstance(base, ModuleV):
                 prop = (text(target.child_by_field_name('property'), ctx.file.src) if target.type == 'member_expression'
                         else string_value(target.child_by_field_name('index'), ctx.file.src))
@@ -2500,6 +2510,8 @@ class Evaluator:
             elif isinstance(base, CallV) and prop in ('parse', 'parseAsync'):
                 self.overwritten_parse_methods.add((base.file.rel, base.node.id, prop))
             target = self.deref(base)
+            if isinstance(target, RouterV) and prop in {'listen', None}:
+                self.modified_listen_apps.add(target.router.key)
             if isinstance(target, ExtV) and (target.module, target.path) == ('passport', ()) and prop in {
                     'authenticate', 'use', 'unuse', None}:
                 self.passport_registrations.setdefault(target.package, {})[None] = {}
@@ -2525,6 +2537,13 @@ class Evaluator:
     # ---------- framework calls ----------
     def ext_call(self, callee, node, args, ctx):
         mod, path = callee.module, callee.path
+        if (mod, path) == ('global', ('Object', 'assign')) and args:
+            receiver = self.deref(self.ev(args[0], ctx))
+            if isinstance(receiver, RouterV):
+                for arg in args[1:]:
+                    keys = self.object_keys(self.deref(self.ev(arg, ctx)))
+                    if keys is None or 'listen' in keys:
+                        self.modified_listen_apps.add(receiver.router.key)
         if mod == 'passport' and path in {('use',), ('unuse',)}:
             from .passport_strategies import observe
             observe(self, callee, node, args, ctx)
@@ -2687,6 +2706,9 @@ class Evaluator:
         if method in ('listen', 'set', 'enable', 'disable', 'engine', 'disable'):
             if method == 'listen' and self.collect_startup:
                 self.listening_apps.add(router.key)
+                if self.from_entry and router.framework == 'express' and router.kind == 'app':
+                    self.listen_sites.append((router, self.arg_values(args, ctx), ctx.file, node, ctx.conditions,
+                                              self.startup_entry))
             self.side_effect_args(args, ctx, None)
             return RouterV(router) if method != 'listen' else Unknown('server')
         return MemberV(RouterV(router), method, node)

@@ -82,6 +82,8 @@ def _route_edge(rule: dict, nodes: dict[str, dict], route_map: dict) -> dict:
     route = {"match": match_value, "rewrite": flow_rewrite(rule.get("rewrite")), "payload_passthrough": rule.get("payload_passthrough"),
              "gateway_kind": first["kind"], **{key: first[key] for key in ROUTE_KEYS if key in first},
              **({"conditions": rule["conditions"]} if rule.get("conditions") else {})}
+    if rule.get('service_target'):
+        route['service_target'] = rule['service_target']
     if match_value:
         edge_scope, why = edge_of(gateway, rule, route_map["gateways"], route_map["catalog"])
         scope = "unknown"
@@ -150,6 +152,12 @@ def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, no
                                   {"routing_declaration_text": declaration} if declaration is not None else None,
                                   code_routes=code_routes)
     if extra:      # rules a language analyzer read from code (Express proxy middleware): same shape, same handling
+        from sade_code_worker.scan.routing.proxy_targets import local_service_target
+        for rule in extra.get('rules') or []:
+            if rule.get('target_endpoint'):
+                rule['service_target'] = local_service_target(rule, extra)
+                # A transport host (including a package name) is not proof of a logical service.
+                rule['target_service'] = None
         route_map["rules"] = [*route_map["rules"], *extra.get("rules", [])]
         route_map["skipped"] = [*(route_map.get("skipped") or []), *extra.get("skipped", [])]
     compose = analyze_compose(files)

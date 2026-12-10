@@ -13,12 +13,61 @@ target that is not static is not guessed: the rule is skipped with the reason (G
 import re
 from urllib.parse import urlsplit
 
-from sade_code_worker.scan.node.engine.node_eval import Const, Ctx, ExtV, ObjV
+from sade_code_worker.node_sources import launch_targets
+from sade_code_worker.scan.node.engine.node_eval import Const, Ctx, ExtV, FuncV, ObjV
 from sade_code_worker.scan.node.engine.node_index import line_of, string_value, text
 from sade_code_worker.scan.routing.gateway_routes import Rewrite
 
 KIND = "express-proxy"
 HPM = {"createProxyMiddleware", "legacyCreateProxyMiddleware", "proxy", "default"}
+
+
+def listener_facts(adapter):
+    """Only a direct top-level TCP listen in the selected entry, without preceding control flow."""
+    facts = []
+    for router, values, file, node, conditions, entry in adapter.ev.listen_sites:
+        if router.key in adapter.ev.modified_listen_apps or conditions or not values or len(values) > 3:
+            continue
+        statement = node.parent
+        if (file.rel != entry or statement is None or statement.type != 'expression_statement'
+                or statement.parent is None or statement.parent.type != 'program'):
+            continue
+        # shortcut: function and control-flow startup need a separate execution-path proof before becoming candidates.
+        if any(s.start_byte < statement.start_byte and s.type in {
+                'if_statement', 'switch_statement', 'try_statement', 'while_statement', 'do_statement',
+                'for_statement', 'for_in_statement', 'return_statement', 'throw_statement'}
+               for s in statement.parent.named_children):
+            continue
+        package = adapter.ix.package_of(router.site or router.file.rel)
+        entries = {rel for rel in adapter.ev.startup_entries if adapter.ix.package_of(rel) == package}
+        profile, source = adapter.ev.env_values.get(package, {}).get('NODE_ENV', (None, {}))
+        manifest = adapter.ix.packages.get(package) or {}
+        script = (manifest.get('scripts') or {}).get(profile)
+        if source.get('origin') == 'scan_request' and isinstance(script, str):
+            entries = {resolved for target in launch_targets({'scripts': {'start': script}})
+                       if (resolved := adapter.ix.source_entry(package, target))}
+        if len(entries) != 1 or entry not in entries:
+            continue
+        port = adapter.ev.deref(values[0])
+        port = port.value if isinstance(port, Const) else None
+        if type(port) is str and len(port) <= 5 and port.isascii() and port.isdigit():
+            port = int(port)
+        if type(port) is not int or not 1 <= port <= 65535:
+            continue
+        bind = None
+        if len(values) > 1:
+            host = adapter.ev.deref(values[1])
+            if isinstance(host, Const) and isinstance(host.value, str):
+                bind = host.value
+            elif not isinstance(host, FuncV) or len(values) != 2:
+                continue
+        if len(values) == 3 and not isinstance(adapter.ev.deref(values[2]), FuncV):
+            continue
+        fact = {'service': adapter.service_of(router.site or router.file.rel), 'port': port, 'bind': bind,
+                'source': {'file': file.rel, 'line': line_of(node)}}
+        if fact not in facts:
+            facts.append(fact)
+    return facts
 
 
 def _major(manifest: dict, package: str) -> int | None:
