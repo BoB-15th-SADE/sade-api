@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 # One rule for log analysis and the Mapper, so API keys match (mapping_rules.md).
 from sade_common.paths import ID_SEGMENT
 from sade_analysis_worker.mapping.hosts import is_address
+from sade_analysis_worker.request_paths import PROBE_PATH, STATIC_PATH, is_probe as is_probe, is_static as is_static
 
 DB_PORTS = {5432: "postgresql", 3306: "mysql", 1521: "oracle", 1433: "mssql", 27017: "mongodb", 6379: "redis",
             9200: "elasticsearch", 9300: "elasticsearch", 9042: "cassandra", 11211: "memcached", 26257: "cockroachdb",
@@ -314,48 +315,6 @@ def inventory(job_id: str, window: dict, rows: list[dict], labels: list[dict] = 
     return {"sade.job_id": job_id, "sade.window": window, "sade.environment_usage_version": 1, "sade.apis": ordered}
 
 
-# Paths scanners try on every site: dot files (/.env, /.git/config), path traversal, server-side script and backup
-# extensions, WordPress, phpMyAdmin, CGI and appliance admin pages.
-PROBE_PATH = re.compile(
-    r"(^|/)\.[^/]|\.\.|\.(php\d?|asp|aspx|jsp|cgi|pl|bak|old|orig|sql|zip|tar|gz|tgz|rar|7z|ini|conf|cfg|swp|log)$"
-    r"|(^|/)(wp-[^/]*|wordpress|phpmyadmin|pma|cgi-bin|xmlrpc|boaform|hnap1|server-status|solr|console)(/|$)",
-    re.IGNORECASE)
-
-
-# Files a web server hands out as they are: not APIs (the frontend's images, styles and scripts).
-STATIC_PATH = re.compile(
-    r"\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|bmp|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|pdf|txt)$",
-    re.IGNORECASE)
-
-
-# A file served per record (/invoices/{id}.pdf) or under /api/ (/api/export/users.txt) is a download API: it can
-# carry personal data, so it stays.
-API_SEGMENT = re.compile(r"(^|/)api(/|$)", re.IGNORECASE)
-
-
-def is_static(api: dict) -> bool:
-    """A static file served as it is (STATIC_PATH, GET or HEAD): not an API. Not when the path has {id} or /api/."""
-    template = api["sade.path_template"]
-    if "{" in template or API_SEGMENT.search(template):
-        return False
-    return api["http.request.method"] in ("GET", "HEAD") and bool(STATIC_PATH.search(template))
-
-
-# Answers a scanner's probe gets from a site without that file. Any other answer (2xx, a redirect such as a JSP
-# login's POST → 302, 401 or 403 of a page behind a login, 5xx) means something is there.
-PROBE_MISSES = {400, 404, 405}
-
-
-def is_probe(api: dict) -> bool:
-    """A scanner's probe, not an API: a probe path (PROBE_PATH) that only ever got 400, 404 or 405. Probes that got
-    any other answer (a 200 on /.env, a 302 or 401 on /login.jsp, a 500 on /wp-login.php) stay. Without status
-    codes it stays."""
-    statuses = [int(s) for s in api["sade.status_counts"] if s.isdigit()]
-    if not statuses or len(statuses) != len(api["sade.status_counts"]) or any(s not in PROBE_MISSES for s in statuses):
-        return False
-    return bool(PROBE_PATH.search(api["sade.path_template"]))
-
-
 # ── Requests a gateway answered itself (run.BASE `answered`) ──
 # nginx in front of an app logs its own web pages, static files, redirects (http → https), error answers it gave
 # without passing the request on (a 503 while it waits for a certificate, a 429 from its rate limit) and scanners'
@@ -551,13 +510,26 @@ def flow(job_id: str, window: dict, hosts: list[dict], egress: list[dict], spans
         else:
             add(r["src"], r["dst"], "service", int(r["n"]))
 
-    targets = {dst for (_, dst, to_type) in calls if to_type == "service"}
+    paired = {}
+    for r in proxies:
+        paired[r["dst"]] = paired.get(r["dst"], 0) + int(r.get("paired_traced") or 0)
+    incoming = {}
+    for (_, dst, kind), edge in calls.items():
+        if kind == "service":
+            incoming[dst] = incoming.get(dst, 0) + edge["count"]
+    traced_incoming = {}
+    untraced = {}
     clients = {}
     for r in entries:
         if r["svc"] in databases:
             continue
-        root = (r["has_trace"] and not r["has_parent"]) or (not r["has_trace"] and r["svc"] not in targets)
-        if not root:
+        if not r["has_trace"] and r["svc"] in incoming:
+            untraced[r["svc"]] = untraced.get(r["svc"], 0) + int(r["n"])
+            continue
+        if r["has_trace"] and (r["has_parent"] or int(r.get("forwarded") or 0)):
+            traced_incoming[r["svc"]] = traced_incoming.get(r["svc"], 0) + int(r["n"])
+            continue
+        if int(r.get("behind_gateway") or 0):
             continue
         entry = clients.setdefault(r["svc"], {"to": r["svc"], "ips": set(), "count": 0,
                                              "ip_counts": {}, "unattributed_count": 0})
@@ -574,13 +546,26 @@ def flow(job_id: str, window: dict, hosts: list[dict], egress: list[dict], spans
             entry["unattributed_count"] += count
         else:
             entry["ip_counts"][ip] = entry["ip_counts"].get(ip, 0) + count
+    # Counts share a window, but individual untraced ingress and egress cannot be paired by IP.
+    for svc, received in untraced.items():
+        # Proxy pairs and traced recipients can describe the same calls.
+        explained = max(traced_incoming.get(svc, 0), paired.get(svc, 0))
+        residual = received - max(0, incoming[svc] - explained)
+        if residual <= 0:
+            continue
+        entry = clients.setdefault(svc, {"to": svc, "ips": set(), "count": 0,
+                                         "ip_counts": {}, "unattributed_count": 0})
+        entry["count"] += residual
+        entry["unattributed_count"] += residual
+        entry["estimated_count"] = residual
     client_rows = []
     for entry in sorted(clients.values(), key=lambda e: -e["count"]):
         origins = sorted(entry["ip_counts"].items())
         client_rows.append({"to": entry["to"], "ips": sorted(entry["ips"])[:MAX_IPS], "count": entry["count"],
                             "ip_counts": [{"ip": ip, "count": n} for ip, n in origins],
                             "ip_counts_complete": True,
-                            "unattributed_count": entry["unattributed_count"]})
+                            "unattributed_count": entry["unattributed_count"],
+                            **({"estimated_count": entry["estimated_count"]} if "estimated_count" in entry else {})})
 
     ordered = [{"from": "clients", "to": c["to"], "to_type": "service", "count": c["count"]} for c in client_rows]
     ordered += sorted(calls.values(), key=lambda c: (-c["count"], c["from"], c["to"]))

@@ -3,6 +3,7 @@ import { API_STATUSES, AUTH_SUMMARIES, EXTERNALS, type BaseUrl } from '../../api
 import { API_DETAILS, authSummaryOf } from '../../mocks/data';
 import { ACCESS_SCOPE, AUTH, baseUrlLook, callsLook, DASH, EXPOSURE_FROM, EXPOSURE_TAG, listLook, METHOD_CLASS, pathPieces, sensitiveLook, SENSITIVE_EMPTY, STATUS, type Look } from './display';
 import { nextSort, PAGE_SIZE, readInventoryParams } from './params';
+import { stateNote } from './state';
 import { inventoryWords } from './words';
 
 describe('Inventory words in Korean (11-11)', () => {
@@ -67,6 +68,14 @@ describe('Inventory display rules (api.md 3장 v1.6 화면 표기)', () => {
     const failed = callsLook({ calls: 3, last_seen: null, reason: 'ok', undetermined: 'language_analysis_failed' });
     expect(failed.text).toBe('3');
     expect(failed.hint).toMatch(/code analysis of this repository failed/);
+  });
+
+  it('keeps observed 404/405 attempts visible without inferring Zombie', () => {
+    const usage = { calls: 7, last_seen: null, reason: 'route_not_found' as const };
+    expect(callsLook(usage)).toMatchObject({ text: '7', hint: 'Listed in the specification. Only 404 or 405 responses were observed.' });
+    const note = stateNote({ state: { value: null, scope_status: 'unconfirmed', missing: ['code'], days: null, basis: true },
+      sources: { spec: true, code: false, log: true }, usage });
+    expect(note?.what).toEqual([['Not in the code'], ['Only 404 or 405 responses were observed.']]);
   });
 
   it('keeps two Sensitive labels and one Base URL, and counts the rest', () => {

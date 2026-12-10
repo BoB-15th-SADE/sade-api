@@ -205,57 +205,58 @@ transforms:
       \ = res\n}\n\nif out.\"http.request.method\" == null && out.\"url.path\" ==\
       \ null && out.\"destination.address\" == null && out.\"trace.id\" == null &&\
       \ out.\"span.id\" == null && out.\"sade.traceparent\" == null { abort \"not_http\"\
-      \ }\n\n# sade.detections: sensitive rules sha256:10fe92cb73dc963c (sade_common.sensitive;\
+      \ }\n\n# sade.detections: sensitive rules sha256:ab4a58dbcbe3e933 (sade_common.sensitive;\
       \ log_detection.vrl_lines, as CSV uploads)\nfound = {}\ndnames = {\"accesstoken\"\
       : [\"access_token\"], \"accountno\": [\"account_number\"], \"accountnumber\"\
       : [\"account_number\"], \"acctno\": [\"account_number\"], \"acctnumber\": [\"\
       account_number\"], \"addr\": [\"address\"], \"address\": [\"address\"], \"alienregistrationnumber\"\
       : [\"foreign_id\"], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"\
-      ], \"aspnetsessionid\": [\"session_cookie\"], \"bankaccount\": [\"account_number\"\
-      ], \"bankaccountnumber\": [\"account_number\"], \"bearertoken\": [\"access_token\"\
-      ], \"birthdate\": [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\"\
-      : [\"birth_date\"], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"\
-      ], \"ci\": [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"\
-      clientsecret\": [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\"\
-      : [\"ci\"], \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"\
-      ], \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
-      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
-      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
-      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
-      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
-      ], \"detailaddr\": [\"address\"], \"detailaddress\": [\"address\"], \"di\":\
-      \ [\"di\"], \"dival\": [\"di\"], \"dob\": [\"birth_date\"], \"driverlicense\"\
-      : [\"driver_license\"], \"driverlicenseno\": [\"driver_license\"], \"driverlicensenumber\"\
-      : [\"driver_license\"], \"drivinglicensenumber\": [\"driver_license\"], \"dupinfo\"\
-      : [\"di\"], \"duplicationinfo\": [\"di\"], \"duplicationinformation\": [\"di\"\
-      ], \"email\": [\"email\"], \"emailaddress\": [\"email\"], \"emladdr\": [\"email\"\
-      ], \"familyname\": [\"name\"], \"fgnregno\": [\"foreign_id\"], \"firstname\"\
-      : [\"name\"], \"foreignerno\": [\"foreign_id\"], \"foreignerregistrationnumber\"\
-      : [\"foreign_id\"], \"foreignid\": [\"foreign_id\"], \"foreignregistrationnumber\"\
-      : [\"foreign_id\"], \"frn\": [\"foreign_id\"], \"fromaccount\": [\"account_number\"\
-      ], \"fullname\": [\"name\"], \"givenname\": [\"name\"], \"homeaddr\": [\"address\"\
-      ], \"homeaddress\": [\"address\"], \"hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"\
-      ], \"jsessionid\": [\"session_cookie\"], \"jumin\": [\"rrn\"], \"juminno\":\
-      \ [\"rrn\"], \"lastname\": [\"name\"], \"mobile\": [\"phone\"], \"mobileno\"\
-      : [\"phone\"], \"mobilenumber\": [\"phone\"], \"name\": [\"name\"], \"pan\"\
-      : [\"card_number\"], \"passport\": [\"passport\"], \"passportno\": [\"passport\"\
-      ], \"passportnumber\": [\"passport\"], \"passwd\": [\"password\"], \"password\"\
-      : [\"password\"], \"personname\": [\"name\"], \"phone\": [\"phone\"], \"phonenumber\"\
-      : [\"phone\"], \"phpsessid\": [\"session_cookie\"], \"postaladdress\": [\"address\"\
-      ], \"primaryaccountnumber\": [\"card_number\"], \"privatekey\": [\"secret\"\
-      ], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"], \"receiverdetailaddress\"\
-      : [\"address\"], \"receivername\": [\"name\"], \"receiverphone\": [\"phone\"\
-      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
-      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
-      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
-      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
-      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
-      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
-      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
-      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
-      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
-      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\nfor_each([out.\"http.request.body.content\"\
-      , out.\"http.response.body.content\"]) -> |_b, dbody| {\n  dtext = if is_string(dbody)\
+      ], \"aspnetsessionid\": [\"session_cookie\"], \"authtoken\": [\"access_token\"\
+      ], \"bankaccount\": [\"account_number\"], \"bankaccountnumber\": [\"account_number\"\
+      ], \"bearertoken\": [\"access_token\"], \"birthdate\": [\"birth_date\"], \"\
+      birthday\": [\"birth_date\"], \"brthymd\": [\"birth_date\"], \"cardno\": [\"\
+      card_number\"], \"cardnumber\": [\"card_number\"], \"ci\": [\"ci\"], \"cival\"\
+      : [\"ci\"], \"clientapikey\": [\"api_key\"], \"clientsecret\": [\"secret\"],\
+      \ \"connectinginfo\": [\"ci\"], \"connectioninfo\": [\"ci\"], \"connectioninformation\"\
+      : [\"ci\"], \"connectsid\": [\"session_cookie\"], \"conninfo\": [\"ci\"], \"\
+      contactemail\": [\"email\"], \"contactno\": [\"phone\"], \"contactnumber\":\
+      \ [\"phone\"], \"creditcardno\": [\"card_number\"], \"creditcardnumber\": [\"\
+      card_number\"], \"custnm\": [\"name\"], \"customeremail\": [\"email\"], \"customername\"\
+      : [\"name\"], \"dateofbirth\": [\"birth_date\"], \"deliveryaddress\": [\"address\"\
+      ], \"depositaccount\": [\"account_number\"], \"detailaddr\": [\"address\"],\
+      \ \"detailaddress\": [\"address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"\
+      dob\": [\"birth_date\"], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\"\
+      : [\"driver_license\"], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\"\
+      : [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"receiverdetailaddress\": [\"address\"], \"receivername\": [\"name\"], \"\
+      receiverphone\": [\"phone\"], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\"\
+      : [\"refresh_token\"], \"residentno\": [\"rrn\"], \"residentregistrationnumber\"\
+      : [\"rrn\"], \"roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"\
+      secret\"], \"secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"\
+      ], \"sessionid\": [\"session_cookie\"], \"sessiontoken\": [\"session_cookie\"\
+      ], \"shippingaddress\": [\"address\"], \"signingkey\": [\"secret\"], \"signingsecret\"\
+      : [\"secret\"], \"tel\": [\"phone\"], \"telephone\": [\"phone\"], \"telephonenumber\"\
+      : [\"phone\"], \"telno\": [\"phone\"], \"toaccount\": [\"account_number\"],\
+      \ \"userci\": [\"ci\"], \"userdi\": [\"di\"], \"useremail\": [\"email\"], \"\
+      userpassword\": [\"password\"], \"withdrawalaccount\": [\"account_number\"],\
+      \ \"xapikey\": [\"api_key\"]}\nfor_each([out.\"http.request.body.content\",\
+      \ out.\"http.response.body.content\"]) -> |_b, dbody| {\n  dtext = if is_string(dbody)\
       \ { string!(dbody) } else { \"\" }\n  if strip_whitespace(dtext) != \"\" {\n\
       \    leaves = []\n    djson, derr = parse_json(dtext)\n    if derr == null &&\
       \ (is_object(djson) || is_array(djson)) {\n      for_each(parse_regex_all!(encode_json(djson),\
@@ -328,63 +329,64 @@ transforms:
       : [\"account_number\"], \"acctnumber\": [\"account_number\"], \"addr\": [\"\
       address\"], \"address\": [\"address\"], \"alienregistrationnumber\": [\"foreign_id\"\
       ], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"], \"aspnetsessionid\"\
-      : [\"session_cookie\"], \"bankaccount\": [\"account_number\"], \"bankaccountnumber\"\
-      : [\"account_number\"], \"bearertoken\": [\"access_token\"], \"birthdate\":\
-      \ [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\": [\"birth_date\"\
-      ], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"], \"ci\"\
-      : [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"clientsecret\"\
-      : [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\": [\"ci\"],\
-      \ \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"],\
-      \ \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
-      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
-      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
-      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
-      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
-      ], \"detailaddr\": [\"address\"], \"detailaddress\": [\"address\"], \"di\":\
-      \ [\"di\"], \"dival\": [\"di\"], \"dob\": [\"birth_date\"], \"driverlicense\"\
-      : [\"driver_license\"], \"driverlicenseno\": [\"driver_license\"], \"driverlicensenumber\"\
-      : [\"driver_license\"], \"drivinglicensenumber\": [\"driver_license\"], \"dupinfo\"\
-      : [\"di\"], \"duplicationinfo\": [\"di\"], \"duplicationinformation\": [\"di\"\
-      ], \"email\": [\"email\"], \"emailaddress\": [\"email\"], \"emladdr\": [\"email\"\
-      ], \"familyname\": [\"name\"], \"fgnregno\": [\"foreign_id\"], \"firstname\"\
-      : [\"name\"], \"foreignerno\": [\"foreign_id\"], \"foreignerregistrationnumber\"\
-      : [\"foreign_id\"], \"foreignid\": [\"foreign_id\"], \"foreignregistrationnumber\"\
-      : [\"foreign_id\"], \"frn\": [\"foreign_id\"], \"fromaccount\": [\"account_number\"\
-      ], \"fullname\": [\"name\"], \"givenname\": [\"name\"], \"homeaddr\": [\"address\"\
-      ], \"homeaddress\": [\"address\"], \"hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"\
-      ], \"jsessionid\": [\"session_cookie\"], \"jumin\": [\"rrn\"], \"juminno\":\
-      \ [\"rrn\"], \"lastname\": [\"name\"], \"mobile\": [\"phone\"], \"mobileno\"\
-      : [\"phone\"], \"mobilenumber\": [\"phone\"], \"name\": [\"name\"], \"pan\"\
-      : [\"card_number\"], \"passport\": [\"passport\"], \"passportno\": [\"passport\"\
-      ], \"passportnumber\": [\"passport\"], \"passwd\": [\"password\"], \"password\"\
-      : [\"password\"], \"personname\": [\"name\"], \"phone\": [\"phone\"], \"phonenumber\"\
-      : [\"phone\"], \"phpsessid\": [\"session_cookie\"], \"postaladdress\": [\"address\"\
-      ], \"primaryaccountnumber\": [\"card_number\"], \"privatekey\": [\"secret\"\
-      ], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"], \"receiverdetailaddress\"\
-      : [\"address\"], \"receivername\": [\"name\"], \"receiverphone\": [\"phone\"\
-      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
-      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
-      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
-      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
-      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
-      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
-      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
-      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
-      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
-      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\npcredentials = [\"access_token\"\
-      , \"api_key\", \"password\", \"refresh_token\", \"secret\", \"session_cookie\"\
-      ]\npscheme = \"unknown\"\npurl = to_string(out.\"url.path\") ?? \"\"\npbase\
-      \ = to_string(split(purl, \"?\")[0])\nppath = to_string(split(pbase, \"#\")[0])\n\
-      pquery = \"\"\nif contains(purl, \"?\") { pq = to_string(split(purl, \"?\")[1]);\
-      \ pquery = to_string(split(pq, \"#\")[0]) }\npurl_ok = true\nif match(purl,\
-      \ r'^[A-Za-z][A-Za-z0-9+.-]*://') {\n  pu, pe = parse_url(purl)\n  if pe ==\
-      \ null {\n    ppath = pu.path\n    if includes([\"http\", \"https\"], pu.scheme)\
-      \ { pscheme = pu.scheme }\n  } else { purl_ok = false }\n}\npexplicit = string(get(out,\
-      \ [\"url.scheme\"]) ?? null) ?? \"\"\nif includes([\"http\", \"https\"], pexplicit)\
-      \ {\n  pscheme = if pscheme == \"unknown\" || pscheme == pexplicit { pexplicit\
-      \ } else { \"unknown\" }\n}\npunits = []\nfor_each([\"request\", \"response\"\
-      ]) -> |_i, pd| {\n  pb = get(out, [\"http.\" + pd + \".body.content\"]) ?? null\n\
-      \  if pb != null {\n    pt = if is_string(pb) { string!(pb) } else { encode_json(pb)\
+      : [\"session_cookie\"], \"authtoken\": [\"access_token\"], \"bankaccount\":\
+      \ [\"account_number\"], \"bankaccountnumber\": [\"account_number\"], \"bearertoken\"\
+      : [\"access_token\"], \"birthdate\": [\"birth_date\"], \"birthday\": [\"birth_date\"\
+      ], \"brthymd\": [\"birth_date\"], \"cardno\": [\"card_number\"], \"cardnumber\"\
+      : [\"card_number\"], \"ci\": [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\"\
+      : [\"api_key\"], \"clientsecret\": [\"secret\"], \"connectinginfo\": [\"ci\"\
+      ], \"connectioninfo\": [\"ci\"], \"connectioninformation\": [\"ci\"], \"connectsid\"\
+      : [\"session_cookie\"], \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"\
+      ], \"contactno\": [\"phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\"\
+      : [\"card_number\"], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"\
+      name\"], \"customeremail\": [\"email\"], \"customername\": [\"name\"], \"dateofbirth\"\
+      : [\"birth_date\"], \"deliveryaddress\": [\"address\"], \"depositaccount\":\
+      \ [\"account_number\"], \"detailaddr\": [\"address\"], \"detailaddress\": [\"\
+      address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"dob\": [\"birth_date\"\
+      ], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\": [\"driver_license\"\
+      ], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\":\
+      \ [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"receiverdetailaddress\": [\"address\"], \"receivername\": [\"name\"], \"\
+      receiverphone\": [\"phone\"], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\"\
+      : [\"refresh_token\"], \"residentno\": [\"rrn\"], \"residentregistrationnumber\"\
+      : [\"rrn\"], \"roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"\
+      secret\"], \"secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"\
+      ], \"sessionid\": [\"session_cookie\"], \"sessiontoken\": [\"session_cookie\"\
+      ], \"shippingaddress\": [\"address\"], \"signingkey\": [\"secret\"], \"signingsecret\"\
+      : [\"secret\"], \"tel\": [\"phone\"], \"telephone\": [\"phone\"], \"telephonenumber\"\
+      : [\"phone\"], \"telno\": [\"phone\"], \"toaccount\": [\"account_number\"],\
+      \ \"userci\": [\"ci\"], \"userdi\": [\"di\"], \"useremail\": [\"email\"], \"\
+      userpassword\": [\"password\"], \"withdrawalaccount\": [\"account_number\"],\
+      \ \"xapikey\": [\"api_key\"]}\npcredentials = [\"access_token\", \"api_key\"\
+      , \"password\", \"refresh_token\", \"secret\", \"session_cookie\"]\npscheme\
+      \ = \"unknown\"\npurl = to_string(out.\"url.path\") ?? \"\"\npbase = to_string(split(purl,\
+      \ \"?\")[0])\nppath = to_string(split(pbase, \"#\")[0])\npquery = \"\"\nif contains(purl,\
+      \ \"?\") { pq = to_string(split(purl, \"?\")[1]); pquery = to_string(split(pq,\
+      \ \"#\")[0]) }\npurl_ok = true\nif match(purl, r'^[A-Za-z][A-Za-z0-9+.-]*://')\
+      \ {\n  pu, pe = parse_url(purl)\n  if pe == null {\n    ppath = pu.path\n  \
+      \  if includes([\"http\", \"https\"], pu.scheme) { pscheme = pu.scheme }\n \
+      \ } else { purl_ok = false }\n}\npexplicit = string(get(out, [\"url.scheme\"\
+      ]) ?? null) ?? \"\"\nif includes([\"http\", \"https\"], pexplicit) {\n  pscheme\
+      \ = if pscheme == \"unknown\" || pscheme == pexplicit { pexplicit } else { \"\
+      unknown\" }\n}\npunits = []\nfor_each([\"request\", \"response\"]) -> |_i, pd|\
+      \ {\n  pb = get(out, [\"http.\" + pd + \".body.content\"]) ?? null\n  if pb\
+      \ != null {\n    pt = if is_string(pb) { string!(pb) } else { encode_json(pb)\
       \ }\n    pj, perr = parse_json(pt)\n    structured = perr == null && (is_object(pj)\
       \ || is_array(pj))\n    pstate = if structured { \"complete\" } else { \"partial\"\
       \ }\n    pcov = set!(pcov, [pd + \"_body\"], pstate)\n    if structured {\n\
@@ -606,57 +608,58 @@ transforms:
       \ = res\n}\n\nif out.\"http.request.method\" == null && out.\"url.path\" ==\
       \ null && out.\"destination.address\" == null && out.\"trace.id\" == null &&\
       \ out.\"span.id\" == null && out.\"sade.traceparent\" == null { abort \"not_http\"\
-      \ }\n\n# sade.detections: sensitive rules sha256:10fe92cb73dc963c (sade_common.sensitive;\
+      \ }\n\n# sade.detections: sensitive rules sha256:ab4a58dbcbe3e933 (sade_common.sensitive;\
       \ log_detection.vrl_lines, as CSV uploads)\nfound = {}\ndnames = {\"accesstoken\"\
       : [\"access_token\"], \"accountno\": [\"account_number\"], \"accountnumber\"\
       : [\"account_number\"], \"acctno\": [\"account_number\"], \"acctnumber\": [\"\
       account_number\"], \"addr\": [\"address\"], \"address\": [\"address\"], \"alienregistrationnumber\"\
       : [\"foreign_id\"], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"\
-      ], \"aspnetsessionid\": [\"session_cookie\"], \"bankaccount\": [\"account_number\"\
-      ], \"bankaccountnumber\": [\"account_number\"], \"bearertoken\": [\"access_token\"\
-      ], \"birthdate\": [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\"\
-      : [\"birth_date\"], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"\
-      ], \"ci\": [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"\
-      clientsecret\": [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\"\
-      : [\"ci\"], \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"\
-      ], \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
-      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
-      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
-      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
-      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
-      ], \"detailaddr\": [\"address\"], \"detailaddress\": [\"address\"], \"di\":\
-      \ [\"di\"], \"dival\": [\"di\"], \"dob\": [\"birth_date\"], \"driverlicense\"\
-      : [\"driver_license\"], \"driverlicenseno\": [\"driver_license\"], \"driverlicensenumber\"\
-      : [\"driver_license\"], \"drivinglicensenumber\": [\"driver_license\"], \"dupinfo\"\
-      : [\"di\"], \"duplicationinfo\": [\"di\"], \"duplicationinformation\": [\"di\"\
-      ], \"email\": [\"email\"], \"emailaddress\": [\"email\"], \"emladdr\": [\"email\"\
-      ], \"familyname\": [\"name\"], \"fgnregno\": [\"foreign_id\"], \"firstname\"\
-      : [\"name\"], \"foreignerno\": [\"foreign_id\"], \"foreignerregistrationnumber\"\
-      : [\"foreign_id\"], \"foreignid\": [\"foreign_id\"], \"foreignregistrationnumber\"\
-      : [\"foreign_id\"], \"frn\": [\"foreign_id\"], \"fromaccount\": [\"account_number\"\
-      ], \"fullname\": [\"name\"], \"givenname\": [\"name\"], \"homeaddr\": [\"address\"\
-      ], \"homeaddress\": [\"address\"], \"hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"\
-      ], \"jsessionid\": [\"session_cookie\"], \"jumin\": [\"rrn\"], \"juminno\":\
-      \ [\"rrn\"], \"lastname\": [\"name\"], \"mobile\": [\"phone\"], \"mobileno\"\
-      : [\"phone\"], \"mobilenumber\": [\"phone\"], \"name\": [\"name\"], \"pan\"\
-      : [\"card_number\"], \"passport\": [\"passport\"], \"passportno\": [\"passport\"\
-      ], \"passportnumber\": [\"passport\"], \"passwd\": [\"password\"], \"password\"\
-      : [\"password\"], \"personname\": [\"name\"], \"phone\": [\"phone\"], \"phonenumber\"\
-      : [\"phone\"], \"phpsessid\": [\"session_cookie\"], \"postaladdress\": [\"address\"\
-      ], \"primaryaccountnumber\": [\"card_number\"], \"privatekey\": [\"secret\"\
-      ], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"], \"receiverdetailaddress\"\
-      : [\"address\"], \"receivername\": [\"name\"], \"receiverphone\": [\"phone\"\
-      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
-      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
-      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
-      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
-      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
-      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
-      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
-      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
-      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
-      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\nfor_each([out.\"http.request.body.content\"\
-      , out.\"http.response.body.content\"]) -> |_b, dbody| {\n  dtext = if is_string(dbody)\
+      ], \"aspnetsessionid\": [\"session_cookie\"], \"authtoken\": [\"access_token\"\
+      ], \"bankaccount\": [\"account_number\"], \"bankaccountnumber\": [\"account_number\"\
+      ], \"bearertoken\": [\"access_token\"], \"birthdate\": [\"birth_date\"], \"\
+      birthday\": [\"birth_date\"], \"brthymd\": [\"birth_date\"], \"cardno\": [\"\
+      card_number\"], \"cardnumber\": [\"card_number\"], \"ci\": [\"ci\"], \"cival\"\
+      : [\"ci\"], \"clientapikey\": [\"api_key\"], \"clientsecret\": [\"secret\"],\
+      \ \"connectinginfo\": [\"ci\"], \"connectioninfo\": [\"ci\"], \"connectioninformation\"\
+      : [\"ci\"], \"connectsid\": [\"session_cookie\"], \"conninfo\": [\"ci\"], \"\
+      contactemail\": [\"email\"], \"contactno\": [\"phone\"], \"contactnumber\":\
+      \ [\"phone\"], \"creditcardno\": [\"card_number\"], \"creditcardnumber\": [\"\
+      card_number\"], \"custnm\": [\"name\"], \"customeremail\": [\"email\"], \"customername\"\
+      : [\"name\"], \"dateofbirth\": [\"birth_date\"], \"deliveryaddress\": [\"address\"\
+      ], \"depositaccount\": [\"account_number\"], \"detailaddr\": [\"address\"],\
+      \ \"detailaddress\": [\"address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"\
+      dob\": [\"birth_date\"], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\"\
+      : [\"driver_license\"], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\"\
+      : [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"receiverdetailaddress\": [\"address\"], \"receivername\": [\"name\"], \"\
+      receiverphone\": [\"phone\"], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\"\
+      : [\"refresh_token\"], \"residentno\": [\"rrn\"], \"residentregistrationnumber\"\
+      : [\"rrn\"], \"roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"\
+      secret\"], \"secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"\
+      ], \"sessionid\": [\"session_cookie\"], \"sessiontoken\": [\"session_cookie\"\
+      ], \"shippingaddress\": [\"address\"], \"signingkey\": [\"secret\"], \"signingsecret\"\
+      : [\"secret\"], \"tel\": [\"phone\"], \"telephone\": [\"phone\"], \"telephonenumber\"\
+      : [\"phone\"], \"telno\": [\"phone\"], \"toaccount\": [\"account_number\"],\
+      \ \"userci\": [\"ci\"], \"userdi\": [\"di\"], \"useremail\": [\"email\"], \"\
+      userpassword\": [\"password\"], \"withdrawalaccount\": [\"account_number\"],\
+      \ \"xapikey\": [\"api_key\"]}\nfor_each([out.\"http.request.body.content\",\
+      \ out.\"http.response.body.content\"]) -> |_b, dbody| {\n  dtext = if is_string(dbody)\
       \ { string!(dbody) } else { \"\" }\n  if strip_whitespace(dtext) != \"\" {\n\
       \    leaves = []\n    djson, derr = parse_json(dtext)\n    if derr == null &&\
       \ (is_object(djson) || is_array(djson)) {\n      for_each(parse_regex_all!(encode_json(djson),\
@@ -729,63 +732,64 @@ transforms:
       : [\"account_number\"], \"acctnumber\": [\"account_number\"], \"addr\": [\"\
       address\"], \"address\": [\"address\"], \"alienregistrationnumber\": [\"foreign_id\"\
       ], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"], \"aspnetsessionid\"\
-      : [\"session_cookie\"], \"bankaccount\": [\"account_number\"], \"bankaccountnumber\"\
-      : [\"account_number\"], \"bearertoken\": [\"access_token\"], \"birthdate\":\
-      \ [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\": [\"birth_date\"\
-      ], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"], \"ci\"\
-      : [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"clientsecret\"\
-      : [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\": [\"ci\"],\
-      \ \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"],\
-      \ \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
-      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
-      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
-      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
-      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
-      ], \"detailaddr\": [\"address\"], \"detailaddress\": [\"address\"], \"di\":\
-      \ [\"di\"], \"dival\": [\"di\"], \"dob\": [\"birth_date\"], \"driverlicense\"\
-      : [\"driver_license\"], \"driverlicenseno\": [\"driver_license\"], \"driverlicensenumber\"\
-      : [\"driver_license\"], \"drivinglicensenumber\": [\"driver_license\"], \"dupinfo\"\
-      : [\"di\"], \"duplicationinfo\": [\"di\"], \"duplicationinformation\": [\"di\"\
-      ], \"email\": [\"email\"], \"emailaddress\": [\"email\"], \"emladdr\": [\"email\"\
-      ], \"familyname\": [\"name\"], \"fgnregno\": [\"foreign_id\"], \"firstname\"\
-      : [\"name\"], \"foreignerno\": [\"foreign_id\"], \"foreignerregistrationnumber\"\
-      : [\"foreign_id\"], \"foreignid\": [\"foreign_id\"], \"foreignregistrationnumber\"\
-      : [\"foreign_id\"], \"frn\": [\"foreign_id\"], \"fromaccount\": [\"account_number\"\
-      ], \"fullname\": [\"name\"], \"givenname\": [\"name\"], \"homeaddr\": [\"address\"\
-      ], \"homeaddress\": [\"address\"], \"hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"\
-      ], \"jsessionid\": [\"session_cookie\"], \"jumin\": [\"rrn\"], \"juminno\":\
-      \ [\"rrn\"], \"lastname\": [\"name\"], \"mobile\": [\"phone\"], \"mobileno\"\
-      : [\"phone\"], \"mobilenumber\": [\"phone\"], \"name\": [\"name\"], \"pan\"\
-      : [\"card_number\"], \"passport\": [\"passport\"], \"passportno\": [\"passport\"\
-      ], \"passportnumber\": [\"passport\"], \"passwd\": [\"password\"], \"password\"\
-      : [\"password\"], \"personname\": [\"name\"], \"phone\": [\"phone\"], \"phonenumber\"\
-      : [\"phone\"], \"phpsessid\": [\"session_cookie\"], \"postaladdress\": [\"address\"\
-      ], \"primaryaccountnumber\": [\"card_number\"], \"privatekey\": [\"secret\"\
-      ], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"], \"receiverdetailaddress\"\
-      : [\"address\"], \"receivername\": [\"name\"], \"receiverphone\": [\"phone\"\
-      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
-      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
-      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
-      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
-      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
-      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
-      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
-      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
-      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
-      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\npcredentials = [\"access_token\"\
-      , \"api_key\", \"password\", \"refresh_token\", \"secret\", \"session_cookie\"\
-      ]\npscheme = \"unknown\"\npurl = to_string(out.\"url.path\") ?? \"\"\npbase\
-      \ = to_string(split(purl, \"?\")[0])\nppath = to_string(split(pbase, \"#\")[0])\n\
-      pquery = \"\"\nif contains(purl, \"?\") { pq = to_string(split(purl, \"?\")[1]);\
-      \ pquery = to_string(split(pq, \"#\")[0]) }\npurl_ok = true\nif match(purl,\
-      \ r'^[A-Za-z][A-Za-z0-9+.-]*://') {\n  pu, pe = parse_url(purl)\n  if pe ==\
-      \ null {\n    ppath = pu.path\n    if includes([\"http\", \"https\"], pu.scheme)\
-      \ { pscheme = pu.scheme }\n  } else { purl_ok = false }\n}\npexplicit = string(get(out,\
-      \ [\"url.scheme\"]) ?? null) ?? \"\"\nif includes([\"http\", \"https\"], pexplicit)\
-      \ {\n  pscheme = if pscheme == \"unknown\" || pscheme == pexplicit { pexplicit\
-      \ } else { \"unknown\" }\n}\npunits = []\nfor_each([\"request\", \"response\"\
-      ]) -> |_i, pd| {\n  pb = get(out, [\"http.\" + pd + \".body.content\"]) ?? null\n\
-      \  if pb != null {\n    pt = if is_string(pb) { string!(pb) } else { encode_json(pb)\
+      : [\"session_cookie\"], \"authtoken\": [\"access_token\"], \"bankaccount\":\
+      \ [\"account_number\"], \"bankaccountnumber\": [\"account_number\"], \"bearertoken\"\
+      : [\"access_token\"], \"birthdate\": [\"birth_date\"], \"birthday\": [\"birth_date\"\
+      ], \"brthymd\": [\"birth_date\"], \"cardno\": [\"card_number\"], \"cardnumber\"\
+      : [\"card_number\"], \"ci\": [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\"\
+      : [\"api_key\"], \"clientsecret\": [\"secret\"], \"connectinginfo\": [\"ci\"\
+      ], \"connectioninfo\": [\"ci\"], \"connectioninformation\": [\"ci\"], \"connectsid\"\
+      : [\"session_cookie\"], \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"\
+      ], \"contactno\": [\"phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\"\
+      : [\"card_number\"], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"\
+      name\"], \"customeremail\": [\"email\"], \"customername\": [\"name\"], \"dateofbirth\"\
+      : [\"birth_date\"], \"deliveryaddress\": [\"address\"], \"depositaccount\":\
+      \ [\"account_number\"], \"detailaddr\": [\"address\"], \"detailaddress\": [\"\
+      address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"dob\": [\"birth_date\"\
+      ], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\": [\"driver_license\"\
+      ], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\":\
+      \ [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"receiverdetailaddress\": [\"address\"], \"receivername\": [\"name\"], \"\
+      receiverphone\": [\"phone\"], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\"\
+      : [\"refresh_token\"], \"residentno\": [\"rrn\"], \"residentregistrationnumber\"\
+      : [\"rrn\"], \"roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"\
+      secret\"], \"secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"\
+      ], \"sessionid\": [\"session_cookie\"], \"sessiontoken\": [\"session_cookie\"\
+      ], \"shippingaddress\": [\"address\"], \"signingkey\": [\"secret\"], \"signingsecret\"\
+      : [\"secret\"], \"tel\": [\"phone\"], \"telephone\": [\"phone\"], \"telephonenumber\"\
+      : [\"phone\"], \"telno\": [\"phone\"], \"toaccount\": [\"account_number\"],\
+      \ \"userci\": [\"ci\"], \"userdi\": [\"di\"], \"useremail\": [\"email\"], \"\
+      userpassword\": [\"password\"], \"withdrawalaccount\": [\"account_number\"],\
+      \ \"xapikey\": [\"api_key\"]}\npcredentials = [\"access_token\", \"api_key\"\
+      , \"password\", \"refresh_token\", \"secret\", \"session_cookie\"]\npscheme\
+      \ = \"unknown\"\npurl = to_string(out.\"url.path\") ?? \"\"\npbase = to_string(split(purl,\
+      \ \"?\")[0])\nppath = to_string(split(pbase, \"#\")[0])\npquery = \"\"\nif contains(purl,\
+      \ \"?\") { pq = to_string(split(purl, \"?\")[1]); pquery = to_string(split(pq,\
+      \ \"#\")[0]) }\npurl_ok = true\nif match(purl, r'^[A-Za-z][A-Za-z0-9+.-]*://')\
+      \ {\n  pu, pe = parse_url(purl)\n  if pe == null {\n    ppath = pu.path\n  \
+      \  if includes([\"http\", \"https\"], pu.scheme) { pscheme = pu.scheme }\n \
+      \ } else { purl_ok = false }\n}\npexplicit = string(get(out, [\"url.scheme\"\
+      ]) ?? null) ?? \"\"\nif includes([\"http\", \"https\"], pexplicit) {\n  pscheme\
+      \ = if pscheme == \"unknown\" || pscheme == pexplicit { pexplicit } else { \"\
+      unknown\" }\n}\npunits = []\nfor_each([\"request\", \"response\"]) -> |_i, pd|\
+      \ {\n  pb = get(out, [\"http.\" + pd + \".body.content\"]) ?? null\n  if pb\
+      \ != null {\n    pt = if is_string(pb) { string!(pb) } else { encode_json(pb)\
       \ }\n    pj, perr = parse_json(pt)\n    structured = perr == null && (is_object(pj)\
       \ || is_array(pj))\n    pstate = if structured { \"complete\" } else { \"partial\"\
       \ }\n    pcov = set!(pcov, [pd + \"_body\"], pstate)\n    if structured {\n\
@@ -1003,57 +1007,58 @@ transforms:
       \ = res\n}\n\nif out.\"http.request.method\" == null && out.\"url.path\" ==\
       \ null && out.\"destination.address\" == null && out.\"trace.id\" == null &&\
       \ out.\"span.id\" == null && out.\"sade.traceparent\" == null { abort \"not_http\"\
-      \ }\n\n# sade.detections: sensitive rules sha256:92fb76435affc3fa (sade_common.sensitive;\
+      \ }\n\n# sade.detections: sensitive rules sha256:4072b98d5110dc5e (sade_common.sensitive;\
       \ log_detection.vrl_lines, as CSV uploads)\nfound = {}\ndnames = {\"accesstoken\"\
       : [\"access_token\"], \"accountno\": [\"account_number\"], \"accountnumber\"\
       : [\"account_number\"], \"acctno\": [\"account_number\"], \"acctnumber\": [\"\
       account_number\"], \"addr\": [\"address\"], \"address\": [\"address\"], \"alienregistrationnumber\"\
       : [\"foreign_id\"], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"\
-      ], \"aspnetsessionid\": [\"session_cookie\"], \"bankaccount\": [\"account_number\"\
-      ], \"bankaccountnumber\": [\"account_number\"], \"bearertoken\": [\"access_token\"\
-      ], \"birthdate\": [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\"\
-      : [\"birth_date\"], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"\
-      ], \"ci\": [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"\
-      clientsecret\": [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\"\
-      : [\"ci\"], \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"\
-      ], \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
-      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
-      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
-      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
-      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
-      ], \"detailaddr\": [\"address\"], \"detailaddress\": [\"address\"], \"di\":\
-      \ [\"di\"], \"dival\": [\"di\"], \"dob\": [\"birth_date\"], \"driverlicense\"\
-      : [\"driver_license\"], \"driverlicenseno\": [\"driver_license\"], \"driverlicensenumber\"\
-      : [\"driver_license\"], \"drivinglicensenumber\": [\"driver_license\"], \"dupinfo\"\
-      : [\"di\"], \"duplicationinfo\": [\"di\"], \"duplicationinformation\": [\"di\"\
-      ], \"email\": [\"email\"], \"emailaddress\": [\"email\"], \"emladdr\": [\"email\"\
-      ], \"familyname\": [\"name\"], \"fgnregno\": [\"foreign_id\"], \"firstname\"\
-      : [\"name\"], \"foreignerno\": [\"foreign_id\"], \"foreignerregistrationnumber\"\
-      : [\"foreign_id\"], \"foreignid\": [\"foreign_id\"], \"foreignregistrationnumber\"\
-      : [\"foreign_id\"], \"frn\": [\"foreign_id\"], \"fromaccount\": [\"account_number\"\
-      ], \"fullname\": [\"name\"], \"givenname\": [\"name\"], \"homeaddr\": [\"address\"\
-      ], \"homeaddress\": [\"address\"], \"hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"\
-      ], \"jsessionid\": [\"session_cookie\"], \"jumin\": [\"rrn\"], \"juminno\":\
-      \ [\"rrn\"], \"lastname\": [\"name\"], \"mobile\": [\"phone\"], \"mobileno\"\
-      : [\"phone\"], \"mobilenumber\": [\"phone\"], \"name\": [\"name\"], \"pan\"\
-      : [\"card_number\"], \"passport\": [\"passport\"], \"passportno\": [\"passport\"\
-      ], \"passportnumber\": [\"passport\"], \"passwd\": [\"password\"], \"password\"\
-      : [\"password\"], \"personname\": [\"name\"], \"phone\": [\"phone\"], \"phonenumber\"\
-      : [\"phone\"], \"phpsessid\": [\"session_cookie\"], \"postaladdress\": [\"address\"\
-      ], \"primaryaccountnumber\": [\"card_number\"], \"privatekey\": [\"secret\"\
-      ], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"], \"receiverdetailaddress\"\
-      : [\"address\"], \"receivername\": [\"name\"], \"receiverphone\": [\"phone\"\
-      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
-      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
-      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
-      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
-      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
-      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
-      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
-      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
-      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
-      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\nfor_each([out.\"http.request.body.content\"\
-      , out.\"http.response.body.content\"]) -> |_b, dbody| {\n  dtext = if is_string(dbody)\
+      ], \"aspnetsessionid\": [\"session_cookie\"], \"authtoken\": [\"access_token\"\
+      ], \"bankaccount\": [\"account_number\"], \"bankaccountnumber\": [\"account_number\"\
+      ], \"bearertoken\": [\"access_token\"], \"birthdate\": [\"birth_date\"], \"\
+      birthday\": [\"birth_date\"], \"brthymd\": [\"birth_date\"], \"cardno\": [\"\
+      card_number\"], \"cardnumber\": [\"card_number\"], \"ci\": [\"ci\"], \"cival\"\
+      : [\"ci\"], \"clientapikey\": [\"api_key\"], \"clientsecret\": [\"secret\"],\
+      \ \"connectinginfo\": [\"ci\"], \"connectioninfo\": [\"ci\"], \"connectioninformation\"\
+      : [\"ci\"], \"connectsid\": [\"session_cookie\"], \"conninfo\": [\"ci\"], \"\
+      contactemail\": [\"email\"], \"contactno\": [\"phone\"], \"contactnumber\":\
+      \ [\"phone\"], \"creditcardno\": [\"card_number\"], \"creditcardnumber\": [\"\
+      card_number\"], \"custnm\": [\"name\"], \"customeremail\": [\"email\"], \"customername\"\
+      : [\"name\"], \"dateofbirth\": [\"birth_date\"], \"deliveryaddress\": [\"address\"\
+      ], \"depositaccount\": [\"account_number\"], \"detailaddr\": [\"address\"],\
+      \ \"detailaddress\": [\"address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"\
+      dob\": [\"birth_date\"], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\"\
+      : [\"driver_license\"], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\"\
+      : [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"receiverdetailaddress\": [\"address\"], \"receivername\": [\"name\"], \"\
+      receiverphone\": [\"phone\"], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\"\
+      : [\"refresh_token\"], \"residentno\": [\"rrn\"], \"residentregistrationnumber\"\
+      : [\"rrn\"], \"roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"\
+      secret\"], \"secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"\
+      ], \"sessionid\": [\"session_cookie\"], \"sessiontoken\": [\"session_cookie\"\
+      ], \"shippingaddress\": [\"address\"], \"signingkey\": [\"secret\"], \"signingsecret\"\
+      : [\"secret\"], \"tel\": [\"phone\"], \"telephone\": [\"phone\"], \"telephonenumber\"\
+      : [\"phone\"], \"telno\": [\"phone\"], \"toaccount\": [\"account_number\"],\
+      \ \"userci\": [\"ci\"], \"userdi\": [\"di\"], \"useremail\": [\"email\"], \"\
+      userpassword\": [\"password\"], \"withdrawalaccount\": [\"account_number\"],\
+      \ \"xapikey\": [\"api_key\"]}\nfor_each([out.\"http.request.body.content\",\
+      \ out.\"http.response.body.content\"]) -> |_b, dbody| {\n  dtext = if is_string(dbody)\
       \ { string!(dbody) } else { \"\" }\n  if strip_whitespace(dtext) != \"\" {\n\
       \    leaves = []\n    djson, derr = parse_json(dtext)\n    if derr == null &&\
       \ (is_object(djson) || is_array(djson)) {\n      for_each(parse_regex_all!(encode_json(djson),\
@@ -1127,63 +1132,64 @@ transforms:
       : [\"account_number\"], \"acctnumber\": [\"account_number\"], \"addr\": [\"\
       address\"], \"address\": [\"address\"], \"alienregistrationnumber\": [\"foreign_id\"\
       ], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"], \"aspnetsessionid\"\
-      : [\"session_cookie\"], \"bankaccount\": [\"account_number\"], \"bankaccountnumber\"\
-      : [\"account_number\"], \"bearertoken\": [\"access_token\"], \"birthdate\":\
-      \ [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\": [\"birth_date\"\
-      ], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"], \"ci\"\
-      : [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"clientsecret\"\
-      : [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\": [\"ci\"],\
-      \ \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"],\
-      \ \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
-      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
-      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
-      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
-      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
-      ], \"detailaddr\": [\"address\"], \"detailaddress\": [\"address\"], \"di\":\
-      \ [\"di\"], \"dival\": [\"di\"], \"dob\": [\"birth_date\"], \"driverlicense\"\
-      : [\"driver_license\"], \"driverlicenseno\": [\"driver_license\"], \"driverlicensenumber\"\
-      : [\"driver_license\"], \"drivinglicensenumber\": [\"driver_license\"], \"dupinfo\"\
-      : [\"di\"], \"duplicationinfo\": [\"di\"], \"duplicationinformation\": [\"di\"\
-      ], \"email\": [\"email\"], \"emailaddress\": [\"email\"], \"emladdr\": [\"email\"\
-      ], \"familyname\": [\"name\"], \"fgnregno\": [\"foreign_id\"], \"firstname\"\
-      : [\"name\"], \"foreignerno\": [\"foreign_id\"], \"foreignerregistrationnumber\"\
-      : [\"foreign_id\"], \"foreignid\": [\"foreign_id\"], \"foreignregistrationnumber\"\
-      : [\"foreign_id\"], \"frn\": [\"foreign_id\"], \"fromaccount\": [\"account_number\"\
-      ], \"fullname\": [\"name\"], \"givenname\": [\"name\"], \"homeaddr\": [\"address\"\
-      ], \"homeaddress\": [\"address\"], \"hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"\
-      ], \"jsessionid\": [\"session_cookie\"], \"jumin\": [\"rrn\"], \"juminno\":\
-      \ [\"rrn\"], \"lastname\": [\"name\"], \"mobile\": [\"phone\"], \"mobileno\"\
-      : [\"phone\"], \"mobilenumber\": [\"phone\"], \"name\": [\"name\"], \"pan\"\
-      : [\"card_number\"], \"passport\": [\"passport\"], \"passportno\": [\"passport\"\
-      ], \"passportnumber\": [\"passport\"], \"passwd\": [\"password\"], \"password\"\
-      : [\"password\"], \"personname\": [\"name\"], \"phone\": [\"phone\"], \"phonenumber\"\
-      : [\"phone\"], \"phpsessid\": [\"session_cookie\"], \"postaladdress\": [\"address\"\
-      ], \"primaryaccountnumber\": [\"card_number\"], \"privatekey\": [\"secret\"\
-      ], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"], \"receiverdetailaddress\"\
-      : [\"address\"], \"receivername\": [\"name\"], \"receiverphone\": [\"phone\"\
-      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
-      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
-      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
-      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
-      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
-      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
-      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
-      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
-      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
-      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\npcredentials = [\"access_token\"\
-      , \"api_key\", \"password\", \"refresh_token\", \"secret\", \"session_cookie\"\
-      ]\npscheme = \"unknown\"\npurl = to_string(out.\"url.path\") ?? \"\"\npbase\
-      \ = to_string(split(purl, \"?\")[0])\nppath = to_string(split(pbase, \"#\")[0])\n\
-      pquery = \"\"\nif contains(purl, \"?\") { pq = to_string(split(purl, \"?\")[1]);\
-      \ pquery = to_string(split(pq, \"#\")[0]) }\npurl_ok = true\nif match(purl,\
-      \ r'^[A-Za-z][A-Za-z0-9+.-]*://') {\n  pu, pe = parse_url(purl)\n  if pe ==\
-      \ null {\n    ppath = pu.path\n    if includes([\"http\", \"https\"], pu.scheme)\
-      \ { pscheme = pu.scheme }\n  } else { purl_ok = false }\n}\npexplicit = string(get(out,\
-      \ [\"url.scheme\"]) ?? null) ?? \"\"\nif includes([\"http\", \"https\"], pexplicit)\
-      \ {\n  pscheme = if pscheme == \"unknown\" || pscheme == pexplicit { pexplicit\
-      \ } else { \"unknown\" }\n}\npunits = []\nfor_each([\"request\", \"response\"\
-      ]) -> |_i, pd| {\n  pb = get(out, [\"http.\" + pd + \".body.content\"]) ?? null\n\
-      \  if pb != null {\n    pt = if is_string(pb) { string!(pb) } else { encode_json(pb)\
+      : [\"session_cookie\"], \"authtoken\": [\"access_token\"], \"bankaccount\":\
+      \ [\"account_number\"], \"bankaccountnumber\": [\"account_number\"], \"bearertoken\"\
+      : [\"access_token\"], \"birthdate\": [\"birth_date\"], \"birthday\": [\"birth_date\"\
+      ], \"brthymd\": [\"birth_date\"], \"cardno\": [\"card_number\"], \"cardnumber\"\
+      : [\"card_number\"], \"ci\": [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\"\
+      : [\"api_key\"], \"clientsecret\": [\"secret\"], \"connectinginfo\": [\"ci\"\
+      ], \"connectioninfo\": [\"ci\"], \"connectioninformation\": [\"ci\"], \"connectsid\"\
+      : [\"session_cookie\"], \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"\
+      ], \"contactno\": [\"phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\"\
+      : [\"card_number\"], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"\
+      name\"], \"customeremail\": [\"email\"], \"customername\": [\"name\"], \"dateofbirth\"\
+      : [\"birth_date\"], \"deliveryaddress\": [\"address\"], \"depositaccount\":\
+      \ [\"account_number\"], \"detailaddr\": [\"address\"], \"detailaddress\": [\"\
+      address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"dob\": [\"birth_date\"\
+      ], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\": [\"driver_license\"\
+      ], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\":\
+      \ [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"receiverdetailaddress\": [\"address\"], \"receivername\": [\"name\"], \"\
+      receiverphone\": [\"phone\"], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\"\
+      : [\"refresh_token\"], \"residentno\": [\"rrn\"], \"residentregistrationnumber\"\
+      : [\"rrn\"], \"roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"\
+      secret\"], \"secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"\
+      ], \"sessionid\": [\"session_cookie\"], \"sessiontoken\": [\"session_cookie\"\
+      ], \"shippingaddress\": [\"address\"], \"signingkey\": [\"secret\"], \"signingsecret\"\
+      : [\"secret\"], \"tel\": [\"phone\"], \"telephone\": [\"phone\"], \"telephonenumber\"\
+      : [\"phone\"], \"telno\": [\"phone\"], \"toaccount\": [\"account_number\"],\
+      \ \"userci\": [\"ci\"], \"userdi\": [\"di\"], \"useremail\": [\"email\"], \"\
+      userpassword\": [\"password\"], \"withdrawalaccount\": [\"account_number\"],\
+      \ \"xapikey\": [\"api_key\"]}\npcredentials = [\"access_token\", \"api_key\"\
+      , \"password\", \"refresh_token\", \"secret\", \"session_cookie\"]\npscheme\
+      \ = \"unknown\"\npurl = to_string(out.\"url.path\") ?? \"\"\npbase = to_string(split(purl,\
+      \ \"?\")[0])\nppath = to_string(split(pbase, \"#\")[0])\npquery = \"\"\nif contains(purl,\
+      \ \"?\") { pq = to_string(split(purl, \"?\")[1]); pquery = to_string(split(pq,\
+      \ \"#\")[0]) }\npurl_ok = true\nif match(purl, r'^[A-Za-z][A-Za-z0-9+.-]*://')\
+      \ {\n  pu, pe = parse_url(purl)\n  if pe == null {\n    ppath = pu.path\n  \
+      \  if includes([\"http\", \"https\"], pu.scheme) { pscheme = pu.scheme }\n \
+      \ } else { purl_ok = false }\n}\npexplicit = string(get(out, [\"url.scheme\"\
+      ]) ?? null) ?? \"\"\nif includes([\"http\", \"https\"], pexplicit) {\n  pscheme\
+      \ = if pscheme == \"unknown\" || pscheme == pexplicit { pexplicit } else { \"\
+      unknown\" }\n}\npunits = []\nfor_each([\"request\", \"response\"]) -> |_i, pd|\
+      \ {\n  pb = get(out, [\"http.\" + pd + \".body.content\"]) ?? null\n  if pb\
+      \ != null {\n    pt = if is_string(pb) { string!(pb) } else { encode_json(pb)\
       \ }\n    pj, perr = parse_json(pt)\n    structured = perr == null && (is_object(pj)\
       \ || is_array(pj))\n    pstate = if structured { \"partial\" } else { \"partial\"\
       \ }\n    pcov = set!(pcov, [pd + \"_body\"], pstate)\n    if structured {\n\

@@ -19,6 +19,7 @@ import { buildView, type FlowView, type ViewNode } from '../../flow/view';
 import { externalHighlight, foldExternals, isExternalGroupId } from '../../flow/external';
 import { foldIsolated, isolatedHighlight, isolatedServices } from '../../flow/isolated';
 import { IsolatedPanel } from './isolated-panel';
+import { RouteAliases } from '../api-detail/route-aliases';
 import { addUnknownCallers } from '../../flow/callers';
 import { UnknownCallersPanel } from './callers-panel';
 import { Icon } from '../../components/Icon';
@@ -610,6 +611,10 @@ function ApiData({ runId, apiRef, params, update }: { runId: string; apiRef: str
       {api.priority?.matched_rules.map(rule => <Tag key={rule} hint={rule}>{priorityReason(api.priority!, rule, t)}</Tag>)}
       <Button variant="outline" asChild className="ml-auto"><Link to={`/apis/${encodeApiRef(api.api_key)}?run_id=${encodeURIComponent(runId)}`}>{t('API Details')}</Link></Button>
     </div>
+    {!!api.code?.next_route?.aliases?.length && <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b px-5 py-2 text-[13px]">
+      <span className="text-muted-foreground">{t('Configured route aliases')}</span>
+      <RouteAliases code={api.code} />
+    </div>}
     {impact.data && <ApiAnswers api={api} impact={impact.data} />}
     {flow.isPending || flow.isPlaceholderData || impact.isPending ? <Loading /> : flow.isError || impact.isError
       ? <ErrorState error={flow.error ?? impact.error} what="flows" onRetry={() => { void flow.refetch(); void impact.refetch(); }} />

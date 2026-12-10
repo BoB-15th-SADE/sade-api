@@ -7,6 +7,7 @@ import { PanelList } from './panel-list';
 
 const REASON: Record<ClientOrigin['reasons'][number], string> = {
   ambiguous_partner: 'Several Partner names match.',
+  untraced_ingress_estimate: 'Estimated from incoming requests after subtracting observed service calls.',
   missing_or_invalid_ip: 'Some source IPs are missing or invalid.',
   settings_unavailable: 'Historical settings are unavailable.',
   legacy_input: 'Legacy aggregate, scope unseparated.',

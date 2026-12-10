@@ -2,7 +2,7 @@
 
 import dataclasses
 
-from ..log_analysis.aggregate import is_probe, is_static
+from ..request_paths import is_probe, is_static
 from .addresses import AddressBuilder
 from .deployments import DeploymentEvidence
 from .deployment_state import annotate_state
@@ -240,11 +240,8 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
         else:
             kind = "api"
         api["sade.row_kind"] = kind
-        usage = api["sade.usage"]
-        if (entry.spec and not entry.codes and not entry.deployment_template and
-                not any(scope["deployed"] is True for scope in api.get("sade.deployment_evidence", ())) and
-                only_not_found_or_method_not_allowed(usage["calls"], usage["status_counts"])):
-            usage["reason"] = "route_not_found"
+        if builder.spec_route_not_found(entry, api):
+            api["sade.usage"]["reason"] = "route_not_found"
         deployments.gateway_usage(api, entry, builder)
         annotate_state(api)
         api.update(exposure.access_scope(entry, api.get("sade.path_template"), log_indices))

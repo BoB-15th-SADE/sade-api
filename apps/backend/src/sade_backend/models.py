@@ -392,12 +392,19 @@ class DeploymentRegistration(Model):
     implementation_sha256: str | None = None
 
 
+class NextRouteAlias(Model):
+    path: str
+    file: str
+    line: int
+
+
 class NextRoute(Model):
     router: Literal["pages", "app"] = "app"
     method_resolved: bool = True
     handler_resolved: bool
     automatic_methods: list[Literal["HEAD", "OPTIONS"]]
     catch_all: Literal["required", "optional"] | None = None
+    aliases: list[NextRouteAlias] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class ApiCode(ResponseWithDefaults):
@@ -1272,7 +1279,7 @@ class ClientOrigin(Model):
     ips_truncated: bool | None
     complete: bool
     reasons: list[Literal[
-        "ambiguous_partner", "missing_or_invalid_ip", "settings_unavailable", "legacy_input", "incomplete_ip_counts",
+        "ambiguous_partner", "missing_or_invalid_ip", "settings_unavailable", "legacy_input", "incomplete_ip_counts", "untraced_ingress_estimate",
     ]]
     ip_snapshot: ClientIpSnapshot | None = None
 

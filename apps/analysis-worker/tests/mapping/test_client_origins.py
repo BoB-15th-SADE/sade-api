@@ -400,3 +400,9 @@ def test_explicit_staging_carries_settings_version(monkeypatch):
     monkeypatch.setattr(staging, "read_data_types", lambda conn: (None, None))
     loaded = staging.read_staged(Connection(), "inventory-id", "rules", run_id="r")
     assert loaded.inputs.settings_version == loaded.settings_version == 22
+
+
+def test_estimated_ingress_is_shown_as_unknown_origin():
+    flow = build({**client(ips={}, remainder=11), "estimated_count": 11})
+    assert counts(flow) == {"client:unknown": 11}
+    assert origins(flow)["client:unknown"]["client_origin"]["reasons"] == ["untraced_ingress_estimate"]

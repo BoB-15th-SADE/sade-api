@@ -95,8 +95,8 @@ types:
     fields: [password, passwd, PWD, userPassword, user-password]
     no_fields: [passwordPolicy, pass, passwordHint]
   access_token:
-    fields: [access_token, accessToken, ACCESS-TOKEN, bearerToken]
-    no_fields: [token, accessTokenExpiry]
+    fields: [access_token, accessToken, ACCESS-TOKEN, bearerToken, authToken, auth_token]
+    no_fields: [token, accessTokenExpiry, page_token]
     values:
       - eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl
       - "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"
@@ -108,7 +108,7 @@ types:
     fields: [api_key, apiKey, APIKEY, x-api-key, X_APIKEY, clientApiKey]
     no_fields: [apiVersion, keyId]
   session_cookie:
-    fields: [session_id, sessionId, JSESSIONID, PHPSESSID, connect.sid, asp_net_sessionid, session-cookie]
+    fields: [session_id, sessionId, JSESSIONID, PHPSESSID, connect.sid, asp_net_sessionid, session-cookie, sessionToken, session_token]
     no_fields: [session, sessionTimeout]
   secret:
     fields: [secret, clientSecret, SECRET_KEY, signing-secret, privateKey, signingkey]

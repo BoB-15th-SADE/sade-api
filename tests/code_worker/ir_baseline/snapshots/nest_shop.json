@@ -228,7 +228,7 @@
      "handler": "findOne",
      "access": [
       {
-       "name": "AuthGuard('jwt')",
+       "name": "AuthGuard",
        "arguments": [
         "jwt"
        ],
@@ -242,7 +242,7 @@
       "schema_version": "code-access-declarations-v1",
       "items": [
        {
-        "name": "AuthGuard('jwt')",
+        "name": "AuthGuard",
         "arguments": [
          "jwt"
         ],

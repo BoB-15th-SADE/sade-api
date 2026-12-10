@@ -3620,7 +3620,8 @@
                 "missing_or_invalid_ip",
                 "settings_unavailable",
                 "legacy_input",
-                "incomplete_ip_counts"
+                "incomplete_ip_counts",
+                "untraced_ingress_estimate"
               ],
               "type": "string"
             },
@@ -8377,6 +8378,13 @@
       },
       "NextRoute": {
         "properties": {
+          "aliases": {
+            "items": {
+              "$ref": "#/components/schemas/NextRouteAlias"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "automatic_methods": {
             "items": {
               "enum": [
@@ -8427,6 +8435,29 @@
           "automatic_methods"
         ],
         "title": "NextRoute",
+        "type": "object"
+      },
+      "NextRouteAlias": {
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "file",
+          "line"
+        ],
+        "title": "NextRouteAlias",
         "type": "object"
       },
       "ObservationScope": {

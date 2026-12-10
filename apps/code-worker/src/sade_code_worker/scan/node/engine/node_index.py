@@ -18,11 +18,13 @@ from .source_io import read_bytes, to_utf8
 
 LANGUAGES = {'js': ts.Language(tsjs.language()), 'ts': ts.Language(tsts.language_typescript()),
              'tsx': ts.Language(tsts.language_tsx())}
+PRISMA_CONFIG_EXTENSIONS = ('ts', 'js', 'mts', 'cts', 'mjs', 'cjs')
 SOURCE_EXT = {'.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'js', '.ts': 'ts', '.mts': 'ts', '.cts': 'ts', '.tsx': 'tsx'}
 RESOLVE_EXT = ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.d.ts')
 EXCLUDED_DIRS = {'node_modules', 'dist', 'build', 'coverage', 'out', '.next', '.nuxt', '.output', '.svelte-kit',
                  'bower_components', 'jspm_packages', '.turbo', '.cache', '.yarn', '.pnpm-store', 'tmp', 'temp',
-                 '.serverless', '.aws-sam', 'cdk.out', 'storybook-static', 'public', 'static', 'assets', 'vendor'}
+                 '.serverless', '.aws-sam', 'cdk.out', 'storybook-static', 'vendor'}
+PACKAGE_STATIC_DIRS = {'public', 'static', 'assets'}
 TEST_DIRS = {'test', 'tests', '__tests__', '__mocks__', 'e2e', 'spec', 'specs', 'cypress', 'playwright', 'test-utils',
              '__fixtures__', 'testing'}
 # Test harness folders kept next to a package.json (nestjs/nest integration/): only at a package root, where they
@@ -266,6 +268,9 @@ class NodeIndex:
             return False
         if name.startswith('.') and name not in ('.',): return True
         if name in self.excluded: return True
+        if name in PACKAGE_STATIC_DIRS and path is not None:
+            return ((path.parent == self.root or (path.parent / 'package.json').is_file())
+                    and not (path / 'package.json').is_file())
         if not self.include_tests and name in TEST_DIRS:
             # code-worker: a folder with its own package.json is a workspace package (libs/spec), not a test folder
             return not (path is not None and (path / 'package.json').is_file())
@@ -292,7 +297,14 @@ class NodeIndex:
             for p in entries:
                 if p.is_symlink(): continue
                 if p.is_dir():
-                    if not self._skip_dir(p.name, p): stack.append(p)
+                    if not self._skip_dir(p.name, p):
+                        stack.append(p)
+                    elif p.name == '.config' and (d / 'package.json').is_file():
+                        # Index only Prisma's supported config files in this hidden folder.
+                        for ext in PRISMA_CONFIG_EXTENSIONS:
+                            config = p / ('prisma.' + ext)
+                            if not config.is_symlink() and config.is_file():
+                                sources.append(config)
                     continue
                 name = p.name
                 if name == 'package.json':

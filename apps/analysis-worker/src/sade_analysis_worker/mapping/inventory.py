@@ -800,6 +800,15 @@ class InventoryBuilder:
         return (not sources["spec"] and (has_code or has_spec) and sources["log"] and not sources["code"]
                 and entry.key not in self._undetermined)
 
+    def spec_route_not_found(self, entry: Entry, api: Json) -> bool:
+        """Qualify a spec-only route using complete app responses and the final deployment evidence."""
+        return bool(entry.spec and not entry.codes and not entry.deployment_template
+                    and self.names.has(entry.group, "code") and entry.group not in (self._language_failed or ())
+                    and entry.key not in self._undetermined
+                    and all(entry.usage is not via for via in entry.forwarded.values())
+                    and not any(scope["deployed"] is True for scope in api.get("sade.deployment_evidence", ()))
+                    and only_not_found_or_method_not_allowed(entry.usage.calls, entry.usage.status_counts))
+
     def _status(self, entry: Entry, sources: dict[str, bool]) -> str:
         has_spec = self.names.has(entry.group, "spec")
         if sources["spec"]:
@@ -840,7 +849,10 @@ class InventoryBuilder:
                 code = "not_declared"
         elif entry.code:
             values = [(ref.api.get("code") or {}).get("access") for ref in entry.codes]
-            if all(value == values[0] for value in values):
+            # Location identifies the declaration, not its guard policy. Preserve evaluation order.
+            policies = [None if access is None else [(guard["name"], guard.get("arguments")) for guard in access]
+                        for access in values]
+            if all(policy == policies[0] for policy in policies):
                 access = values[0]
                 # An empty extraction does not establish absence of a global
                 # security policy. Keep raw access unchanged in the code block.

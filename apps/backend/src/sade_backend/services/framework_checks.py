@@ -261,7 +261,9 @@ def r_unused(api, ctx):                                                # 3.2.9-2
         return None
     if api.usage.reason == "undetermined":
         return "unknown", "같은 서비스 이름의 저장소 여러 곳이 이 API를 선언해 로그로는 사용 여부를 알 수 없습니다."
-    if api.usage.reason == "not_called":
+    if api.usage.reason == "route_not_found":
+        return "unknown", f"관측된 {api.usage.calls}건이 모두 404 또는 405 응답입니다. 명세 경로의 사용 여부를 확인하세요."
+    if api.usage.reason in ("not_called", "gateway_not_called", "gateway_scope_incomplete"):
         return "unknown", "배포 환경과 관측 기간의 수집 범위를 확인해야 합니다."
     return "pass", f"최근 호출 {_when(api.usage.last_seen)}"
 

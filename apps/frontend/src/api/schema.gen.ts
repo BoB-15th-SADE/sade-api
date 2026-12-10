@@ -1772,7 +1772,7 @@ export interface components {
       /** Partner Name */
       partner_name: string | null;
       /** Reasons */
-      reasons: ("ambiguous_partner" | "missing_or_invalid_ip" | "settings_unavailable" | "legacy_input" | "incomplete_ip_counts")[];
+      reasons: ("ambiguous_partner" | "missing_or_invalid_ip" | "settings_unavailable" | "legacy_input" | "incomplete_ip_counts" | "untraced_ingress_estimate")[];
       /**
        * Scope
        * @enum {string}
@@ -3228,6 +3228,8 @@ export interface components {
     };
     /** NextRoute */
     NextRoute: {
+      /** Aliases */
+      aliases?: components["schemas"]["NextRouteAlias"][];
       /** Automatic Methods */
       automatic_methods: ("HEAD" | "OPTIONS")[];
       /** Catch All */
@@ -3245,6 +3247,15 @@ export interface components {
        * @enum {string}
        */
       router?: "pages" | "app";
+    };
+    /** NextRouteAlias */
+    NextRouteAlias: {
+      /** File */
+      file: string;
+      /** Line */
+      line: number;
+      /** Path */
+      path: string;
     };
     /** ObservationScope */
     ObservationScope: {

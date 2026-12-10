@@ -26,7 +26,7 @@ def test_a_valid_type_node_comes_back_unchanged():
 
 
 def test_only_the_invalid_node_becomes_unresolved():
-    node = {"type": "object", "properties": {"ok": {"type": "string"}, "bad": {"anyOf": [{"type": "string"}]},
+    node = {"type": "object", "properties": {"ok": {"type": "string"}, "bad": {"anyOf": []},
                                              "ref": {"$ref": "#/$defs/Missing"}}}
     issues = []
     fixed = repair_type_node(node, "/x", {}, issues)
@@ -38,7 +38,7 @@ def test_only_the_invalid_node_becomes_unresolved():
 def test_a_bad_part_is_left_out_with_an_issue_and_the_rest_is_kept():
     defs = {"Good": {"type": "object", "properties": {}}, "Bad": {"type": "dict"}}
     apis = [_api("/a", {"$ref": "#/$defs/Bad"}, 1), {**_api("/b", {"type": "string"}, 2), "method": 7},
-            _api("/c", {"anyOf": [{"type": "string"}]}, 3)]
+            _api("/c", {"anyOf": []}, 3)]
     nodes = {"svc": {"kind": "service", "name": "svc", "evidence": [{"file": "app.py", "line": 1}]},
              "db": {"kind": "database", "host": "db", "port": 5432, "system": "postgresql", "name": "x",
                     "evidence": [{"file": "app.py", "line": 1}]},
