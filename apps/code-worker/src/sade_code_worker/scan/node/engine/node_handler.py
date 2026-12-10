@@ -146,6 +146,7 @@ class HandlerAnalyzer:
         self.sc = schemas
         self._class_status_cache = {}
         self._validation_writes = {}
+        self._request_rebindings = {}
         self.response_evidence = response_evidence
 
     # ---------- entry ----------
@@ -604,6 +605,161 @@ class HandlerAnalyzer:
             self.source_helper(n, fn, args, frame, facts)
         else:
             self.follow_validation_helper(n, fn, args, frame, facts)
+        if self.validation_scope(n, frame):
+            self.request_header_helper(n, fn, args, frame, facts)
+
+    def request_header_origin(self, node, frame, *, seen=None, check_writes=True):
+        """A request/header argument's real owner, through lexical aliases and helper parameters."""
+        if node is None: return None
+        seen = set() if seen is None else seen
+        key = (id(frame), node.id)
+        if key in seen or len(seen) >= 24: return None
+        seen = seen | {key}
+        if check_writes and self.request_headers_changed(frame): return None
+        src = frame.file.src
+        if node.type in ('parenthesized_expression', 'as_expression', 'non_null_expression'):
+            return self.request_header_origin(node.named_children[0], frame, seen=seen, check_writes=check_writes)
+        if node.type in ('member_expression', 'subscript_expression'):
+            origin = self.request_header_origin(node.child_by_field_name('object'), frame, seen=seen, check_writes=check_writes)
+            name = (text(node.child_by_field_name('property'), src) if node.type == 'member_expression'
+                    else string_value(node.child_by_field_name('index'), src) or '[computed]')
+            return origin + [name] if origin is not None else None
+        if node.type != 'identifier': return None
+        name = text(node, src)
+        binding = self.ix.lookup(frame.file, node, name)
+        if binding is None: return None
+        if frame.file.rel not in self._request_rebindings:
+            self._request_rebindings[frame.file.rel] = self.validation_writes(frame.file, members=False)
+        if (binding.node.id, name) in self._request_rebindings[frame.file.rel]: return None
+        if binding.kind == 'param' and binding.node == frame.func:
+            if name in frame.req: return []
+            arg = frame.subst.get(name)
+            if arg is not None and arg[1] is not frame:
+                return self.request_header_origin(*arg, seen=seen, check_writes=check_writes)
+        if binding.kind == 'var' and binding.node.end_byte < node.start_byte:
+            value = binding.node.child_by_field_name('value')
+            origin = self.request_header_origin(value, frame, seen=seen, check_writes=check_writes)
+            if origin is not None and all(isinstance(k, str) for k in binding.path):
+                return origin + list(binding.path)
+        return None
+
+    def request_headers_changed(self, frame):
+        """Request decoration is safe; header replacement or an unread request escape is not."""
+        if hasattr(frame, 'headers_changed'): return frame.headers_changed
+        frame.headers_changed = False
+        body = frame.func.child_by_field_name('body')
+        for node in self.request_header_nodes(body):
+            target = None
+            if node.type in ('assignment_expression', 'augmented_assignment_expression', 'for_in_statement'):
+                target = node.child_by_field_name('left')
+            elif node.type == 'update_expression' or (node.type == 'unary_expression' and
+                    text(node.child_by_field_name('operator'), frame.file.src) == 'delete'):
+                target = node.child_by_field_name('argument')
+            for member in self.request_header_targets(target):
+                origin = self.request_header_origin(member, frame, check_writes=False)
+                if origin and origin[0] in ('headers', 'get', 'header', '[computed]'):
+                    frame.headers_changed = True
+            if node.type == 'call_expression':
+                args = self.ev.args_of(node)
+                callee = self.request_header_callee(node.child_by_field_name('function'), frame)
+                receives_request = any(self.request_header_origin(arg, frame, check_writes=False) in ([], ['headers']) for arg in args)
+                # A called closure can mutate its captured request even without an argument.
+                # Do not assume a closure's effect is empty merely because it has no formal request parameter.
+                captures_request = isinstance(callee, FuncV) and callee.file is frame.file and any(
+                    child.type == 'identifier' and self.request_header_origin(child, frame, check_writes=False) in ([], ['headers'])
+                    for child in self.request_header_nodes(callee.node.child_by_field_name('body')))
+                if captures_request or receives_request and (frame.depth >= 3 or not isinstance(callee, FuncV) or callee.is_bound or
+                        self.request_headers_changed(self.request_header_frame(callee, args, frame))):
+                    frame.headers_changed = True
+        return frame.headers_changed
+
+    def request_header_nodes(self, body):
+        """Own helper nodes, stopping a straight block at its unconditional return or throw."""
+        stack = [body] if body is not None else []
+        while stack:
+            node = stack.pop()
+            if node.type in FUNCTION_TYPES: continue
+            yield node
+            children = node.named_children
+            if node.type == 'statement_block':
+                for i, child in enumerate(children):
+                    if child.type in ('return_statement', 'throw_statement'):
+                        children = children[:i + 1]
+                        break
+            stack.extend(reversed(children))
+
+    def request_header_targets(self, target):
+        stack = [target] if target is not None else []
+        while stack:
+            node = stack.pop()
+            if node.type in ('member_expression', 'subscript_expression'):
+                yield node
+            elif node.type in ('assignment_pattern', 'object_assignment_pattern'):
+                stack.append(node.child_by_field_name('left'))
+            elif node.type == 'pair_pattern':
+                stack.append(node.child_by_field_name('value'))
+            elif node.type in ('object_pattern', 'array_pattern', 'rest_pattern', 'parenthesized_expression'):
+                stack.extend(node.named_children)
+
+    def request_header_callee(self, fn, frame):
+        from .passport_strategies import reassigned_binding
+        root = fn
+        while root is not None and root.type in ('member_expression', 'subscript_expression'):
+            root = root.child_by_field_name('object')
+        if (reassigned_binding(self.ev, fn, frame.ctx) or root is not None and root.type == 'identifier'
+                and self.validation_binding_written(root, frame.file)):
+            return None
+        return self.ev.call_target(fn, frame.ctx)
+
+    def request_header_frame(self, callee, args, frame):
+        sub = Frame(callee.file, callee.node, Ctx(callee.file, dict(callee.env), callee.this, 1),
+                    parent=frame, depth=frame.depth + 1, label='header helper')
+        params = param_patterns(callee.node)
+        for i, arg in enumerate(args):
+            if self.request_header_origin(arg, frame, check_writes=False) in ([], ['headers']) and (
+                    i >= len(params) or params[i][1] is None or params[i][1].type != 'identifier'):
+                sub.headers_changed = True  # An unread parameter shape is not proof of no request effect.
+        for i, pattern, _, _, _ in params:
+            if i < len(args) and pattern is not None and pattern.type == 'identifier':
+                sub.subst[text(pattern, callee.file.src)] = (args[i], frame)
+        return sub
+
+    def request_header_helper(self, n, fn, args, frame, facts):
+        """Read headers only: following a request helper must not invent response or validation facts."""
+        if not args or any(a.type == 'spread_element' for a in args): return
+        if not any(self.request_header_origin(a, frame, check_writes=False) in ([], ['headers']) for a in args): return
+        callee = self.request_header_callee(fn, frame)
+        ancestor = frame
+        recursive = False
+        while ancestor is not None:
+            recursive |= isinstance(callee, FuncV) and callee.file is ancestor.file and callee.node == ancestor.func
+            ancestor = ancestor.parent
+        if frame.depth >= 3 or recursive or not isinstance(callee, FuncV) or callee.is_bound:
+            facts.diagnostics.append({'code': 'REQUEST_HELPER_UNRESOLVED',
+                                      'message': 'Request header helper is unresolved, recursive or exceeds the source depth limit.',
+                                      'line': line_of(n)})
+            return
+        sub = self.request_header_frame(callee, args, frame)
+        body = callee.node.child_by_field_name('body')
+        for node in self.request_header_nodes(body):
+            if node.type in ('member_expression', 'subscript_expression'):
+                parent = node.parent
+                if not (parent is not None and parent.type in ('member_expression', 'subscript_expression')
+                        and parent.child_by_field_name('object') == node or parent is not None
+                        and parent.type == 'call_expression' and parent.child_by_field_name('function') == node):
+                    origin = self.request_header_origin(node, sub)
+                    if origin is not None and len(origin) == 2 and origin[0] == 'headers' and origin[1] != '[computed]':
+                        self.request_read(origin, node, sub, facts)
+            elif node.type == 'call_expression':
+                target = node.child_by_field_name('function')
+                call_args = self.ev.args_of(node)
+                if target is not None and target.type == 'member_expression' and call_args:
+                    origin = self.request_header_origin(target.child_by_field_name('object'), sub)
+                    method = text(target.child_by_field_name('property'), sub.file.src)
+                    name = string_value(call_args[0], sub.file.src)
+                    if origin == [] and method in ('get', 'header') and name:
+                        self.add_param(facts, 'header', name.lower(), {'type': 'string'}, sub.file.evidence(node, 'req.get'), 'req.get')
+                self.request_header_helper(node, target, call_args, sub, facts)
 
     def follow_validation_helper(self, n, fn, args, frame, facts):
         if frame.depth < 3 and any(self.req_root(a, frame, follow_arguments=True) in (['body'], ['query']) for a in args) and self.validation_scope(n, frame):
@@ -1004,7 +1160,7 @@ class HandlerAnalyzer:
             self._validation_writes[file.rel] = self.validation_writes(file)
         return any(key in self._validation_writes[file.rel] for key in self.validation_bindings(node, file, follow_aliases=True))
 
-    def validation_writes(self, file):
+    def validation_writes(self, file, *, members=True):
         """Index writes by lexical binding, including assignments to a schema's parse method."""
         names = set()
         stack = [file.root]
@@ -1018,11 +1174,15 @@ class HandlerAnalyzer:
                 target = node.child_by_field_name('argument')
             if target is not None:
                 through_member = target.type in ('member_expression', 'subscript_expression')
+                if through_member and not members:
+                    stack.extend(node.named_children)
+                    continue
                 pending = [target]
                 while pending:
                     target = pending.pop()
                     if target is None: continue
                     if target.type in ('member_expression', 'subscript_expression'):
+                        if not members: continue
                         pending.append(target.child_by_field_name('object'))
                     elif target.type in ('assignment_pattern', 'object_assignment_pattern'):
                         pending.append(target.child_by_field_name('left'))

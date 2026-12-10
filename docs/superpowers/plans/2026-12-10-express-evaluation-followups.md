@@ -45,7 +45,7 @@ Reproduce the real export shape: module.exports.GeneratePassword=async(p,s)=>bcr
 
 - [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
 
-Verified: 50 public CommonJS regressions and 433 focused checks, including wrapper lexical this, actual normal-function receivers, scoped exports, property/whole replacement and mutation-aware call caching. Spec and quality reviews approved; whole suite: 4209 passed, 167 skipped, 4 xfailed, 11 subtests passed. Frozen evidence unchanged.
+Commit: `8a0f81a`. Verified: 50 public CommonJS regressions and 433 focused checks, including wrapper lexical this, actual normal-function receivers, scoped exports, property/whole replacement and mutation-aware call caching. Spec and quality reviews approved; whole suite: 4209 passed, 167 skipped, 4 xfailed, 11 subtests passed. Frozen evidence unchanged.
 
 ### 3. 헬퍼 요청 헤더
 
@@ -55,7 +55,9 @@ Verified: 50 public CommonJS regressions and 433 focused checks, including wrapp
 
 Follow UserAuth(req,res,next) to ValidateSignature(req) and req.get(Authorization). Retain the originating request and actual header read source. Test get/header/member and renamed parameters, recursion/depth limits and detached unrelated requests; reuse existing header syntax.
 
-- [ ] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+- [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+
+Verified: 42 public header regressions; 181 related focused checks; root 125 header/IR checks and whole suite 4251 passed, 167 skipped, 4 xfailed, 11 subtests passed. Spec and quality reviews approved. Frozen target in-memory check: 21 APIs and Authorization request fields on all 11 protected APIs, auth labels unchanged (18 unknown + 3 anonymous). Middleware explicitly read Authorization/Cookie fields are retained. Only two reviewed machine snapshot locations in express_shop changed for its source-proven Authorization read; handwritten answers, metrics, frozen gold and old evaluation remain unchanged. Header traversal is bounded to three helper levels; unsupported effects and source identities stay unresolved.
 
 ### 4. 비동기 인증 결과
 

@@ -1089,7 +1089,7 @@ class ExpressBuilder:
                                     'evidence': [d['evidence']], 'origin': d['library'] + ' rejects unauthenticated requests', 'reachability': 'possible'})
         if mf is not None:
             for key, p in mf.params.items():
-                if key[0] == 'header' and (key[1] in ('authorization', 'cookie', 'host', 'origin', 'referer', 'user-agent', 'via', 'forwarded',
+                if key[0] == 'header' and (key[1] in ('host', 'origin', 'referer', 'user-agent', 'via', 'forwarded',
                                                       'x-real-ip', 'if-modified-since', 'if-none-match', 'accept', 'accept-language') or
                                            key[1].startswith('x-forwarded-')): continue
                 if p['x-sade-binding'] in mf.validation_origins:

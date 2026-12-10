@@ -61,7 +61,15 @@
     "path": "/api/v1/orders",
     "fields": {
      "request": {
-      "parameters": [],
+      "parameters": [
+       {
+        "in": "header",
+        "name": "authorization",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
       "body": {
        "content": [
         {
@@ -1284,6 +1292,16 @@
        "description": ""
       }
      },
+     "parameters": [
+      {
+       "in": "header",
+       "name": "authorization",
+       "schema": {
+        "type": "string"
+       },
+       "required": false
+      }
+     ],
      "requestBody": {
       "content": {
        "application/json": {
