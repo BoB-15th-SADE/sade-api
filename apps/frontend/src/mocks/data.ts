@@ -114,6 +114,7 @@ interface Row {
   summary?: string | null;
   sources: string;
   status: ApiStatus;
+  deploymentState?: 'shadow' | 'zombie';
   accessScope?: ApiDetail['access_scope'];
   // [spec, code]; logs is always unknown (mapping_rules.md 7장)
   auth: [Auth, Auth];
@@ -223,7 +224,7 @@ const ROWS: Row[] = [
   {
     service: 'order-service', method: 'POST', path: '/api/members/signup', summary: 'Sign up',
     sources: 'cs', status: 'documented', auth: ['not_declared', 'not_declared'],
-    labels: ['EMAIL', 'PHONE', 'NAME'], state: 'analyzed', reason: 'not_called',
+    labels: ['EMAIL', 'PHONE', 'NAME'], state: 'analyzed', reason: 'not_called', deploymentState: 'zombie',
   },
   {
     service: 'order-service', method: 'GET', path: '/api/members/me',
@@ -235,12 +236,12 @@ const ROWS: Row[] = [
     sources: 'c', status: 'not_in_spec', auth: ['unknown', 'unknown'], state: 'not_analyzed', reason: 'not_called',
   },
   {
-    service: 'order-service', method: 'GET', path: '/api/reports/2024',
+    service: 'order-service', method: 'GET', path: '/api/reports/2024', deploymentState: 'shadow',
     sources: 'cl', status: 'not_in_spec', auth: ['unknown', 'declared'], state: 'not_analyzed',
     calls: 41, lastSeen: ago(3240), reason: 'ok', statusCounts: { '200': 41 },
   },
   {
-    service: 'order-service', method: 'GET', path: '/internal/debug/cache',
+    service: 'order-service', method: 'GET', path: '/internal/debug/cache', deploymentState: 'shadow',
     sources: 'l', status: 'shadow', auth: ['unknown', 'unknown'], state: 'value_unavailable',
     calls: 37, lastSeen: ago(818), reason: 'ok', statusCounts: { '200': 37 },
   },
@@ -443,9 +444,9 @@ function build(row: Row): ApiDetail {
       last_called_at: row.calls ? (row.lastSeen ?? null) : null,
       last_call: row.calls && row.lastSeen ? 'called' : row.reason === 'no_logs_for_service' ? 'unknown' : 'not_called',
     },
-    // models.api_state for the mock rows: every mock service has a spec, code and logs.
     state: {
-      value: row.reason === 'not_called' ? 'zombie' : row.status === 'shadow' || (row.status === 'not_in_spec' && row.reason === 'ok') ? 'shadow' : null,
+      value: row.deploymentState ?? null,
+      scope_status: row.deploymentState ? 'assessed' : 'unconfirmed',
       missing: [...(row.sources.includes('s') ? [] : ['spec' as const]), ...(row.sources.includes('c') ? [] : ['code' as const]),
         ...(row.reason === 'no_logs_for_service' ? ['log' as const] : [])],
       days: null,

@@ -69,6 +69,8 @@ class MappingInputs:
     code_flow_input_ref: str | None = None
     code_sensitive_input_ref: str | None = None
 
+    original_services: Json = field(default_factory=dict)  # bound deployment name -> service in the original scan
+
     def codes(self) -> Sequence["MappingInputs"]:
         """Separate scan contexts; never concatenate their original JSON documents."""
         return self.code_bundles or ((self,) if self.code_inventory is not None or self.code_flow is not None else ())

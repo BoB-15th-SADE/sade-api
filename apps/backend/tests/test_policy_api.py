@@ -355,7 +355,7 @@ def test_policies_list_toggle_and_edit(client, policies_restored):
     by_id = {i["id"]: i for i in items}
     shadow = policy_engine.CATALOG["inv-shadow-api"]
     assert by_id["inv-shadow-api"] == {
-        "id": "inv-shadow-api", "name": "Shadow API seen only in logs", "severity": "medium", "category": "inventory",
+        "id": "inv-shadow-api", "name": "Deployed API missing from its official spec", "severity": "medium", "category": "inventory",
         "enabled": True, "builtin": True, "yaml": shadow.yaml, "availability": "ready", "data_needed": [],
         "akto_ref": None, "owasp": "API9:2023", **shadow.texts(), "format": "sade", "unsupported_reason": None,
         "modified": False, "default_yaml": shadow.yaml, "default_enabled": True, "off_reason": None}
@@ -380,7 +380,7 @@ def test_policies_list_toggle_and_edit(client, policies_restored):
 
 @pytest.mark.parametrize("change, field", [
     (("id: inv-shadow-api", "id: other"), "id"),
-    (("name: Shadow API seen only in logs", "name: Renamed"), "info.name"),
+    (("name: Deployed API missing from its official spec", "name: Renamed"), "info.name"),
     (("category: inventory", "category: data"), "info.category"),
     (("owasp: API9:2023", "owasp: API8:2023"), "info.owasp"),
     (("assert:", "target: flow\nassert:"), None),  # a flow policy cannot assert an API field: invalid YAML
@@ -435,6 +435,7 @@ def latest_run(conn):
     no_auth["sade.external"] = "public"
     no_auth["sade.usage"]["status_counts"] = {"200": 2, "401": 1}
     shadow = api("user-service", "GET", "/old", status="shadow", sources="log", calls=1, minutes_ago=5)
+    shadow["sade.state_value"] = "shadow"
     clean = api("user-service", "GET", "/fine", status="documented", sources="code+spec", auth_code="declared",
                 auth_spec="declared", calls=2, minutes_ago=5)
     for payload in (no_auth, shadow, clean):

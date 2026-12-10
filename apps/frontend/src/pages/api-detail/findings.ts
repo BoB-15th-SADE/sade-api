@@ -28,8 +28,8 @@ export function apiFindings(api: ApiDetail): Finding[] {
   const isPublic = scope === 'public';
   const noAuth = SHOW_DECLARED_AUTH && api.access.auth_summary === 'none';
 
-  if (api.status === 'shadow') {
-    out.push({ key: 'shadow', tone: 'danger', title: 'Found only in logs (Shadow)', detail: STATUS.shadow.hint! });
+  if (api.state.value === 'shadow') {
+    out.push({ key: 'shadow', tone: 'danger', title: 'Shadow', detail: 'Registered in the deployment and missing from its official spec.' });
   }
   if (isPublic && noAuth) {
     out.push({
@@ -60,7 +60,7 @@ export function apiFindings(api: ApiDetail): Finding[] {
     });
   }
   if (api.state.value === 'zombie') {
-    out.push({ key: 'zombie', tone: 'caution', title: 'No call in the logs (Zombie)', detail: 'In the spec or the code, but no stored log of its service calls it.' });
+    out.push({ key: 'zombie', tone: 'caution', title: 'No call in the logs (Zombie)', detail: 'No calls during the verified collection window for this deployment.' });
   }
   if (api.gateway_bypass) {
     out.push({ key: 'bypass', tone: 'caution', title: 'Gateway bypass classification', detail: 'Stored gateway classification may reflect service-level inference. Direct request bypass is not verified.' });

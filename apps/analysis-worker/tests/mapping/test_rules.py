@@ -101,8 +101,10 @@ def test_unregistered_error_only_requests_are_separate_from_registered_calls():
 
     inv, _ = run(code_inventory=inventory(code_api(service, "GET", "/items/{id}")),
         spec_uploads=[SpecUpload(service, spec({"/spec-only": {"get": {"responses": {}}}}))],
+        settings={"deployment_scopes": [{"service": service, "environment": "prod", "deployment_ref": "verified",
+            "registered_routes": [{"method": "GET", "path": "/deployed/{slug}"}]}]},
         log_inventory=logs(observed("GET", "/items/123"), observed("PUT", "/items/123", 1, {"405": 1}),
-            observed("GET", "/spec-only"),
+            observed("GET", "/spec-only"), observed("GET", "/deployed/example"),
             observed("GET", "/missing", 3, {"404": 2, "405": 1}),
             observed("GET", "/mixed", 2, {"200": 1, "404": 1}), observed("GET", "/partial", 2, {"404": 1})))
     rows = {(r["http.request.method"], r["sade.path_template"]): r for r in inv["sade.apis"]}
@@ -110,10 +112,11 @@ def test_unregistered_error_only_requests_are_separate_from_registered_calls():
     assert len(other) == 2 and {r["http.request.method"] for r in other} == {"PUT", "GET"}
     assert {r["http.request.method"]: r["sade.observation_reason"] for r in other} == {"GET": "only_404_405", "PUT": "unsupported_method"}
     assert rows["GET", "/missing"]["sade.usage"]["calls"] == 3
-    for path in ("/items/{id}", "/spec-only", "/mixed", "/partial"):
+    for path in ("/items/{id}", "/spec-only", "/deployed/{slug}", "/mixed", "/partial"):
         assert "sade.observation_reason" not in rows["GET", path]
     assert rows["GET", "/items/{id}"]["sade.usage"]["status_counts"] == {"404": 1}
     assert rows["GET", "/spec-only"]["sade.usage"]["reason"] == "route_not_found"
+    assert rows["GET", "/spec-only"]["sade.state_value"] is None
 
     inv, _ = run(code_inventory=inventory(code_api(service, "GET", "/catalog/{slug}")),
         log_inventory=logs(observed("PUT", "/catalog/blue-widget", 1, {"405": 1}),
@@ -695,6 +698,30 @@ def test_4_bff_row_joins_owner_by_route_from_bff():
     assert {"path": "/front/items", "from": "log", "configured_by": "code_route"} in found["s:GET:/items"]["sade.external_paths"]
 
 
+@pytest.mark.parametrize("complete, expected", [(True, "gateway_not_called"), (False, "gateway_scope_incomplete")])
+def test_gateway_zero_is_limited_to_the_attested_ingress(complete, expected):
+    from sade_analysis_worker.log_analysis import aggregate
+    events = [dict(service="gateway", method="POST", path="/api/users/login", status="200", calls=41,
+                   environment="test", first_seen="2026-11-01 01:00:00", last_seen="2026-11-01 01:01:00")]
+    agg = aggregate.inventory("logs", WINDOW, events)
+    routes = [code_api("users", m, p) for m, p in [
+        ("POST", "/users/login"), ("PUT", "/users/{id}"), ("GET", "/stock")]]
+    observation = dict(start=WINDOW["from"], end=WINDOW["to"], log_input_ref="ref", minimum_seconds=60,
+                       complete=complete)
+    result, _ = run(code_inventory=inventory(*routes), log_inventory=agg, log_input_ref="ref", settings={
+        "gateway_rules": [{"prefix": "/api/users", "service": "users", "rewrite_to": "/users"}],
+        "deployment_scopes": [{"service": "gateway", "environment": "test", "observation": observation}]})
+    rows = apis(result)
+    login = rows["users:POST:/users/login"]
+    assert login["sade.usage"]["calls"] == 41 and login["sade.log_via"][0]["service"] == "gateway"
+    idle = rows["users:PUT:/users/{}"]
+    assert idle["sade.usage"]["reason"] == expected
+    assert idle["sade.usage"]["gateway_coverage"] == [dict(gateway="gateway", environment="test",
+        path="/api/users/{id}", start=WINDOW["from"], end=WINDOW["to"], complete=complete)]
+    assert idle["sade.state_value"] is None
+    assert rows["users:GET:/stock"]["sade.usage"]["reason"] == "no_logs_for_service"
+
+
 def test_4_gateway_row_joins_owner_by_settings_rule():
     inv, _ = run(
         code_inventory=inventory(code_api("cart", "POST", "/items")),
@@ -974,6 +1001,24 @@ def test_spec_only_usage_preserves_failed_attempts(code_path, statuses, calls, e
                  log_inventory=logs(log_api("s", "GET", "/probe", status_counts=statuses, calls=calls)))
     usage = apis(inv)["s:GET:/probe"]["sade.usage"]
     assert (usage["reason"], usage["calls"], usage["status_counts"]) == (expected, calls, statuses)
+
+
+@pytest.mark.parametrize("from_gateway,deployed", [(True, False), (False, True)])
+def test_spec_404_requires_app_evidence_and_no_deployed_registration(from_gateway, deployed):
+    settings = {"gateway_rules": [{"prefix": "/edge", "service": "s", "rewrite_to": "/"}]} if from_gateway else {}
+    if deployed:
+        settings["deployment_scopes"] = [{"service": "s", "environment": "prod", "deployment_ref": "verified",
+                                          "registered_routes": [{"method": "GET", "path": "/probe"}]}]
+    observed = log_api("edge" if from_gateway else "s", "GET", "/edge/probe" if from_gateway else "/probe",
+                       status_counts={"404": 3}, calls=3)
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/other")), settings=settings,
+                 spec_uploads=[SpecUpload("s", spec({"/probe": {"get": {"responses": {}}}}))],
+                 log_inventory=logs(observed))
+    result = apis(inv)["s:GET:/probe"]
+    assert result["sade.row_kind"] == "api"
+    assert result["sade.usage"]["reason"] == "ok"
+    assert result["sade.usage"]["status_counts"] == {"404": 3}
+    assert result["sade.state_value"] != "zombie"
 
 
 def test_8_no_logs_for_service():

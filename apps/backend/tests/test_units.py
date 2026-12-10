@@ -107,7 +107,7 @@ def test_detail_uses_api_names():
         "hosts", "access", "mismatch", "sensitive_labels", "sensitive_state", "fields", "code", "usage",
         "external", "exposure", "reachable", "gateway_bypass", "exposure_from", "base_urls", "external_paths", "sensitive_analysis",
         "log_via", "external_target", "gateway_probe", "history", "priority", "owner_assignment",
-        "observation_reason",
+        "observation_reason", "deployment_evidence",
         "auth_evidence", "response_evidence", "access_scope", "access_scope_evidence", "external_access_unconfirmed", "state",
     }
     assert out["external_target"] is False  # rows written before #154 have none
@@ -153,7 +153,8 @@ def test_legacy_spec_exposure_sources_still_read(source):
 def test_list_item_leaves_out_detail_fields():
     out = ApiListItem.model_validate({**fake_apis()[0], "api_ref": "x"}).model_dump(mode="json", by_alias=True)
     assert "fields" not in out and "code" not in out and "mismatch" not in out
-    assert set(out["usage"]) == {"calls", "last_seen", "reason", "undetermined"}
+    assert set(out["usage"]) == {"calls", "last_seen", "reason", "undetermined", "gateway_coverage"}
+    assert out["usage"]["gateway_coverage"] is None
     assert {"external", "exposure", "reachable", "gateway_bypass", "base_urls"} <= set(out)
     assert "exposure_from" not in out and "external_paths" not in out
     assert "auth_summary" in out["access"]
@@ -305,10 +306,10 @@ def test_models_accept_the_contract_nulls_and_database_unresolved():
     assert graph.model_dump(by_alias=True)["unresolved"][0]["kind"] == "database"
 
 
-def test_spec_route_with_only_failed_attempts_is_not_a_zombie():
+def test_spec_route_with_only_failed_attempts_requires_scoped_state():
     from sade_backend.models import api_state
 
     usage = {"reason": "route_not_found", "calls": 7, "status_counts": {"404": 7}}
     sources = {"spec": True, "code": False, "log": True}
-    state = api_state("documented", sources, usage, {}, {"code": True, "log": True})
-    assert state == {"value": None, "missing": ["code"], "days": None, "basis": True}
+    state = api_state({"sade.usage": usage, "sade.service_sources": {"code": True, "log": True}}, sources)
+    assert state == {"value": None, "missing": ["code"], "days": None, "basis": True, "scope_status": "unconfirmed"}

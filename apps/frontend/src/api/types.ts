@@ -32,8 +32,8 @@ export type CheckStatus = FrameworkCheck['status'];
 // Older responses may omit the Fastify evidence fields.
 type DetailResult = Ok<'/api/v1/apis/{api_ref}'>;
 type ScopeKeys = 'observation_reason' | 'access_scope' | 'access_scope_evidence' | 'external_access_unconfirmed' | 'auth_evidence';
-export type ApiDetail = Omit<DetailResult, ScopeKeys | 'response_evidence'> &
-  Partial<Pick<DetailResult, ScopeKeys | 'response_evidence'>>;
+export type ApiDetail = Omit<DetailResult, ScopeKeys | 'response_evidence' | 'deployment_evidence'> &
+  Partial<Pick<DetailResult, ScopeKeys | 'response_evidence' | 'deployment_evidence'>>;
 export type AccessScope = DetailResult['access_scope'];
 export type AccessScopeEvidence = Schemas['ApiAccessScopeEvidence'];
 export type AuthFinding = Schemas['ApiAuthDeclaration'] | Schemas['ApiAuthCheck'];
@@ -122,7 +122,7 @@ export const SOURCE_FILTERS = [...SOURCES, 'unknown'] as const satisfies readonl
 export const AUTH_SUMMARIES = ['required', 'none', 'mismatch', 'unknown'] as const;
 export const EXTERNALS = ['public', 'none', 'unknown'] as const;
 export const EXPOSURES = ['public', 'partner', 'internal', 'unknown'] as const satisfies readonly Exposure[];
-export const USAGE_REASONS = ['ok', 'not_called', 'route_not_found', 'no_logs_for_service', 'undetermined'] as const;
+export const USAGE_REASONS = ['ok', 'not_called', 'no_logs_for_service', 'undetermined', 'route_not_found', 'gateway_not_called', 'gateway_scope_incomplete'] as const;
 export const SORT_KEYS = ['priority', 'path', 'service', 'base_url', 'external', 'access_scope', 'sensitive', 'auth', 'status', 'calls', 'last_seen'] as const;
 export const PRIORITY_GRADES = ['P1', 'P2', 'P3', 'P4', 'P5'] as const satisfies readonly PriorityGrade[];
 export const MATRIX_PRIORITY_VERSION = 'api-priority-v4';

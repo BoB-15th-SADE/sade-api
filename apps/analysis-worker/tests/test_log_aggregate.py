@@ -297,7 +297,8 @@ def test_a_prefix_seen_on_too_few_requests_is_not_used():
 def test_inventory_has_only_the_contract_fields():
     # docs/contracts/log_inventory.json: nothing is added to the agreed shape.
     doc = aggregate.inventory("j", WINDOW, aggregate.choose_rows([_row("review", "GET", "/reviews/3", 2)]))
-    assert set(doc) == {"sade.job_id", "sade.window", "sade.apis"}
+    assert set(doc) == {"sade.job_id", "sade.window", "sade.environment_usage_version", "sade.apis"}
+    assert doc["sade.environment_usage_version"] == 1
     assert set(doc["sade.apis"][0]) == {"sade.api_key", "sade.service", "http.request.method", "sade.path_template",
                                         "sade.kind", "sade.calls", "sade.status_counts", "sade.first_seen", "sade.last_seen",
                                         "sade.sensitive_labels"}

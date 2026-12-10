@@ -273,7 +273,7 @@ export function Usage({ api }: { api: ApiDetail }) {
             api.usage.calls.toLocaleString('en-US')
           ) : (
             <Hint hint={t(USAGE_EMPTY[reason].hint)}>
-              <span data-usage={reason}>{api.usage.calls.toLocaleString('en-US')}</span>
+              <span data-usage={reason}>{reason === 'gateway_scope_incomplete' ? '—' : api.usage.calls.toLocaleString('en-US')}</span>
             </Hint>
           )}
         </KeyValue>

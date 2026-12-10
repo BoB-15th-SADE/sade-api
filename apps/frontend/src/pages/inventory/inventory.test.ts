@@ -28,7 +28,7 @@ describe('Inventory display rules (api.md 3장 v1.6 화면 표기)', () => {
   it('maps contract values to the agreed words', () => {
     expect(EXTERNALS.map(v => ACCESS_SCOPE[v].text)).toEqual(['Public', 'Internal', DASH]);
     expect(AUTH_SUMMARIES.map(v => AUTH[v].text)).toEqual(['Access Rule Found', 'No Auth Declared', 'Mismatch', DASH]);
-    expect(API_STATUSES.map(v => STATUS[v].text)).toEqual(['Documented', 'Undocumented', 'Shadow', DASH]);
+    expect(API_STATUSES.map(v => STATUS[v].text)).toEqual(['Documented', 'Undocumented', 'Log only', DASH]);
     expect(SENSITIVE_EMPTY).toMatchObject({ analyzed: { text: DASH }, not_analyzed: { text: DASH }, value_unavailable: { text: DASH } });
   });
 
@@ -39,7 +39,7 @@ describe('Inventory display rules (api.md 3장 v1.6 화면 표기)', () => {
 
   it('badges only the values to watch, Shadow and No Auth Declared in red, and never says Unknown', () => {
     expect(all.filter(l => l.tone === 'public').map(l => l.text)).toEqual(['Public']);
-    expect(all.filter(l => l.tone === 'danger').map(l => l.text).sort()).toEqual(['No Auth Declared', 'Shadow']);
+    expect(all.filter(l => l.tone === 'danger').map(l => l.text)).toEqual(['No Auth Declared']);
     expect(all.filter(l => l.tone === 'caution').map(l => l.text).sort()).toEqual(['Mismatch', 'Undocumented']);
     expect(all.some(l => /unknown/i.test(l.text))).toBe(false);
   });
@@ -48,7 +48,7 @@ describe('Inventory display rules (api.md 3장 v1.6 화면 표기)', () => {
     const list = (l: Look) => listLook(l)?.text ?? '';
     expect(EXTERNALS.map(v => list(ACCESS_SCOPE[v]))).toEqual(['Public', 'Internal', DASH]);
     expect(AUTH_SUMMARIES.map(v => list(AUTH[v]))).toEqual(['Access Rule Found', 'No Auth Declared', 'Mismatch', DASH]);
-    expect(API_STATUSES.map(v => list(STATUS[v]))).toEqual(['Documented', 'Undocumented', 'Shadow', DASH]);
+    expect(API_STATUSES.map(v => list(STATUS[v]))).toEqual(['Documented', 'Undocumented', 'Log only', DASH]);
     expect(listLook(ACCESS_SCOPE.none)!.tone).toBe('quiet');
     expect(list(SENSITIVE_EMPTY.analyzed)).toBe('');
     expect(list(SENSITIVE_EMPTY.not_analyzed)).toBe(DASH);
@@ -70,12 +70,19 @@ describe('Inventory display rules (api.md 3장 v1.6 화면 표기)', () => {
     expect(failed.hint).toMatch(/code analysis of this repository failed/);
   });
 
-  it('keeps observed 404/405 attempts visible on a Zombie candidate', () => {
+  it('keeps observed 404/405 attempts visible without inferring Zombie', () => {
     const usage = { calls: 7, last_seen: null, reason: 'route_not_found' as const };
-    expect(callsLook(usage)).toMatchObject({ text: '7', hint: 'Only 404 or 405 responses were observed.' });
-    const note = stateNote({ state: { value: 'zombie', missing: ['code'], days: null, basis: true },
+    expect(callsLook(usage)).toMatchObject({ text: '7', hint: 'Listed in the specification. Only 404 or 405 responses were observed.' });
+    const note = stateNote({ state: { value: null, scope_status: 'unconfirmed', missing: ['code'], days: null, basis: true },
       sources: { spec: true, code: false, log: true }, usage });
     expect(note?.what).toEqual([['Not in the code'], ['Only 404 or 405 responses were observed.']]);
+  });
+
+  it('shows the service log bounds beside an uncalled API', () => {
+    const window = { first_seen: '2026-11-01T15:00:00Z', last_seen: '2026-11-01T16:00:00Z' };
+    const note = stateNote({ state: { value: 'zombie', missing: [], days: null, basis: true,
+      scope_status: 'service_logs', service_log_window: window }, sources: { spec: true, code: true, log: false } });
+    expect(note?.what).toContainEqual(['Service logs from {start} to {end}', { start: window.first_seen, end: window.last_seen }]);
   });
 
   it('keeps two Sensitive labels and one Base URL, and counts the rest', () => {

@@ -81,8 +81,13 @@ def test_csv_legacy_columns_and_new_cells_are_injection_safe_without_evidence_va
     priority = copy.deepcopy(EXAMPLES["qualified_observation"])
     priority["reasons"][0]["code"] = "=untrusted_reason_code"
     payload["sade.priority"] = priority
-    assert inventory_csv.HEADER["en"][-4:] == ("Priority", "Priority Status", "Priority Reasons", "Priority Rule Version")
-    assert inventory_csv.row(payload)[-4:] == ["P1", "evaluated", "'=untrusted_reason_code", "api-priority-v1"]
+    payload["sade.log_via"] = [{"service": "=untrusted_gateway", "calls": 1}]
+    assert inventory_csv.HEADER["en"][-5:] == (
+        "Priority", "Priority Status", "Priority Reasons", "Priority Rule Version", "Call observation",
+    )
+    assert inventory_csv.row(payload)[-5:] == [
+        "P1", "evaluated", "'=untrusted_reason_code", "api-priority-v1", "'=untrusted_gateway (1)",
+    ]
     assert "trusted-egress-point" not in inventory_csv.render([payload])
 
 

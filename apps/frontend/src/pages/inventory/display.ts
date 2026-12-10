@@ -48,7 +48,7 @@ export const AUTH: Record<AuthSummary, Look> = {
 export const STATUS: Record<ApiStatus, Look> = {
   documented: { text: 'Documented', tone: 'quiet', normal: true, hint: 'In the uploaded spec.' },
   not_in_spec: { text: 'Undocumented', tone: 'caution', hint: 'The service has a spec, but this API is only in code or logs.' },
-  shadow: { text: 'Shadow', tone: 'danger', hint: 'Found only in collected logs, although this service has code or a spec. This comparison does not confirm a vulnerability.' },
+  shadow: { text: 'Log only', tone: 'quiet', hint: 'Found only in collected logs, although this service has code or a spec. This comparison does not confirm a vulnerability.' },
   unknown: { text: DASH, tone: 'quiet', hint: 'Not compared: the service has no code or spec, or the API appears only in logs and no request got a 2xx response, so whether the service has it is unknown.' },
 };
 
@@ -108,13 +108,15 @@ export const BASE_URL_FROM: Record<BaseUrl['from'], string> = {
 // hover still says which of the two it is.
 export function callsLook(usage: ApiListItem['usage']): Look {
   const hint =
-    usage.reason === 'no_logs_for_service' ? 'No logs for this service, so calls cannot be counted.'
-    : usage.reason === 'route_not_found' ? 'Only 404 or 405 responses were observed.'
+    usage.reason === 'route_not_found' ? 'Listed in the specification. Only 404 or 405 responses were observed.'
+    : usage.reason === 'gateway_not_called' ? 'No calls in the verified gateway observation window.'
+    : usage.reason === 'gateway_scope_incomplete' ? 'Gateway traffic was observed. Coverage for this route is incomplete.'
+    : usage.reason === 'no_logs_for_service' ? 'No logs for this service, so calls cannot be counted.'
     : usage.reason === 'not_called' ? 'This service has logs, but no call to this API.'
     : usage.reason === 'undetermined' ? 'Several repositories declare this API under the service name the logs carry, so which one was called is unknown.'
     : usage.undetermined === 'language_analysis_failed' ? 'A code analysis of this repository failed, so whether the code declares this API is unknown.'
     : undefined;
-  return { text: usage.calls.toLocaleString('en-US'), tone: 'quiet', hint };
+  return { text: usage.reason === 'gateway_scope_incomplete' ? DASH : usage.calls.toLocaleString('en-US'), tone: 'quiet', hint };
 }
 
 // Method colours from Swagger UI (GET blue, POST green, PUT orange, PATCH teal, DELETE red), as the

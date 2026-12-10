@@ -55,7 +55,7 @@ def test_services_with_counts(client, run):
         assert item["counts"] == {
             "apis": len(mine),
             "sensitive_apis": sum(1 for a in mine if a["sade.sensitive_labels"]),
-            "shadow": sum(1 for a in mine if a["sade.status"] == "shadow"),
+            "shadow": sum(1 for a in mine if a.get("sade.state_value") == "shadow"),
         }
     assert set(items[0]) == {"service", "sources", "hosts", "counts", "gateway_traffic", "alias_suggestions"}
 
@@ -238,13 +238,27 @@ def test_settings_get(client, settings_version):
     assert body["version"] == settings_version
     assert set(body) == {
         "version", "updated_at", "internal_networks", "partner_ips", "service_aliases", "gateway_rules",
-        "context_paths", "address_services",
+        "context_paths", "address_services", "deployment_scopes",
     }
 
 
 def test_migration_seeds_empty_version_1(conn):
     row = conn.execute("SELECT payload FROM ops.settings WHERE version = 1").fetchone()
     assert row is not None and all(v == [] for v in row[0].values()) and len(row[0]) == 6
+
+
+def test_settings_pin_deployment_evidence_and_reject_ambiguous_or_invalid_scopes(client, settings_version):
+    scope = {"service": "orders", "environment": "test", "official_spec_ref": "staging.openapi_spec:one",
+             "official_path_prefix": "/v1", "observation": {"log_input_ref": "staging.log_inventory:two",
+             "start": "2026-12-01T10:00:00Z", "end": "2026-12-01T12:00:00Z", "minimum_seconds": 3600, "complete": False}}
+    url = "/api/v1/settings"
+    for scopes in ([scope, scope], [{**scope, "code_service": "unbound"}],
+                   [{**scope, "observation": {**scope["observation"], "end": scope["observation"]["start"]}}]):
+        assert client.patch(url, json={"base_version": settings_version, "deployment_scopes": scopes}).status_code == 422
+    response = client.patch(url, json={"base_version": settings_version, "deployment_scopes": [scope]})
+    assert response.is_success, response.text
+    stored, = client.get(url).json()["deployment_scopes"]
+    assert stored["official_spec_ref"] == scope["official_spec_ref"] and stored["observation"] == scope["observation"]
 
 
 def test_settings_patch_replaces_only_sent_fields(client, settings_version):

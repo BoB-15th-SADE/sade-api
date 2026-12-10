@@ -4,6 +4,8 @@ import dataclasses
 
 from ..request_paths import is_probe, is_static
 from .addresses import AddressBuilder
+from .deployments import DeploymentEvidence
+from .deployment_state import annotate_state
 from .exposure import ExposureJudge
 from .flow import FlowBuilder
 from .hosts import ENTRY_KEY, with_entry_hosts
@@ -12,11 +14,13 @@ from .links import ApiIndex
 from .model import CountCallsByPath, Json, MappingInputs, OriginAddressSink
 from .names import ServiceNames
 from .paths import LogPathRewriter, declared_match, gateway_routes, settings_gateway_routes
-from .scopes import scope_collisions
+from .scopes import bind_deployment_services, scope_collisions
 
 
 def _observation_reason(entry: Entry, api: Json, routes, methods) -> str | None:
     if entry.codes or entry.spec or not entry.has_log or api.get("sade.external_target"):
+        return None
+    if any(scope["deployed"] is True for scope in api.get("sade.deployment_evidence", ())):
         return None
     usages = [usage for usage in (entry.usage, *entry.forwarded.values()) if usage.calls]
     if entry.method in ("GET", "HEAD"):
@@ -148,6 +152,7 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     `origin_address_sink` receives classified address counts outside the graph JSON.
     Discard its run-local rows if building fails; no database writes belong in this callback.
     """
+    inputs = bind_deployment_services(inputs)
     inputs, _ = with_entry_hosts(inputs)
     inputs, collisions, blocked_aliases = scope_collisions(inputs)
     declared, contested = _code_aliases(inputs, blocked_aliases)
@@ -208,11 +213,18 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
         for node in (code.code_flow or {}).get("nodes", {}).values():
             if node.get("kind") == "service" and node.get("non_api_routes"):
                 non_api_routes.setdefault(names.group(node["name"]), []).extend(node["non_api_routes"])
+    deployments = DeploymentEvidence(inputs, names)
     methods = {}
     for api in inventory["sade.apis"]:
         entry = builder.entries[api["sade.api_key"]]
-        if entry.codes or entry.spec:
+        deployments.attach(api, entry)
+        if entry.codes or entry.spec or entry.deployment_template:
             methods.setdefault(entry.group, {}).setdefault(entry.path_key, set()).add(entry.method)
+    for (service, env), registered in deployments.routes.items():
+        if not deployments.scopes[service][env].get("deployment_ref"):
+            continue
+        for method, path in registered:
+            methods.setdefault(names.group(service), {}).setdefault(path, set()).add(method)
     for api in inventory["sade.apis"]:
         entry = builder.entries[api["sade.api_key"]]
         reason = _observation_reason(entry, api, non_api_routes.get(entry.group, ()), methods.get(entry.group, {}))
@@ -228,6 +240,10 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
         else:
             kind = "api"
         api["sade.row_kind"] = kind
+        if builder.spec_route_not_found(entry, api):
+            api["sade.usage"]["reason"] = "route_not_found"
+        deployments.gateway_usage(api, entry, builder)
+        annotate_state(api, deployments.service_windows.get(entry.group))
         api.update(exposure.access_scope(entry, api.get("sade.path_template"), log_indices))
         api["sade.priority"] = normalize_priority(entry, api, inputs, exposure, log_indices=log_indices,
             api_edges=api_edges, official_path=(entry.group, entry.path_key) in official_paths)

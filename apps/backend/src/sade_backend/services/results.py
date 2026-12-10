@@ -124,8 +124,7 @@ class SortKey:
 
 # models.api_state `value` in SQL, for the list filter, the sort and the counts.
 STATE_SQL = (
-    "CASE WHEN payload -> 'sade.usage' ->> 'reason' = 'not_called' THEN 'zombie'"
-    " WHEN status = 'shadow' OR (status = 'not_in_spec' AND payload -> 'sade.usage' ->> 'reason' = 'ok') THEN 'shadow'"
+    "CASE WHEN payload ->> 'sade.state_value' IN ('shadow', 'zombie') THEN payload ->> 'sade.state_value'"
     " ELSE 'none' END"
 )
 STATES = ("shadow", "zombie", "none")
@@ -488,7 +487,7 @@ def list_services(
         "SELECT s.service, s.payload, c.apis, c.sensitive_apis, c.shadow FROM result.service s"
         " CROSS JOIN LATERAL (SELECT count(*) AS apis,"
         "   count(*) FILTER (WHERE i.has_sensitive) AS sensitive_apis,"
-        "   count(*) FILTER (WHERE i.status = 'shadow') AS shadow"
+        "   count(*) FILTER (WHERE i.payload ->> 'sade.state_value' = 'shadow') AS shadow"
         f"   FROM result.inventory i WHERE i.run_id = s.run_id AND i.service = s.service AND {LISTED_SQL}) c"
         " WHERE s.run_id = %(run)s AND (%(last)s::text IS NULL OR s.service > %(last)s)"
         " ORDER BY s.service LIMIT %(limit)s",

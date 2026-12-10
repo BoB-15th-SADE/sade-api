@@ -197,11 +197,24 @@ def read_main(conn, *, run_id, lock=False):
             generated_specs=tuple(bundle["openapi"][s] for s in sorted(bundle["openapi"])),
             code_sensitive=labels, code_analysis=quality, code_input_ref="staging.code_inventory:" + str(identifier),
             code_flow_input_ref="staging.code_flow:" + str(flow_id)))
+    settings, version = read_settings(conn)
+    # Keep the current representative first for legacy fields, and the explicitly
+    # pinned uploads for other deployment environments of the same service.
+    prefix = "staging.openapi_spec:"
+    pinned = [(scope["service"], scope["official_spec_ref"][len(prefix):])
+              for scope in settings.get("deployment_scopes") or []
+              if (scope.get("official_spec_ref") or "").startswith(prefix)]
     uploads = []
-    for identifier, service, document in conn.execute("SELECT DISTINCT ON (service) id,service,payload "
-        "FROM staging.openapi_spec WHERE source='upload' AND status='scanned' "
-        "AND (conversion_status IS NULL OR conversion_status='converted') "
-        "ORDER BY service,created_at DESC,id DESC"):
+    for identifier, service, document in conn.execute("""
+        WITH eligible AS (
+            SELECT id,service,created_at FROM staging.openapi_spec
+            WHERE source='upload' AND status='scanned' AND (conversion_status IS NULL OR conversion_status='converted')
+        ), latest AS (
+            SELECT DISTINCT ON (service) id FROM eligible ORDER BY service,created_at DESC,id DESC
+        ), pinned AS (
+            SELECT id FROM eligible WHERE (service,id::text) IN (SELECT * FROM unnest(%s::text[], %s::text[]))
+        ) SELECT id,service,payload FROM staging.openapi_spec WHERE id IN (SELECT id FROM latest UNION SELECT id FROM pinned)
+          ORDER BY service,created_at DESC,id DESC""", ([s for s, _ in pinned], [i for _, i in pinned])):
         if not service:
             raise ValueError("Uploaded specification has no service identity")
         sha = digest(document)
@@ -218,7 +231,6 @@ def read_main(conn, *, run_id, lock=False):
         if log_inventory.get("sade.job_id") != log_flow.get("sade.job_id") or log_inventory.get("sade.window") != log_flow.get("sade.window"):
             raise ValueError("Log inventory and flow describe different inputs")
         used["log"] = {"id": str(identifier), "flow_id": str(flow_id), "sha256": digest([log_inventory, log_flow])}
-    settings, version = read_settings(conn)
     used["settings"] = {"version": version, "sha256": digest(settings)}
     data_types, rules_version = read_data_types(conn)
     impacts = sensitive_types.impact_overrides(data_types)

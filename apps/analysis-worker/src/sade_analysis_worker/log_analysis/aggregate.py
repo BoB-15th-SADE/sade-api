@@ -255,6 +255,15 @@ def inventory(job_id: str, window: dict, rows: list[dict], labels: list[dict] = 
             "sade.first_seen": r["first_seen"], "sade.last_seen": r["last_seen"]})
         calls = int(r["calls"])
         api["sade.calls"] += calls
+        if environment := r.get("environment"):
+            scoped = api.setdefault("sade.environment_usage", {}).setdefault(environment, {
+                "calls": 0, "status_counts": {}, "first_seen": r["first_seen"], "last_seen": r["last_seen"]})
+            scoped["calls"] += calls
+            scoped["first_seen"] = min(scoped["first_seen"], r["first_seen"])
+            scoped["last_seen"] = max(scoped["last_seen"], r["last_seen"])
+            status = r["status"]
+            if status not in ("", "0"):
+                scoped["status_counts"][status] = scoped["status_counts"].get(status, 0) + calls
         if r.get("query_names"):
             api.setdefault("sade.query_parameters", set()).update(r["query_names"])
         if r.get("writers") and is_address(r["service"]):
@@ -296,11 +305,14 @@ def inventory(job_id: str, window: dict, rows: list[dict], labels: list[dict] = 
                 api["sade.body_fields"] = listed
         api["sade.status_counts"] = dict(sorted(api["sade.status_counts"].items()))
         api["sade.sensitive_labels"] = dict(sorted(api.get("sade.sensitive_labels", {}).items()))
+        for scoped in api.get("sade.environment_usage", {}).values():
+            scoped["first_seen"] = iso_utc(scoped["first_seen"])
+            scoped["last_seen"] = iso_utc(scoped["last_seen"])
         api["sade.first_seen"] = iso_utc(api["sade.first_seen"])
         api["sade.last_seen"] = iso_utc(api["sade.last_seen"])
     ordered = sorted(apis.values(),
                      key=lambda a: (a["sade.service"], a["sade.path_template"], a["http.request.method"]))
-    return {"sade.job_id": job_id, "sade.window": window, "sade.apis": ordered}
+    return {"sade.job_id": job_id, "sade.window": window, "sade.environment_usage_version": 1, "sade.apis": ordered}
 
 
 # ── Requests a gateway answered itself (run.BASE `answered`) ──

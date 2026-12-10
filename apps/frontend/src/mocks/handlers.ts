@@ -289,7 +289,7 @@ function filterApis(url: URL, run: MockState['runs'][number]): ApiDetail[] | Res
     return problem(422, 'Validation error', 'Invalid kind filter');
   const shown = (kinds.length ? [...API_DETAILS, ...HIDDEN_DETAILS].filter(a => kinds.includes(rowKind(a))) : API_DETAILS).map(api => priorityInRun(api, run));
   const bad =
-    usage.find(s => !['ok', 'not_called', 'no_logs_for_service'].includes(s)) ??
+    usage.find(s => !['ok', 'not_called', 'no_logs_for_service', 'undetermined', 'route_not_found', 'gateway_not_called', 'gateway_scope_incomplete'].includes(s)) ??
     status.find(s => !(API_STATUSES as readonly string[]).includes(s)) ??
     source.find(s => !(SOURCE_FILTERS as readonly string[]).includes(s)) ??
     exposure.find(s => !(EXPOSURES as readonly string[]).includes(s)) ??

@@ -464,3 +464,18 @@ def test_access_rewrite_from_clickhouse_feeds_mapper_without_using_untrusted_pee
     assert by_path["/v1/rewrite-items/{id}"]["sade.priority"]["signals"]["E"] is True
     assert by_path["/v1/rewrite-private/{id}"]["sade.access_scope"] == "unknown"
     assert by_path["/v1/rewrite-private/{id}"]["sade.priority"]["signals"]["E"] is None
+
+
+def test_deployment_counts_deduplicate_requests_inside_their_own_environment(stack):
+    request = {"service.name": "scope-ledger", "http.request.id": "request-1", "http.request.method": "GET",
+               "url.path": "/v1/scope-records", "network.direction": "ingress", "http.response.status_code": 200}
+    rows = [{**request, "deployment.environment.name": env, "content_hash": f"scope-records-{i}"}
+            for i, env in enumerate(("north", "north", "south", ""))]
+    rows.append({**request, "service.name": "", "url.path": "/v1/scope-orphan", "content_hash": "scope-orphan"})
+    clickhouse.execute("INSERT INTO logs FORMAT JSONEachRow\n" + "\n".join(json.dumps(_row(**r)) for r in rows))
+    grouped = [r for r in clickhouse.query(run.inventory_sql(routes=True, include_priority=True, access=True))
+               if r["service"] == "scope-ledger"]
+    row, = aggregate.inventory("log", {}, aggregate.choose_rows(grouped))["sade.apis"]
+    assert row["sade.calls"] == 3
+    assert {env: value["calls"] for env, value in row["sade.environment_usage"].items()} == {"north": 1, "south": 1}
+    assert {"method": "GET", "path": "/v1/scope-orphan"} in clickhouse.query(run.UNASSIGNED_ROUTES)
