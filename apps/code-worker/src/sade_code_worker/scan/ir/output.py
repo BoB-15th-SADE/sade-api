@@ -415,7 +415,10 @@ def _sinks(analysis, links) -> list[str]:
         start = sink.get("start_byte") if (where[0], sink.get("start_byte")) in by_site else             next(iter(by_line[where])) if len(by_line.get(where, ())) == 1 else None
         if sink.get("kind") != "http" or start is None:
             continue
-        after, _ = proposed(by_site[(where[0], start)])
+        candidates = by_site[(where[0], start)]
+        if any(not (link.service or link.host) for link in candidates):
+            continue                                    # another invocation's unresolved address cannot borrow a target
+        after, _ = proposed(candidates)
         if after is None:
             continue                                    # not filled: the sink keeps its values
         before = {key: sink.get(key) for key in ("target", "method", "path")}

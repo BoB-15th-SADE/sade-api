@@ -574,7 +574,7 @@ class _Review:
         values = [self.value(arg, frame) for arg in args]
         carried = frozenset().union(*values) if values else frozenset()
         site = (frame.file.rel, line_of(node))
-        sink = self.e.sinks.get(site) if self.framework != "nextjs" else None
+        sink = self.e.live_sink(node, frame) if self.framework != "nextjs" and site in self.e.sinks else None
         if sink is not None:
             self.record(self.flatten(carried, node, frame.file.rel), sink, frame, node)
             return frozenset()
@@ -1678,7 +1678,7 @@ class _Review:
         for trace in values:
             if not isinstance(trace, Trace):
                 continue
-            key = (trace.field, trace.file, trace.line, sink["kind"], frame.file.rel, line_of(node))
+            key = (trace.field, trace.file, trace.line, sink["kind"], frame.file.rel, node.start_byte)
             if sink.get("column"):
                 key += (sink.get("table"), sink["column"])
             if len(self.findings) >= MAX_FINDINGS and key not in self.findings:
@@ -3033,13 +3033,13 @@ class NodePrivacy:
 
     def live_sink(self, node, frame) -> dict | None:
         """The database or HTTP sink of a call chain (its outermost call) the flow tracer recognises, for a call
-        code_flow did not reach from any API (code on a Nest guard or interceptor); cached by site."""
+        in this frame. Line-level flow metadata enriches only a matching sink, never an unrelated call."""
         top = node
         while chain_continues(top, frame.file.src):
             top = top.parent.parent
-        key = (frame.file.rel, top.start_byte)
+        key = (frame.file.rel, top.start_byte, id(frame.ctx))
         if key in self._live:
-            return self._live[key]
+            return self._live[key][1]
         found = None
         fn = top.child_by_field_name("function")
         if fn is not None and frame.ctx is not None and hasattr(self.tracer, "sink"):
@@ -3051,9 +3051,21 @@ class NodePrivacy:
                 found = {"kind": "database", "operation": sink.operation, "repository": sink.receiver or sink.library,
                          "table": sink.table}
             elif sink is not None and sink.kind == "http":
+                from sade_code_worker.scan.node.flows import http_target
+                _, _, _, path = http_target(sink.url)
                 found = {"kind": "http", "method": sink.method, "library": sink.library}
+                if path is not None:
+                    found["path"] = path
             found = {k: v for k, v in found.items() if v is not None} if found else None
-        self._live[key] = found
+            if found and (found.get("table") if found["kind"] == "database" else found.get("path")):
+                candidates = [candidate for candidate in self.sinks.get((frame.file.rel, line_of(top)), [])
+                              if all(candidate.get(key) in (None, value) for key, value in found.items()
+                                     if key != "library")]
+                if candidates and all(candidate == candidates[0] for candidate in candidates):
+                    if "library" not in candidates[0]:
+                        found.pop("library", None)
+                    found = {**candidates[0], **found}
+        self._live[key] = (frame.ctx, found)       # retain the context while its identity is a cache key
         return found
 
     def implementations(self, fn, frame):
@@ -3139,6 +3151,7 @@ class NodePrivacy:
         review.api = api
         self._values.clear()
         self._switch.clear()
+        self._live.clear()
         frame = _Frame(handler.file, {}, set(), set(), api, 0, (), handler, self.tracer._ctx(handler))
         self._seed(handler, frame, api, framework)
         has_sources = any(self.request_fields(api, location) for location in ("body", "query", "path", "header", "cookie"))
@@ -3427,7 +3440,7 @@ def sink_sites(edges: list[dict], nodes: dict[str, dict], systems: dict | None =
         if edge["kind"] == "database_access":
             detail = edge.get("database") or {}
             call = detail.get("repository_call") or {}
-            out.setdefault((site["file"], site["line"]), {
+            out.setdefault((site["file"], site["line"]), []).append({
                 "kind": "database", "operation": detail.get("operation"), "repository": call.get("type_name"),
                 **({"table": detail["tables"][0]["name"]} if detail.get("tables") else {}),
                 **({"database": target.get("name") or target.get("host")} if target else {}),
@@ -3435,10 +3448,11 @@ def sink_sites(edges: list[dict], nodes: dict[str, dict], systems: dict | None =
                 "system": (target or {}).get("system") or (systems or {}).get((site["file"], site["line"]))})
         elif edge["kind"] == "http_call":
             detail = edge.get("http_call") or {}
-            out.setdefault((site["file"], site["line"]), {
+            out.setdefault((site["file"], site["line"]), []).append({
                 "kind": "http", "method": detail.get("method"), "path": detail.get("path"),
                 **({"target": target.get("name") or target.get("host")} if target else {})})
-    return {key: {k: v for k, v in value.items() if v is not None} for key, value in out.items()}
+    return {key: [{k: v for k, v in value.items() if v is not None} for value in candidates]
+            for key, candidates in out.items()}
 
 
 def _typed(schema, definitions, depth: int = 0) -> bool:
