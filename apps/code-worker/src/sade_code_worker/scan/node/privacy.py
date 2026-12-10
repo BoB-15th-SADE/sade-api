@@ -4,7 +4,7 @@ the shared ones (sade_common.sensitive joined with the team's saved Data Types) 
 
 source       req.body.x / req.query.x / req.params.x / req.headers.x (members, destructuring, aliases of req.body),
              Nest @Body() dto fields, @Body('x') / @Query('x') / @Param('x') / @Headers('x') values;
-             schema-backed personal fields of consumed Mongoose findOne/findById results (distinct DB origin)
+             schema-backed personal fields of consumed Mongoose find/findOne/findById results (distinct DB origin)
 propagation  assignment, destructuring, spread, object and array literals (an element keeps its members),
              template strings and +, string methods, function and method calls the evaluator resolves (arguments ->
              parameters, return values), callbacks of map / forEach / filter / then, writes to members
@@ -175,6 +175,7 @@ class DocumentTag:
     model: object
     identity: tuple
     outer: tuple = ()            # where the actual document sits inside a wrapper (array elements add no key)
+    shape: int | None = None     # the consumed query's expanded value shape; absent on legacy constructed values
 
 
 @dataclass(frozen=True)
@@ -191,6 +192,7 @@ class Trace:
     transformations: tuple = ()              # ordered static operations that still carry this source's value
     database_origin: tuple = ()             # model name, query identity, schema-field location; never lookup arguments
     database_unchanged: bool = False         # only the originally loaded field, cleared by explicit member assignment
+    collections: tuple = ()                  # (member path, literal index or None for a query's homogeneous items)
 
 
 @dataclass(frozen=True)
@@ -309,34 +311,41 @@ class _Review:
                 returned, first = payload
                 out |= self.consume_reads(frozenset(_rebased(value, first, item.via) for value in returned), frame, depth + 1)
                 continue
-            node, written, model, supported = payload
+            node, written, model, supported, shape_node = payload
             self.touched = True
             self.e.database_reads = True
             if not supported or not self.e.plain_mongoose_model(model):
                 self.unresolved.add("mongoose_database_source_unresolved")
                 continue
-            self.database_reviewed = True
             sc = self.e._mongoose.sc
-            shape = sc.deref(sc.mongoose_model_ref(model))
-            name = shape.get("title")
+            shape = self.e.mongoose_query_shape(shape_node, written)
+            if shape is None:
+                self.unresolved.add("mongoose_database_source_unresolved")
+                continue
+            self.database_reviewed = True
+            shape_key = len(self.e._query_shapes)
+            self.e._query_shapes[shape_key] = shape
+            name = sc.deref(sc.mongoose_model_ref(model)).get("title")
             identity = (written.file.rel, node.id)
             query_site = (written.file.rel, node.start_byte)
-            tag = DocumentTag(model, identity)
+            tag = DocumentTag(model, identity, shape=shape_key)
 
-            def fields(schema, path=(), evidence=None, depth=0):
+            def fields(schema, path=(), evidence=None, depth=0, collections=()):
                 if depth > 12:
                     self.unresolved.add("mongoose_database_source_unresolved")
                     return
-                schema = sc.deref(schema)
                 evidence = next((entry for entry in schema.get("x-sade-evidence", [])
                                  if entry.get("rule") == "mongoose-schema-path"), evidence)
-                if schema.get("type") == "array":
-                    # shortcut: preserve uncertainty until array and item member paths are represented separately.
-                    self.unresolved.add("mongoose_database_source_unresolved")
+                if any(key in schema for key in ("anyOf", "oneOf", "allOf")):
+                    for key in ("anyOf", "oneOf", "allOf"):
+                        for child in schema.get(key, []):
+                            fields(child, path, evidence, depth + 1, collections)
+                elif schema.get("type") == "array":
+                    fields(schema.get("items", {}), path, evidence, depth + 1, (*collections, (path, None)))
                 elif schema.get("properties") is not None:
                     for key, child in schema["properties"].items():
                         if not child.get("writeOnly"):   # select:false fields are absent from ordinary reads
-                            fields(child, (*path, key), evidence, depth + 1)
+                            fields(child, (*path, key), evidence, depth + 1, collections)
                 elif schema.get("type") not in {"string", "number", "integer", "boolean", "null"}:
                     self.unresolved.add("mongoose_database_source_unresolved")
                 elif path:
@@ -346,7 +355,7 @@ class _Review:
                         out.add(Trace(".".join(path), types, written.file.rel, line_of(node), path=path,
                                       via=item.via, document_tag=tag,
                                       database_origin=(name, query_site, evidence["file"], evidence["line"]),
-                                      database_unchanged=True))
+                                      database_unchanged=True, collections=collections))
 
             fields(shape)
         return frozenset(out)
@@ -357,6 +366,9 @@ class _Review:
         return self.pending(("return", (values, via)), via) if values and _async(target.node) else values
 
     def member(self, values: frozenset, name: str, node, file) -> frozenset:
+        if any(isinstance(item, Trace) and any(not path for path, _ in item.collections) for item in values):
+            if name != "length": self.unresolved.add("mongoose_array_property_unresolved")
+            return frozenset()                         # every value at this actual collection shares its boundary
         out = set()
         for item in values:
             if isinstance(item, PendingRead):
@@ -397,10 +409,71 @@ class _Review:
                 tag = item.document_tag
                 if tag is not None:
                     tag = replace(tag, outer=tag.outer[1:]) if tag.outer else None
-                out.add(replace(item, path=item.path[1:], document_tag=tag))
+                collections = tuple((path[1:], index) for path, index in item.collections if path[:1] == (name,))
+                out.add(replace(item, path=item.path[1:], document_tag=tag, collections=collections))
             elif not item.path:
                 out.add(item)                          # a member of a personal value (email.length, phone.number)
         return frozenset(out)
+
+    def collection_items(self, values, index=None):
+        out = set()
+        for item in values:
+            if isinstance(item, PendingRead):
+                out.add(replace(item, nested=False))
+                continue
+            if not isinstance(item, Trace):
+                out.add(item)
+                continue
+            root = next((position for position, (path, _) in enumerate(item.collections) if not path), None)
+            if root is None:
+                out.add(replace(item, fragment=True) if not item.path else item)
+                continue
+            expected = item.collections[root][1]
+            if index is not None and expected is not None and index != expected:
+                continue
+            out.add(replace(item, collections=(*item.collections[:root], *item.collections[root + 1:])))
+        return frozenset(out)
+
+    def array_values(self, values, index=None, force=False):
+        out = set()
+        for item in values:
+            if isinstance(item, Trace) and (item.database_origin or force):
+                item = replace(item, collections=(((), index), *item.collections))
+            elif isinstance(item, PendingRead):
+                item = replace(item, nested=True)
+            elif force and isinstance(item, Bag):
+                self.unresolved.add("mongoose_array_operation_unresolved")
+                continue                              # shortcut: unexpanded request containers need indexed field shapes
+            out.add(item)
+        return frozenset(out)
+
+    def query_collection_call(self, method, args, receiver, node, frame):
+        if method not in {"map", "filter", "find", "forEach", "some", "every"} or not args:
+            self.unresolved.add("mongoose_array_operation_unresolved")
+            return frozenset()
+        elements = self.collection_items(receiver)
+        function = args[0]
+        if function.type in FUNCTION_LITERALS:
+            target = FuncV(function, frame.file, {}, None, "(callback)", None)
+            result = self.source_return(self.callback(function, elements, frame), target, node, frame)
+        else:
+            target = self.e.resolve(function, frame)
+            if not isinstance(target, FuncV):
+                self.unresolved.add("mongoose_array_operation_unresolved")
+                return frozenset()
+            result = self.source_return(self.enter(target, [elements], frame, node, direct=False), target, node, frame)
+        if method in {"map", "filter", "find"} and any(isinstance(item, Trace) and
+                any(not path and index is not None for path, index in item.collections) for item in receiver):
+            # shortcut: literal callback results need per-index evaluation; merging them invents slot provenance.
+            self.unresolved.add("mongoose_literal_array_callback_unresolved")
+            return frozenset()
+        if method == "map":
+            return self.array_values(result, force=True)
+        if method == "filter":
+            return receiver
+        if method == "find":
+            return elements
+        return frozenset()                             # forEach has no result; some/every return booleans
 
     def header_types(self, name: str, node, file) -> frozenset:
         types = self.e.types_of(name)
@@ -457,9 +530,9 @@ class _Review:
             else:
                 if item.document_tag:
                     self.unresolved.add("mongoose_document_value_unresolved")
-                    out.add(replace(item, path=(), document_tag=None, uncertain=True))
+                    out.add(replace(item, path=(), document_tag=None, uncertain=True, collections=()))
                 else:
-                    out.add(replace(item, path=()))
+                    out.add(replace(item, path=(), collections=()))
         return frozenset(out)
 
     def value(self, node, frame) -> frozenset:
@@ -522,9 +595,14 @@ class _Review:
             if base and index is not None and index.type == "number":
                 # email[0]: a character of a personal value, followed as a fragment; an element of an array of
                 # objects (users[0].email) or of a request array keeps the member shape
-                return frozenset(replace(item, nested=False) if isinstance(item, PendingRead) else
-                                 replace(item, fragment=True) if isinstance(item, Trace) and not item.path else item
-                                 for item in base)
+                number = text(index, src)
+                if not re.fullmatch(r"\d+", number):
+                    self.unresolved.add("mongoose_array_index_unresolved")
+                    return frozenset()
+                return self.collection_items(base, int(number))
+            if any(isinstance(item, Trace) and any(not path for path, _ in item.collections) for item in base):
+                self.unresolved.add("mongoose_array_index_unresolved")
+                return frozenset()
             # obj[key] with a key not known: every value the object carries (flatten). That covers it when every
             # value sits at a member the trace placed it at (an object it built, members known); a request part, a
             # framework object, a personal value itself (email[i], a list of them) or an object written under a
@@ -570,9 +648,20 @@ class _Review:
             self.assign(left, result, frame)
             return result
         if t == "array":                               # [req.body]: each element as it is (its members by name)
-            values = frozenset().union(*(self.value(child, frame) for child in node.named_children)) \
-                if node.named_children else frozenset()
-            return frozenset(replace(item, nested=True) if isinstance(item, PendingRead) else item for item in values)
+            values, parts, index, unknown_spread = frozenset(), [], 0, False
+            for child in node.children:
+                if child.type == ",": index += 1
+                elif child.is_named and child.type != "comment":
+                    held = self.value(child, frame)
+                    unknown_spread |= child.type == "spread_element"
+                    parts.append((index, held, unknown_spread))
+            source_array = any(isinstance(item, Trace) and item.database_origin for _, held, _ in parts for item in held)
+            for index, held, unknown in parts:
+                if source_array and unknown:
+                    self.unresolved.add("mongoose_array_operation_unresolved")
+                    continue                           # a spread's length must be known before following later indices
+                values |= self.array_values(held, index, force=source_array)
+            return values
         if t in ("template_string", "unary_expression", "template_substitution"):
             return frozenset().union(*(self.flatten(self.value(child, frame), child, frame.file.rel)
                                        for child in node.named_children)) if node.named_children else frozenset()
@@ -818,15 +907,15 @@ class _Review:
                 if sink is not None:
                     self.record(self.flatten(carried, node, frame.file.rel), sink, frame, node)
             pending = next((item for item in receiver if isinstance(item, PendingRead) and not item.outer), None)
-            payload = ("query", (node, frame, model, supported))
+            payload = ("query", (node, frame, model, supported, node))
             if pending is not None:
                 self.pending_reads[pending.key] = payload
                 return frozenset({pending})
             return self.pending(payload, frame.via)
         pending = next((item for item in receiver if isinstance(item, PendingRead) and not item.outer), None)
         if pending is not None and method == "exec" and not args and self.pending_reads[pending.key][0] == "query":
-            _, (_, written, model, supported) = self.pending_reads[pending.key]
-            self.pending_reads[pending.key] = ("query", (node, written, model, supported))
+            _, (_, written, model, supported, shape_node) = self.pending_reads[pending.key]
+            self.pending_reads[pending.key] = ("query", (node, written, model, supported, shape_node))
             return frozenset({pending})
         document = self.e.mongoose_document(node if node.type == "new_expression" else receiver_node, frame)
         if method == "save" and document is None:
@@ -867,7 +956,8 @@ class _Review:
         if document is None and method in {"toJSON", "toObject"} and receiver:
             tags = {item.document_tag for item in receiver if isinstance(item, Trace)}
             whole = len(tags) == 1 and None not in tags and not next(iter(tags)).outer
-            if whole and not args and not isinstance(self.e.resolve(receiver_node, frame), (ArrV, ObjV)) and \
+            array = any(isinstance(item, Trace) and any(not path for path, _ in item.collections) for item in receiver)
+            if whole and not array and not args and not isinstance(self.e.resolve(receiver_node, frame), (ArrV, ObjV)) and \
                     frame.kinds.get(text(receiver_node, src)) != "array":
                 return self.serialized(receiver, method)
             if whole:
@@ -884,12 +974,18 @@ class _Review:
                 return frozenset()                    # push returns a length; splice returns removed, not inserted values
             if method in MEMBERSHIP_TESTS:
                 return frozenset()
-        if document and document[2] and receiver and method in STRING_METHODS and \
-                (self.e.mongoose_path_shape(document[1], document[2]) or {}).get("type") == "string":
+        scalar = receiver and all(isinstance(item, Trace) and item.database_origin and not item.path and
+                                  not item.collections and not item.document_tag for item in receiver)
+        if receiver and method in STRING_METHODS and (
+                document and document[2] and (self.e.mongoose_path_shape(document[1], document[2]) or {}).get("type") == "string"
+                or scalar and self.e.mongoose_string_shape(receiver_node, frame)):
             flat = self.flatten(receiver, node, frame.file.rel)
             if method in STRING_FRAGMENT:
                 flat = frozenset(replace(item, fragment=True) for item in flat)
             return flat | carried                       # a schema-proven scalar method is not a Model database call
+        if any(isinstance(item, Trace) and item.database_origin and any(not path for path, _ in item.collections)
+               for item in receiver):
+            return self.query_collection_call(method, args, receiver, node, frame)
         site = (frame.file.rel, line_of(node))
         sink = self.e.live_sink(node, frame) if self.framework != "nextjs" and site in self.e.sinks else None
         if sink is not None:
@@ -1283,14 +1379,21 @@ class _Review:
             if tag is None:
                 out.add(item)
                 continue
-            mask = self.e.mongoose_mask(tag.model, method)
+            mask = self.e.mongoose_mask(tag.model, method, tag.shape)
             if self.unread_document_effects or tag.identity in self.opaque_documents | self.document_serializers or mask is None:
                 self.unresolved.add("mongoose_serialization_unresolved")
                 continue
             relative = item.path[len(tag.outer):]
             for origin, destination in mask:
                 if origin == relative:
-                    out.add(replace(item, path=(*tag.outer, *destination), document_tag=None))
+                    collections = []
+                    for path, index in item.collections:
+                        local = path[len(tag.outer):]
+                        if path[:len(tag.outer)] == tag.outer and origin[:len(local)] == local:
+                            suffix = len(origin) - len(local)
+                            path = (*tag.outer, *destination[:len(destination) - suffix])
+                        collections.append((path, index))
+                    out.add(replace(item, path=(*tag.outer, *destination), document_tag=None, collections=tuple(collections)))
         return frozenset(out)
 
     def document_plain_values(self, values):
@@ -3012,12 +3115,15 @@ def _prefixed(item, name: str):
     if not isinstance(item, Trace):
         return item
     tag = replace(item.document_tag, outer=(name, *item.document_tag.outer)) if item.document_tag else None
-    return replace(item, path=(name, *item.path), document_tag=tag)
+    return replace(item, path=(name, *item.path), document_tag=tag,
+                   collections=tuple(((name, *path), index) for path, index in item.collections))
 
 
 def _documented(values, document, outer=()):
     tag = DocumentTag(document[1], (document[0].file.rel, document[0].node.id), outer)
-    return frozenset(replace(item, document_tag=tag) if isinstance(item, Trace) else item for item in values)
+    return frozenset(replace(item, document_tag=replace(tag, shape=item.document_tag.shape)
+                            if item.document_tag and item.document_tag.identity == tag.identity else tag)
+                     if isinstance(item, Trace) else item for item in values)
 
 
 def _rebased(item, first: tuple, via: tuple):
@@ -3056,6 +3162,8 @@ class NodePrivacy:
         self._handlers: list | None = None
         from sade_code_worker.scan.node.engine.node_handler import HandlerAnalyzer
         self._mongoose = HandlerAnalyzer(tracer.ix, tracer.ev, tracer.a.schemas)
+        self._query_analyzer = HandlerAnalyzer(tracer.ix, tracer.ev, tracer.a.schemas, response_evidence=True)
+        self._query_shapes: dict = {}
         self._plain_models: dict = {}
         self._mongoose_masks: dict = {}
         self.database_reads = False
@@ -3085,10 +3193,47 @@ class NodePrivacy:
         value = self.resolve(root, frame)
         if not isinstance(value, CallV) or self._mongoose.sc.library_of(value) != "mongoose-model":
             return None
-        # shortcut: arrays/projections/options, lean and populate stay partial until their value shapes are preserved here.
-        supported = name != "find" and len(args) <= 1 and all(
+        # shortcut: projection/options, lean and populate need their own source-aware query shape rules.
+        supported = len(args) <= 1 and all(
             method == "exec" and not arguments for method, arguments, _ in calls[1:])
         return value, primary, supported
+
+    def mongoose_query_shape(self, node, frame):
+        from sade_code_worker.scan.node.engine.node_handler import Frame
+        context = Frame(frame.file, getattr(frame.function, "node", None), frame.ctx)
+        shape = self._query_analyzer.model_call_shape(node, context, 0, awaited=True)
+
+        def expand(schema, refs=(), depth=0):
+            if not isinstance(schema, dict) or depth > 20 or schema.get("x-sade-unknown"):
+                return None
+            schema = copy.deepcopy(schema)
+            reference = schema.pop("$ref", None)
+            if reference:
+                component = reference.rsplit("/", 1)[-1]
+                if component in refs or component not in self._mongoose.sc.components:
+                    return None
+                base = expand(self._mongoose.sc.components[component], (*refs, component), depth + 1)
+                if base is None: return None
+                schema = {**base, **schema}             # reference siblings carry the actual document boundary
+            for key in ("anyOf", "oneOf", "allOf", "prefixItems"):
+                if key in schema:
+                    schema[key] = [expand(child, refs, depth + 1) for child in schema[key]]
+                    if any(child is None for child in schema[key]): return None
+            if "items" in schema:
+                schema["items"] = expand(schema["items"], refs, depth + 1)
+                if schema["items"] is None: return None
+            if "properties" in schema:
+                schema["properties"] = {name:expand(child, refs, depth + 1) for name, child in schema["properties"].items()}
+                if any(child is None for child in schema["properties"].values()): return None
+            return schema
+
+        return expand(shape)
+
+    def mongoose_string_shape(self, node, frame):
+        from sade_code_worker.scan.node.engine.node_handler import Frame
+        context = Frame(frame.file, getattr(frame.function, "node", None), frame.ctx)
+        shape = self._query_analyzer.infer(node, context)
+        return self._mongoose.sc.deref(shape or {}).get("type") == "string"
 
     def mongoose_document(self, node, frame):
         """A source-backed constructed/awaited document and the member path read from it; never a lean object."""
@@ -3193,8 +3338,8 @@ class NodePrivacy:
         context = Frame(frame.file, frame.function.node if frame.function else None, frame.ctx, res=set(frame.responses))
         return not self._mongoose.mongoose_instance_changed(node, context)
 
-    def mongoose_mask(self, model, method):
-        key = (model.file.rel, model.node.id, method)
+    def mongoose_mask(self, model, method, query_shape=None):
+        key = (model.file.rel, model.node.id, method, query_shape)
         if key in self._mongoose_masks:
             return self._mongoose_masks[key]
         self._mongoose_masks[key] = None
@@ -3212,10 +3357,14 @@ class NodePrivacy:
                 mark(child, (*path, name))
             if "items" in shape:
                 mark(shape["items"], path)
+            for key in ("anyOf", "oneOf", "allOf", "prefixItems"):
+                for child in shape.get(key, []): mark(child, path)
 
-        shape = copy.deepcopy(sc.deref(reference))
+        shape = copy.deepcopy(self._query_shapes[query_shape] if query_shape is not None else sc.deref(reference))
         mark(shape)
-        if options.get(method) is not None:
+        if query_shape is not None:
+            shape = serialization.serialize(shape, method)
+        elif options.get(method) is not None:
             shape = serialization.transform(options[method], shape)
         if shape.get("x-sade-unknown"):
             return None
@@ -3228,6 +3377,8 @@ class NodePrivacy:
                 collect(child, (*path, name))
             if "items" in shape:
                 collect(shape["items"], path)
+            for key in ("anyOf", "oneOf", "allOf", "prefixItems"):
+                for child in shape.get(key, []): collect(child, path)
 
         collect(shape)
         self._mongoose_masks[key] = paths
@@ -3253,6 +3404,9 @@ class NodePrivacy:
         shape = sc.mongoose_model_ref(model)
         for name in path:
             shape = sc.deref(shape)
+            if shape.get("type") == "array" and re.fullmatch(r"\d+", name):
+                shape = sc.deref(shape.get("items", {}))
+                continue                              # an actual numeric element selection consumes one array level
             while shape.get("type") == "array":
                 shape = sc.deref(shape.get("items", {}))
             if name not in shape.get("properties", {}):

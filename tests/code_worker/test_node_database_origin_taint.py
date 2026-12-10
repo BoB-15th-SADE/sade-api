@@ -121,18 +121,26 @@ def test_person_owner_does_not_classify_a_nested_product_name_as_personal():
 
 
 @pytest.mark.parametrize('expression', ['rows.email', 'rows[0].email', 'rows'])
-def test_find_array_stays_partial_until_its_container_boundary_is_preserved(expression):
+def test_find_array_boundary_distinguishes_invalid_members_from_whole_and_index_reads(expression):
     result, _ = taint('const rows=await Entry.find({});res.json(' + expression + ');')
-    assert not database_findings(result)
-    assert result['status'] == 'partial'
+    if expression == 'rows.email':
+        assert not database_findings(result)
+        assert result['status'] == 'partial'
+    else:
+        assert database_findings(result, 'response')
+        assert result['status'] == 'complete'
 
 
 @pytest.mark.parametrize('expression', ['doc.contacts.email', 'doc.contacts[0].email', 'doc.contacts'])
-def test_document_array_field_stays_partial_without_collapsing_its_item_shape(expression):
+def test_document_array_field_keeps_its_item_boundary(expression):
     result, _ = taint('const doc=await Entry.findOne({});res.json(' + expression + ');',
                       model=MODEL.replace('score:Number', 'score:Number,contacts:[{email:String}]'))
-    assert not any(finding['source']['field'].startswith('contacts') for finding in database_findings(result))
-    assert result['status'] == 'partial'
+    if expression == 'doc.contacts.email':
+        assert not database_findings(result)
+        assert result['status'] == 'partial'
+    else:
+        assert {finding['source']['field'] for finding in database_findings(result, 'response')} == {'contacts.email'}
+        assert result['status'] == 'complete'
 
 
 @pytest.mark.parametrize('expression,expected', [
