@@ -96,7 +96,7 @@ Execution increments: 6a follows a consumed async service result through a simpl
 
 Follow await service.method(), returned object wrappers and destructured data into res.json. Preserve nested source frames and async consumption. Opaque returns, detached/unawaited promises and shadowed bindings remain unknown; raw req.body reads do not gain invented runtime types or required flags.
 
-- [ ] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+- [x] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
 
 #### 6a. Pure object-wrapper actual arguments
 
@@ -117,12 +117,16 @@ Follow await service.method(), returned object wrappers and destructured data in
 
 6c verified: 15 new cases (source-name collisions and async/modified-call failures reproduced RED, plus native-method controls); service-return33 and related252 checks passed. Independent spec and quality reviews approved. Existing source FuncV/instance method inference runs before name-only get/filter/string/array heuristics. Per-call member-path writes and preceding namespace effects keep replaced/escaped methods unresolved without invalidating sibling exports, captured arrows or EV global state. Only literal static Object.assign keys are distinguished; no generic alias/CFG, constructor or callback support was added. Final whole-suite and protected-tree checks follow 6d.
 
-- [ ] 6d: independently reproduce and scope source-producer/hop-depth propagation; do not widen 6a for it.
+- [x] 6d: independently reproduce and scope source-producer/hop-depth propagation; do not widen 6a for it.
 
 - [x] 6d1: separate bounded source-call depth from the existing per-expression inference depth.
-- [ ] 6d2: allow source-proven pure data producers through caller-effect checks; retain opaque/mutated values as unknown.
+- [x] 6d2: allow source-proven pure data producers through caller-effect checks; retain opaque/mutated values as unknown.
 
 6d1 verified: 6 new producer/budget cases, with the existing multi-hop wrapper failure reproduced RED; service-return/producer39 and related258 checks passed, independent spec/quality approved. A separate source-return counter limits nested source bodies to five and is restored with finally; each body retains the existing expression budget. Promise consumption behavior and return-alternative policy are unchanged. Caller/producer effect exceptions are deferred to 6d2. Final whole-suite and protected-tree checks follow 6d2.
+
+6d2 verified: 9 new producer and safety cases, including RED reproduction of local sync/async producer propagation, wrapper chains, generator results and two unread parameter-default effects. Caller-effect exceptions accept only source-proven straight-line functions building closed literals/objects/arrays through local variables, supplied identifier parameters and bounded source calls. Captured values, mutation, opaque calls, getters/serializers, callbacks, constructors and omitted parameters remain outside that proof. Generator calls remain unresolved rather than using the generator body's return as the call result. Related267 checks and independent spec/quality reviews passed; quality review found the default-initializer effect gap, which was reproduced and fixed before approval.
+
+Final 6c/6d validation: 30 new cases across these increments; whole worker suite 4498 passed, 167 skipped, 4 xfailed, 11 subtests passed (47.77s). Frozen gold75 and old-run1765 files retain their full-tree hashes. No target application was executed and no evaluation artifacts were rewritten. Commits: 6c `4335cdc`, 6d1 `e685baa`; 6d2 message `feat: 순수 소스 생성 함수의 반환값을 응답 래퍼까지 전파`.
 
 ### 7. Mongoose 모델 결과
 

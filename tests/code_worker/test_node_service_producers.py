@@ -1,5 +1,7 @@
 """Source call budgets and pure producers preserve consumed response values."""
 
+import pytest
+
 from .test_node_service_returns import response
 
 
@@ -45,3 +47,56 @@ def test_expression_nesting_still_has_an_inference_budget():
     while 'nested' in schema.get('properties', {}):
         schema = schema['properties']['nested']
     assert schema == {'state':'unresolved'}
+
+
+@pytest.mark.parametrize('asynchronous', [False, True])
+def test_pure_local_producer_result_reaches_an_object_wrapper(asynchronous):
+    source = ('async ' if asynchronous else '') + 'function leaf(){return {count:1}}'
+    source += 'function wrap(data){return {data}}exports.load=async()=>{const data='
+    source += ('await ' if asynchronous else '') + 'leaf();return wrap(data)};'
+    assert response(source) == COUNT
+
+
+def test_pure_producer_and_wrapper_chains_retain_the_actual_value():
+    assert response('function leaf(){return {count:1}}'
+                    'function middle(){const value=leaf();return value}'
+                    'function inner(data){return {data}}'
+                    'function wrap(data){return inner(data)}'
+                    'exports.load=async()=>{const data=middle();return wrap(data)};') == COUNT
+
+
+def test_pure_producer_can_use_a_closed_argument_and_local_value():
+    assert response('function leaf(value){const data={count:value};return data}'
+                    'function wrap(data){return {data}}'
+                    'exports.load=async()=>{const data=leaf(1);return wrap(data)};') == COUNT
+
+
+def test_unread_effects_mutations_captures_and_serializers_remain_unknown():
+    for producer, after in (
+        ('function leaf(){return opaque()}', ''),
+        ('function leaf(){const value={count:1};value.count=opaque();return value}', ''),
+        ('const shared={count:1};shared.count=opaque();function leaf(){return shared}', ''),
+        ("function leaf(){return {count:1,toJSON(){return 'other'}}}", ''),
+        ('function leaf(){return {count:1}}', 'opaque(data);'),
+    ):
+        schema = response(producer+'function wrap(data){return {data}}'
+                          'exports.load=async()=>{const data=leaf();'+after+'return wrap(data)};')
+        assert schema == {'state':'unresolved'}, producer
+
+
+def test_raw_request_argument_does_not_gain_an_invented_type():
+    assert response('function leaf(value){return {count:value}}function wrap(data){return {data}}'
+                    'exports.load=value=>{const data=leaf(value);return wrap(data)};',
+                    body='const {data}=svc.load(req.body);res.json(data)') == {'state':'unresolved'}
+
+
+def test_generator_return_is_not_the_value_of_calling_the_generator():
+    assert response('exports.load=function*(){return {count:1}};',
+                    body='res.json(await svc.load())') == {'state':'unresolved'}
+
+
+@pytest.mark.parametrize('default', ["(data.count='changed')", 'mutate(data)'])
+def test_unread_parameter_defaults_can_mutate_a_producer_value(default):
+    assert response('function leaf(){return {count:1}}function wrap(data){return {data}}'
+                    'function mark(data,side='+default+'){return 0}'
+                    'exports.load=()=>{const data=leaf();mark(data);return wrap(data)};') == {'state':'unresolved'}

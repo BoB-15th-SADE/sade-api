@@ -1607,8 +1607,9 @@ class HandlerAnalyzer:
                 actual = n2
                 while actual.type in ('parenthesized_expression', 'as_expression', 'non_null_expression'):
                     actual = actual.named_children[0]
-                if (self.validation_binding_written(actual, fr2.file) or self.response_argument_effects(frame) or
-                        (actual.type == 'identifier' and self.response_argument_effects(fr2, exclude=frame.argument_call))):
+                if (self.validation_binding_written(actual, fr2.file) or self.response_argument_effects(frame, allow_producers=True) or
+                        (actual.type == 'identifier' and self.response_argument_effects(fr2, exclude=frame.argument_call,
+                                                                                     allow_producers=True))):
                     return unknown('unresolved-argument-effects')
             # Re-enter the caller expression at its own depth, not the callee return's depth.
             return self.infer(n2, fr2, frame.argument_depths.get(name, depth + 1), awaited=awaited)
@@ -1862,7 +1863,89 @@ class HandlerAnalyzer:
                 return unknown('unawaited-promise')
         return self.sc.ts(annotation, file)
 
-    def response_argument_effects(self, frame, *, exclude=None):
+    def fresh_response_value(self, node, frame, sources=(), depth=0):
+        """A closed data expression, without getters, callbacks or captured mutable values."""
+        if node is None or depth > 8: return False
+        kind = node.type
+        if kind in ('number', 'string', 'true', 'false', 'null'): return True
+        if kind in ('parenthesized_expression', 'await_expression', 'as_expression', 'non_null_expression'):
+            return bool(node.named_children) and self.fresh_response_value(node.named_children[0], frame, sources, depth + 1)
+        if kind == 'array':
+            return all(self.fresh_response_value(c, frame, sources, depth + 1)
+                       for c in node.named_children if c.type != 'comment')
+        if kind == 'object':
+            for child in node.named_children:
+                if child.type == 'comment': continue
+                if child.type == 'pair':
+                    key = child.child_by_field_name('key')
+                    if key.type not in ('property_identifier', 'string', 'number'): return False
+                    value = child.child_by_field_name('value')
+                elif child.type == 'shorthand_property_identifier':
+                    value = child
+                else:
+                    return False
+                if not self.fresh_response_value(value, frame, sources, depth + 1): return False
+            return True
+        if kind in ('identifier', 'shorthand_property_identifier'):
+            if self.validation_binding_written(node, frame.file): return False
+            name = text(node, frame.file.src)
+            if name in frame.subst and self.own_param(node, frame):
+                actual, caller = frame.subst[name]
+                return self.fresh_response_value(actual, caller, sources, depth + 1)
+            binding = self.ix.lookup(frame.file, node, name)
+            if binding is None or binding.kind != 'var' or binding.path: return False
+            owner = binding.node.parent
+            while owner is not None and owner.type not in FUNCTION_TYPES:
+                owner = owner.parent
+            # Globals and closure captures can be changed by calls outside this body.
+            if binding.file is not frame.file or owner != frame.func: return False
+            return self.fresh_response_value(binding.node.child_by_field_name('value'), frame, sources, depth + 1)
+        if kind == 'call_expression':
+            return self.pure_response_producer(node, frame, sources)
+        return False
+
+    def pure_response_producer(self, call, frame, sources=()):
+        """Prove only straight-line source functions that build and return closed data."""
+        if len(sources) >= 5 or not self.validation_scope(call, frame): return False
+        fn = call.child_by_field_name('function')
+        target = self.ev.call_target(fn, frame.ctx)
+        if not isinstance(target, FuncV) or target.is_bound or any(c.type == '*' for c in target.node.children):
+            return False
+        key = (target.file.rel, target.node.id)
+        if key in sources: return False
+        binding, path = self.member_path(fn, frame.file)
+        if (self.validation_binding_written(binding, frame.file, member_path=path, follow_aliases=bool(path))
+                or self.source_call_effects(call, fn, frame)): return False
+        args = self.ev.args_of(call)
+        if not all(self.fresh_response_value(arg, frame, sources) for arg in args): return False
+        sub = Frame(target.file, target.node, Ctx(target.file, dict(target.env), target.this, 1), parent=frame)
+        for i, pattern, annotation, default, decorators in param_patterns(target.node):
+            if pattern is None or pattern.type != 'identifier': return False
+            if i < len(args): sub.subst[text(pattern, target.file.src)] = (args[i], frame)
+            # An unread default still executes and can mutate earlier arguments.
+            # Parameter initializers are outside this straight-line body proof.
+            else: return False
+        sources = (*sources, key)
+        body = target.node.child_by_field_name('body')
+        if body is None: return False
+        if body.type != 'statement_block': return self.fresh_response_value(body, sub, sources)
+        for statement in body.named_children:
+            if statement.type == 'comment': continue
+            if statement.type in ('lexical_declaration', 'variable_declaration'):
+                for declaration in statement.named_children:
+                    if declaration.type == 'comment': continue
+                    name = declaration.child_by_field_name('name')
+                    if (declaration.type != 'variable_declarator' or name is None or name.type != 'identifier'
+                            or not self.fresh_response_value(declaration.child_by_field_name('value'), sub, sources)):
+                        return False
+            elif statement.type == 'return_statement':
+                values = [c for c in statement.named_children if c.type != 'comment']
+                return len(values) == 1 and self.fresh_response_value(values[0], sub, sources)
+            else:
+                return False
+        return False
+
+    def response_argument_effects(self, frame, *, exclude=None, allow_producers=False):
         """Object-wrapper propagation needs a body without unread normal-path calls."""
         if frame.func is None: return True
         enclosing = set()
@@ -1879,10 +1962,14 @@ class HandlerAnalyzer:
             parent = node.parent
             while parent is not None and parent != frame.func and parent.type != 'throw_statement':
                 parent = parent.parent
-            if parent is None or parent.type != 'throw_statement': return True
+            if parent is None or parent.type != 'throw_statement':
+                if allow_producers and node.type == 'call_expression' and self.pure_response_producer(node, frame):
+                    continue
+                return True
         return False
 
     def function_result(self, fv, call, args, frame, depth, awaited):
+        if any(c.type == '*' for c in fv.node.children): return unknown('generator-result')
         unawaited = any(c.type == 'async' for c in fv.node.children) and not awaited
         detached = (fv.is_bound or unawaited or any(arg.type == 'spread_element' for arg in args)
                     or not self.validation_scope(call, frame))
