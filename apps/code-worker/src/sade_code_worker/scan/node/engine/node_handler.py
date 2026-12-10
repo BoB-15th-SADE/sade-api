@@ -149,6 +149,7 @@ class HandlerAnalyzer:
         self._class_status_cache = {}
         self._validation_writes = {}
         self._request_rebindings = {}
+        self._source_return_depth = 0
         self.response_evidence = response_evidence
 
     # ---------- entry ----------
@@ -1892,7 +1893,7 @@ class HandlerAnalyzer:
             s = self.response_type(rt, fv.file, awaited)
             if s.get('x-sade-unknown') == 'unawaited-promise': return s
             if not s.get('x-sade-unknown') and not s.get('x-sade-void'): return s
-        if depth > 5: return unknown('call-depth-limit')
+        if self._source_return_depth >= 5: return unknown('call-depth-limit')
         sub = Frame(fv.file, fv.node, Ctx(fv.file, dict(fv.env), fv.this, 1), parent=frame, depth=frame.depth + 1)
         sub.validation_detached = detached
         sub.argument_call = call
@@ -1907,7 +1908,12 @@ class HandlerAnalyzer:
         if not rets: return {'x-sade-void': True} if fv.node.child_by_field_name('body') is not None and \
             fv.node.child_by_field_name('body').type == 'statement_block' else unknown('no-return')
         if len(rets) > 6: return unknown('return-alternative-limit')
-        shapes = [self.infer(r, sub, depth + 2, awaited=awaited) for r in rets]
+        self._source_return_depth += 1
+        try:
+            # Each source body has its own expression budget; source calls are bounded separately.
+            shapes = [self.infer(r, sub, 0, awaited=awaited) for r in rets]
+        finally:
+            self._source_return_depth -= 1
         if any(s is None or s.get('x-sade-unknown') for s in shapes):
             return unknown('unresolved-return-alternative')
         known = [s for s in shapes if s and not s.get('x-sade-unknown') and not s.get('x-sade-void')]

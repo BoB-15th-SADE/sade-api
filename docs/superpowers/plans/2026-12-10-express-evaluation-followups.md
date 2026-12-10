@@ -119,6 +119,11 @@ Follow await service.method(), returned object wrappers and destructured data in
 
 - [ ] 6d: independently reproduce and scope source-producer/hop-depth propagation; do not widen 6a for it.
 
+- [x] 6d1: separate bounded source-call depth from the existing per-expression inference depth.
+- [ ] 6d2: allow source-proven pure data producers through caller-effect checks; retain opaque/mutated values as unknown.
+
+6d1 verified: 6 new producer/budget cases, with the existing multi-hop wrapper failure reproduced RED; service-return/producer39 and related258 checks passed, independent spec/quality approved. A separate source-return counter limits nested source bodies to five and is restored with finally; each body retains the existing expression budget. Promise consumption behavior and return-alternative policy are unchanged. Caller/producer effect exceptions are deferred to 6d2. Final whole-suite and protected-tree checks follow 6d2.
+
 ### 7. Mongoose 모델 결과
 
 **Commit:** `feat: Mongoose 조회·저장 결과의 모델 타입 전파 보강`
