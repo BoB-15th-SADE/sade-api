@@ -182,10 +182,13 @@ Match a proxy address to actual listen/config/deployment evidence with service-l
 
 - [x] 12b — `feat: 프록시 목적지와 서비스 포트 근거 연결`: confirm only when Compose network/address/port and compatible listener evidence agree.
 
-12b verified: 10 new public regressions; final controller focused gate 129 passed, independent final spec/quality gate 24 passed. Shared network, unique Compose DNS target and compatible selected source HTTP listen are required. Literal/loopback DNS aliases, network_mode, unresolved extends files, affected extra_hosts and unverified Compose/Dockerfile startup overrides cannot establish the proof. Other gateway/common host policy remains unchanged. This is static declaration linkage, not execution verification. Whole suite is deferred to final Task 13 as instructed. Frozen gold75 and old-run1765 full-tree hashes unchanged.
+12b commit: `20262f0`. Verified: 10 new public regressions; final controller focused gate 129 passed, independent final spec/quality gate 24 passed. Shared network, unique Compose DNS target and compatible selected source HTTP listen are required. Literal/loopback DNS aliases, network_mode, unresolved extends files, affected extra_hosts and unverified Compose/Dockerfile startup overrides cannot establish the proof. Other gateway/common host policy remains unchanged. This is static declaration linkage, not execution verification. Whole suite is deferred to final Task 13 as instructed. Frozen gold75 and old-run1765 full-tree hashes unchanged.
 
-- [ ] 12c — `feat: 선택된 Express 시작 함수의 listen 근거 추적`: preserve actual active source-call ancestry for straight-line startup functions only; conditional/opaque callbacks remain unsupported.
-- [ ] Spec/quality review and appropriate tests for each subcommit; whole suite after shared evaluator changes and final Task 13 changes, without repeating stable gates unnecessarily.
+- [x] 12c — `feat: 선택된 Express 시작 함수의 listen 근거 추적`: preserve actual active source-call ancestry for straight-line startup functions only; conditional/opaque callbacks remain unsupported.
+
+12c verified: 5 new public regressions, 152 related focused checks; final independent spec/quality and controller gate 29 passed. Only actual active direct source calls with stable bindings, non-generator functions and straight-line ancestry (max3) establish a listener; `.on(error, callback)` is a post-listen subscription and its callback is not startup. Frozen source in-memory check: 21 APIs, 7 HTTP calls, three distinct localhost service candidates (customer8001/products8002/shopping8003), all shared-runtime network unverified. No preserved result files were written. Root runs final whole suite after 13c.
+
+- [ ] Spec/quality review and appropriate tests for each subcommit; Root runs one final whole suite after Task 13c; keep focused gates per subcommit and do not duplicate stable whole-suite runs.
 
 ### 13. 최종 수신 API
 
@@ -195,7 +198,10 @@ Match a proxy address to actual listen/config/deployment evidence with service-l
 
 Connect customer/app-events to customer prefix receiver after stripping the gateway prefix. Keep original transport address and separate logical receiver evidence. Test all-method prefix boundaries, gateway chain cycles, ambiguous destinations, unknown rewrites and proxy rules not being business APIs.
 
-- [ ] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+- [ ] 13a — `fix: Express 프록시 등록과 라이브러리별 경로 근거 검증`: actual selected registration, supported factories/options and library path semantics.
+- [ ] 13b — `feat: 게이트웨이 경로 재작성 후 최종 수신 API 연결`: separate logical receiver stage, only verified single-app destinations; preserve transport and direct target_api meaning.
+- [ ] 13c — `feat: 확정된 프록시 수신 API를 논리 매핑 연결에 반영`: consume confirmed receiver as a separate logical connection; candidate/unresolved transport must not become a service through hostname guessing.
+- [ ] Spec/quality review and focused tests per subcommit, then Root runs the single final whole-suite gate after 13c; controller verifies protected trees.
 
 ### 14. 메모리 조작과 DB I/O
 

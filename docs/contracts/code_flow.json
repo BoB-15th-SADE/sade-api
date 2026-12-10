@@ -158,7 +158,8 @@
           "conditions": ["shared_runtime_network_unverified"], // 포트 후보는 네트워크 미확정. resolved는 []
           "evidence": [{"file": "<string>", "line": "<integer>"}]
         },                                  // 정적 선언의 연결이며 실제 실행을 보장하지 않는다. extra_hosts 충돌·command/entrypoint·Dockerfile CMD/ENTRYPOINT override는 미지원.
-                                            // network_mode·extends 경고 파일과 함수·조건식·루프 listen도 미지원. 서비스 확정과 최종 수신 API 연결은 별개다.
+                                            // 선택 entry의 직접 listen과 실제 호출된 재대입 없는 직선 source 함수(최대3단계), listen 후 .on('error',callback)만 지원한다.
+                                            // network_mode·extends 경고 파일, generator·조건부·루프·외부callback startup은 미지원. 서비스 확정과 최종 수신 API 연결은 별개다.
         "gateway_kind": "<string>",        // 선택: nginx, kong, kubernetes-ingress, kubernetes-httproute,
                                             //   spring-cloud-gateway(RouteLocatorBuilder 코드)
         "env": "<string>", "stage": "<live|dev>", // 선택: 파일 경로·프로필로 읽은 환경

@@ -22,21 +22,53 @@ KIND = "express-proxy"
 HPM = {"createProxyMiddleware", "legacyCreateProxyMiddleware", "proxy", "default"}
 
 
+def _straight_statement(node, block, file, *, error_subscription=False):
+    if error_subscription and node.parent is not None and node.parent.type == 'member_expression':
+        member = node.parent
+        call = member.parent
+        if (member.child_by_field_name('object') == node and text(member.child_by_field_name('property'), file.src) == 'on'
+                and call is not None and call.type == 'call_expression'
+                and call.child_by_field_name('function') == member):
+            arguments = call.child_by_field_name('arguments')
+            args = arguments.named_children if arguments is not None else []
+            if len(args) == 2 and string_value(args[0], file.src) == 'error' and args[1].type in {
+                    'arrow_function', 'function_expression', 'function'}:
+                node = call
+    if node.parent is not None and node.parent.type == 'await_expression':
+        node = node.parent
+    statement = node.parent
+    return bool(statement is not None and statement.type == 'expression_statement' and statement.parent == block
+                and not any(s.start_byte < statement.start_byte and s.type in {
+                    'if_statement', 'switch_statement', 'try_statement', 'while_statement', 'do_statement',
+                    'for_statement', 'for_in_statement', 'return_statement', 'throw_statement'}
+                    for s in block.named_children))
+
+
+def _straight_startup(adapter, file, node, entry, calls):
+    if entry not in adapter.ix.files or len(calls) > 3:
+        return False
+    current = adapter.ix.files[entry]
+    block = current.root
+    for call, caller, function, source, conditions, stable in calls:
+        callee = call.child_by_field_name('function') if call is not None and call.type == 'call_expression' else None
+        if (caller is None or caller.rel != current.rel or conditions or callee is None or callee.type != 'identifier'
+                or 'generator' in function.type or any(child.type == '*' for child in function.children)
+                or not stable or not _straight_statement(call, block, caller)):
+            return False
+        block = function.child_by_field_name('body')
+        if block is None or block.type != 'statement_block':
+            return False
+        current = source
+    return file.rel == current.rel and _straight_statement(node, block, file, error_subscription=True)
+
+
 def listener_facts(adapter):
-    """Only a direct top-level TCP listen in the selected entry, without preceding control flow."""
+    """Selected entry and actual straight-line source calls, without a control-flow/callback execution model."""
     facts = []
-    for router, values, file, node, conditions, entry in adapter.ev.listen_sites:
+    for router, values, file, node, conditions, entry, calls in adapter.ev.listen_sites:
         if router.key in adapter.ev.modified_listen_apps or conditions or not values or len(values) > 3:
             continue
-        statement = node.parent
-        if (file.rel != entry or statement is None or statement.type != 'expression_statement'
-                or statement.parent is None or statement.parent.type != 'program'):
-            continue
-        # shortcut: function and control-flow startup need a separate execution-path proof before becoming candidates.
-        if any(s.start_byte < statement.start_byte and s.type in {
-                'if_statement', 'switch_statement', 'try_statement', 'while_statement', 'do_statement',
-                'for_statement', 'for_in_statement', 'return_statement', 'throw_statement'}
-               for s in statement.parent.named_children):
+        if not _straight_startup(adapter, file, node, entry, calls):
             continue
         package = adapter.ix.package_of(router.site or router.file.rel)
         entries = {rel for rel in adapter.ev.startup_entries if adapter.ix.package_of(rel) == package}

@@ -355,6 +355,7 @@ class Evaluator:
         self.started_nest_apps = set()
         self.listening_apps = set()
         self.listen_sites = []        # actual Express app.listen arguments on a selected startup path
+        self.startup_calls = []       # actual source calls, never callbacks merely found in declarations
         self.modified_listen_apps = set()
         self.startup_entry = None
         self.entry_exports = set()
@@ -2353,11 +2354,15 @@ class Evaluator:
                     continue
                 env[(f.rel, fv.node.id, name)] = self.destructure(v, path, dv, Ctx(f, env, fv.this, ctx.depth + 1))
         self.interpreted.add((f.rel, fv.node.id))
+        from .passport_strategies import reassigned_binding
+        stable = not reassigned_binding(self, node.child_by_field_name('function') if node is not None else None, ctx)
+        self.startup_calls.append((node, ctx.file, fv.node, f, tuple(ctx.conditions), stable))
         try:
             result = self._run_function(fv, env, Ctx(f, env, fv.this, ctx.depth + 1, ctx.conditions))
         finally:
             self.active.discard(key)
             self.call_sites.pop()
+            self.startup_calls.pop()
         if memo: self.call_memo[key] = result
         return result
 
@@ -2708,7 +2713,7 @@ class Evaluator:
                 self.listening_apps.add(router.key)
                 if self.from_entry and router.framework == 'express' and router.kind == 'app':
                     self.listen_sites.append((router, self.arg_values(args, ctx), ctx.file, node, ctx.conditions,
-                                              self.startup_entry))
+                                              self.startup_entry, tuple(self.startup_calls)))
             self.side_effect_args(args, ctx, None)
             return RouterV(router) if method != 'listen' else Unknown('server')
         return MemberV(RouterV(router), method, node)
