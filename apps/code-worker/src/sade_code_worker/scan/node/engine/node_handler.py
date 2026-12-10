@@ -122,6 +122,8 @@ class Frame:
     depth: int = 0
     label: str = ''
     validation_detached: bool = False
+    argument_depths: dict = field(default_factory=dict)  # caller depths for function-result actual arguments
+    argument_call: object = None
 
 
 @dataclass
@@ -1152,7 +1154,7 @@ class HandlerAnalyzer:
     def validation_bindings(self, node, file, *, follow_aliases):
         """Follow simple identifier aliases within the same file, retaining lexical scope."""
         seen = set()
-        while node is not None and node.type in ('identifier', 'shorthand_property_identifier_pattern'):
+        while node is not None and node.type in ('identifier', 'shorthand_property_identifier', 'shorthand_property_identifier_pattern'):
             name = text(node, file.src)
             binding = self.ix.lookup(file, node, name)
             if binding is None: break
@@ -1543,9 +1545,19 @@ class HandlerAnalyzer:
     def infer_identifier(self, node, frame, depth, *, awaited=False):
         f = frame.file
         name = text(node, f.src)
-        if name in frame.subst:
+        if name in frame.subst and self.own_param(node, frame):
+            if self.response_evidence and self.validation_binding_written(node, f):
+                return unknown('modified-helper-parameter')
             n2, fr2 = frame.subst[name]
-            return self.infer(n2, fr2, depth + 1, awaited=awaited)
+            if self.response_evidence and name in frame.argument_depths:
+                actual = n2
+                while actual.type in ('parenthesized_expression', 'as_expression', 'non_null_expression'):
+                    actual = actual.named_children[0]
+                if (self.validation_binding_written(actual, fr2.file) or self.response_argument_effects(frame) or
+                        (actual.type == 'identifier' and self.response_argument_effects(fr2, exclude=frame.argument_call))):
+                    return unknown('unresolved-argument-effects')
+            # Re-enter the caller expression at its own depth, not the callee return's depth.
+            return self.infer(n2, fr2, frame.argument_depths.get(name, depth + 1), awaited=awaited)
         if name == 'undefined': return {'x-sade-void': True}
         b = self.ix.lookup(f, node, name)
         if b is None:
@@ -1789,6 +1801,26 @@ class HandlerAnalyzer:
                 return unknown('unawaited-promise')
         return self.sc.ts(annotation, file)
 
+    def response_argument_effects(self, frame, *, exclude=None):
+        """Object-wrapper propagation needs a body without unread normal-path calls."""
+        if frame.func is None: return True
+        enclosing = set()
+        while exclude is not None and exclude != frame.func:
+            enclosing.add(exclude.id)
+            exclude = exclude.parent
+        for node in self.request_header_nodes(frame.func.child_by_field_name('body')):
+            if node.type in ('try_statement', 'assignment_expression', 'augmented_assignment_expression',
+                             'update_expression', 'for_in_statement'): return True
+            if node.type == 'unary_expression' and text(node.child_by_field_name('operator'), frame.file.src) == 'delete':
+                return True
+            # Enclosing calls execute after the handoff argument has been evaluated.
+            if node.id in enclosing or node.type not in ('call_expression', 'new_expression'): continue
+            parent = node.parent
+            while parent is not None and parent != frame.func and parent.type != 'throw_statement':
+                parent = parent.parent
+            if parent is None or parent.type != 'throw_statement': return True
+        return False
+
     def function_result(self, fv, call, args, frame, depth, awaited):
         unawaited = any(c.type == 'async' for c in fv.node.children) and not awaited
         detached = (fv.is_bound or unawaited or any(arg.type == 'spread_element' for arg in args)
@@ -1803,10 +1835,12 @@ class HandlerAnalyzer:
         if depth > 5: return unknown('call-depth-limit')
         sub = Frame(fv.file, fv.node, Ctx(fv.file, dict(fv.env), fv.this, 1), parent=frame, depth=frame.depth + 1)
         sub.validation_detached = detached
+        sub.argument_call = call
         for i, pattern, tnode, default, decs in param_patterns(fv.node):
             if pattern is None or pattern.type != 'identifier': continue
             if i < len(args):
                 sub.subst[text(pattern, fv.file.src)] = (args[i], frame)
+                sub.argument_depths[text(pattern, fv.file.src)] = depth + 1
             elif default is not None:
                 sub.subst[text(pattern, fv.file.src)] = (default, sub)
         rets = self.return_exprs(fv.node)

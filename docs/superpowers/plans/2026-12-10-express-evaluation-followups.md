@@ -11,7 +11,7 @@
 ## Execution constraints
 
 - Starting branch: feat/express; base commit: 4004725. Continue the user-selected checkout.
-- Latest user stop condition: finish and commit Task 5, then wait. Tasks 6–18 remain planned and must not start without a later user instruction.
+- Latest user instruction resumes all remaining Tasks 6–18. Split large items into independently reviewable subcommits; keep unsupported syntax unknown/partial instead of broadening an increment indefinitely.
 - Product paths below are relative to apps/code-worker/src/sade_code_worker unless explicitly prefixed. Resolve the existing projection/contract entry points before changing them.
 - For each step: reproduce the supported missing case (or verify a behavior already corrected), add meaningful positive and negative regressions, implement minimally, run focused checks, spec review, then correctness review, and commit the exact message below.
 - Root and its explicitly delegated controller own this plan. Implementation workers must not change it or commit files. Only one implementation worker mutates source at a time.
@@ -84,9 +84,11 @@ A signup handler whose business call catch forwards next(err) without reading ac
 
 Verified: 59 new public business-error regressions; 409 related focused checks with 11 subtests; controller independently ran 167 business/authentication/header checks and the whole suite: 4376 passed, 167 skipped, 4 xfailed, 11 subtests passed. Final spec and quality reviews approved. Only an unchanged lexical caught-error binding forwarded through the owned original next function may defer opacity. The deferred anonymous path additionally requires supported, stable calls and non-callable data arguments; unresolved callbacks, source/native/library mutations, custom serializers, prior framework/input mutations and custom response methods remain unknown. The same ordered context constrains OpenAPI security completeness. Existing unsupported constructors and model/query higher-order paths remain conservative: the final frozen-target observation is 21 APIs, 11 required / 3 anonymous / 7 unknown. The earlier intermediate 8-anonymous / 2-unknown observation is obsolete and must not be reported as the final result. Frozen gold and old-run tree hashes independently unchanged. No new evaluation run was written.
 
-Execution stops after this Task 5 commit at the user's explicit request. Tasks 6–18 have not started.
+Commit: `8f16126`. Task 5 was completed before the user resumed all remaining work. Tasks 6–18 now proceed in small increments.
 
 ### 6. 서비스 반환 타입
+
+Execution increments: 6a follows a consumed async service result through a simple source object wrapper and destructured response; 6b separately preserves opaque normal return alternatives if independently reproduced; 6c gives resolved source methods priority over name-only get/filter-style library heuristics. Keep constructor, callback and library expansions outside these increments. Record the exact supported grammar and meaningful regressions per subcommit.
 
 **Commit:** `feat: Express 서비스 함수의 객체 반환 타입 전파 보강`
 
@@ -95,6 +97,18 @@ Execution stops after this Task 5 commit at the user's explicit request. Tasks 6
 Follow await service.method(), returned object wrappers and destructured data into res.json. Preserve nested source frames and async consumption. Opaque returns, detached/unawaited promises and shadowed bindings remain unknown; raw req.body reads do not gain invented runtime types or required flags.
 
 - [ ] Reproduce/verify, implement, focused tests, spec review, quality review, commit.
+
+#### 6a. Pure object-wrapper actual arguments
+
+- [x] Reproduced, implemented, focused checks, spec review, quality review, whole suite, commit.
+- Commit message: `feat: Express 객체 래퍼 인자의 응답 타입 전파 보강`.
+- Supported: consumed async service return through a pure source object wrapper or simple guard; actual arguments re-enter their caller frame at the call-site depth. Existing direct scalar/object identity returns remain supported.
+- Unknown boundaries: shadowed/written parameters, changed arguments, unread wrapper/caller effects, caught throws, assignments and deep/recursive/unawaited values. No general effect/alias/CFG, source producer, ORM or library model was added. Source-method heuristics and opaque return alternatives remain separate.
+- Validation: 15 new public regressions; 305 related focused checks; controller independently reran 15 and the whole suite: 4391 passed, 167 skipped, 4 xfailed, 11 subtests passed. Spec and quality reviews approved. Frozen gold/old-run full tree hashes unchanged.
+
+- [ ] 6b: preserve opaque normal return alternatives.
+- [ ] 6c: resolved source methods before name-only library heuristics.
+- [ ] 6d: independently reproduce and scope source-producer/hop-depth propagation; do not widen 6a for it.
 
 ### 7. Mongoose 모델 결과
 
