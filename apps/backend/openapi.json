@@ -6258,6 +6258,17 @@
             ],
             "title": "Command"
           },
+          "conditional_call": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conditional Call"
+          },
           "file": {
             "anyOf": [
               {
@@ -6317,6 +6328,20 @@
               }
             ],
             "title": "Path"
+          },
+          "related_locations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceLocation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Locations"
           },
           "resolution": {
             "anyOf": [
@@ -15206,6 +15231,20 @@
               }
             ],
             "title": "Path"
+          },
+          "related_locations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceLocation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Locations"
           },
           "scan_id": {
             "anyOf": [
