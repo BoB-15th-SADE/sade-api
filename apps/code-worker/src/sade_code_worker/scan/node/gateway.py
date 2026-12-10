@@ -105,6 +105,12 @@ def listener_facts(adapter):
 
 def _major(manifest: dict, package: str) -> int | None:
     value = (manifest.get("dependencies") or {}).get(package)
+    match = re.match(r"^\s*[\^~>=v]*\s*(\d+)", str(value or ""))
+    return int(match.group(1)) if match else None
+
+
+def _proxy_major(manifest: dict, package: str) -> int | None:
+    value = (manifest.get("dependencies") or {}).get(package)
     match = re.fullmatch(r"\s*[\^~v]?([123])(?:\.(?:\d+|[xX*])){0,2}\s*", str(value or ""))
     return int(match.group(1)) if match else None
 
@@ -242,7 +248,7 @@ def _rule(adapter, f, call, target, mount, manifest, gateway, where, ctx):
     args = ev.args_of(call)
     values = [ev.deref(ev.ev(arg, ctx)) for arg in args]
     rewrite = Rewrite()
-    major = _major(manifest, target.module)
+    major = _proxy_major(manifest, target.module)
     if target.module == "express-http-proxy":
         if target.path not in ((), ('default',)) or major not in (1, 2) or not 1 <= len(values) <= 2:
             return None, "proxy factory or major version is not supported"
