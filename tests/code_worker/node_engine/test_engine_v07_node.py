@@ -154,7 +154,7 @@ class ExpressCommonJsFixture(unittest.TestCase):
         self.assertEqual(sorted(user['required']), ['email', 'password'])
         self.assertEqual(user['properties']['addresses']['items']['properties']['city'], {'type': 'string', 'x-sade-evidence': user['properties']['addresses']['items']['properties']['city']['x-sade-evidence']})
         resp = first_schema(self.ops[('GET', '/api/v1/users/{id}')], '200')
-        self.assertEqual(resp['$ref'], '#/components/schemas/User')
+        self.assertEqual(resp['anyOf'], [{'$ref': '#/components/schemas/User'}, {'type': 'null'}])
         self.assertEqual(resp['x-sade-confidence'], 'inferred-from-model-call')
         listing = first_schema(self.ops[('GET', '/api/v1/users')], '200')
         self.assertEqual(listing['properties']['users']['type'], 'array')

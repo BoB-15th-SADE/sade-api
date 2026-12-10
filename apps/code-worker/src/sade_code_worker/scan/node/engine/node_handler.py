@@ -151,6 +151,8 @@ class HandlerAnalyzer:
         self._request_rebindings = {}
         self._source_return_depth = 0
         self.response_evidence = response_evidence
+        from .node_mongoose_serialization import MongooseSerialization
+        self.mongoose_serialization = MongooseSerialization(schemas)
 
     # ---------- entry ----------
     def frame_for(self, fv, label=''):
@@ -1069,6 +1071,8 @@ class HandlerAnalyzer:
             facts.diagnostics.append({'code': 'DYNAMIC_STATUS', 'message': 'Status code expression not statically known: ' + extra.get('status_expression', ''), 'line': line_of(n)})
             st = 'default'
         if schema is not None and schema.get('x-sade-void'): schema, media = None, None
+        if schema is not None and media == 'application/json':
+            schema = self.mongoose_serialization.serialize(schema)
         self.add_response(facts, st, media, schema, ev, origin, extra, node=n, frame=frame)
 
     def stringified(self, node, f):
@@ -1525,7 +1529,7 @@ class HandlerAnalyzer:
             if isinstance(v, ClassV):
                 return self.class_value(v, node, frame)
             if isinstance(v, CallV) and self.sc.library_of(v) == 'mongoose-model':
-                return self.sc.mongoose_model_ref(v)
+                return self.mongoose_serialization.document(self.sc.mongoose_model_ref(v))
             if isinstance(v, ExtV) and v.path and v.path[-1] in ('Map',): return {'type': 'object'}
             if isinstance(v, ExtV) and v.path and v.path[-1] in ('Set', 'Array'): return {'type': 'array'}
             return unknown('constructed-external ' + name[:60])
@@ -1568,7 +1572,10 @@ class HandlerAnalyzer:
                 name = text(c, f.src)
                 s = self.infer_identifier(c, frame, depth + 1) or {}
             elif c.type == 'spread_element':
-                inner = self.sc.deref(self.infer(c.named_children[0], frame, depth + 1) or {})
+                inner = self.infer(c.named_children[0], frame, depth + 1) or {}
+                if self.mongoose_serialization.is_document(inner):
+                    return unknown('mongoose-document-spread')
+                inner = self.sc.deref(inner)
                 if inner.get('properties'):
                     for k2, v2 in inner['properties'].items():
                         props[k2] = v2
@@ -1652,7 +1659,11 @@ class HandlerAnalyzer:
                             return unknown('destructured-property ' + p)
                 return base
             if value.type in ('arrow_function', 'function_expression'): return unknown('function-value')
-            return self.infer(value, fr, depth + 1, awaited=awaited)
+            shape = self.infer(value, fr, depth + 1, awaited=awaited)
+            if self.mongoose_serialization.contains_document(shape) and (self.validation_binding_written(node, f)
+                    or self.mongoose_instance_changed(node, frame)):
+                return unknown('modified-mongoose-document')
+            return shape
         if b.kind == 'param':
             fn = b.node
             # callback parameter: .then(x => ...), .map(x => ...), Model.find({}, (err, docs) => ...)
@@ -1688,6 +1699,41 @@ class HandlerAnalyzer:
             arr = self.sc.deref(self.infer(right, self.binding_frame(b, frame), depth + 1) or {})
             return arr.get('items') or unknown('loop-item')
         return unknown('binding ' + b.kind)
+
+    def mongoose_instance_changed(self, value, frame):
+        """A member alias or an unread helper must not preserve stale serializer deletions."""
+        serialization = self.mongoose_serialization
+        identities = serialization.instance_identities(self.ev.ev(value, frame.ctx))
+        if identities is None: return True
+        if not identities: return False
+        return self.mongoose_instance_effects(identities, frame)
+
+    def mongoose_instance_effects(self, identities, frame, sources=()):
+        serialization = self.mongoose_serialization
+        body = frame.func.child_by_field_name('body') if frame.func is not None else frame.file.root
+        for node in self.request_header_nodes(body):
+            target = None
+            if node.type in ('assignment_expression', 'augmented_assignment_expression'):
+                target = node.child_by_field_name('left')
+            elif node.type == 'update_expression' or (node.type == 'unary_expression' and
+                    text(node.child_by_field_name('operator'), frame.file.src) == 'delete'):
+                target = node.child_by_field_name('argument')
+            while target is not None:
+                if serialization.identity(self.ev.deref(self.ev.ev(target, frame.ctx))) in identities: return True
+                target = target.child_by_field_name('object') if target.type in ('member_expression', 'subscript_expression') else None
+            if node.type != 'call_expression' or self.is_res_chain(node, frame): continue
+            callee = self.ev.call_target(node.child_by_field_name('function'), frame.ctx)
+            if isinstance(callee, FuncV) and any(default is not None for _,_,_,default,_ in param_patterns(callee.node)):
+                return True
+            for argument in self.ev.args_of(node):
+                actual = serialization.instance_identities(self.ev.ev(argument, frame.ctx))
+                if actual is None or identities.intersection(actual): return True
+            if isinstance(callee, FuncV):
+                key = (callee.file.rel, callee.node.id)
+                if len(sources) >= 3 or key in sources or callee.is_bound: return True
+                sub = Frame(callee.file, callee.node, Ctx(callee.file, dict(callee.env), callee.this, 1), parent=frame)
+                if self.mongoose_instance_effects(identities, sub, (*sources, key)): return True
+        return False
 
     def last_assignment(self, d, name, f):
         scope = d.parent.parent if d.parent is not None else None
@@ -1768,6 +1814,11 @@ class HandlerAnalyzer:
         args = self.ev.args_of(node)
         ftext = text(fn, src)
         last = ftext.rsplit('.', 1)[-1]
+        if fn.type == 'member_expression' and last in ('toJSON', 'toObject'):
+            shape = self.infer(fn.child_by_field_name('object'), frame, depth + 1)
+            if self.mongoose_serialization.is_document(shape):
+                if args: return unknown('mongoose-serialization-call-options')
+                return self.mongoose_serialization.serialize(shape, last)
         callee = self.ev.call_target(fn, frame.ctx)
         if isinstance(callee, MemberV) and isinstance(callee.base, InstV):
             method = self.ev.inst_member(callee.base, callee.prop, None)
@@ -2144,6 +2195,11 @@ class HandlerAnalyzer:
             cur = cur.child_by_field_name('constructor')
             if cur is None: return None
             model = self.model_value(cur, frame)
+            constructor = self.ev.deref(self.ev.ev(cur, frame.ctx))
+            if model is not None and model[0] == 'mongoose' and isinstance(constructor, InstV) and \
+                    isinstance(constructor.cls, ExtV) and constructor.cls.module == 'mongoose' and \
+                    constructor.cls.path[-1:] == ('Model',) and constructor.fields.get('__type_node__') is not None:
+                model = ('mongoose-document', model[1])
         if model is None: return None
         kind, thunk = model
         primary = None
@@ -2152,20 +2208,31 @@ class HandlerAnalyzer:
             primary = (name, args, n); break
         if primary is None: return None
         name, args, n = primary
+        query_lean = False
         if kind in ('mongoose', 'mongoose-document'):
             if self.response_evidence and not awaited: return unknown('unawaited-mongoose-result')
             if kind == 'mongoose-document':
-                return self.inferred(thunk(), 'mongoose document save') if name == 'save' and len(calls) == 1 else unknown('mongoose-document-call')
+                return self.inferred(self.mongoose_serialization.document(thunk()), 'mongoose document save') if name == 'save' and len(calls) == 1 else unknown('mongoose-document-call')
             if name == 'save': return None
             following = calls[calls.index(primary) + 1:]
+            for method, arguments, _ in following:
+                if method != 'lean': continue
+                if not arguments: query_lean = True
+                elif len(arguments) == 1:
+                    flag = self.ev.ev(arguments[0], frame.ctx)
+                    if not isinstance(flag, Const) or not isinstance(flag.value, bool): return unknown('mongoose-lean-options')
+                    query_lean = flag.value
+                else: return unknown('mongoose-lean-options')
             if any(method not in QUERY_PASS - {'then', 'catch', 'finally'} for method, _, _ in following):
                 return unknown('mongoose-query-chain')
             if any(method == 'populate' for method, _, _ in following):
                 if name not in ('find', 'findOne', 'findById'): return unknown('mongoose-populate-query')
                 if len(args) > 1 or any(method in ('select', 'setOptions') for method, _, _ in following):
                     return unknown('mongoose-populate-query-options')
-                populated = self.mongoose_populate_shape(thunk(), following, frame)
+                populated = self.mongoose_populate_shape(thunk(), following, frame, lean=query_lean)
                 if populated.get('x-sade-unknown'): return populated
+                if not query_lean:
+                    populated = self.mongoose_serialization.document(populated)
                 s = {'type': 'array', 'items': populated} if name == 'find' else nullable(populated)
                 return self.inferred(s, 'mongoose model ' + name + ' populate')
         if kind == 'prisma':
@@ -2194,9 +2261,14 @@ class HandlerAnalyzer:
             else: return None
             return self.inferred(s, 'prisma-client ' + name)
         if name in MANY:
-            s = {'type': 'array', 'items': thunk()}
+            base = thunk()
+            if kind == 'mongoose' and name == 'find' and not query_lean:
+                base = self.mongoose_serialization.document(base)
+            s = {'type': 'array', 'items': base}
         elif name in ONE or (name == 'update' and kind in ('typeorm',)):
             s = thunk()
+            if kind == 'mongoose' and not query_lean:
+                s = self.mongoose_serialization.document(s)
             if kind == 'mongoose' and name in ('findOne', 'findById'): s = nullable(s)
         elif name in COUNTS:
             s = {'type': 'integer'}
@@ -2212,7 +2284,7 @@ class HandlerAnalyzer:
             return None
         return self.inferred(s, kind + ' model ' + name)
 
-    def mongoose_populate_shape(self, schema, calls, frame):
+    def mongoose_populate_shape(self, schema, calls, frame, *, lean=False):
         # shortcut: only literal top-level paths; add nested paths/options with their own evidence rules.
         out = copy.deepcopy(self.sc.deref(schema))
         owner = next((e.get('file') for e in out.get('x-sade-evidence', []) if e.get('rule') == 'mongoose-model'), None)
@@ -2229,6 +2301,8 @@ class HandlerAnalyzer:
             target = self.sc.deref(field.get('items', {})) if array else field
             ref = field.get('x-sade-ref-model') or target.get('x-sade-ref-model')
             populated = self.sc.mongoose_ref_model(ref, owner) if isinstance(ref, str) else unknown('mongoose-populate-ref')
+            if not lean:
+                populated = self.mongoose_serialization.document(populated)
             if array:
                 props[path] = {**field, 'items': populated}
             else:

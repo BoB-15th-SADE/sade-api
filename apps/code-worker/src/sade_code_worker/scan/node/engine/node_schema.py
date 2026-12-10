@@ -167,6 +167,7 @@ class NodeSchemas:
         self._parse_prisma()
         self.model_registry = None
         self.mongoose_registry = None
+        self.mongoose_models = {}
         self.validated = {}         # (rel, class node id) -> {property: decorator names that may register class-validator metadata} | None
 
     # ---------- components ----------
@@ -1750,6 +1751,7 @@ class NodeSchemas:
         cname = name.value
         key = ('mongoose', v.file.rel, v.node.id)
         comp = self.component_name(cname, key)
+        self.mongoose_models[comp] = v
         if comp in self.components: return self.ref(comp)
         if len(args) > 1:
             self.components[comp] = {'type': 'object'}
