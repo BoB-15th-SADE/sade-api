@@ -78,6 +78,13 @@ describe('Inventory display rules (api.md 3장 v1.6 화면 표기)', () => {
     expect(note?.what).toEqual([['Not in the code'], ['Only 404 or 405 responses were observed.']]);
   });
 
+  it('shows the service log bounds beside an uncalled API', () => {
+    const window = { first_seen: '2026-11-01T15:00:00Z', last_seen: '2026-11-01T16:00:00Z' };
+    const note = stateNote({ state: { value: 'zombie', missing: [], days: null, basis: true,
+      scope_status: 'service_logs', service_log_window: window }, sources: { spec: true, code: true, log: false } });
+    expect(note?.what).toContainEqual(['Service logs from {start} to {end}', { start: window.first_seen, end: window.last_seen }]);
+  });
+
   it('keeps two Sensitive labels and one Base URL, and counts the rest', () => {
     const look = sensitiveLook({ sensitive_labels: ['NAME', 'PHONE', 'ADDRESS'], sensitive_state: 'analyzed' });
     expect(look).toEqual({ labels: { shown: ['NAME', 'PHONE'], more: 1, all: ['NAME', 'PHONE', 'ADDRESS'] } });

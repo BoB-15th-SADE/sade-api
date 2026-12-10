@@ -58,8 +58,8 @@
   ],
   "sade.apis": [
     {
-      "sade.state_value": null,
-      "sade.state_scope_status": "unconfirmed",
+      "sade.state_value": "zombie",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "admin-service:GET:/admin/jobs",
       "sade.row_kind": "api",
       "sade.service": "admin-service",
@@ -108,7 +108,11 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.service_log_window": {
+        "first_seen": "2026-11-01T15:00:00Z",
+        "last_seen": "2026-11-01T16:00:00Z"
+      }
     },
     {
       "sade.state_value": null,
@@ -242,8 +246,8 @@
       "sade.log_via": []
     },
     {
-      "sade.state_value": null,
-      "sade.state_scope_status": "unconfirmed",
+      "sade.state_value": "shadow",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "order-service:GET:/shop/internal/debug",
       "sade.row_kind": "api",
       "sade.service": "order-service",
@@ -1061,8 +1065,8 @@
       "sade.log_via": []
     },
     {
-      "sade.state_value": null,
-      "sade.state_scope_status": "unconfirmed",
+      "sade.state_value": "zombie",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "payment-service:DELETE:/payments/{}",
       "sade.row_kind": "api",
       "sade.service": "payment-service",
@@ -1187,7 +1191,11 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.service_log_window": {
+        "first_seen": "2026-11-01T00:00:10Z",
+        "last_seen": "2026-11-01T23:59:00Z"
+      }
     },
     {
       "sade.state_value": null,
@@ -1663,8 +1671,8 @@
       "sade.log_via": []
     },
     {
-      "sade.state_value": null,
-      "sade.state_scope_status": "unconfirmed",
+      "sade.state_value": "zombie",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "payment-service:POST:/payments",
       "sade.row_kind": "api",
       "sade.service": "payment-service",
@@ -1992,7 +2000,11 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.service_log_window": {
+        "first_seen": "2026-11-01T00:00:10Z",
+        "last_seen": "2026-11-01T23:59:00Z"
+      }
     },
     {
       "sade.state_value": null,
@@ -2064,8 +2076,8 @@
       "sade.log_via": []
     },
     {
-      "sade.state_value": null,
-      "sade.state_scope_status": "unconfirmed",
+      "sade.state_value": "zombie",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "payment-service:PUT:/payments/{}/memo",
       "sade.row_kind": "api",
       "sade.service": "payment-service",
@@ -2359,7 +2371,11 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.service_log_window": {
+        "first_seen": "2026-11-01T00:00:10Z",
+        "last_seen": "2026-11-01T23:59:00Z"
+      }
     },
     {
       "sade.state_value": null,
@@ -2848,8 +2864,8 @@
       "sade.log_via": []
     },
     {
-      "sade.state_value": null,
-      "sade.state_scope_status": "unconfirmed",
+      "sade.state_value": "zombie",
+      "sade.state_scope_status": "service_logs",
       "sade.api_key": "user-service:GET:/v1/users/{}/sessions",
       "sade.row_kind": "api",
       "sade.service": "user-service",
@@ -2939,7 +2955,11 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.service_log_window": {
+        "first_seen": "2026-11-01T11:00:00Z",
+        "last_seen": "2026-11-01T14:00:00Z"
+      }
     }
   ]
 }

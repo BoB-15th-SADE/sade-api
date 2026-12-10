@@ -1262,7 +1262,7 @@ export interface components {
     };
     /**
      * ApiState
-     * @description Positive state shared by the applicable deployment scopes; null includes insufficient evidence.
+     * @description Mapper verdict from deployment evidence or the service log comparison.
      */
     ApiState: {
       /** Basis */
@@ -1276,7 +1276,8 @@ export interface components {
        * @default unconfirmed
        * @enum {string}
        */
-      scope_status?: "unconfirmed" | "mixed" | "assessed";
+      scope_status?: "unconfirmed" | "mixed" | "assessed" | "service_logs";
+      service_log_window?: components["schemas"]["ServiceLogWindow"] | null;
       /** Value */
       value: ("shadow" | "zombie") | null;
     };
@@ -2641,8 +2642,6 @@ export interface components {
       after_response?: boolean | null;
       /** Command */
       command?: string | null;
-      /** Conditional Call */
-      conditional_call?: boolean | null;
       /** File */
       file: string | null;
       /** Line */
@@ -2653,8 +2652,6 @@ export interface components {
       operation?: ("read" | "write" | "read_write") | null;
       /** Path */
       path?: string | null;
-      /** Related Locations */
-      related_locations?: components["schemas"]["SourceLocation"][] | null;
       /** Resolution */
       resolution?: ("resolved" | "candidate" | "unresolved") | null;
       /** Technology */
@@ -4840,6 +4837,13 @@ export interface components {
       service: string;
       sources: components["schemas"]["Sources"];
     };
+    /** ServiceLogWindow */
+    ServiceLogWindow: {
+      /** First Seen */
+      first_seen?: string | null;
+      /** Last Seen */
+      last_seen?: string | null;
+    };
     /** ServiceNameCollision */
     ServiceNameCollision: {
       /** Log Matching */
@@ -5379,8 +5383,6 @@ export interface components {
       method?: string | null;
       /** Path */
       path?: string | null;
-      /** Related Locations */
-      related_locations?: components["schemas"]["SourceLocation"][] | null;
       /** Scan Id */
       scan_id?: string | null;
     };

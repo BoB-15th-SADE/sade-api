@@ -37,7 +37,7 @@ def _registered_inputs(entry):
 
 
 class DeploymentEvidence:
-    def __init__(self, inputs):
+    def __init__(self, inputs, names):
         self.inputs = inputs
         self.scopes = defaultdict(dict)
         self.routes = {}
@@ -56,7 +56,15 @@ class DeploymentEvidence:
         # Collection attestations describe the selected input. If it includes scoped events
         # outside the attested period the aggregate cannot answer counts for that window.
         self.bounds = {}
+        self.service_windows = {}
         for row in logs.get("sade.apis") or []:
+            if row.get("sade.calls") and not row.get(REQUEST_HOST):
+                service = names.group(row["sade.service"])
+                window = self.service_windows.setdefault(service, {})
+                for key, pick in (("first_seen", min), ("last_seen", max)):
+                    stamp = row.get("sade." + key)
+                    if stamp:
+                        window[key] = pick(window.get(key, stamp), stamp, key=_instant)
             for env, stats in (row.get("sade.environment_usage") or {}).items():
                 key = (row["sade.service"], env)
                 first, last = _instant(stats["first_seen"]), _instant(stats["last_seen"])

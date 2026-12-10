@@ -35,7 +35,8 @@
         "usage":{"calls":null,"first_seen":null,"last_seen":null,"status_counts":{}},
         "shadow":null,"zombie":null,"state":null,"reasons":["official_scope_unknown","observation_missing","calls_unknown"]}],
       "sade.state_value": null,                    // shadow | zombie | null. 상태 필터, 집계, 기본 정책, CSV가 공통으로 읽는 값
-      "sade.state_scope_status": "unconfirmed",    // assessed | mixed | unconfirmed
+      "sade.state_scope_status": "unconfirmed",    // assessed | mixed | unconfirmed | service_logs (service-level comparison without conclusive deployment evidence)
+      "sade.service_log_window": {"first_seen": "...", "last_seen": "..."}, // optional actual service log bounds for a Zombie
       // 11-06: spec은 고객이 올린 명세(upload)만. 코드에서 생성한 명세는 code로 센다
       "sade.status": "<'documented' | 'not_in_spec' | 'shadow' | 'unknown'>",  // 필수  [화면: Not in Spec 배지]
       // 12-06: shadow는 그 로그 전용 API가 2xx 응답을 한 번이라도 받았을 때만이다. 401, 403, 400, 3xx, 404, 405, 5xx만 있으면 서비스에 있는 경로인지 알 수 없어 unknown

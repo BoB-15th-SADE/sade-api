@@ -248,6 +248,8 @@ def r_shadow(api, ctx):                                                # 3.2.5-1
     scopes = [s.environment for s in api.deployment_evidence if s.shadow is True and s.environment]
     if scopes:
         return "fail", f"공식 명세에서 누락된 배포 환경: {', '.join(scopes)}"
+    if api.state.value == "shadow":
+        return "fail", f"서비스 로그에 {api.usage.calls}건이 관측됐고 명세에서 해당 API를 찾지 못했습니다."
     if api.status in ("shadow", "not_in_spec") and api.state.scope_status != "assessed":
         return "unknown", "해당 배포와 공식 명세의 적용 범위를 확인해야 합니다."
     return None
@@ -257,6 +259,8 @@ def r_unused(api, ctx):                                                # 3.2.9-2
     unused = [s.environment for s in api.deployment_evidence if s.zombie is True and s.environment]
     if unused:
         return "fail", f"충분한 관측 기간 동안 호출이 없는 배포 환경: {', '.join(unused)}"
+    if api.state.value == "zombie":
+        return "fail", "서비스 로그 관측 기간에 이 API의 호출이 없습니다. 현재 사용 여부를 확인하세요."
     if api.usage.reason == "no_logs_for_service":
         return None
     if api.usage.reason == "undetermined":

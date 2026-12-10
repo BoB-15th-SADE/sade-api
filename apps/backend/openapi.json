@@ -2070,7 +2070,7 @@
         "type": "object"
       },
       "ApiState": {
-        "description": "Positive state shared by the applicable deployment scopes; null includes insufficient evidence.",
+        "description": "Mapper verdict from deployment evidence or the service log comparison.",
         "properties": {
           "basis": {
             "title": "Basis",
@@ -2104,10 +2104,21 @@
             "enum": [
               "unconfirmed",
               "mixed",
-              "assessed"
+              "assessed",
+              "service_logs"
             ],
             "title": "Scope Status",
             "type": "string"
+          },
+          "service_log_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServiceLogWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "value": {
             "anyOf": [
@@ -6568,17 +6579,6 @@
             ],
             "title": "Command"
           },
-          "conditional_call": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Conditional Call"
-          },
           "file": {
             "anyOf": [
               {
@@ -6638,20 +6638,6 @@
               }
             ],
             "title": "Path"
-          },
-          "related_locations": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/SourceLocation"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Related Locations"
           },
           "resolution": {
             "anyOf": [
@@ -13960,6 +13946,36 @@
         "title": "ServiceItem",
         "type": "object"
       },
+      "ServiceLogWindow": {
+        "properties": {
+          "first_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          }
+        },
+        "title": "ServiceLogWindow",
+        "type": "object"
+      },
       "ServiceNameCollision": {
         "properties": {
           "log_matching": {
@@ -15736,20 +15752,6 @@
               }
             ],
             "title": "Path"
-          },
-          "related_locations": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/SourceLocation"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Related Locations"
           },
           "scan_id": {
             "anyOf": [

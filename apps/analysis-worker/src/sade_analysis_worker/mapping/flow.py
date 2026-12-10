@@ -38,15 +38,6 @@ def _site(edge: Json) -> Json:
     site = {"file": place.get("file"), "line": place.get("line"), "resolution": edge.get("resolution"), **({"after_response": True} if edge.get("after_response") else {})}
     if edge.get("kind") == "http_call":
         call = edge.get("http_call") or {}
-        if edge.get("conditional_call"):
-            site["conditional_call"] = True
-        # One HTTP call can cite both the dispatch expression and the code that
-        # constructed its request. Keep them together on the same call site.
-        related = list(dict.fromkeys((item.get("file"), item.get("line"))
-                                     for item in (edge.get("evidence") or [])[1:]
-                                     if (item.get("file"), item.get("line")) != (site["file"], site["line"])))
-        if related:
-            site["related_locations"] = [{"file": file, "line": line} for file, line in related]
         return {**site, "method": call.get("method"), "path": call.get("path")}
     database = edge.get("database") or {}
     site |= {"technology": database.get("technology"), "operation": database.get("operation")}
@@ -243,7 +234,7 @@ class FlowBuilder:
 
     def _record_unresolved_http(self, source: str, edge: Json) -> None:
         entry, call = edge.get("entry_api") or {}, edge.get("http_call") or {}
-        site = _site(edge)
+        site = next(iter(edge.get("evidence") or []), {})
         record = {
             "scan_id": (self.code_flow.get("scan") or {}).get("id"),
             "method": entry.get("method"), "path": entry.get("path"),
@@ -251,10 +242,7 @@ class FlowBuilder:
             "file": site.get("file"), "line": site.get("line"),
             "conditional_call": bool(edge.get("conditional_call")), **({"after_response": True} if edge.get("after_response") else {}),
         }
-        related = site.get("related_locations", [])
-        key = (*record.values(), tuple((loc["file"], loc["line"]) for loc in related))
-        if related:
-            record["related_locations"] = related
+        key = tuple(record.values())
         records = self.unresolved_http_details.setdefault(source, {})
         records.setdefault(key, {**record, "count": 0})["count"] += 1
 

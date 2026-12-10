@@ -213,7 +213,7 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
         for node in (code.code_flow or {}).get("nodes", {}).values():
             if node.get("kind") == "service" and node.get("non_api_routes"):
                 non_api_routes.setdefault(names.group(node["name"]), []).extend(node["non_api_routes"])
-    deployments = DeploymentEvidence(inputs)
+    deployments = DeploymentEvidence(inputs, names)
     methods = {}
     for api in inventory["sade.apis"]:
         entry = builder.entries[api["sade.api_key"]]
@@ -243,7 +243,7 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
         if builder.spec_route_not_found(entry, api):
             api["sade.usage"]["reason"] = "route_not_found"
         deployments.gateway_usage(api, entry, builder)
-        annotate_state(api)
+        annotate_state(api, deployments.service_windows.get(entry.group))
         api.update(exposure.access_scope(entry, api.get("sade.path_template"), log_indices))
         api["sade.priority"] = normalize_priority(entry, api, inputs, exposure, log_indices=log_indices,
             api_edges=api_edges, official_path=(entry.group, entry.path_key) in official_paths)

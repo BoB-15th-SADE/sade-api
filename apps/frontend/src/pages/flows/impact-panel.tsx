@@ -67,8 +67,7 @@ export function ImpactSummary({ data, title, onClose, wide = false }: { data: Ap
   const httpCalls = (parent: string, level: number) => pendingHttp.filter(row => row.parent === parent).flatMap(row =>
     row.evidence.map((e, index) => <Row key={`http:${parent}:${index}`} level={level}
       name={[e.library, e.http_method, e.http_path].filter(Boolean).join(' ') || 'HTTP'}
-      sub={[t('HTTP destination unconfirmed'), ...[e, ...(e.related_locations ?? [])]
-        .filter(loc => loc.file).map(loc => [loc.file, loc.line].filter(Boolean).join(':'))].join(', ')}
+      sub={[t('HTTP destination unconfirmed'), e.file && [e.file, e.line].filter(Boolean).join(':')].filter(Boolean).join(', ')}
       labels={[]} tag={e.conditional_call ? t('Conditional call candidate')
         : e.after_response ? t('Runs after the response') : t('In source code')} />));
   const stats = [

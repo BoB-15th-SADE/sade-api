@@ -478,7 +478,9 @@ def api_state(payload: dict[str, Any], sources: dict[str, bool]) -> dict[str, An
     days = None
     # Historical calls are service-wide and cannot date an environment-specific assessment.
     basis = bool(sources.get("spec") or sources.get("code") or service.get("spec") or service.get("code"))
-    return {"value": value, "missing": missing, "days": days, "basis": basis,
+    window = payload.get("sade.service_log_window")
+    return {**({"service_log_window": window} if window else {}),
+            "value": value, "missing": missing, "days": days, "basis": basis,
             "scope_status": payload.get("sade.state_scope_status", "unconfirmed")}
 
 
@@ -496,14 +498,20 @@ class ApiHistory(Model):
     service_last_called_at: datetime | None = None
 
 
+class ServiceLogWindow(Model):
+    first_seen: datetime | None = None
+    last_seen: datetime | None = None
+
+
 class ApiState(Model):
-    """Positive state shared by the applicable deployment scopes; null includes insufficient evidence."""
+    """Mapper verdict from deployment evidence or the service log comparison."""
 
     value: Literal["shadow", "zombie"] | None
     missing: list[Literal["spec", "code", "log"]]
     days: int | None
     basis: bool
-    scope_status: Literal["unconfirmed", "mixed", "assessed"] = "unconfirmed"
+    scope_status: Literal["unconfirmed", "mixed", "assessed", "service_logs"] = "unconfirmed"
+    service_log_window: ServiceLogWindow | None = None
 
 
 class ScopedUsage(Model):
@@ -1349,8 +1357,6 @@ class FlowSite(SourceLocation):
     operation: Literal["read", "write", "read_write"] | None = Field(default=None, exclude_if=_omit_none)
     command: str | None = Field(default=None, exclude_if=_omit_none)  # database: the call made (GET, SET)
     after_response: bool | None = Field(default=None, exclude_if=_omit_none)  # BackgroundTasks (G5)
-    conditional_call: bool | None = Field(default=None, exclude_if=_omit_none)
-    related_locations: list[SourceLocation] | None = Field(default=None, exclude_if=_omit_none)
 
 
 class FlowIssue(Model):
@@ -1399,7 +1405,6 @@ class UnresolvedDbEvidence(Model):
 
 
 class UnresolvedHttpEvidence(Model):
-    related_locations: list[SourceLocation] | None = Field(default=None, exclude_if=_omit_none)
     scan_id: str | None = None
     api_key: str | None = None
     method: str | None = None

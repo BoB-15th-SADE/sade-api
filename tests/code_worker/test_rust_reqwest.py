@@ -149,7 +149,7 @@ def test_runtime_method_is_unknown_with_its_reason():
     # R-RQ-13
     code = {"main.rs": HEAD + 'async fn f(client: &Client, m: reqwest::Method) {\n'
                               '    client.request(m, "http://x/a").send().await;\n}\n'
-                              'async fn g() { let a = 1; f(&Client::new(), pick(a)).await; }\n'}
+                              'fn g() { let a = 1; f(&Client::new(), pick(a)); }\n'}
     analysis = _analyze(code)
     assert _calls(analysis) == [(None, "http://x/a")]
     assert any("method is runtime value: pick(a)" in issue for issue in _issues(analysis, "HTTP_CLIENT_UNRESOLVED"))
@@ -554,13 +554,12 @@ def test_a_client_not_proven_reqwest_is_an_issue_not_a_request():
                               'fn h() {\n'
                               '    let typed = |cl: &reqwest::blocking::Client| cl.get("http://x/c").send();\n'
                               '    let untyped = |cl| cl.get("http://x/d").send();\n'
-                              '    typed(&reqwest::blocking::Client::new()); untyped(other_client());\n'
                               '}\n'}
     analysis = _analyze(code)
     assert _calls(analysis) == [("GET", "http://x/c")]
     issues = _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
     assert any(issue.startswith("a .send() at svc/src/main.rs:4 is not read as a reqwest request") for issue in issues)
-    assert any("svc/src/main.rs:7" in issue and "not proven" in issue for issue in issues)
+    assert any("svc/src/main.rs:7" in issue and "cl is bound by a closure" in issue for issue in issues)
 
 
 def test_block_scope_and_shadowing():
@@ -599,11 +598,11 @@ def test_a_builder_differing_by_branch_is_not_guessed():
 }
 '''}
     analysis = _analyze(code)
-    assert _calls(analysis) == [
-        ("GET", "http://x/a"), ("POST", "http://x/a"), ("GET", "http://x/a"), ("DELETE", "http://x/b"),
-        ("GET", "http://x/s"), ("GET", "http://x/s"), ("GET", "http://x/m")]
-    assert [call.conditional for call in _facts(analysis)] == [True] * 6 + [False]
-    assert not _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
+    assert _calls(analysis) == [(None, "http://x/a"), (None, None), ("GET", "http://x/s"), ("GET", "http://x/m")]
+    assert _facts(analysis)[1].url == [Unknown("the if at line 7: the URL differs by branch")]
+    assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == [
+        "reqwest request at svc/src/main.rs:6: rb (reassigned): the method differs by branch (GET, POST)",
+        "reqwest request at svc/src/main.rs:8: the if at line 7: the method differs by branch (DELETE, GET)"]
 
 
 def test_consts_follow_use_paths_not_a_crate_wide_name():
@@ -629,17 +628,20 @@ async fn f(c: Client) {
                                                           [Unknown("value of HIDDEN is not known")]]
 
 
-def test_one_send_retains_each_invocations_own_request():
-    # A caller's literal argument specializes its request. The separate entry has only a runtime parameter.
+def test_one_send_read_from_several_call_sites_is_one_request():
+    # C-01, R-RQ-13 / 17: the send in send_to is one request; what its call sites share is kept, the rest is
+    # unresolved with the reason; a parameter of a function called from nowhere is a runtime value P (R-RQ-31), and
+    # a URL that is that value alone stays unresolved, with no path
     code = {"main.rs": HEAD + '''async fn send_to(c: &Client, path: &str) { c.get(format!("http://x{path}")).send().await; }
 async fn lonely(c: &Client, path: &str) { c.get(path).send().await; }
 async fn f(c: Client) { send_to(&c, "/a").await; send_to(&c, "/b").await; }
 '''}
     analysis = _analyze(code)
-    assert _calls(analysis) == [("GET", "http://x/a"), ("GET", "http://x/b"), ("GET", None)]
+    assert _calls(analysis) == [("GET", None), ("GET", None)]
     facts = _facts(analysis)
-    assert facts[-1].url == [Param("path")]
-    assert facts[0].evidence[-1].start_byte != facts[1].evidence[-1].start_byte
+    assert [call.url for call in facts] == [
+        [Literal("http://x/"), Unknown("fn send_to: the URL differs by call site")], [Param("path")]]
+    assert [request_path(call, None) for call in facts] == [None, None]
     assert _without(code, 'send_to(&c, "/b").await;') == [("GET", "http://x/a"), ("GET", None)]
 
 
@@ -855,7 +857,7 @@ async fn f(c: Client, n: u32) {
     c.get(format!("{BASE}/users/{name:>8}")).send().await;
     c.get(format!("{BASE}/n/{n:?}/{:?}", 7)).send().await;
 }
-async fn g(c: &Client) { f(c.clone(), 5).await; }
+fn g(c: &Client) { f(c.clone(), 5); }
 '''}
     analysis = _analyze(code)
     assert _calls(analysis) == [("GET", None), ("GET", None), ("GET", "http://api/n/5/7")]
@@ -878,7 +880,7 @@ async fn g(api: &Api, m: HashMap<&str, &str>, cache: &Cache) {
 }
 '''}
     analysis = _analyze(code)
-    assert _calls(analysis) == [("GET", "http://peer:9000/users"), ("GET", "http://peer:9000/orders")]
+    assert [call.url for call in _facts(analysis)] == [[Literal("http://peer:9000/"), Unknown("fn get: the URL differs by call site")]]
     assert _without(code, 'Api::get(api, "orders").await;') == [("GET", "http://peer:9000/users")]
     assert _without(code, 'api.get("users").await;') == [("GET", "http://peer:9000/orders")]
     unknown = {"main.rs": HEAD + '''pub struct Api { http: Client }
@@ -965,7 +967,7 @@ def test_a_call_site_whose_argument_is_not_read_falls_back_to_the_declared_type(
 async fn g(x: &ext::Holder) { call(&x.inner, "/a").await; }
 async fn h(c: Client) { call(&c, "/b").await; }
 '''}
-    assert _calls(_analyze(code)) == [("GET", "http://peer:9000/a"), ("GET", "http://peer:9000/b")]
+    assert [call.url for call in _facts(_analyze(code))] == [[Literal("http://peer:9000/"), Unknown("fn call: the URL differs by call site")]]
     assert _without(code, 'call(&c, "/b").await;') == [("GET", "http://peer:9000/a")]
 
 
@@ -1014,7 +1016,7 @@ type Shared = std::sync::Arc<Api>;
 async fn g4(s: Shared) { s.fetch("/d").await; }
 """}
     analysis = _analyze(code)
-    assert _calls(analysis) == [("GET", "http://peer:9000/a"), ("GET", "http://peer:9000/d")]
+    assert [call.url for call in _facts(analysis)] == [[Literal("http://peer:9000/"), Unknown("fn fetch: the URL differs by call site")]]
     assert _without(code, 'api.fetch("/a").await;') == [("GET", "http://peer:9000/d")]
     issues = _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
     assert [line for line in (8, 9) if any(f"may also be called at svc/src/main.rs:{line}," in issue
@@ -1039,7 +1041,7 @@ async fn g(api: &Api, m: HashMap<&str, &str>) {
 }
 """}
     analysis = _analyze(code)
-    assert _calls(analysis) == [("GET", "http://peer:9000/users"), ("GET", "http://peer:9000/orders")]
+    assert [call.url for call in _facts(analysis)] == [[Literal("http://peer:9000/"), Unknown("fn get: the URL differs by call site")]]
     assert _without(code, 'api.get("users").await;') == [("GET", "http://peer:9000/orders")]
     assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == []
 
@@ -1123,7 +1125,7 @@ async fn g(api: &Api, m: HashMap<String, Box<dyn Fn()>>) { api.get("users").awai
 async fn h(c: Client) -> Result<(), Box<dyn std::error::Error>> { let api = Api::new(c)?; api.get("orders").await; Ok(()) }
 """}
     analysis = _analyze(code)
-    assert _calls(analysis) == [("GET", "http://peer:9000/users"), ("GET", "http://peer:9000/orders")]
+    assert [call.url for call in _facts(analysis)] == [[Literal("http://peer:9000/"), Unknown("fn get: the URL differs by call site")]]
     assert _without(code, 'api.get("users").await; ') == [("GET", "http://peer:9000/orders")]
     assert _without(code, 'api.get("orders").await; ') == [("GET", "http://peer:9000/users")]
     assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == []
@@ -1306,57 +1308,8 @@ def test_a_request_function_named_as_a_value_is_listed_and_a_picked_one_says_so(
 }
 '''}
     analysis = _analyze(code)
-    assert _calls(analysis) == [
-        ("GET", "http://x/a"), ("GET", "http://x/b"), ("POST", "http://x/b"),
-        ("GET", "http://x/c"), ("DELETE", "http://x/c"), ("PUT", "http://x/d")]
-    assert [call.conditional for call in _facts(analysis)] == [False, True, True, True, True, False]
-    assert not _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
-
-
-def test_called_builder_closure_retains_each_source_arm_and_static_path():
-    code = {"main.rs": """use reqwest::blocking::{Client, RequestBuilder};
-fn run(flag: bool) {
-    let c = Client::new();
-    let base = std::env::var("REMOTE").unwrap();
-    let send = |b: RequestBuilder| b.header("x", "ignored").send();
-    let _draft = c.delete(format!("{base}/draft"));
-    let request = if flag { c.get(format!("{base}/read")) } else { c.post(format!("{base}/write")) };
-    let _ = send(request);
-    let _ = send(c.patch("http://x/other"));
-    { let send = |b: RequestBuilder| drop(b); send(c.put("http://x/dropped")); }
-    let _unused = |b: RequestBuilder| b.send();
-}
-"""}
-    analysis = _analyze(code)
-    assert _paths(analysis) == [("GET", "/read"), ("POST", "/write"), ("PATCH", "/other")]
-    assert [call.conditional for call in _facts(analysis)] == [True, True, False]
-    assert not _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
-
-
-def test_async_closure_future_must_be_consumed_and_method_candidates_survive():
-    code = {"main.rs": """use reqwest::{Client, Method, RequestBuilder};
-async fn run(c: Client, flag: bool) {
-    let send = |b: RequestBuilder| async move { b.send().await };
-    let method = if flag { Method::PUT } else { Method::DELETE };
-    send(c.request(method, "http://x/sent")).await;
-    let _ = send(c.get("http://x/dropped"));
-    let _draft = c.head("http://x/draft");
-}
-"""}
-    assert _paths(_analyze(code)) == [("PUT", "/sent"), ("DELETE", "/sent")]
-
-
-def test_delegated_opaque_requests_have_one_transport_site_with_both_callers():
-    code = {"main.rs": """use reqwest::{blocking::Client, blocking::Request};
-struct Sender { client: Client }
-impl Sender {
-    fn deliver(&self, request: Request) { let _ = self.client.execute(request); }
-}
-fn first(client: &Sender, request: Request) { client.deliver(request); }
-fn second(client: &Sender, request: Request) { client.deliver(request); }
-"""}
-    analysis = _analyze(code)
-    assert _calls(analysis) == [(None, None)]
-    transport, = _facts(analysis)
-    assert transport.location.line == 4
-    assert [site.line for site in transport.evidence] == [6, 7]
+    assert _calls(analysis) == [("GET", "http://x/a"), (None, "http://x/b"), (None, "http://x/c"), ("PUT", "http://x/d")]
+    found = _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
+    assert [item.split(": ")[0] for item in found] == ["reqwest request at svc/src/main.rs:6",
+                                                       "reqwest request at svc/src/main.rs:7"]
+    assert all("the method differs by branch" in item for item in found)

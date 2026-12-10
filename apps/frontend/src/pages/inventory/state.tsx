@@ -42,6 +42,10 @@ export function stateNote(a: Pick<ApiListItem, 'state' | 'sources'> & Partial<Pi
     // Never called: no number of days, only that no call was ever seen. Called before: days since that call.
     what.push(a.usage?.reason === 'route_not_found' ? ['Only 404 or 405 responses were observed.']
       : days === null ? ['No call records'] : ['Last call {n} days ago', { n: days }]);
+    const window = a.state.service_log_window;
+    if (window?.first_seen && window.last_seen) {
+      what.push(['Service logs from {start} to {end}', { start: window.first_seen, end: window.last_seen }]);
+    }
     const todo = gaps.includes('code') ? 'Check whether to remove it from the spec'
       : gaps.includes('spec') ? 'Check whether to remove it from the code' : 'Check whether this API is still used';
     return { what, todo };

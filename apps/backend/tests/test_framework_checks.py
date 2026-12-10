@@ -43,6 +43,8 @@ def test_a_shadow_api_fails_its_checks_with_counts_but_no_logged_value():
     source = api("order-service", "GET", "/orders/legacy", status="shadow", sources="log", calls=33, minutes_ago=5,
                  fields=[field("response", "body", ["phone"], "str", labels=("phone",), seen_in="log")])
     assert checks.r_shadow(_detail(source), {})[0] == "unknown"
+    service_shadow = _detail({**source, "sade.state_value": "shadow", "sade.state_scope_status": "service_logs"})
+    assert checks.r_shadow(service_shadow, {})[0] == "fail"
     shadow = _detail({**source, "sade.state_value": "shadow", "sade.deployment_evidence": [
         {"service": "order-service", "environment": "north", "usage": {"calls": 33}, "shadow": True}]})
     documented = _detail(api("order-service", "GET", "/orders", status="documented", sources="code+spec"), owners=["@team"])

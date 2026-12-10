@@ -20,7 +20,20 @@ def _coverage_reason(observation):
     return None
 
 
-def annotate_state(row):
+def _service_state(row):
+    if row.get("sade.row_kind") != "api":
+        return None
+    usage = row.get("sade.usage") or {}
+    sources = row.get("sade.sources") or {}
+    if usage.get("reason") == "not_called" and (sources.get("spec") or sources.get("code")):
+        return "zombie"
+    if (usage.get("reason") == "ok" and usage.get("calls", 0) > 0 and
+            row.get("sade.status") in ("not_in_spec", "shadow")):
+        return "shadow"
+    return None
+
+
+def annotate_state(row, service_window=None):
     scopes = row.get("sade.deployment_evidence") or []
     values = []
     for scope in scopes:
@@ -45,7 +58,9 @@ def annotate_state(row):
             zombie = False
         elif deployed and not coverage and calls == 0:
             zombie = True
-        value = "zombie" if zombie else "shadow" if shadow else None
+        # Registration outside the official spec is evidence even without a request.
+        # The asset-level Shadow label also needs an observed call.
+        value = "zombie" if zombie else "shadow" if shadow and calls else None
         scope.update(shadow=shadow, zombie=zombie, state=value, reasons=reasons)
         values.append(value)
     mixed = len(set(values)) > 1
@@ -59,4 +74,19 @@ def annotate_state(row):
         status = "unconfirmed"
     else:
         status = "assessed"
+    # Service-wide observations remain usable when no deployment was attested.
+    # An explicit contrary result or disagreement between environments takes precedence.
+    baseline = _service_state(row)
+    attested = any(s.get("deployed") is not None or s.get("official") is not None or
+                   s.get("observation") for s in scopes)
+    if baseline and not row["sade.state_value"] and not mixed and not (incomplete and attested):
+        contradicted = any(s.get("deployed") is False or s.get(baseline) is False or
+                           (baseline == "shadow" and s.get("official") is True) for s in scopes)
+        if not contradicted:
+            row["sade.state_value"] = baseline
+            status = "service_logs"
+    if row.get("sade.row_kind", "api") != "api" or (row.get("sade.usage") or {}).get("reason") == "route_not_found":
+        row["sade.state_value"] = None
+    if row["sade.state_value"] == "zombie" and service_window:
+        row["sade.service_log_window"] = service_window
     row["sade.state_scope_status"] = status

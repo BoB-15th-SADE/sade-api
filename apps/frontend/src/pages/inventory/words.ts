@@ -23,6 +23,7 @@ export const INVENTORY_KO: Readonly<Record<string, string>> = {
   Undocumented: 'Spec 누락',
   // State values stay English, like Shadow (12-06 meeting)
   Zombie: 'Zombie',
+  'Service logs from {start} to {end}': '서비스 로그 관측 기간 {start} ~ {end}',
   'State varies by environment': '환경별 판정이 다릅니다',
   'Review the deployment evidence': '환경별 배포 근거를 확인하세요',
   'Insufficient scoped evidence': '서비스·환경별 판정 근거 부족',
