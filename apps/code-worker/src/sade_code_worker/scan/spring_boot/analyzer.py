@@ -1713,6 +1713,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     library = LibraryEndpoints(snapshot.files, project_classes, config,
                                lambda module: _service_name(module, config, compose))
     boot_2_apps = {app.source_file for app in applications if (library.boot_version(app) or ())[:1] == (2,)}
+    security_rules.boot_version = library.boot_version
     # every application's active profiles before anything reads its settings: a library controller's
     # @ConditionalOnProperty and spring.autoconfigure.exclude are judged with the same profiles as its APIs
     profile_cache: dict[str, ProfileContext] = {}

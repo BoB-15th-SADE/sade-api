@@ -55,6 +55,37 @@ JS_SOURCE = re.compile(r'\.(?:js|cjs|mjs|json)$')
 _SERIAL = itertools.count(1)
 
 
+
+def node_range_reaches(spec, version):
+    """Whether a package.json engines range allows `version` or a later one: False only when every alternative has an
+    upper bound below it (18.x, ^18, <20, 16 - 18, 18.20.0). A range that is not read allows it."""
+    for alternative in spec.split('||'):
+        alternative = re.sub(r'\s+-\s+', ' <=', alternative.strip())
+        upper = None                       # (version, inclusive) of the tightest upper bound
+        for token in alternative.split():
+            m = re.fullmatch(r'(<=|<|>=|>|=|\^|~)?v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:[-+].*)?', token)
+            if not m: return True
+            op, *parts = m.groups()
+            nums = [int(x) for x in parts if x is not None and x.isdigit()]
+            if op in ('>', '>=') or not nums: continue
+            given = len(nums)
+            nums += [0] * (3 - len(nums))
+            if op == '<':
+                bound = (tuple(nums), False)
+            elif op == '^':
+                bound = ((nums[0] + 1, 0, 0) if nums[0] else (0, nums[1] + 1, 0), False)
+            elif op == '~':
+                bound = ((nums[0], nums[1] + 1, 0) if given >= 2 else (nums[0] + 1, 0, 0), False)
+            elif given == 3:                       # =, <=, or a bare full version
+                bound = (tuple(nums), True)
+            else:                                  # a partial version covers its whole major or minor line
+                bound = ((nums[0] + 1, 0, 0) if given == 1 else (nums[0], nums[1] + 1, 0), False)
+            if upper is None or bound[0] < upper[0]:
+                upper = bound
+        if upper is None or upper[0] > version or (upper[1] and upper[0] >= version):
+            return True
+    return False
+
 class BudgetExceeded(Exception):
     pass
 
@@ -1061,7 +1092,12 @@ class Evaluator:
         if t == 'member_expression' and text(node, src) == 'import.meta.url':
             return Const(ROOT_MARK + '/' + f.rel)
         if t == 'member_expression' and text(node, src) in ('import.meta.dirname', 'import.meta.filename'):
-            # Node 20.11+: the ESM counterparts of __dirname / __filename
+            # Node 20.11+: the ESM counterparts of __dirname / __filename. A package whose engines.node allows only
+            # older Node gets undefined there.
+            engines = ((self.ix.packages.get(self.ix.package_of(f.rel)) or {}).get('engines') or {})
+            if isinstance(engines, dict) and isinstance(engines.get('node'), str) \
+                    and not node_range_reaches(engines['node'], (20, 11, 0)):
+                return Unknown(text(node, src) + ' needs Node 20.11+, engines.node is ' + engines['node'], node)
             d = f.rel if text(node, src).endswith('filename') else posixpath.dirname(f.rel)
             return Const(ROOT_MARK + ('/' + d if d else ''))
         if t in ('parenthesized_expression', 'await_expression', 'non_null_expression', 'as_expression',

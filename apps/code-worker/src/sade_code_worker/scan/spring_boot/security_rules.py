@@ -8,7 +8,7 @@ run-time values, or a request no rule matches leaves the API undecided.
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 from tree_sitter import Node
@@ -36,8 +36,10 @@ METHOD_SECURITY_KIND = {"PreAuthorize": "prepost", "PostAuthorize": "prepost", "
 METHOD_SECURITY_SCOPES = ("handler_method", "route_method", "handler_class", "route_class")
 CHAIN_TYPES = {"SecurityFilterChain", "SecurityWebFilterChain", "DefaultSecurityFilterChain"}
 ADAPTER_ORDER = 100       # WebSecurityConfigurerAdapter carries @Order(100)
-# spring-security-oauth2 @EnableResourceServer: Spring Boot sets the chain's order to security.oauth2.resource.filter-order,
-# by default just ahead of Boot's own basic-auth chain, so after every WebSecurityConfigurerAdapter left at 100
+# spring-security-oauth2 @EnableResourceServer: the chain's order is 3 up to Spring Boot 1.4, ahead of every
+# WebSecurityConfigurerAdapter left at 100. From Boot 1.5 security.oauth2.resource.filter-order puts it, by default, just
+# ahead of Boot's own basic-auth chain, so after those adapters.
+RESOURCE_SERVER_ORDER_BOOT_1_4 = 3
 RESOURCE_SERVER_ORDER = 2**31 - 1 - 8
 RESOURCE_SERVER_CONFIGURER = re.compile(r"\bResourceServerConfigurer(?:Adapter)?\b")
 CHANNEL_ACTIONS = {"requiresSecure", "requiresInsecure"}       # requiresChannel rules: not authentication
@@ -112,6 +114,7 @@ class SecurityChain:
     oauth2_login: dict | None = None
     default_login_page: bool = False
     logout: dict | None = None
+    resource_server: bool = False          # @EnableResourceServer: its order depends on the Spring Boot version
 
     def selects(self, path: str, *, boot_2: bool = False) -> int | None:
         if not self.known:
@@ -426,6 +429,7 @@ class SecurityRules:
         self.ignoring: list[tuple[JavaClass, PathRule]] = []
         self.method_security: list[tuple[JavaClass, set[str]]] = []
         self.config = config
+        self.boot_version = None      # (application) -> Spring Boot version tuple or None, set by the analyzer
         resource_server_modules = {clazz.module: clazz for clazz in classes.values()
                                    if clazz.dependency is None and clazz.node is not None
                                    and any(name == "EnableResourceServer" for name, _, _ in clazz.annotations)}
@@ -481,17 +485,28 @@ class SecurityRules:
         methods = [method for method in owner.methods.get("configure", []) if configurers
                    and "HttpSecurity" in {param_type.rsplit(".", 1)[-1] for _, param_type, _ in method.params}]
         if len(methods) == 1:
-            chain = self._chain(owner, methods[0], [], RESOURCE_SERVER_ORDER, conditional)
+            chain = self._chain(owner, methods[0], [], None, conditional)
         elif methods or (configurers and "ResourceServerConfigurerAdapter" not in (owner.extends or "")):
             return SecurityChain(owner, None, owner.line, known=False, order_known=False)
         else:
             line = next((line for name, _, line in owner.annotations if name == "EnableResourceServer"), owner.line)
-            chain = SecurityChain(owner, RESOURCE_SERVER_ORDER, line, known=not conditional, rules=[
+            chain = SecurityChain(owner, None, line, known=not conditional, rules=[
                 PathRule(None, None, "required", "@EnableResourceServer anyRequest().authenticated()", owner.file, line)])
         chain.order_known = chain.order_known and not filter_order
+        chain.resource_server = True
         if chain.scheme is None and not chain.custom_authentication:
             chain.scheme = {"type": "http", "scheme": "bearer"}    # OAuth2AuthenticationProcessingFilter reads the token
         return chain
+
+    @staticmethod
+    def _placed(chain: SecurityChain, boot: tuple[int, ...] | None) -> SecurityChain:
+        """A resource server chain at the default order of the application's Spring Boot version; with no version read,
+        its place among other chains is not known."""
+        if not chain.resource_server:
+            return chain
+        if boot is None:
+            return replace(chain, order_known=False)
+        return replace(chain, order=RESOURCE_SERVER_ORDER_BOOT_1_4 if boot[:2] < (1, 5) else RESOURCE_SERVER_ORDER)
 
     def _chain(self, clazz: JavaClass, method: JavaMethod, order_annotations: list[tuple[str, str, int]],
                default_order: int | None, conditional: bool) -> SecurityChain:
@@ -905,7 +920,8 @@ class SecurityRules:
         mode, declarations, _, _ = self._url_evidence(mine, module, path, method, boot_2=boot_2)
         return mode, declarations
 
-    def _url_evidence(self, mine, module: str, path: str, method: str, *, boot_2: bool
+    def _url_evidence(self, mine, module: str, path: str, method: str, *, boot_2: bool,
+                      boot: tuple[int, ...] | None = None
                       ) -> tuple[str | None, list[dict], SecurityChain | None, PathRule | None]:
         """What the URL rules of the classes `mine` accepts decide for requests to `path`: ("required" | "anonymous" |
         "unknown", declarations), or (None, []) when none of them is set up there. Each layer (the Spring Security
@@ -914,7 +930,7 @@ class SecurityRules:
         layers: list[tuple[str, list[dict]]] = []
         chain, spring_rule = None, None
         ignoring = [rule for clazz, rule in self.ignoring if mine(clazz)]
-        chains = [c for c in self.chains if mine(c.owner)]
+        chains = [self._placed(c, boot) for c in self.chains if mine(c.owner)]
         if ignoring or chains:
             stopped = any(rule.mode != "skip" and rule.relation(path, method, boot_2=boot_2) != NONE for rule in ignoring)
             spring: tuple[str, list[dict]] = ("unknown", [])
@@ -970,7 +986,8 @@ class SecurityRules:
         mode = None
         chain, rule = None, None
         if not servlet_path:
-            decided, found, chain, rule = self._url_evidence(mine, module, path, method, boot_2=boot_2)
+            boot = self.boot_version(application) if application is not None and self.boot_version else None
+            decided, found, chain, rule = self._url_evidence(mine, module, path, method, boot_2=boot_2, boot=boot)
             if filter_handler:
                 return self._filter_authentication(chain, filter_handler, path, method)
             if decided in ("required", "anonymous"):
