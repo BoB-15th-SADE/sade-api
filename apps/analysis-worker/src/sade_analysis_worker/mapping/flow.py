@@ -82,6 +82,7 @@ class FlowBuilder:
         self.nodes: dict[str, Json] = {}
         self.edges: dict[tuple, Json] = {}
         self.code_edges: dict[tuple, list[Json]] = {}  # code_flow edges behind each result edge
+        self.logical_receivers: dict[tuple[str, str], list[Json]] = {}
         # FastAPI / Rust edges only: call sites and the scan issues pointing at them, per result edge
         self.edge_sites: dict[tuple, dict[str, Json]] = {}
         self.edge_issues: dict[tuple, dict[tuple, Json]] = {}
@@ -126,7 +127,7 @@ class FlowBuilder:
             node["system"] = system
         return node_id
 
-    def _code_node(self, node_id: str, *, by_name: bool = True) -> str | None:
+    def _code_node(self, node_id: str, *, by_name: bool = True, transport: bool = False) -> str | None:
         node = self.code_nodes.get(node_id)
         if not node:
             return None
@@ -141,12 +142,26 @@ class FlowBuilder:
             service = self.address_services.get(address) or self.address_services.get(host)
             if service:
                 return self._service(service)
+            if transport:
+                scheme = node.get("scheme")
+                port = node.get("port")
+                if port is None:
+                    port = {"http": 80, "https": 443}.get(scheme)
+                address = f"[{host}]" if ":" in host else host
+                address += f":{port}" if port is not None else ""
+                address = f"{scheme}://{address}" if scheme else address
+                return self._other(f"ext:{address}", "external", address, "code")
             if by_name and self.names.known(host):
                 return self._service(host)
             return self._other(f"ext:{address}", "external", address, "code")
         return None
 
     # ---- edges --------------------------------------------------------------------------------
+
+    @staticmethod
+    def _proxy_transport(edge: Json) -> bool:
+        return ((edge.get('http_call') or {}).get('forwarding') is not None
+                or (edge.get('route') or {}).get('service_target') is not None)
 
     def _add_code_edges(self) -> list[tuple[str, str, str]]:
         found = []
@@ -158,8 +173,10 @@ class FlowBuilder:
 
     def _add_code_context(self) -> list[tuple[str, str, str]]:
         """Returns (service group, db node id, system) for every resolved database access, for log DB matching."""
+        transport_nodes = {e.get('to') for e in self.code_flow.get('edges') or [] if self._proxy_transport(e)}
+        ordinary_nodes = {e.get('to') for e in self.code_flow.get('edges') or [] if not self._proxy_transport(e)}
         for node_id in sorted(self.code_nodes):
-            self._code_node(node_id)
+            self._code_node(node_id, transport=node_id in transport_nodes - ordinary_nodes)
         db_access = []
         issues_at: dict[int, list[Json]] = {}
         for issue in (self.code_flow.get("scan") or {}).get("issues") or []:
@@ -172,6 +189,13 @@ class FlowBuilder:
             if kind is None or source_node.get("kind") != "service":
                 continue
             source = self._service(source_node["name"])
+            forwarding = (edge.get('http_call') or {}).get('forwarding') or {}
+            if (kind == 'http' and forwarding.get('resolution') == 'resolved'
+                    and not forwarding.get('conditions') and forwarding.get('receiver')
+                    and any(n.get('kind') == 'service' and n.get('name') == forwarding.get('service')
+                            for n in self.code_nodes.values())):
+                target = self._service(forwarding['service'])
+                self.logical_receivers.setdefault((source, target), []).append(edge)
             system = address_unknown_system(edge)
             if system is not None:
                 # Drawn to a node of its database kind, kept apart from any resolved database: not a guessed address.
@@ -187,7 +211,8 @@ class FlowBuilder:
                     self._record_unresolved_http(source, edge)
                 continue
             else:
-                target = self._code_node(edge["to"], by_name="basis" in edge or not new_language(edge))
+                target = self._code_node(edge["to"], by_name="basis" in edge or not new_language(edge),
+                                         transport=self._proxy_transport(edge))
             if target is None:
                 continue
             line = self.edges.setdefault((source, target, kind), {"code": None, "observed": False, "count": 0})
@@ -551,6 +576,25 @@ class FlowBuilder:
             unique[pair]["package_sites"] = [{"file": file, "line": line} for file, line in sorted(locations)]
         return [unique[k] for k in sorted(unique)]
 
+    def _logical_edges(self, index: ApiIndex) -> list[Json]:
+        rows = []
+        for (source, target), calls in sorted(self.logical_receivers.items()):
+            pairs = {}
+            for call in calls:
+                receiver = call['http_call']['forwarding']['receiver']
+                to_api = index.find(self.nodes[target]['group'], receiver)
+                if to_api is None:
+                    continue
+                from_api = index.find(self.nodes[source]['group'], call.get('entry_api'))
+                pairs[(from_api or '', to_api)] = self._api_item(index, from_api, to_api, False)
+            if pairs:
+                rows.append({'id': f'{source}->{target}#http:logical_receiver',
+                    'source': source, 'target': target, 'kind': 'http', 'stage': 'logical_receiver',
+                    'code': 'resolved', 'observed': False, 'count': 0,
+                    'apis': [pairs[key] for key in sorted(pairs)],
+                    'tables': [], 'labels': [], 'labels_estimated': False})
+        return rows
+
     def _db_tables(self, inventory: Json, source: str, target: str) -> tuple[list[Json], list[str]]:
         """Tables and estimated labels of a database edge, from the APIs' code db_access (chapter 10)."""
         group = self.nodes[source].get("group")
@@ -673,6 +717,7 @@ class FlowBuilder:
                 }
             )
 
+        edges.extend(self._logical_edges(index))
         return {
             "sade.run_id": self.inputs.run_id,
             "nodes": nodes,

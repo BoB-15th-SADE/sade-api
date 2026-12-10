@@ -2494,6 +2494,8 @@ export interface components {
       sites?: components["schemas"]["FlowSite"][] | null;
       /** Source */
       source: string;
+      /** Stage */
+      stage?: "logical_receiver" | null;
       /** Tables */
       tables: components["schemas"]["EdgeTable"][];
       /** Target */

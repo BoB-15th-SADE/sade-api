@@ -1331,6 +1331,7 @@ class FlowEdge(Model):
     source: str
     target: str
     kind: EdgeKind
+    stage: Literal['logical_receiver'] | None = Field(default=None, exclude_if=_omit_none)
     code: Literal["resolved", "candidate"] | None
     observed: bool
     count: int

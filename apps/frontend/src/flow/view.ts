@@ -52,6 +52,8 @@ export interface FlowView {
 
 const CODE_RANK = { resolved: 2, candidate: 1 } as const;
 const codeRank = (c: CodeResolution) => (c === null ? 0 : CODE_RANK[c]);
+export const logicalReceiverOnly = (parts: readonly FlowEdge[]): boolean =>
+  parts.length > 0 && parts.every(p => p.stage === 'logical_receiver');
 
 // The surest code value wins: resolved > candidate > null (logs only).
 export function strongestCode(codes: readonly CodeResolution[]): CodeResolution {
@@ -60,6 +62,7 @@ export function strongestCode(codes: readonly CodeResolution[]): CodeResolution 
 
 // Several Flow edges read as one (a drawn line between two nodes, for the line panel).
 export function mergeEdges(id: string, source: string, target: string, parts: FlowEdge[]): ViewEdge {
+  const physical = parts.filter(p => p.stage !== 'logical_receiver');
   return {
     id,
     source,
@@ -68,8 +71,8 @@ export function mergeEdges(id: string, source: string, target: string, parts: Fl
     merged: true,
     kinds: [...new Set(parts.map(p => p.kind))],
     code: strongestCode(parts.map(p => p.code)),
-    observed: parts.some(p => p.observed),
-    count: parts.reduce((sum, p) => sum + p.count, 0),
+    observed: physical.some(p => p.observed),
+    count: physical.reduce((sum, p) => sum + p.count, 0),
   };
 }
 

@@ -188,7 +188,7 @@ Match a proxy address to actual listen/config/deployment evidence with service-l
 
 12c commit: `84c9e5a`. Verified: 5 new public regressions, 152 related focused checks; final independent spec/quality and controller gate 29 passed. Only actual active direct source calls with stable bindings, non-generator functions and straight-line ancestry (max3) establish a listener; `.on(error, callback)` is a post-listen subscription and its callback is not startup. Frozen source in-memory check: 21 APIs, 7 HTTP calls, three distinct localhost service candidates (customer8001/products8002/shopping8003), all shared-runtime network unverified. No preserved result files were written. Root runs final whole suite after 13c.
 
-- [ ] Spec/quality review and appropriate tests for each subcommit; Root runs one final whole suite after Task 13c; keep focused gates per subcommit and do not duplicate stable whole-suite runs.
+- [x] Spec/quality reviews and focused gates completed for each subcommit. Root owns the final whole-suite acceptance gate after 13c; its result is reported in chat.
 
 ### 13. 최종 수신 API
 
@@ -208,10 +208,12 @@ Connect customer/app-events to customer prefix receiver after stripping the gate
 
 - [x] 13b2 — `feat: Express 기본 미들웨어의 메서드별 통과 근거 분석`: stable actual express/cors identity, passive static parser options, default static only for non-GET/HEAD, and default cors only for non-OPTIONS. User callbacks, unknown options and unsupported methods stay unresolved; do not implement generic middleware execution.
 
-13b2 verified: 4 new general fixtures (3 RED before implementation, existing negatives preserved), 122 focused checks; independent spec/quality 14 passed. Reuses actual ExtV/ObjV identity and existing mutation guards. Only literal limit/extended parser options, default static non-GET/HEAD and default cors non-OPTIONS contribute native method evidence; callbacks, unknown options and unsupported methods remain unresolved. Frozen source in-memory check: API21/HTTP7 unchanged, candidate7/confirmed0, full bundle validation passed. No sample-specific rules or stored evaluation changes.
+13b2 commit: `1eb4ba7`. Verified: 4 new general fixtures (3 RED before implementation, existing negatives preserved), 122 focused checks; independent spec/quality 14 passed. Reuses actual ExtV/ObjV identity and existing mutation guards. Only literal limit/extended parser options, default static non-GET/HEAD and default cors non-OPTIONS contribute native method evidence; callbacks, unknown options and unsupported methods remain unresolved. Frozen source in-memory check: API21/HTTP7 unchanged, candidate7/confirmed0, full bundle validation passed. No sample-specific rules or stored evaluation changes.
 
-- [ ] 13c — `feat: 확정된 프록시 수신 API를 논리 매핑 연결에 반영`: consume confirmed receiver as a separate logical connection; candidate/unresolved transport must not become a service through hostname guessing.
-- [ ] Spec/quality review and focused tests per subcommit, then Root runs the single final whole-suite gate after 13c; controller verifies protected trees.
+- [x] 13c — `feat: 확정된 프록시 수신 API를 논리 매핑 연결에 반영`: consume confirmed receiver as a separate logical connection; candidate/unresolved transport must not become a service through hostname guessing.
+- [x] Spec/quality reviews and focused tests per subcommit. Root runs the single final whole-suite gate and protected-tree verification after this implementation commit; results are reported in chat.
+
+13c verified: 6 new mapper regressions and 1 UI regression, all RED before implementation. Final mapper/rules independent gate 215 passed; earlier backend OpenAPI snapshot and FlowEdge stage round-trip passed, frontend 122 passed, TypeScript/API generation/Korean checks passed. Confirmed receivers produce separately identified logical_receiver HTTP connections, never merged with direct calls or observed/count data. Existing physical/direct references and explicit address_services settings remain intact; transport preservation is edge-specific so ordinary calls sharing a code node retain their old policy. New refs participate in multiscan scope. Optional stage is preserved through backend/OpenAPI/frontend, with a minimal final-receiver label and no inherited call/log count. Translation change preserves original formatting. Final whole suite and protected-tree acceptance are delegated to Root after commit; no push, target-app execution or frozen evaluation edits.
 
 ### 14. 메모리 조작과 DB I/O
 

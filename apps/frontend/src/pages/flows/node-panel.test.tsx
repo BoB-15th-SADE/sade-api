@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw/http';
 import type { FlowGraph } from '../../api/types';
 import { buildView } from '../../flow/view';
+import { drawnLines } from '../../flow/lines';
 import { nodeLabel } from '../../flow/grouping';
 import { API_DETAILS } from '../../mocks/data';
 import { CLIENTS, FLOW_GRAPH, GATEWAY, ORDER, ORDERS_DB, PG, TRACES } from '../../mocks/flow';
@@ -13,6 +14,25 @@ import { mockState } from '../../mocks/handlers';
 import { EdgePanel, NodePanel, TracePanel } from './panel';
 
 type Graph = Pick<FlowGraph, 'nodes' | 'edges' | 'unresolved'>;
+
+it('labels a logical receiver without presenting it as an additional observed call', () => {
+  const original = FLOW_GRAPH.edges.find(e => e.kind === 'http')!;
+  const logical: FlowGraph['edges'][number] = { ...original, id: `${original.id}:logical_receiver`,
+    stage: 'logical_receiver', observed: true, count: 17, apis: [] };
+  const graph = { nodes: FLOW_GRAPH.nodes, edges: [logical], unresolved: [] };
+  const line = drawnLines(buildView(graph))[0]!;
+  expect(line.logicalReceiver).toBe(true);
+  expect(line.observed).toBe(false);
+  expect(line.count).toBe(0);
+  render(<Providers client={testQueryClient()}><MemoryRouter><EdgePanel
+    runId="run-20261106-0900" title="Relation" parts={[logical]} labelOf={id => id} onClose={() => {}} />
+  </MemoryRouter></Providers>);
+  expect(screen.getAllByText('Final receiver API connection').length).toBeGreaterThan(0);
+  expect(screen.queryByText('HTTP calls')).toBeNull();
+  expect(screen.queryByText('Calls unknown')).toBeNull();
+  expect(screen.queryByText('17 calls')).toBeNull();
+  expect(screen.getByText('Source', { selector: 'dt' }).nextElementSibling).not.toHaveTextContent('Log');
+});
 function setup(id: string, initial: Graph = FLOW_GRAPH, total: number | null = null) {
   const client = testQueryClient();
   const onRelations = vi.fn(), onConnection = vi.fn(), onPick = vi.fn();

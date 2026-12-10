@@ -5972,6 +5972,18 @@
             "title": "Source",
             "type": "string"
           },
+          "stage": {
+            "anyOf": [
+              {
+                "const": "logical_receiver",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
           "tables": {
             "items": {
               "$ref": "#/components/schemas/EdgeTable"
