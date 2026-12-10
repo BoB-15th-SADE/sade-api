@@ -166,6 +166,7 @@ class NodeSchemas:
         self.prisma_files = {}
         self._parse_prisma()
         self.model_registry = None
+        self.mongoose_registry = None
         self.validated = {}         # (rel, class node id) -> {property: decorator names that may register class-validator metadata} | None
 
     # ---------- components ----------
@@ -1728,7 +1729,7 @@ class NodeSchemas:
                 if d is not None and not isinstance(d, (dict, list)): s['default'] = d
                 if get('select') is False: s['writeOnly'] = True
                 ref = get('ref')
-                if isinstance(ref, str): s['x-sade-ref-model'] = ref
+                if isinstance(ref, str) and 'refPath' not in val.props: s['x-sade-ref-model'] = ref
                 m = get('match')
                 if 'match' in val.props:
                     mn = val.props['match']
@@ -1767,6 +1768,35 @@ class NodeSchemas:
         reg = self.models().get(cname)
         if reg: return reg()
         return unknown('mongoose-model ' + cname)
+
+    def mongoose_ref_model(self, name, owner):
+        """Resolve populate refs only to a unique, actual Mongoose model declaration."""
+        if owner not in self.ix.files: return unknown('mongoose-populate-model-scope')
+        if self.mongoose_registry is None:
+            reg = {}
+            for f in self.ix.files.values():
+                stack = [f.root]
+                while stack:
+                    n = stack.pop()
+                    stack.extend(n.named_children)
+                    if n.type != 'call_expression': continue
+                    ctx = Ctx(f, {})
+                    callee = self.ev.deref(self.ev.ev(n.child_by_field_name('function'), ctx))
+                    if not isinstance(callee, ExtV) or callee.module != 'mongoose' or \
+                            callee.path not in (('model',), ('default', 'model')): continue
+                    v = self.ev.ev(n, ctx)
+                    if not isinstance(v, CallV) or len(v.args) < 2: continue
+                    model_name = self.ev.ev(v.args[0], v.ctx)
+                    if isinstance(model_name, Const) and isinstance(model_name.value, str):
+                        scope = (self.ix.package_of(f.rel), f.service, model_name.value)
+                        reg.setdefault(scope, []).append(v)
+            self.mongoose_registry = reg
+        scope = (self.ix.package_of(owner), self.ix.files[owner].service, name)
+        models = self.mongoose_registry.get(scope, [])
+        if len(models) != 1: return unknown('mongoose-populate-ref-model')
+        schema = self.mongoose_model_ref(models[0])
+        if self.deref(schema).get('type') != 'object': return unknown('mongoose-populate-ref-schema')
+        return schema
 
     # ---------- sequelize ----------
     def sequelize_attributes(self, obj, ctx, model_name, opts=None, evidence=None):

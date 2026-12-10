@@ -2160,6 +2160,14 @@ class HandlerAnalyzer:
             following = calls[calls.index(primary) + 1:]
             if any(method not in QUERY_PASS - {'then', 'catch', 'finally'} for method, _, _ in following):
                 return unknown('mongoose-query-chain')
+            if any(method == 'populate' for method, _, _ in following):
+                if name not in ('find', 'findOne', 'findById'): return unknown('mongoose-populate-query')
+                if len(args) > 1 or any(method in ('select', 'setOptions') for method, _, _ in following):
+                    return unknown('mongoose-populate-query-options')
+                populated = self.mongoose_populate_shape(thunk(), following, frame)
+                if populated.get('x-sade-unknown'): return populated
+                s = {'type': 'array', 'items': populated} if name == 'find' else nullable(populated)
+                return self.inferred(s, 'mongoose model ' + name + ' populate')
         if kind == 'prisma':
             include = select = None
             if args:
@@ -2203,6 +2211,29 @@ class HandlerAnalyzer:
         else:
             return None
         return self.inferred(s, kind + ' model ' + name)
+
+    def mongoose_populate_shape(self, schema, calls, frame):
+        # shortcut: only literal top-level paths; add nested paths/options with their own evidence rules.
+        out = copy.deepcopy(self.sc.deref(schema))
+        owner = next((e.get('file') for e in out.get('x-sade-evidence', []) if e.get('rule') == 'mongoose-model'), None)
+        props = out.get('properties')
+        if not isinstance(props, dict): return unknown('mongoose-populate-parent')
+        source_props = dict(props)
+        for method, args, _ in calls:
+            if method != 'populate': continue
+            path = string_value(args[0], frame.file.src) if len(args) == 1 else None
+            if not path or not re.fullmatch(r'[A-Za-z_$][\w$]*', path) or path not in props:
+                return unknown('mongoose-populate-path-or-options')
+            field = self.sc.deref(source_props[path])
+            array = field.get('type') == 'array'
+            target = self.sc.deref(field.get('items', {})) if array else field
+            ref = field.get('x-sade-ref-model') or target.get('x-sade-ref-model')
+            populated = self.sc.mongoose_ref_model(ref, owner) if isinstance(ref, str) else unknown('mongoose-populate-ref')
+            if array:
+                props[path] = {**field, 'items': populated}
+            else:
+                props[path] = nullable(populated)
+        return out
 
     def inferred(self, s, how):
         s = dict(s)
