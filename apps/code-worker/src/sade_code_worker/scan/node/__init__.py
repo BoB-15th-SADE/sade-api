@@ -420,7 +420,7 @@ def _analyze(files, packages, supported, services, adapter, report, applications
     gateway = {"rules": rules, "skipped": skipped, "listeners": listener_facts(adapter),
                "container_services": {s.name: s.compose.key for s in services.values() if s.compose is not None}}
     from sade_code_worker.scan.routing.proxy_receivers import transport_key
-    from sade_code_worker.scan.node.gateway import _native_passthrough, _selected_entries, _straight_startup
+    from sade_code_worker.scan.node.gateway import _native_method_blocks, _selected_entries, _straight_startup
     gateway['http_transports'] = [
         {'key': transport_key(nodes[e['from']]['name'], e),
          'endpoint': {k: nodes[e['to']][k] for k in ('scheme', 'host', 'port')}}
@@ -437,12 +437,14 @@ def _analyze(files, packages, supported, services, adapter, report, applications
     selected_apps = set().union(*apps.values()) if apps else set()
     gateway['receiver_registrations'] = set()
     registrations = {}
+    method_blocks = {}
     for router in adapter.ev.routers.values():
         if router.framework != 'express' or router.key not in selected_apps:
             continue
         service = adapter.service_of(router.site or router.file.rel)
         entries = _selected_entries(adapter, router)
         opaque = router.key in adapter.ev.modified_dispatch_apps
+        blocked_methods = set()
         for event in router.events:
             if event['kind'] not in {'route', 'use'}:
                 continue
@@ -454,9 +456,15 @@ def _analyze(files, packages, supported, services, adapter, report, applications
             entry = event.get('startup_entry')
             registrations.setdefault(key, []).append(not opaque and not event['conditions'] and len(entries) == 1
                 and entry in entries and _straight_startup(adapter, file, node, entry, event.get('startup_calls', ())))
-            if event['kind'] == 'use' and not _native_passthrough(adapter, event):
-                opaque = True
+            method_blocks.setdefault(key, set()).update(blocked_methods)
+            if event['kind'] == 'use':
+                blocks = _native_method_blocks(adapter, event)
+                if blocks is None:
+                    opaque = True
+                else:
+                    blocked_methods.update(blocks)
     gateway['receiver_registrations'] = {key for key, proofs in registrations.items() if all(proofs)}
+    gateway['receiver_method_blocks'] = method_blocks
     return NodeScan(analysis, packages, services, report, gateway, ledger)
 
 

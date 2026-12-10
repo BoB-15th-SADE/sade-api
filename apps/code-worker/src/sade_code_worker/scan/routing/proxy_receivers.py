@@ -81,6 +81,9 @@ def enrich_receivers(apis, nodes, edges, extra, compose):
                 if key not in extra.get('receiver_registrations',set()):
                     result['conditions']=['receiver_registration_unverified']
                     break
+                if method in extra.get('receiver_method_blocks', {}).get(key, set()):
+                    result['conditions']=['receiver_middleware_method_unverified']
+                    break
                 result.update(resolution='candidate' if conditions else 'resolved',service=service,path=path,
                               conditions=sorted(set(conditions)))
                 result['receiver_candidate' if conditions else 'receiver']=reference
@@ -105,6 +108,9 @@ def enrich_receivers(apis, nodes, edges, extra, compose):
                 break
             if selected.get('conditions'):
                 result['conditions']=list(selected['conditions'])
+                break
+            if method in selected.get('blocked_methods', ()):
+                result['conditions']=['proxy_middleware_method_unverified']
                 break
             changed=rewrite(selected,path)
             change=selected.get('rewrite') or {}

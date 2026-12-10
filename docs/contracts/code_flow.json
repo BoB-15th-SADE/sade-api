@@ -142,6 +142,9 @@
                     "evidence": [{"file": "<string>", "line": "<integer|null>"}]}]
         }                                   // edge.to·target_api·http_call.path는 원래 transport/direct 의미를 유지한다.
                                             // 실제 선택된 단일 app/포트와 직선 등록만 지원. 조건·cycle·모호 목적지·미지원 rewrite는 unresolved.
+                                            // 선행 기본 middleware: 실제 express/cors identity가 안정적일 때만 분석한다.
+                                            // json의 limit, urlencoded의 limit/extended 직접 리터럴 옵션만 지원. callback·spread·다른 옵션은 보류한다.
+                                            // 옵션 없는 static(root)는 non-GET/HEAD, cors()는 non-OPTIONS만 통과 근거로 쓴다.
       },
 
       "route": {                            // kind=route일 때 필수

@@ -109,17 +109,45 @@ def _major(manifest: dict, package: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _native_passthrough(adapter, event):
+def _native_method_blocks(adapter, event):
+    """Methods a supported native middleware may finish; None means its effect is unknown."""
     args = adapter.ev.args_of(event['node'])
-    if len(args) != 1 or args[0].type != 'call_expression' or adapter.ev.args_of(args[0]):
-        return False
+    if len(args) != 1 or args[0].type != 'call_expression':
+        return None
     callee = args[0].child_by_field_name('function')
     if reassigned_binding(adapter.ev, callee, event['ctx']):
-        return False
+        return None
     target = adapter.ev.deref(adapter.ev.ev(callee, event['ctx']))
-    return isinstance(target, ExtV) and (target.module, target.package) not in adapter.ev.modified_gateway_modules and (
-        target.module == 'cors' and target.path in ((), ('default',))
-        or target.module == 'express' and target.path in {('json',), ('urlencoded',), ('raw',), ('text',)})
+    if not isinstance(target, ExtV) or (target.module, target.package) in adapter.ev.modified_gateway_modules:
+        return None
+    options = adapter.ev.args_of(args[0])
+    if target.module == 'cors' and target.path in ((), ('default',)) and not options:
+        return frozenset({'OPTIONS'})
+    if target.module != 'express':
+        return None
+    if target.path == ('static',) and len(options) == 1:
+        root = adapter.ev.deref(adapter.ev.ev(options[0], event['ctx']))
+        if isinstance(root, Const) and isinstance(root.value, str) and root.value:
+            return frozenset({'GET', 'HEAD'})
+        return None
+    if target.path not in {('json',), ('urlencoded',), ('raw',), ('text',)}:
+        return None
+    if not options:
+        return frozenset()
+    allowed = {'limit'} if target.path == ('json',) else {'limit', 'extended'} if target.path == ('urlencoded',) else set()
+    if len(options) != 1 or options[0].type != 'object' or not allowed:
+        return None
+    value = adapter.ev.deref(adapter.ev.ev(options[0], event['ctx']))
+    if not isinstance(value, ObjV) or not value.complete or value.spreads or set(value.props) - allowed:
+        return None
+    for key, node in value.props.items():
+        if node.type not in {'string', 'number', 'true', 'false'}:
+            return None
+        item = adapter.ev.deref(adapter.ev.obj_get(value, key))
+        if not isinstance(item, Const) or (key == 'extended' and type(item.value) is not bool
+                or key == 'limit' and type(item.value) not in (str, int)):
+            return None
+    return frozenset()
 
 
 def _preceding_route_overlap(adapter, paths, rule):
@@ -147,6 +175,7 @@ def proxy_rules(adapter, services: dict, packages: list) -> tuple[list[dict], li
             continue
         manifest = adapter.ix.packages.get(adapter.ix.package_of(router.site or router.file.rel)) or {}
         opaque = False
+        blocked_methods = set()
         preceding_routes = []
         for order, event in enumerate(router.events):
             if event['kind'] != 'use':
@@ -186,14 +215,20 @@ def proxy_rules(adapter, services: dict, packages: list) -> tuple[list[dict], li
                         conditions.append('preceding_route_overlap')
                     if conditions:
                         rule['conditions'] = conditions
+                    if blocked_methods:
+                        rule['blocked_methods'] = sorted(blocked_methods)
                     rule['registration_order'] = order
                     rules.append(rule)
                     accepted = True
                 else:
                     skipped.append({'kind': KIND, **where, 'reason': reason,
                                     'text': 'proxy registration (see source location)'})
-            if not accepted and not _native_passthrough(adapter, event):
-                opaque = True
+            if not accepted:
+                blocks = _native_method_blocks(adapter, event)
+                if blocks is None:
+                    opaque = True
+                else:
+                    blocked_methods.update(blocks)
     return rules, skipped
 
 
