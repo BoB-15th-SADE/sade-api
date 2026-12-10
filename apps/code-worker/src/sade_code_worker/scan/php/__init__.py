@@ -20,7 +20,7 @@ from sade_code_worker.scan.compose_config import ComposeIndex
 from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.node.settings import _parse_env, resolve_services
 from sade_code_worker.scan.php import handlers, routes
-from sade_code_worker.scan.php.source import Index, array_items, arguments, string_value, walk
+from sade_code_worker.scan.php.source import Index, argument, array_items, arguments, string_value, walk
 from sade_code_worker.scan.model import Analysis
 
 SUPPORTED = {"laravel/framework": "laravel", "symfony/framework-bundle": "symfony", "slim/slim": "slim"}
@@ -251,9 +251,40 @@ def _profiles(services, requested: dict[str, list[str]] | None) -> dict:
     return result
 
 
+def _middleware_aliases(index: Index) -> list[tuple[str, str, str]]:
+    """(file, alias, class) of every Laravel route middleware alias: $middleware->alias([...]) in bootstrap/app.php
+    (Laravel 11+) and the HTTP kernel's $middlewareAliases / $routeMiddleware property (Laravel 10 and before)."""
+    found = []
+    for path, file in index.files.items():
+        for node in walk(file.root):
+            table = None
+            if node.type == "member_call_expression" and file.text(node.child_by_field_name("name")) == "alias":
+                table = argument(file, node, 0)
+            elif node.type == "property_element" and file.text(node.child_by_field_name("name")) in {
+                    "$middlewareAliases", "$routeMiddleware"}:
+                table = node.child_by_field_name("default_value")
+            for key, value in array_items(table) or []:
+                name, target = string_value(file, key), string_value(file, value)
+                if name and target and value.type == "class_constant_access_expression":
+                    found.append((path, name, target))
+    return found
+
+
+def _rejects_unauthenticated(index: Index, fqcn: str | None) -> bool:
+    """A middleware whose handle() answers 401 (or throws Laravel's AuthenticationException) on some path and passes the
+    request on with $next on another: it lets through only callers it authenticated itself."""
+    found = index.method(fqcn, "handle")
+    if found is None:
+        return False
+    text = found[0].file.text(found[1])
+    return "$next(" in text and re.search(
+        r"\b401\b|HTTP_UNAUTHORIZED|\bAuthenticationException\b|\bUnauthorizedHttpException\b", text) is not None
+
+
 def _analysis(index, services, found, inventory_issues, flow_issues, compose, sensitive_rules) -> Analysis:
     apis, metas, eligible, starts = [], [], [], []
     calls = handlers.Calls(index)
+    aliases = _middleware_aliases(index)
     for directory, route in found:
         service = services[directory].name
         owner, file, function, name, problem = _handler(index, route)
@@ -281,8 +312,14 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
         for item in route.middleware:
             entry = {"name": item["name"], "arguments": item["arguments"], "source": item["source"]}
             declarations.append({**entry, "scope": item["scope"], "declared_at": item["source"]})
+            target = item.get("class")
+            if target is None and item["name"] not in ACCESS:
+                # an alias of this project: decided by the class it names, when it names exactly one
+                named = {cls for path, alias, cls in aliases if alias == item["name"]
+                         and (directory in ("", ".") or path.startswith(directory.rstrip("/") + "/"))}
+                target = next(iter(named)) if len(named) == 1 else None
             if item.get("access") or item["name"] in ACCESS or \
-                    ACCESS_CLASSES & set(index.lineage(item.get("class"))):
+                    ACCESS_CLASSES & set(index.lineage(target)) or _rejects_unauthenticated(index, target):
                 confirmed.append(entry)
         index_ = len(apis)
         apis.append({"service": {"name": service}, "method": method, "path": route.path,

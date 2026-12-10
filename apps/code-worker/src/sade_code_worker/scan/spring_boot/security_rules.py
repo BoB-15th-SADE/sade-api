@@ -36,6 +36,10 @@ METHOD_SECURITY_KIND = {"PreAuthorize": "prepost", "PostAuthorize": "prepost", "
 METHOD_SECURITY_SCOPES = ("handler_method", "route_method", "handler_class", "route_class")
 CHAIN_TYPES = {"SecurityFilterChain", "SecurityWebFilterChain", "DefaultSecurityFilterChain"}
 ADAPTER_ORDER = 100       # WebSecurityConfigurerAdapter carries @Order(100)
+# spring-security-oauth2 @EnableResourceServer: Spring Boot sets the chain's order to security.oauth2.resource.filter-order,
+# by default just ahead of Boot's own basic-auth chain, so after every WebSecurityConfigurerAdapter left at 100
+RESOURCE_SERVER_ORDER = 2**31 - 1 - 8
+RESOURCE_SERVER_CONFIGURER = re.compile(r"\bResourceServerConfigurer(?:Adapter)?\b")
 CHANNEL_ACTIONS = {"requiresSecure", "requiresInsecure"}       # requiresChannel rules: not authentication
 NOT_RULE_MATCHERS = {"logoutRequestMatcher", "requireCsrfProtectionMatcher"}
 # a rule under one of these runs only on some executions: it is not a fixed part of the chain
@@ -421,6 +425,11 @@ class SecurityRules:
         self.chains: list[SecurityChain] = []
         self.ignoring: list[tuple[JavaClass, PathRule]] = []
         self.method_security: list[tuple[JavaClass, set[str]]] = []
+        self.config = config
+        resource_server_modules = {clazz.module: clazz for clazz in classes.values()
+                                   if clazz.dependency is None and clazz.node is not None
+                                   and any(name == "EnableResourceServer" for name, _, _ in clazz.annotations)}
+        resource_configurers: dict[str, list[JavaClass]] = {}
         for clazz in classes.values():
             if clazz.dependency is not None or clazz.node is None:
                 continue
@@ -428,6 +437,9 @@ class SecurityRules:
                 self.method_security.append((clazz, kinds))
             supertypes = " ".join([clazz.extends or "", *clazz.interfaces])
             adapter = "WebSecurityConfigurerAdapter" in supertypes
+            if RESOURCE_SERVER_CONFIGURER.search(supertypes) and clazz.module in resource_server_modules:
+                resource_configurers.setdefault(clazz.module, []).append(clazz)
+                continue
             other_configurer = "ResourceServerConfigurer" in supertypes or re.search(r"\bWebSecurityConfigurer\b", supertypes)
             class_conditional = _conditional(clazz.annotations)
             for methods in clazz.methods.values():
@@ -450,8 +462,36 @@ class SecurityRules:
                             rules = [PathRule(None, None, "unknown", "conditional web.ignoring()", clazz.file,
                                               method.node.start_point.row + 1, patterns_known=False)]
                         self.ignoring.extend((clazz, rule) for rule in rules)
+        for module, enabling in resource_server_modules.items():
+            self.chains.append(self._resource_server_chain(enabling, resource_configurers.get(module, [])))
         from sade_code_worker.scan.spring_boot.sa_token_rules import SaTokenRules
         self.sa_token = SaTokenRules(classes, self._strings, config).gates
+
+    def _resource_server_chain(self, enabling: JavaClass, configurers: list[JavaClass]) -> SecurityChain:
+        """The chain @EnableResourceServer adds (spring-security-oauth2). Its rules come from the one
+        ResourceServerConfigurer's configure(HttpSecurity); ResourceServerConfigurerAdapter left as is, or no configurer
+        at all, gives anyRequest().authenticated(). Several configurers write into the same chain: not read."""
+        filter_order = self.config is not None and any(
+            fact.module == enabling.module and fact.key.replace("_", "-").lower().endswith("oauth2.resource.filter-order")
+            for fact in self.config.facts)
+        if len(configurers) > 1:
+            return SecurityChain(configurers[0], None, configurers[0].line, known=False, order_known=False)
+        owner = configurers[0] if configurers else enabling
+        conditional = _conditional(owner.annotations) or _conditional(enabling.annotations)
+        methods = [method for method in owner.methods.get("configure", []) if configurers
+                   and "HttpSecurity" in {param_type.rsplit(".", 1)[-1] for _, param_type, _ in method.params}]
+        if len(methods) == 1:
+            chain = self._chain(owner, methods[0], [], RESOURCE_SERVER_ORDER, conditional)
+        elif methods or (configurers and "ResourceServerConfigurerAdapter" not in (owner.extends or "")):
+            return SecurityChain(owner, None, owner.line, known=False, order_known=False)
+        else:
+            line = next((line for name, _, line in owner.annotations if name == "EnableResourceServer"), owner.line)
+            chain = SecurityChain(owner, RESOURCE_SERVER_ORDER, line, known=not conditional, rules=[
+                PathRule(None, None, "required", "@EnableResourceServer anyRequest().authenticated()", owner.file, line)])
+        chain.order_known = chain.order_known and not filter_order
+        if chain.scheme is None and not chain.custom_authentication:
+            chain.scheme = {"type": "http", "scheme": "bearer"}    # OAuth2AuthenticationProcessingFilter reads the token
+        return chain
 
     def _chain(self, clazz: JavaClass, method: JavaMethod, order_annotations: list[tuple[str, str, int]],
                default_order: int | None, conditional: bool) -> SecurityChain:

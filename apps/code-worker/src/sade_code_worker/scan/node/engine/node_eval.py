@@ -1060,6 +1060,10 @@ class Evaluator:
         if t == 'this': return ctx.this if ctx.this is not None else Unknown('this outside a class')
         if t == 'member_expression' and text(node, src) == 'import.meta.url':
             return Const(ROOT_MARK + '/' + f.rel)
+        if t == 'member_expression' and text(node, src) in ('import.meta.dirname', 'import.meta.filename'):
+            # Node 20.11+: the ESM counterparts of __dirname / __filename
+            d = f.rel if text(node, src).endswith('filename') else posixpath.dirname(f.rel)
+            return Const(ROOT_MARK + ('/' + d if d else ''))
         if t in ('parenthesized_expression', 'await_expression', 'non_null_expression', 'as_expression',
                  'satisfies_expression', 'type_assertion', 'spread_element'):
             inner = [c for c in node.named_children if c.type not in ('type_identifier', 'type_arguments', 'generic_type', 'predefined_type',
