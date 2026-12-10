@@ -55,6 +55,10 @@
         },
         "flows": {
           "type": "array"
+        },
+        "transformations": {
+          "description": "Source-to-operation evidence, independent of plaintext sink flows; no argument values.",
+          "type": "array", "maxItems": 2000, "items": {"$ref": "#/$defs/privacy_transformation"}
         }
       },
       "required": [
@@ -72,6 +76,128 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "privacy_source": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "file": {
+          "$ref": "#/$defs/source_path"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "field",
+        "file",
+        "line",
+        "types"
+      ],
+      "additionalProperties": false
+    },
+    "privacy_operation": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "hash",
+            "compare"
+          ]
+        },
+        "library": {
+          "type": "string",
+          "minLength": 1
+        },
+        "call": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "#/$defs/source_path"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "library",
+        "call",
+        "file",
+        "line"
+      ],
+      "additionalProperties": false
+    },
+    "privacy_via": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/source_path"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "handler": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "handler"
+      ],
+      "additionalProperties": false
+    },
+    "privacy_transformation": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/privacy_source"
+        },
+        "operation": {
+          "$ref": "#/$defs/privacy_operation"
+        },
+        "via": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/privacy_via"
+          }
+        },
+        "fragment": {
+          "const": true
+        },
+        "uncertain": {
+          "const": true
+        },
+        "entry_api": {
+          "type": "object",
+          "properties": {
+            "service": {"type": "string", "minLength": 1},
+            "method": {"$ref": "#/$defs/api/properties/method"},
+            "path": {"$ref": "#/$defs/api/properties/path"}
+          },
+          "required": ["service", "method", "path"], "additionalProperties": false
+        }
+      },
+      "required": [
+        "source",
+        "operation",
+        "via",
+        "entry_api"
+      ],
+      "additionalProperties": false
+    },
     "source_path": {
       "type": "string",
       "minLength": 1,

@@ -346,5 +346,7 @@ def _merge_graphs(first: dict, second: dict) -> dict:
 def _merge_privacy(first: dict, second: dict) -> dict:
     if not first or not second:
         return first or second
+    transformations = [*first.get("transformations", []), *second.get("transformations", [])]
     return {**first, "flows": [*first.get("flows", []), *second.get("flows", [])],
+            **({"transformations": transformations} if transformations else {}),
             "truncated": bool(first.get("truncated") or second.get("truncated"))}

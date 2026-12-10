@@ -109,6 +109,17 @@
         // handler는 코드 상세 표시용 근거
         // API 식별자로 사용하지 않으며 추측해서 채우지 않음
 
+        "privacy_taint": {                  // 선택: 정적 개인정보 추적, 실행 증거 아님
+          "status": "<complete|partial|not_analyzed>", "findings": [], "unresolved": [],
+          "transformations": [{             // 선택: source→hash/compare 근거, 원문 sink finding과 별개
+            "source": {"field": "<string>", "file": "<string>", "line": "<integer>", "types": []},
+            "operation": {"kind": "<hash|compare>", "library": "<string>", "call": "<string>",
+                          "file": "<string>", "line": "<integer>"}, "via": []
+          }]
+          // findings·transformations의 fragment/uncertain은 true일 때만 선택: 일부 값/미확인 변환 경유
+          // 해시 결과를 원문 저장으로 보지 않으며 인자 값·비밀키·private 문서 태그는 기록하지 않음
+        },
+
         "access": [                         // 필수 array|null
           {
             "name": "<string>",             // 필수: 접근 제어 선언 이름

@@ -10535,6 +10535,43 @@
         "title": "PriorityWindow",
         "type": "object"
       },
+      "PrivacyOperation": {
+        "properties": {
+          "call": {
+            "title": "Call",
+            "type": "string"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "hash",
+              "compare"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "library": {
+            "title": "Library",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "library",
+          "call",
+          "file",
+          "line"
+        ],
+        "title": "PrivacyOperation",
+        "type": "object"
+      },
       "PrivacySink": {
         "properties": {
           "call": {
@@ -10755,6 +10792,20 @@
             "title": "Status",
             "type": "string"
           },
+          "transformations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PrivacyTransformation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transformations"
+          },
           "unresolved": {
             "items": {
               "type": "string"
@@ -10790,6 +10841,17 @@
           "source": {
             "$ref": "#/components/schemas/PrivacySource"
           },
+          "uncertain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncertain"
+          },
           "via": {
             "items": {
               "$ref": "#/components/schemas/Evidence"
@@ -10804,6 +10866,52 @@
           "via"
         ],
         "title": "PrivacyTrace",
+        "type": "object"
+      },
+      "PrivacyTransformation": {
+        "properties": {
+          "fragment": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fragment"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/PrivacyOperation"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PrivacySource"
+          },
+          "uncertain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncertain"
+          },
+          "via": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "title": "Via",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "operation",
+          "via"
+        ],
+        "title": "PrivacyTransformation",
         "type": "object"
       },
       "Problem": {

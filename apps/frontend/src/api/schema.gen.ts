@@ -3826,6 +3826,22 @@ export interface components {
       /** To */
       to: string | null;
     };
+    /** PrivacyOperation */
+    PrivacyOperation: {
+      /** Call */
+      call: string;
+      /** File */
+      file: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "hash" | "compare";
+      /** Library */
+      library: string;
+      /** Line */
+      line: number;
+    };
     /** PrivacySink */
     PrivacySink: {
       /** Call */
@@ -3884,6 +3900,8 @@ export interface components {
        * @enum {string}
        */
       status: "complete" | "partial" | "not_analyzed";
+      /** Transformations */
+      transformations?: components["schemas"]["PrivacyTransformation"][] | null;
       /** Unresolved */
       unresolved: string[];
     };
@@ -3893,6 +3911,19 @@ export interface components {
       fragment?: boolean | null;
       sink: components["schemas"]["PrivacySink"];
       source: components["schemas"]["PrivacySource"];
+      /** Uncertain */
+      uncertain?: boolean | null;
+      /** Via */
+      via: components["schemas"]["Evidence"][];
+    };
+    /** PrivacyTransformation */
+    PrivacyTransformation: {
+      /** Fragment */
+      fragment?: boolean | null;
+      operation: components["schemas"]["PrivacyOperation"];
+      source: components["schemas"]["PrivacySource"];
+      /** Uncertain */
+      uncertain?: boolean | null;
       /** Via */
       via: components["schemas"]["Evidence"][];
     };

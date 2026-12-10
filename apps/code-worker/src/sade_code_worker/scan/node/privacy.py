@@ -44,6 +44,8 @@ MAX_STEPS = 12000            # measured: the largest API of a 151-API app needs 
 MAX_DEPTH = 20
 MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
+MAX_TRANSFORMATIONS = 32
+MAX_SCAN_TRANSFORMATIONS = 2000
 MAX_LOOP_PASSES = 6          # times a loop body (or a callback changing the variables around it) is read at most
 LOOP_STATEMENTS = {"for_statement", "for_in_statement", "while_statement", "do_statement"}
 PERSON = {"customer", "person", "people", "patient", "employee", "user", "profile", "owner", "recipient", "sender",
@@ -133,6 +135,14 @@ QUEUE_PACKAGES = {"bull", "bullmq", "@nestjs/bull", "@nestjs/bullmq"}
 SCHEMA_PASS = {"parse", "parseAsync", "safeParse", "safeParseAsync", "spa", "validate", "validateAsync", "validateSync",
                "cast"}
 ONE_WAY_PACKAGE_CALLS = {"hash", "hashSync", "compare", "compareSync", "verify", "genSalt", "genSaltSync", "needsRehash"}
+# New event evidence requires the actual package API, not the broader legacy no-Trace model above.
+HASH_EVENT_CALLS = {
+    "bcrypt": {"hash", "hashSync", "compare", "compareSync"},
+    "bcryptjs": {"hash", "hashSync", "compare", "compareSync"},
+    "@node-rs/bcrypt": {"hash", "hashSync", "compare", "compareSync", "verify"},
+    "argon2": {"hash", "verify"},
+    "@node-rs/argon2": {"hash", "hashSync", "verify"},
+}
 LODASH_PASS = {"pick", "omit", "get", "merge", "cloneDeep", "clone", "assign", "defaults", "pickBy", "omitBy",
                "uniq", "uniqBy", "compact", "flatten", "flattenDeep", "groupBy", "keyBy", "sortBy", "orderBy", "first",
                "last", "head"}
@@ -210,11 +220,25 @@ RX_KEEP = {"tap", "finalize", "filter", "take", "takeUntil", "delay", "timeout",
 RX_MAP = {"map", "switchMap", "mergeMap", "concatMap", "exhaustMap", "flatMap"}
 
 
+def trace_source(trace: Trace) -> dict:
+    """Only public source evidence; document identities stay inside the evaluator."""
+    return {"field": trace.field, "file": trace.file, "line": trace.line, "types": sorted(trace.types)}
+
+
+def transformation_event(trace: Trace, operation: tuple) -> dict:
+    kind, library, call, file, line, _ = operation
+    return {"source": trace_source(trace),
+            "operation": {"kind": kind, "library": library, "call": call, "file": file, "line": line},
+            "via": [{"file": file, "line": line, "handler": handler} for file, line, handler in trace.via],
+            **({"fragment": True} if trace.fragment else {}), **({"uncertain": True} if trace.uncertain else {})}
+
+
 class _Review:
     def __init__(self, engine, framework: str):
         self.e = engine
         self.framework = framework
         self.findings: dict = {}
+        self.transformations: dict = {}       # source -> operation, independent of plaintext sink findings
         self.unresolved: set[str] = set()
         self.steps = 0
         self.stack: set = set()
@@ -854,6 +878,12 @@ class _Review:
             known = VALUE_PACKAGES.get(library[0].split("/", 1)[0] if not library[0].startswith("@") else library[0])
             name = library[1][-1]
             if known == "hash" and name in ONE_WAY_PACKAGE_CALLS:
+                root = self.e.tracer.library_root(self.e.value_of(fn, frame))
+                if root and root[1] == (name,) and name in HASH_EVENT_CALLS.get(library[0], ()):
+                    kind = "hash" if name in {"hash", "hashSync"} else "compare"
+                    # Hash options/salt are not the value hashed; comparisons consume their first two operands.
+                    inputs = values[:1] if kind == "hash" else values[:2]
+                    self.transformation(frozenset().union(*inputs), library, kind, node, frame)
                 return frozenset()                     # bcrypt.hash(password) / compare: a hash or a boolean
             if known == "jwt" and name in ("sign", "verify", "decode"):
                 return self.flatten(carried, node, frame.file.rel)   # a token anyone can decode / the payload back
@@ -947,6 +977,16 @@ class _Review:
                 else self.document_plain_values(carried)
         crypto = self.crypto(fn, frame)
         if crypto == "one_way":
+            root = self.e.tracer.library_root(self.e.value_of(fn, frame))
+            path = root[1] if root else ()       # Keep factory calls: createHash.update is not createHash().update.
+            position = None
+            if len(path) >= 3 and path[0] in {"createHash", "createHmac"} and path[-1] == "update" and \
+                    all(name == "()" for name in path[1::2]) and all(name == "update" for name in path[2::2]):
+                position = 0
+            elif path in {("hash",), ("subtle", "digest"), ("webcrypto", "subtle", "digest")}:
+                position = 1
+            if position is not None and len(values) > position:
+                self.transformation(values[position], library, "hash", node, frame)
             return frozenset()
         if crypto == "gives_back":
             return self.flatten(carried, node, frame.file.rel)
@@ -1393,7 +1433,9 @@ class _Review:
         summary = self.summaries.get(shape) if shape is not None else None
         if summary is not None and frame.depth + summary[5] <= MAX_DEPTH:
             self.tick()
-            returned, unresolved, thrown, sourced, touched, height, first, added, written = summary
+            returned, unresolved, thrown, sourced, touched, height, first, added, written, transformations = summary
+            for trace, operation in transformations:
+                self.add_transformation(_rebased(trace, first, via), operation)
             self.height = max(self.height, frame.depth + height)
             self.unresolved |= unresolved
             self.thrown |= frozenset(_rebased(item, first, via) for item in thrown)
@@ -1405,6 +1447,7 @@ class _Review:
                                   values, frame, direct)
             return frozenset(_rebased(item, first, via) for item in returned)
         before = (set(self.unresolved), self.thrown, self.sourced, self.touched, self.cut, self.height)
+        before_transformations = set(self.transformations)
         self.cut, self.height = False, frame.depth + 1
         try:
             returned, added, written = self._enter(target, values, frame, node, key, via, constants, this, scope, documents)
@@ -1414,7 +1457,9 @@ class _Review:
         if shape is not None and not self.cut:
             self.summaries[shape] = (returned, frozenset(self.unresolved - before[0]), self.thrown - before[1],
                                      self.sourced and not before[2], self.touched and not before[3],
-                                     self.height - frame.depth, via, added, written)
+                                     self.height - frame.depth, via, added, written,
+                                     tuple(value for key, value in self.transformations.items()
+                                           if key not in before_transformations))
         self.cut, self.height = before[4] or self.cut, max(before[5], self.height)
         if added:
             self.store(receiver, added, frame)
@@ -1904,6 +1949,24 @@ class _Review:
         self.land(frame, target.breaks or [head])
         return returned
 
+    def transformation(self, values: frozenset, library: tuple, kind: str, node, frame) -> None:
+        operation = (kind, library[0], ".".join(library[1]), frame.file.rel, line_of(node), node.start_byte)
+        for trace in sorted(self.flatten(values, node, frame.file.rel),
+                            key=lambda item: (item.file, item.line, item.field)):
+            self.add_transformation(replace(trace, via=frame.via), operation)
+
+    def add_transformation(self, trace: Trace, operation: tuple) -> None:
+        key = (trace.field, trace.file, trace.line, operation, trace.via)
+        if key not in self.transformations and len(self.transformations) >= MAX_TRANSFORMATIONS:
+            self.unresolved.add("transformation_limit")
+            return
+        previous = self.transformations.get(key)
+        if previous:
+            old = previous[0]
+            trace = replace(trace, types=old.types | trace.types, fragment=old.fragment and trace.fragment,
+                            uncertain=old.uncertain and trace.uncertain)
+        self.transformations[key] = (trace, operation)
+
     def record(self, values: frozenset, sink: dict, frame, node) -> None:
         for trace in values:
             if not isinstance(trace, Trace):
@@ -1916,7 +1979,7 @@ class _Review:
                 return
             created = key not in self.findings
             entry = self.findings.setdefault(key, {
-                "source": {"field": trace.field, "file": trace.file, "line": trace.line, "types": sorted(trace.types)},
+                "source": trace_source(trace),
                 "sink": {**sink, "file": frame.file.rel, "line": line_of(node), "function": frame.function_name()},
                 "via": [{"file": file, "line": line, "handler": handler} for file, line, handler in trace.via]})
             entry["source"]["types"] = sorted(set(entry["source"]["types"]) | set(trace.types))
@@ -2757,6 +2820,8 @@ class NodePrivacy:
         self.rules = {key: frozenset(value) for key, value in self.ruleset.names.items()}
         self.origin = "sade_common.sensitive" + (" + saved rules" if saved_rules else "")
         self.flows: list[dict] = []
+        self.transformations: list[dict] = []
+        self.transformations_truncated = False
         self._live: dict = {}
         self._dispatch: dict = {}
         self._replaced: dict = {}
@@ -3695,16 +3760,23 @@ class NodePrivacy:
         url_personal = HOOK_URL_PERSONAL in path[1]
         review.unresolved |= set(path[1]) - {HOOK_URL_PERSONAL} | ({"hook_not_traced"} if url_personal else set())
         findings = list(review.findings.values())
+        transformations = [transformation_event(trace, operation) for trace, operation in review.transformations.values()]
         if entry:
             for finding in findings:
                 if len(self.flows) < MAX_SCAN_FLOWS:
                     self.flows.append({"entry_api": entry, **finding})
+            for event in transformations:
+                if len(self.transformations) < MAX_SCAN_TRANSFORMATIONS:
+                    self.transformations.append({"entry_api": entry, **event})
+                else:
+                    self.transformations_truncated = True
         stopped = "analysis_limit" in review.unresolved          # stopped before it could see what the API reads
         if not (seeded or has_sources or url_personal or stopped or review.sourced or findings
                 or review.touched and review.unresolved):
             return {"status": "not_analyzed", "findings": [], "unresolved": []}
         return {"status": "partial" if review.unresolved else "complete",
-                "findings": findings, "unresolved": sorted(review.unresolved)}
+                "findings": findings, "unresolved": sorted(review.unresolved),
+                **({"transformations": transformations} if transformations else {})}
 
     def _run_nest(self, review, func: FuncV, role: str, frame, seeds: frozenset, returned: frozenset) -> bool:
         """Read a Nest component's method like the handler: canActivate(context), intercept(context, next),
@@ -3789,7 +3861,9 @@ class NodePrivacy:
                          "object literals, calls the static evaluator resolves and their return values, to logs, API "
                          "responses, databases and outbound HTTP calls in source. Per-API status and what was not read "
                          "are in each API's code.privacy_taint. Not runtime proof.",
-                "flows": self.flows, "truncated": len(self.flows) >= MAX_SCAN_FLOWS}
+                "flows": self.flows,
+                **({"transformations": self.transformations} if self.transformations else {}),
+                "truncated": len(self.flows) >= MAX_SCAN_FLOWS or self.transformations_truncated}
 
 
 def _postgres_name(identifier: str) -> str:

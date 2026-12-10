@@ -300,7 +300,15 @@
     "status": "<string>",
     "flows": [{"entry_api": {}, "source": {"parameter": "<string>"}, "types": ["<string>"],
                "sink": {"kind": "<log|database|http>", "call": "<string>", "file": "<string>", "line": "<integer>"},
-               "via": []}]
+               "via": []}],
+    "transformations": [{                  // 선택: inventory의 독립 변환 이벤트 + entry_api, 원문 flow 수와 별개
+      "entry_api": {"service": "<string>", "method": "<string>", "path": "<string>"},
+      "source": {"field": "<string>", "file": "<string>", "line": "<integer>", "types": []},
+      "operation": {"kind": "<hash|compare>", "library": "<string>", "call": "<string>",
+                    "file": "<string>", "line": "<integer>"}, "via": []
+    }]
+    // fragment/uncertain은 true일 때만 선택. 값·비밀키는 저장하지 않으며 해시 후 sink 연결을 뜻하지 않음.
+    // API별 이벤트 한도는 unresolved=transformation_limit, 전역 이벤트 초과는 truncated=true로 표시.
   }
   // 세 필드 모두 소스 선언이며 실행 증거가 아니다.
 }
