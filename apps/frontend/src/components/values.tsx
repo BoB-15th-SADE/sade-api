@@ -215,7 +215,7 @@ export function Sensitive({ labels, state }: { labels: string[]; state: Sensitiv
 
 // ---------- calls (usage.reason, mapping_rules.md 8장) ----------
 export const USAGE_EMPTY: Record<Exclude<ApiUsage['reason'], 'ok'>, { label: string; hint: string }> = {
-  route_not_found: { label: 'Spec only · 404/405', hint: 'Listed in the specification. Only 404 or 405 responses were observed.' },
+  route_not_found: { label: 'Spec only (404/405)', hint: 'Listed in the specification. Only 404 or 405 responses were observed.' },
   gateway_not_called: { label: 'No calls at gateway', hint: 'No calls in the verified gateway observation window.' },
   gateway_scope_incomplete: { label: 'Gateway coverage incomplete', hint: 'Gateway traffic was observed. Coverage for this route is incomplete.' },
   not_called: { label: 'Not Called', hint: 'This service has logs, but no call to this API.' },

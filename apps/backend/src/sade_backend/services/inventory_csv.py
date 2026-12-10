@@ -206,7 +206,7 @@ def values(payload: Mapping[str, Any], lang: Lang = "en", utc_offset: int = 0) -
         JOIN.join(reasons),
         priority.rule_version,
         JOIN.join(filter(None, [
-            {"route_not_found": ("Spec only · 404/405", "명세에만 등록 · 404/405 관측"),
+            {"route_not_found": ("Spec only (404/405)", "명세에만 등록 (404/405 관측)"),
              "gateway_not_called": ("No calls at gateway", "게이트웨이 관측 기간 내 미호출"),
              "gateway_scope_incomplete": ("Gateway coverage incomplete", "게이트웨이 관측 범위 부족")}
             .get(usage.get("reason"), ("", ""))[lang == "ko"],
