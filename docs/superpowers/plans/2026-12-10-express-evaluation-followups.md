@@ -186,7 +186,7 @@ Match a proxy address to actual listen/config/deployment evidence with service-l
 
 - [x] 12c — `feat: 선택된 Express 시작 함수의 listen 근거 추적`: preserve actual active source-call ancestry for straight-line startup functions only; conditional/opaque callbacks remain unsupported.
 
-12c verified: 5 new public regressions, 152 related focused checks; final independent spec/quality and controller gate 29 passed. Only actual active direct source calls with stable bindings, non-generator functions and straight-line ancestry (max3) establish a listener; `.on(error, callback)` is a post-listen subscription and its callback is not startup. Frozen source in-memory check: 21 APIs, 7 HTTP calls, three distinct localhost service candidates (customer8001/products8002/shopping8003), all shared-runtime network unverified. No preserved result files were written. Root runs final whole suite after 13c.
+12c commit: `84c9e5a`. Verified: 5 new public regressions, 152 related focused checks; final independent spec/quality and controller gate 29 passed. Only actual active direct source calls with stable bindings, non-generator functions and straight-line ancestry (max3) establish a listener; `.on(error, callback)` is a post-listen subscription and its callback is not startup. Frozen source in-memory check: 21 APIs, 7 HTTP calls, three distinct localhost service candidates (customer8001/products8002/shopping8003), all shared-runtime network unverified. No preserved result files were written. Root runs final whole suite after 13c.
 
 - [ ] Spec/quality review and appropriate tests for each subcommit; Root runs one final whole suite after Task 13c; keep focused gates per subcommit and do not duplicate stable whole-suite runs.
 
@@ -198,7 +198,10 @@ Match a proxy address to actual listen/config/deployment evidence with service-l
 
 Connect customer/app-events to customer prefix receiver after stripping the gateway prefix. Keep original transport address and separate logical receiver evidence. Test all-method prefix boundaries, gateway chain cycles, ambiguous destinations, unknown rewrites and proxy rules not being business APIs.
 
-- [ ] 13a — `fix: Express 프록시 등록과 라이브러리별 경로 근거 검증`: actual selected registration, supported factories/options and library path semantics.
+- [x] 13a — `fix: Express 프록시 등록과 라이브러리별 경로 근거 검증`: actual selected registration, supported factories/options and library path semantics.
+
+13a verified: 9 new public regressions; final controller focused gate 108 passed, final independent spec/quality 20 passed. Uses actual bound Express use events with selected straight-line registration proof, restricted factories/majors/options, explicit registration order, and conservative prior-handler conditions. EHP ignores target URL base; HPM2/3 preserve their distinct mount behavior, and fixed rewrite replacements retain slash characters verbatim. Factory/native namespace writes, casefold route overlap and non-path rewrite/userinfo output are excluded. The existing synthetic EHP base assertion was corrected to the verified library behavior. Frozen source in-memory scan still has three eligible proxy registrations and three network-unverified service candidates; no stored evaluation changed.
+
 - [ ] 13b — `feat: 게이트웨이 경로 재작성 후 최종 수신 API 연결`: separate logical receiver stage, only verified single-app destinations; preserve transport and direct target_api meaning.
 - [ ] 13c — `feat: 확정된 프록시 수신 API를 논리 매핑 연결에 반영`: consume confirmed receiver as a separate logical connection; candidate/unresolved transport must not become a service through hostname guessing.
 - [ ] Spec/quality review and focused tests per subcommit, then Root runs the single final whole-suite gate after 13c; controller verifies protected trees.

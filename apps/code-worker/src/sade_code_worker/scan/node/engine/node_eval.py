@@ -357,6 +357,8 @@ class Evaluator:
         self.listen_sites = []        # actual Express app.listen arguments on a selected startup path
         self.startup_calls = []       # actual source calls, never callbacks merely found in declarations
         self.modified_listen_apps = set()
+        self.modified_use_apps = set()
+        self.modified_gateway_modules = set()
         self.startup_entry = None
         self.entry_exports = set()
         self.source_startup = False
@@ -842,7 +844,9 @@ class Evaluator:
         if key in router.keys: return
         router.keys.add(key)
         router.events.append({'kind': kind, 'method': method, 'paths': path_vals, 'args': args, 'node': call,
-                              'file': ctx.file, 'ctx': ctx, 'conditions': ctx.conditions, 'chain': chain})
+                              'file': ctx.file, 'ctx': ctx, 'conditions': ctx.conditions, 'chain': chain,
+                              'startup_entry': self.startup_entry if self.from_entry else None,
+                              'startup_calls': tuple(self.startup_calls)})
         return router.events[-1]
 
     def sig(self, v):
@@ -2470,6 +2474,10 @@ class Evaluator:
                         else string_value(target.child_by_field_name('index'), ctx.file.src))
                 if prop in {'listen', None}:
                     self.modified_listen_apps.add(base.router.key)
+                if prop in {'use', None}:
+                    self.modified_use_apps.add(base.router.key)
+            if isinstance(base, ExtV) and base.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
+                self.modified_gateway_modules.add((base.module, base.package))
             if isinstance(base, ModuleV):
                 prop = (text(target.child_by_field_name('property'), ctx.file.src) if target.type == 'member_expression'
                         else string_value(target.child_by_field_name('index'), ctx.file.src))
@@ -2517,6 +2525,10 @@ class Evaluator:
             target = self.deref(base)
             if isinstance(target, RouterV) and prop in {'listen', None}:
                 self.modified_listen_apps.add(target.router.key)
+            if isinstance(target, RouterV) and prop in {'use', None}:
+                self.modified_use_apps.add(target.router.key)
+            if isinstance(target, ExtV) and target.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
+                self.modified_gateway_modules.add((target.module, target.package))
             if isinstance(target, ExtV) and (target.module, target.path) == ('passport', ()) and prop in {
                     'authenticate', 'use', 'unuse', None}:
                 self.passport_registrations.setdefault(target.package, {})[None] = {}
@@ -2544,11 +2556,15 @@ class Evaluator:
         mod, path = callee.module, callee.path
         if (mod, path) == ('global', ('Object', 'assign')) and args:
             receiver = self.deref(self.ev(args[0], ctx))
+            if isinstance(receiver, ExtV) and receiver.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
+                self.modified_gateway_modules.add((receiver.module, receiver.package))
             if isinstance(receiver, RouterV):
                 for arg in args[1:]:
                     keys = self.object_keys(self.deref(self.ev(arg, ctx)))
                     if keys is None or 'listen' in keys:
                         self.modified_listen_apps.add(receiver.router.key)
+                    if keys is None or 'use' in keys:
+                        self.modified_use_apps.add(receiver.router.key)
         if mod == 'passport' and path in {('use',), ('unuse',)}:
             from .passport_strategies import observe
             observe(self, callee, node, args, ctx)

@@ -160,6 +160,10 @@
         },                                  // 정적 선언의 연결이며 실제 실행을 보장하지 않는다. extra_hosts 충돌·command/entrypoint·Dockerfile CMD/ENTRYPOINT override는 미지원.
                                             // 선택 entry의 직접 listen과 실제 호출된 재대입 없는 직선 source 함수(최대3단계), listen 후 .on('error',callback)만 지원한다.
                                             // network_mode·extends 경고 파일, generator·조건부·루프·외부callback startup은 미지원. 서비스 확정과 최종 수신 API 연결은 별개다.
+        // Express proxy는 실제 app.use 이벤트와 선택된 직선 startup으로 등록 근거를 확인한다.
+        // proxy_registration_unverified / preceding_middleware_unmodelled 조건이면 forwarding 확정 근거가 아니다.
+        // EHP1/2는 target URL path를 무시하고 mount를 제거한다. HPM2는 mount를 유지하고 HPM3는 제거한다.
+        // 지원 factory/정적 options 외의 hooks·pathFilter·모호한 major 범위는 추정하지 않는다.
         "gateway_kind": "<string>",        // 선택: nginx, kong, kubernetes-ingress, kubernetes-httproute,
                                             //   spring-cloud-gateway(RouteLocatorBuilder 코드)
         "env": "<string>", "stage": "<live|dev>", // 선택: 파일 경로·프로필로 읽은 환경

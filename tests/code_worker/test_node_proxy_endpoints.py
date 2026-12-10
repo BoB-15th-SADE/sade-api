@@ -23,7 +23,7 @@ def routes(flow):
                   key=lambda e: e['route']['match']['path'])
 
 
-def test_proxy_endpoints_preserve_scheme_full_host_port_and_base_rewrite():
+def test_proxy_endpoints_preserve_addresses_and_ignore_ehp_target_base():
     flow = proxy_scan(['http://localhost:8001', 'http://localhost:8002',
                        'https://orders.example.com:8443/base', 'http://orders.other.com:8443'])
     edges = routes(flow)
@@ -31,7 +31,7 @@ def test_proxy_endpoints_preserve_scheme_full_host_port_and_base_rewrite():
     assert [(flow['nodes'][e['to']]['scheme'], flow['nodes'][e['to']]['host'], flow['nodes'][e['to']]['port'])
             for e in edges] == [('http', 'localhost', 8001), ('http', 'localhost', 8002),
                                ('https', 'orders.example.com', 8443), ('http', 'orders.other.com', 8443)]
-    assert edges[2]['route']['rewrite'] == {'kind': 'replace_prefix', 'from': '/p2', 'to': '/base'}
+    assert edges[2]['route']['rewrite'] == {'kind': 'replace_prefix', 'from': '/p2', 'to': ''}
 
 
 def test_proxy_ipv6_and_scheme_defaults_have_distinct_stable_identities():
