@@ -43,6 +43,17 @@ def test_confirmed_proxy_receiver_preserves_the_physical_request():
                          'openapi': {n[8:-5]: d for n,d in artifacts.items() if n.startswith('OpenAPI/')}}, diagnostics=[])
 
 
+def test_proxy_receiver_diagnostics_have_locations_accepted_by_strict_consumers():
+    artifacts, edge = receiver_scan(path='/edge/app-events/child')
+    bundle = {'inventory': artifacts['code_inventory.json'], 'flow': artifacts['code_flow.json'],
+              'openapi': {n[8:-5]: d for n,d in artifacts.items() if n.startswith('OpenAPI/')}}
+    validate_bundle(bundle)
+    issue, = [issue for issue in bundle['flow']['scan']['issues'] if issue['code'] == 'TARGET_API_UNRESOLVED']
+    assert issue['at'] == '/edges/' + str(bundle['flow']['edges'].index(edge)) + '/http_call/forwarding'
+    assert 'target_api' not in edge
+    assert edge['http_call']['forwarding']['resolution'] == 'resolved'
+
+
 def test_localhost_receiver_remains_an_explicit_network_candidate():
     _, edge = receiver_scan(compose=False)
     out=edge['http_call']['forwarding']

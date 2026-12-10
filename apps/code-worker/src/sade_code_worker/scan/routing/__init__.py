@@ -181,6 +181,13 @@ def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, no
     if extra:
         from sade_code_worker.scan.routing.proxy_receivers import enrich_receivers
         enrich_receivers(apis, nodes, edges, extra, compose)
+        # A confirmed proxy receiver has forwarding evidence, not a direct target_api on the transport edge.
+        confirmed = {f"/edges/{index}/target_api": f"/edges/{index}/http_call/forwarding"
+                     for index, edge in enumerate(edges) if "target_api" not in edge
+                     and (edge.get("http_call") or {}).get("forwarding", {}).get("resolution") == "resolved"}
+        for issue in issues:
+            if issue["code"] == "TARGET_API_UNRESOLVED" and issue["at"] in confirmed:
+                issue["at"] = confirmed[issue["at"]]
     _entry_edges(route_map, nodes, edges, written)
     for op_id, value in exposure(route_map, operations).items():
         apis[int(op_id)]["exposure"] = _drop_nulls(value)
