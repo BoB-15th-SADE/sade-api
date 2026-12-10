@@ -168,3 +168,18 @@ def test_prisma_deployment_matches_the_datasource_declaration(url, captured, exp
     edge, node, _ = _db(files)
     assert (node["host"] if node else None) == expected
     assert edge["resolution"] == ("resolved" if expected else "unresolved")
+
+
+@pytest.mark.parametrize("column,expected", [(17, "captured.test.invalid"), (18, None)])
+def test_deployment_matches_prisma_adapter_constructor(column, expected):
+    files = _files("{}")
+    files[SOURCE] = """import express from 'express';
+import {PrismaClient} from '@prisma/client';
+import {PrismaPg} from '@prisma/adapter-pg';
+const adapter = new PrismaPg({connectionString: process.env.RUNTIME_URL});
+const db = new PrismaClient({adapter});
+const app = express();
+app.get('/items', () => db.item.findMany());"""
+    files[ARTIFACT] = _capture(_destination(connection_id=f"{SOURCE}:4:{column}"))
+    _, node, _ = _db(files)
+    assert (node["host"] if node else None) == expected
