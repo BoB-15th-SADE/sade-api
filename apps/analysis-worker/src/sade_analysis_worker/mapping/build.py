@@ -2,16 +2,50 @@
 
 import dataclasses
 
+from ..request_paths import is_probe, is_static
 from .addresses import AddressBuilder
 from .exposure import ExposureJudge
 from .flow import FlowBuilder
 from .hosts import ENTRY_KEY, with_entry_hosts
-from .inventory import InventoryBuilder
+from .inventory import Entry, InventoryBuilder, api_doc_page, only_not_found_or_method_not_allowed
 from .links import ApiIndex
 from .model import CountCallsByPath, Json, MappingInputs, OriginAddressSink
 from .names import ServiceNames
-from .paths import LogPathRewriter, gateway_routes, settings_gateway_routes
+from .paths import LogPathRewriter, declared_match, gateway_routes, settings_gateway_routes
 from .scopes import scope_collisions
+
+
+def _observation_reason(entry: Entry, api: Json, routes, methods) -> str | None:
+    if entry.codes or entry.spec or not entry.has_log or api.get("sade.external_target"):
+        return None
+    usages = [usage for usage in (entry.usage, *entry.forwarded.values()) if usage.calls]
+    if entry.method in ("GET", "HEAD"):
+        for route in routes:
+            path = route["path"].rstrip("/")
+            if entry.path_key.rstrip("/") == path or (
+                route["kind"] == "static_mount" and entry.path_key.startswith(path + "/")
+            ):
+                return route["kind"]
+        if api_doc_page(entry.path_key) and any(u.status_counts.get("200", 0) for u in usages):
+            return "framework_doc"
+    missed = usages and all(only_not_found_or_method_not_allowed(u.calls, u.status_counts) for u in usages)
+    if missed and any(u.status_counts.get("405") for u in usages):
+        # A 405 alone does not tell us which resource handled the request.
+        candidates = methods.get(entry.path_key)
+        if candidates is None:
+            matches = [verbs for path, verbs in methods.items() if declared_match(entry.path_key, path) is not None]
+            candidates = matches[0] if len(matches) == 1 else None
+        if candidates and candidates.isdisjoint((entry.method, "ANY", "*")):
+            return "unsupported_method"
+    if usages and all(sum(u.status_counts.values()) == u.calls and
+                      is_probe({"sade.path_template": api["sade.path_template"], "sade.status_counts": u.status_counts})
+                      for u in usages):
+        return "scanner_probe"
+    if is_static(api):
+        return "static_file"
+    if missed:
+        return "only_404_405"
+    return None
 
 
 def _external_targets(inputs: MappingInputs, names: ServiceNames) -> set[str]:
@@ -169,8 +203,31 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     from .priority_v4 import index_api_edges
     api_edges = index_api_edges(inputs, names)
     official_paths = {(e.group, e.path_key) for e in builder.entries.values() if e.spec}
+    non_api_routes = {}
+    for code in inputs.codes():
+        for node in (code.code_flow or {}).get("nodes", {}).values():
+            if node.get("kind") == "service" and node.get("non_api_routes"):
+                non_api_routes.setdefault(names.group(node["name"]), []).extend(node["non_api_routes"])
+    methods = {}
     for api in inventory["sade.apis"]:
         entry = builder.entries[api["sade.api_key"]]
+        if entry.codes or entry.spec:
+            methods.setdefault(entry.group, {}).setdefault(entry.path_key, set()).add(entry.method)
+    for api in inventory["sade.apis"]:
+        entry = builder.entries[api["sade.api_key"]]
+        reason = _observation_reason(entry, api, non_api_routes.get(entry.group, ()), methods.get(entry.group, {}))
+        if reason:
+            api["sade.observation_reason"] = reason
+            api["sade.status"] = "unknown"
+        if api.get("sade.external_target"):
+            kind = "external_target"
+        elif reason:
+            kind = "observation"
+        elif api.get("sade.gateway_probe"):
+            kind = "gateway_probe"
+        else:
+            kind = "api"
+        api["sade.row_kind"] = kind
         api.update(exposure.access_scope(entry, api.get("sade.path_template"), log_indices))
         api["sade.priority"] = normalize_priority(entry, api, inputs, exposure, log_indices=log_indices,
             api_edges=api_edges, official_path=(entry.group, entry.path_key) in official_paths)

@@ -105,7 +105,8 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "admin-service:GET:/admin/stats",
@@ -158,7 +159,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "order-service:*:/shop/orders/legacy/{}",
@@ -230,7 +232,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "order-service:GET:/shop/internal/debug",
@@ -295,7 +298,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "order-service:GET:/shop/orders/{}",
@@ -781,7 +785,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "order-service:GET:/shop/reports/2024",
@@ -853,7 +858,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "order-service:GET:/shop/reports/{}",
@@ -970,7 +976,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "order-service:GET:/shop/wp-login.php",
@@ -1033,7 +1040,9 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "observation",
+      "sade.observation_reason": "scanner_probe"
     },
     {
       "sade.api_key": "payment-service:DELETE:/payments/{}",
@@ -1159,7 +1168,8 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "payment-service:GET:/payments/health",
@@ -1236,7 +1246,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "payment-service:GET:/payments/{}",
@@ -1626,7 +1637,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "payment-service:POST:/payments",
@@ -1955,7 +1967,8 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "payment-service:POST:/payments/refund",
@@ -2021,7 +2034,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "payment-service:PUT:/payments/{}/memo",
@@ -2316,7 +2330,8 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "user-service:GET:/v1/users/0",
@@ -2387,7 +2402,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "user-service:GET:/v1/users/me",
@@ -2455,7 +2471,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "user-service:GET:/v1/users/{}",
@@ -2793,7 +2810,8 @@
         },
         "reason": "ok"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     },
     {
       "sade.api_key": "user-service:GET:/v1/users/{}/sessions",
@@ -2884,7 +2902,8 @@
         "status_counts": {},
         "reason": "not_called"
       },
-      "sade.log_via": []
+      "sade.log_via": [],
+      "sade.row_kind": "api"
     }
   ]
 }

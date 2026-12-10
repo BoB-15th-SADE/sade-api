@@ -110,6 +110,11 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
               <div className="mt-1 flex items-center gap-1 text-[13px] leading-5 text-muted-foreground">
                 {metric.label === 'External Access APIs' ? <Hint hint={t('APIs classified as Public or Partner in Inventory Access Scope.')}><span className="relative z-10">{t(metric.label)}</span></Hint> : <span>{t(metric.label)}</span>}
               </div>
+              {metric.label === 'API Assets' && !!counts.hidden?.observation && (
+                <Link className="relative z-10 text-xs text-primary-text hover:underline" to={inventory + '&kind=observation'}>
+                  {t('Other observations')} {counts.hidden.observation.toLocaleString('en-US')}
+                </Link>
+              )}
               {metric.label === 'External Access APIs' && estimated > metric.value && (
                 <Hint hint={t('Log client IPs, gateway routes or spec servers suggest outside access. Confirming it needs an access log with its environment.')}>
                   <Link to={inventory + '&exposure=public,partner'} className="relative z-10 mt-0.5 block text-[12.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">

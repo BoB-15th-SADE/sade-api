@@ -1019,6 +1019,25 @@
             ],
             "title": "Mismatch"
           },
+          "observation_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "only_404_405",
+                  "static_mount",
+                  "framework_doc",
+                  "unsupported_method",
+                  "static_file",
+                  "scanner_probe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Reason"
+          },
           "owner_assignment": {
             "$ref": "#/components/schemas/OwnerAssignment"
           },
@@ -1135,6 +1154,7 @@
           "reachable",
           "gateway_bypass",
           "usage",
+          "observation_reason",
           "gateway_probe",
           "history",
           "state",
@@ -1173,6 +1193,13 @@
               "$ref": "#/components/schemas/FacetValue"
             },
             "title": "Methods",
+            "type": "array"
+          },
+          "observation_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            },
+            "title": "Observation Reasons",
             "type": "array"
           },
           "usage": {
@@ -1574,6 +1601,25 @@
             "title": "Method",
             "type": "string"
           },
+          "observation_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "only_404_405",
+                  "static_mount",
+                  "framework_doc",
+                  "unsupported_method",
+                  "static_file",
+                  "scanner_probe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Reason"
+          },
           "path_template": {
             "title": "Path Template",
             "type": "string"
@@ -1676,6 +1722,7 @@
           "reachable",
           "gateway_bypass",
           "usage",
+          "observation_reason",
           "gateway_probe",
           "history",
           "state"
@@ -6691,7 +6738,6 @@
         "type": "object"
       },
       "HiddenCounts": {
-        "description": "Stored rows the inventory list and the other counts leave out (GET /apis?kind= shows them).",
         "properties": {
           "external_target": {
             "title": "External Target",
@@ -6699,6 +6745,11 @@
           },
           "gateway_probe": {
             "title": "Gateway Probe",
+            "type": "integer"
+          },
+          "observation": {
+            "default": 0,
+            "title": "Observation",
             "type": "integer"
           }
         },
@@ -17128,7 +17179,7 @@
             }
           },
           {
-            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -17136,14 +17187,14 @@
               "anyOf": [
                 {
                   "maxLength": 200,
-                  "pattern": "^(api|gateway_probe|external_target)(,(api|gateway_probe|external_target))*$",
+                  "pattern": "^(api|gateway_probe|external_target|observation)(,(api|gateway_probe|external_target|observation))*$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
               "title": "Kind"
             }
           }
@@ -17714,7 +17765,7 @@
             }
           },
           {
-            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+            "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -17722,14 +17773,14 @@
               "anyOf": [
                 {
                   "maxLength": 200,
-                  "pattern": "^(api|gateway_probe|external_target)(,(api|gateway_probe|external_target))*$",
+                  "pattern": "^(api|gateway_probe|external_target|observation)(,(api|gateway_probe|external_target|observation))*$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to hosts outside our services",
+              "description": "Row kinds, comma separated (OR). Default: api. gateway_probe: requests the gateway answered itself for a path no code or spec declares; external_target: calls to outside hosts; observation: other observed requests",
               "title": "Kind"
             }
           }
