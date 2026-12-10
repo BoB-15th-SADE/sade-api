@@ -284,6 +284,7 @@
     "privacy_source": {
       "type": "object",
       "properties": {
+        "in": {"enum": ["body", "query", "path", "header", "cookie", "form", "file"]},
         "kind": {"enum": ["database_document"]},
         "model": {"type": "string"},
         "schema_field": {
