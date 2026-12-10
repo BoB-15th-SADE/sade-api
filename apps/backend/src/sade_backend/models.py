@@ -1357,6 +1357,8 @@ class FlowSite(SourceLocation):
     operation: Literal["read", "write", "read_write"] | None = Field(default=None, exclude_if=_omit_none)
     command: str | None = Field(default=None, exclude_if=_omit_none)  # database: the call made (GET, SET)
     after_response: bool | None = Field(default=None, exclude_if=_omit_none)  # BackgroundTasks (G5)
+    conditional_call: bool | None = Field(default=None, exclude_if=_omit_none)
+    related_locations: list[SourceLocation] | None = Field(default=None, exclude_if=_omit_none)
 
 
 class FlowIssue(Model):
@@ -1405,6 +1407,7 @@ class UnresolvedDbEvidence(Model):
 
 
 class UnresolvedHttpEvidence(Model):
+    related_locations: list[SourceLocation] | None = Field(default=None, exclude_if=_omit_none)
     scan_id: str | None = None
     api_key: str | None = None
     method: str | None = None

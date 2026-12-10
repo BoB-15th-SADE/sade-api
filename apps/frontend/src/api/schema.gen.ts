@@ -2642,6 +2642,8 @@ export interface components {
       after_response?: boolean | null;
       /** Command */
       command?: string | null;
+      /** Conditional Call */
+      conditional_call?: boolean | null;
       /** File */
       file: string | null;
       /** Line */
@@ -2652,6 +2654,8 @@ export interface components {
       operation?: ("read" | "write" | "read_write") | null;
       /** Path */
       path?: string | null;
+      /** Related Locations */
+      related_locations?: components["schemas"]["SourceLocation"][] | null;
       /** Resolution */
       resolution?: ("resolved" | "candidate" | "unresolved") | null;
       /** Technology */
@@ -5383,6 +5387,8 @@ export interface components {
       method?: string | null;
       /** Path */
       path?: string | null;
+      /** Related Locations */
+      related_locations?: components["schemas"]["SourceLocation"][] | null;
       /** Scan Id */
       scan_id?: string | null;
     };
