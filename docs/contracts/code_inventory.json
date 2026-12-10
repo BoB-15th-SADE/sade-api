@@ -111,11 +111,14 @@
 
         "privacy_taint": {                  // 선택: 정적 개인정보 추적, 실행 증거 아님
           "status": "<complete|partial|not_analyzed>", "findings": [], "unresolved": [],
-          "transformations": [{             // 선택: source→hash/compare 근거, 원문 sink finding과 별개
+          "transformations": [{             // 선택: source→hash/compare/JWT 연산 근거, 원문 sink finding과 별개
             "source": {"field": "<string>", "file": "<string>", "line": "<integer>", "types": []},
-            "operation": {"kind": "<hash|compare>", "library": "<string>", "call": "<string>",
+            "operation": {"kind": "<hash|compare|token_sign|token_verify|token_decode>", "library": "<string>", "call": "<string>",
                           "file": "<string>", "line": "<integer>"}, "via": []
           }]
+          // findings[].transformations는 값이 통과한 정적 연산 단계 배열(선택, 최대 8개, 동일 위치 반복은 합침).
+          // JWT sign은 payload·공개 claim/header만 전달하며 key·제어 옵션은 제외. callback·미확인 옵션은 partial.
+          // JWT 서명은 암호화가 아님. 문서가 담긴 plain wrapper는 기존 toJSON 마스크 적용, 루트 Document 입력은 partial.
           // findings·transformations의 fragment/uncertain은 true일 때만 선택: 일부 값/미확인 변환 경유
           // 해시 결과를 원문 저장으로 보지 않으며 인자 값·비밀키·private 문서 태그는 기록하지 않음
         },

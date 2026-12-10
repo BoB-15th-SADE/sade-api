@@ -10548,7 +10548,10 @@
           "kind": {
             "enum": [
               "hash",
-              "compare"
+              "compare",
+              "token_sign",
+              "token_verify",
+              "token_decode"
             ],
             "title": "Kind",
             "type": "string"
@@ -10840,6 +10843,21 @@
           },
           "source": {
             "$ref": "#/components/schemas/PrivacySource"
+          },
+          "transformations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PrivacyOperation"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transformations"
           },
           "uncertain": {
             "anyOf": [

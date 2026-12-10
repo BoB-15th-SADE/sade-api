@@ -337,6 +337,14 @@ class PrivacySink(Model):
     guessed: bool | None = None
 
 
+class PrivacyOperation(Model):
+    kind: Literal["hash", "compare", "token_sign", "token_verify", "token_decode"]
+    library: str
+    call: str
+    file: str
+    line: int
+
+
 class PrivacyTrace(Model):
     source: PrivacySource
     sink: PrivacySink
@@ -345,14 +353,7 @@ class PrivacyTrace(Model):
     # true and drops it once the whole value reaches the same sink, so absent stays None and reads back as written.
     fragment: bool | None = None
     uncertain: bool | None = None
-
-
-class PrivacyOperation(Model):
-    kind: Literal["hash", "compare"]
-    library: str
-    call: str
-    file: str
-    line: int
+    transformations: list[PrivacyOperation] | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None)
 
 
 class PrivacyTransformation(Model):

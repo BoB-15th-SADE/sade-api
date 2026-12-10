@@ -3836,7 +3836,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "hash" | "compare";
+      kind: "hash" | "compare" | "token_sign" | "token_verify" | "token_decode";
       /** Library */
       library: string;
       /** Line */
@@ -3911,6 +3911,8 @@ export interface components {
       fragment?: boolean | null;
       sink: components["schemas"]["PrivacySink"];
       source: components["schemas"]["PrivacySource"];
+      /** Transformations */
+      transformations?: components["schemas"]["PrivacyOperation"][] | null;
       /** Uncertain */
       uncertain?: boolean | null;
       /** Via */

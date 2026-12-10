@@ -315,7 +315,10 @@
         "kind": {
           "enum": [
             "hash",
-            "compare"
+            "compare",
+            "token_sign",
+            "token_verify",
+            "token_decode"
           ]
         },
         "library": {
@@ -1358,9 +1361,14 @@
                 "type": "object",
                 "properties": {
                   "status": {"enum": ["complete", "partial", "not_analyzed"]},
-                  "findings": {"type": "array"},
+                  "findings": {
+                    "type": "array",
+                    "items": {"type": "object", "properties": {
+                      "transformations": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/privacy_operation"}}
+                    }}
+                  },
                   "transformations": {
-                    "description": "Source-to-hash/compare operation evidence; does not assert plaintext reached a sink.",
+                    "description": "Source-to-operation evidence; does not assert plaintext reached a sink.",
                     "type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/privacy_transformation"}
                   },
                   "unresolved": {"type": "array", "items": {"type": "string"}}

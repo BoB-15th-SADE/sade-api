@@ -46,6 +46,7 @@ MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
 MAX_TRANSFORMATIONS = 32
 MAX_SCAN_TRANSFORMATIONS = 2000
+MAX_TRACE_TRANSFORMATIONS = 8
 MAX_LOOP_PASSES = 6          # times a loop body (or a callback changing the variables around it) is read at most
 LOOP_STATEMENTS = {"for_statement", "for_in_statement", "while_statement", "do_statement"}
 PERSON = {"customer", "person", "people", "patient", "employee", "user", "profile", "owner", "recipient", "sender",
@@ -135,6 +136,9 @@ QUEUE_PACKAGES = {"bull", "bullmq", "@nestjs/bull", "@nestjs/bullmq"}
 SCHEMA_PASS = {"parse", "parseAsync", "safeParse", "safeParseAsync", "spa", "validate", "validateAsync", "validateSync",
                "cast"}
 ONE_WAY_PACKAGE_CALLS = {"hash", "hashSync", "compare", "compareSync", "verify", "genSalt", "genSaltSync", "needsRehash"}
+JWT_PUBLIC_OPTIONS = {"subject", "issuer", "audience", "jwtid", "header"}
+JWT_CONTROL_OPTIONS = {"algorithm", "expiresIn", "notBefore", "noTimestamp", "mutatePayload", "encoding",
+                       "allowInsecureKeySizes", "allowInvalidAsymmetricKeyTypes"}
 # New event evidence requires the actual package API, not the broader legacy no-Trace model above.
 HASH_EVENT_CALLS = {
     "bcrypt": {"hash", "hashSync", "compare", "compareSync"},
@@ -183,6 +187,7 @@ class Trace:
     fragment: bool = False       # only a part of the value is left (slice, charAt, replace ...)
     uncertain: bool = False      # passed through code that may drop it, not read (a replacer that is not evaluated)
     document_tag: DocumentTag | None = None    # private: serialization belongs to this document, not its scalar members
+    transformations: tuple = ()              # ordered static operations that still carry this source's value
 
 
 @dataclass(frozen=True)
@@ -225,10 +230,13 @@ def trace_source(trace: Trace) -> dict:
     return {"field": trace.field, "file": trace.file, "line": trace.line, "types": sorted(trace.types)}
 
 
-def transformation_event(trace: Trace, operation: tuple) -> dict:
+def operation_evidence(operation: tuple) -> dict:
     kind, library, call, file, line, _ = operation
-    return {"source": trace_source(trace),
-            "operation": {"kind": kind, "library": library, "call": call, "file": file, "line": line},
+    return {"kind": kind, "library": library, "call": call, "file": file, "line": line}
+
+
+def transformation_event(trace: Trace, operation: tuple) -> dict:
+    return {"source": trace_source(trace), "operation": operation_evidence(operation),
             "via": [{"file": file, "line": line, "handler": handler} for file, line, handler in trace.via],
             **({"fragment": True} if trace.fragment else {}), **({"uncertain": True} if trace.uncertain else {})}
 
@@ -886,7 +894,7 @@ class _Review:
                     self.transformation(frozenset().union(*inputs), library, kind, node, frame)
                 return frozenset()                     # bcrypt.hash(password) / compare: a hash or a boolean
             if known == "jwt" and name in ("sign", "verify", "decode"):
-                return self.flatten(carried, node, frame.file.rel)   # a token anyone can decode / the payload back
+                return self.jwt_call(fn, name, args, values, node, frame)
             if known == "lodash" and re.match(r"is[A-Z]", name):
                 return frozenset()
             if known == "lodash" and name in ("set", "setWith") and args and args[0].type == "identifier":
@@ -1949,6 +1957,74 @@ class _Review:
         self.land(frame, target.breaks or [head])
         return returned
 
+    def jwt_call(self, fn, name, args, values, node, frame) -> frozenset:
+        root = self.e.tracer.library_root(self.e.value_of(fn, frame))
+        if root is None or root[0] != "jsonwebtoken" or root[1] != (name,):
+            self.unresolved.add("jwt_call_unresolved")
+            return frozenset()
+        minimum = 1 if name == "decode" else 2
+        if len(args) < minimum:
+            self.unresolved.add("jwt_call_unresolved")
+            return frozenset()
+        option_index = 1 if name == "decode" else 2
+        if name != "decode" and len(args) > 2 and (
+                len(args) > 3 or args[-1].type in FUNCTION_LITERALS or
+                isinstance(self.e.resolve(args[-1], frame), FuncV) or text(args[-1], frame.file.src) in frame.given):
+            self.unresolved.add("jwt_callback_unresolved")   # callbacks receive the result; the call does not return it
+            return frozenset()
+        if len(args) > option_index + 1:
+            self.unresolved.add("jwt_call_unresolved")
+            return frozenset()
+        options = None
+        if len(args) > option_index:
+            options = self.e.resolve(args[option_index], frame)
+            if isinstance(options, Const) and options.value is None:
+                options = None
+            elif not isinstance(options, ObjV) or not options.complete or \
+                    self.e.tracer.ev.object_keys(options) is None or \
+                    (frame.file.rel, _root_name(args[option_index], frame.file.src)) in self.dynamic_writes:
+                self.unresolved.add("jwt_options_unresolved")
+                return frozenset()
+        carried = values[0]
+        if name == "sign":
+            if options is not None and self.e.tracer.ev.object_keys(options) - JWT_PUBLIC_OPTIONS - JWT_CONTROL_OPTIONS - {"keyid"}:
+                self.unresolved.add("jwt_options_unresolved")
+                return frozenset()                      # sign rejects unknown keys even when they carry no source value
+            # jsonwebtoken rejects a root Document; valid plain wrappers serialize their nested documents.
+            root_document = any(isinstance(item, Trace) and item.document_tag and not item.document_tag.outer
+                                for item in carried)
+            header_document = options is not None and any(
+                isinstance(item, Trace) and item.document_tag and item.document_tag.outer == ("header",)
+                for item in values[option_index])
+            if root_document or header_document:
+                self.unresolved.add("jwt_document_input_unresolved")
+                return frozenset()
+            carried = self.response_values(args[:1], values[:1], frame)  # the same document JSON boundary as res.json
+            if options is not None:
+                keys = self.e.tracer.ev.object_keys(options)
+                if "mutatePayload" in keys:
+                    mutate = self.e.tracer.ev.deref(self.e.tracer.ev.obj_get(options, "mutatePayload"))
+                    if not isinstance(mutate, Const) or mutate.value is not False:
+                        self.unresolved.add("jwt_payload_mutation_unresolved")
+                safe = self.response_values([args[option_index]], [values[option_index]], frame)
+                for path, trace in self.keyed(safe, node, frame.file.rel):
+                    if path and path[0] in JWT_PUBLIC_OPTIONS:
+                        carried |= frozenset({trace})
+                    elif not path or path[0] not in JWT_CONTROL_OPTIONS:
+                        self.unresolved.add("jwt_options_unresolved")
+        operation = ("token_" + name, "jsonwebtoken", name, frame.file.rel, line_of(node), node.start_byte)
+        out = set()
+        for trace in self.flatten(carried, node, frame.file.rel):
+            self.add_transformation(replace(trace, via=frame.via), operation)
+            if operation not in trace.transformations:
+                if len(trace.transformations) >= MAX_TRACE_TRANSFORMATIONS:
+                    self.unresolved.add("transformation_step_limit")
+                    trace = replace(trace, uncertain=True)
+                else:
+                    trace = replace(trace, transformations=(*trace.transformations, operation))
+            out.add(trace)
+        return frozenset(out)
+
     def transformation(self, values: frozenset, library: tuple, kind: str, node, frame) -> None:
         operation = (kind, library[0], ".".join(library[1]), frame.file.rel, line_of(node), node.start_byte)
         for trace in sorted(self.flatten(values, node, frame.file.rel),
@@ -1971,7 +2047,7 @@ class _Review:
         for trace in values:
             if not isinstance(trace, Trace):
                 continue
-            key = (trace.field, trace.file, trace.line, sink["kind"], frame.file.rel, node.start_byte)
+            key = (trace.field, trace.file, trace.line, sink["kind"], frame.file.rel, node.start_byte, trace.transformations)
             if sink.get("column"):
                 key += (sink.get("table"), sink["column"])
             if len(self.findings) >= MAX_FINDINGS and key not in self.findings:
@@ -1983,6 +2059,8 @@ class _Review:
                 "sink": {**sink, "file": frame.file.rel, "line": line_of(node), "function": frame.function_name()},
                 "via": [{"file": file, "line": line, "handler": handler} for file, line, handler in trace.via]})
             entry["source"]["types"] = sorted(set(entry["source"]["types"]) | set(trace.types))
+            if trace.transformations:
+                entry["transformations"] = [operation_evidence(operation) for operation in trace.transformations]
             if created and trace.fragment:
                 entry["fragment"] = True         # only a part of the value reaches the sink
             elif not trace.fragment:

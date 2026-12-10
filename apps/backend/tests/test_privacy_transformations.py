@@ -13,3 +13,12 @@ def test_transformation_events_and_uncertain_findings_survive_response_roundtrip
     assert dumped == raw
     old = {"status": "complete", "findings": [], "unresolved": []}
     assert PrivacyTaint.model_validate(old).model_dump(exclude_none=True, exclude_unset=True) == old
+
+
+def test_jwt_transform_steps_and_events_survive_response_roundtrip():
+    source = {"field": "email", "file": "app.js", "line": 4, "types": ["email"]}
+    step = {"kind": "token_sign", "library": "jsonwebtoken", "call": "sign", "file": "token.js", "line": 2}
+    raw = {"status": "complete", "unresolved": [], "transformations": [{"source": source, "operation": step, "via": []}],
+           "findings": [{"source": source, "sink": {"kind": "response", "file": "app.js", "line": 6}, "via": [],
+                         "transformations": [step]}]}
+    assert PrivacyTaint.model_validate(raw).model_dump(exclude_none=True, exclude_unset=True) == raw

@@ -54,7 +54,10 @@
           "type": "string"
         },
         "flows": {
-          "type": "array"
+          "type": "array",
+          "items": {"type": "object", "properties": {
+            "transformations": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/privacy_operation"}}
+          }}
         },
         "transformations": {
           "description": "Source-to-operation evidence, independent of plaintext sink flows; no argument values.",
@@ -110,7 +113,10 @@
         "kind": {
           "enum": [
             "hash",
-            "compare"
+            "compare",
+            "token_sign",
+            "token_verify",
+            "token_decode"
           ]
         },
         "library": {

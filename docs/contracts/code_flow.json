@@ -304,9 +304,11 @@
     "transformations": [{                  // 선택: inventory의 독립 변환 이벤트 + entry_api, 원문 flow 수와 별개
       "entry_api": {"service": "<string>", "method": "<string>", "path": "<string>"},
       "source": {"field": "<string>", "file": "<string>", "line": "<integer>", "types": []},
-      "operation": {"kind": "<hash|compare>", "library": "<string>", "call": "<string>",
+      "operation": {"kind": "<hash|compare|token_sign|token_verify|token_decode>", "library": "<string>", "call": "<string>",
                     "file": "<string>", "line": "<integer>"}, "via": []
     }]
+    // flows[].transformations는 보존되는 값의 정적 JWT 연산 단계 배열(선택, 최대 8개).
+    // token_sign/verify/decode는 서명·검증·디코딩 근거이며 암호화 판정이나 인증 성공 증거가 아님.
     // fragment/uncertain은 true일 때만 선택. 값·비밀키는 저장하지 않으며 해시 후 sink 연결을 뜻하지 않음.
     // API별 이벤트 한도는 unresolved=transformation_limit, 전역 이벤트 초과는 truncated=true로 표시.
   }
