@@ -227,6 +227,10 @@ function CallSites({ edge }: { edge: FlowEdge }) {
         {site.operation && <span className="text-muted-foreground">{t(OPERATION_LABEL[site.operation])}</span>}
         <code className="[overflow-wrap:anywhere] text-xs text-muted-foreground">{site.file ?? t('Not recorded')}{site.line != null ? `:${site.line}` : ''}</code>
         {site.after_response && <span className="text-muted-foreground">{t('Runs after the response')}</span>}
+        {site.conditional_call && <span className="text-muted-foreground">{t('Conditional call candidate')}</span>}
+        {site.related_locations?.map(loc => <code key={`${loc.file}:${loc.line}`} className="[overflow-wrap:anywhere] text-xs text-muted-foreground">
+          {loc.file}{loc.line != null ? `:${loc.line}` : ''}
+        </code>)}
       </li>)}</ul>
     </>}
     {issues.length > 0 && <>

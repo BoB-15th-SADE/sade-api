@@ -2444,3 +2444,30 @@ def test_auth_observations_of_logs_reach_the_api_usage_only_when_observed():
     found = apis(inv)
     assert found["shop:GET:/api/orders/{}"]["sade.usage"]["auth_observed"] == {"credential": 3, "none": 2}
     assert "auth_observed" not in found["shop:GET:/health"]["sade.usage"]
+
+
+
+def test_conditional_reqwest_resolved_call_keeps_its_construction_evidence():
+    flow = {"nodes": {"app": {"kind": "service", "name": "agent"},
+                      "target": {"kind": "http_endpoint", "host": "ledger", "port": 8000}},
+            "edges": [{"from": "app", "to": "target", "kind": "http_call", "resolution": "resolved",
+                       "conditional_call": True, "http_call": {"method": "GET", "path": "/v1", "library": "reqwest"},
+                       "evidence": [{"file": "src/main.rs", "line": n} for n in (12, 4, 4, 12)]}]}
+    _, graph = run(code_flow=flow)
+    edge, = graph["edges"]
+    site, = edge["sites"]
+    assert site == {"file": "src/main.rs", "line": 12, "resolution": "resolved", "method": "GET",
+                    "path": "/v1", "conditional_call": True, "related_locations": [{"file": "src/main.rs", "line": 4}]}
+
+
+def test_unresolved_reqwest_calls_keep_distinct_builders_at_one_dispatch():
+    flow = {"nodes": {"app": {"kind": "service", "name": "agent"}},
+            "edges": [{"from": "app", "to": None, "kind": "http_call", "resolution": "unresolved",
+                       "conditional_call": True, "http_call": {"method": "GET", "path": "/v1", "library": "reqwest"},
+                       "evidence": [{"file": "client.rs", "line": n} for n in (12, builder)]}
+                      for builder in (4, 6)]}
+    _, graph = run(code_flow=flow)
+    unresolved, = graph["unresolved"]
+    assert unresolved["count"] == 2
+    assert [(rec["count"], rec["line"], rec["related_locations"]) for rec in unresolved["http_evidence"]] == [
+        (1, 12, [{"file": "client.rs", "line": line}]) for line in (4, 6)]
