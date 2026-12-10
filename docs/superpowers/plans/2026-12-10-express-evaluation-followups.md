@@ -113,7 +113,10 @@ Follow await service.method(), returned object wrappers and destructured data in
 - Supported: explicit unresolved normal return alternatives keep the complete function result unresolved; more than six alternatives also remain unresolved. Existing all-known unions and explicit return annotations retain their priority. No CFG, implicit fallthrough, void or library support was added.
 - Validation: 3 new public regressions; 272 related focused checks; independent spec 213 checks and quality 18 service-return checks approved. Root reran the whole suite: 4394 passed, 167 skipped, 4 xfailed, 11 subtests passed. Frozen gold 75 files and old-run 1765 files retain their full-tree hashes.
 
-- [ ] 6c: resolved source methods before name-only library heuristics.
+- [x] 6c: resolved source methods before name-only library heuristics.
+
+6c verified: 15 new cases (source-name collisions and async/modified-call failures reproduced RED, plus native-method controls); service-return33 and related252 checks passed. Independent spec and quality reviews approved. Existing source FuncV/instance method inference runs before name-only get/filter/string/array heuristics. Per-call member-path writes and preceding namespace effects keep replaced/escaped methods unresolved without invalidating sibling exports, captured arrows or EV global state. Only literal static Object.assign keys are distinguished; no generic alias/CFG, constructor or callback support was added. Final whole-suite and protected-tree checks follow 6d.
+
 - [ ] 6d: independently reproduce and scope source-producer/hop-depth propagation; do not widen 6a for it.
 
 ### 7. Mongoose 모델 결과

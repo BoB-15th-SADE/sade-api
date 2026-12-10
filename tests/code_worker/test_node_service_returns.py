@@ -111,3 +111,63 @@ def test_return_analysis_budget_does_not_silently_drop_alternatives():
     schema = response("exports.load=async flag=>{" + branches + "return opaque()};",
                       body="res.json(await svc.load(req.query.mode))")
     assert schema == {"state": "unresolved"}
+
+
+@pytest.mark.parametrize(('method', 'argument'), [
+    ('get', ''), ('filter', ''), ('sort', ''), ('toString', ''), ('map', 'x=>x'), ('includes', ''),
+])
+def test_source_method_body_precedes_name_based_library_inference(method, argument):
+    schema = response('module.exports={' + method + '(){return {count:1}}};',
+                      body='res.json(svc.' + method + '(' + argument + '))')
+    assert schema == {"type": "object", "properties": {"count": {"type": "integer"}}}
+
+
+def test_source_async_method_is_not_implicitly_awaited_by_its_name():
+    assert response('exports.includes=async()=>({count:1});',
+                    body='res.json(svc.includes())') == {"state": "unresolved"}
+
+
+def test_replaced_source_method_does_not_borrow_its_original_body():
+    assert response('exports.get=()=>({count:1});',
+                    body="svc.get=require('vendor');res.json(svc.get())") == {"state": "unresolved"}
+
+
+def test_real_array_and_request_methods_keep_existing_shapes():
+    assert response('', body='res.json([1,2].filter(value=>value>1))') == {
+        "type": "array", "items": {"type": "integer"}}
+    assert response('', body="res.json(req.get('X-Request-Id'))") == {"type": "string"}
+
+
+def test_unrelated_export_writes_preserve_the_called_source_method():
+    schema = response('exports.load=()=>({count:1});exports.unused=0;',
+                      body='const alias=svc;alias.unused=2;res.json(svc.load())')
+    assert schema == {"type": "object", "properties": {"count": {"type": "integer"}}}
+
+
+def test_nested_sibling_writes_preserve_the_called_source_method():
+    schema = response('exports.repo={load:()=>({count:1}),unused:0};',
+                      body='svc.repo.unused=2;res.json(svc.repo.load())')
+    assert schema == {"type": "object", "properties": {"count": {"type": "integer"}}}
+    assert response('exports.repo={load:()=>({count:1})};',
+                    body="svc.repo.load=require('vendor');res.json(svc.repo.load())") == {"state": "unresolved"}
+
+
+def test_reassigning_original_function_does_not_change_a_captured_arrow():
+    schema = response('exports.load=()=>({count:1});',
+                      body="let fn=svc.load;const captured=fn;fn=require('vendor');res.json(captured())")
+    assert schema == {"type": "object", "properties": {"count": {"type": "integer"}}}
+
+
+@pytest.mark.parametrize('effect', [
+    "Object.assign(svc,{get:require('vendor')});",
+    "require('vendor')(svc);",
+])
+def test_unread_namespace_effects_do_not_borrow_the_original_source_method(effect):
+    assert response('exports.get=()=>({count:1});',
+                    body=effect+'res.json(svc.get())') == {"state": "unresolved"}
+
+
+def test_object_assign_to_an_unrelated_export_keeps_the_source_method():
+    assert response('exports.get=()=>({count:1});exports.unused=0;',
+                    body='Object.assign(svc,{unused:2});res.json(svc.get())') == {
+        "type": "object", "properties": {"count": {"type": "integer"}}}

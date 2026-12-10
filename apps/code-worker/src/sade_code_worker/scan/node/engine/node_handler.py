@@ -1165,12 +1165,25 @@ class HandlerAnalyzer:
             if not follow_aliases or binding.kind != 'var' or binding.path: break
             node = binding.node.child_by_field_name('value')
 
-    def validation_binding_written(self, node, file):
-        if file.rel not in self._validation_writes:
-            self._validation_writes[file.rel] = self.validation_writes(file)
-        return any(key in self._validation_writes[file.rel] for key in self.validation_bindings(node, file, follow_aliases=True))
+    def member_path(self, node, file):
+        path = []
+        while node is not None and node.type in ('member_expression', 'subscript_expression'):
+            path.append(text(node.child_by_field_name('property'), file.src) if node.type == 'member_expression'
+                        else string_value(node.child_by_field_name('index'), file.src))
+            node = node.child_by_field_name('object')
+        return node, tuple(reversed(path))
 
-    def validation_writes(self, file, *, members=True):
+    def member_write_matches(self, written, read):
+        return len(written) <= len(read) and all(a is None or b is None or a == b for a, b in zip(written, read))
+
+    def validation_binding_written(self, node, file, *, member_path=None, follow_aliases=True):
+        cache_key = file.rel if member_path is None else (file.rel, member_path)
+        if cache_key not in self._validation_writes:
+            self._validation_writes[cache_key] = self.validation_writes(file, member_path=member_path)
+        return any(key in self._validation_writes[cache_key]
+                   for key in self.validation_bindings(node, file, follow_aliases=follow_aliases))
+
+    def validation_writes(self, file, *, members=True, member_path=None):
         """Index writes by lexical binding, including assignments to a schema's parse method."""
         names = set()
         stack = [file.root]
@@ -1187,6 +1200,11 @@ class HandlerAnalyzer:
                 if through_member and not members:
                     stack.extend(node.named_children)
                     continue
+                if through_member and member_path is not None:
+                    _, written = self.member_path(target, file)
+                    if not self.member_write_matches(written, member_path):
+                        stack.extend(node.named_children)
+                        continue
                 pending = [target]
                 while pending:
                     target = pending.pop()
@@ -1204,6 +1222,41 @@ class HandlerAnalyzer:
                         names.update(self.validation_bindings(target, file, follow_aliases=through_member))
             stack.extend(node.named_children)
         return names
+
+    def source_call_effects(self, call, fn, frame):
+        binding, path = self.member_path(fn, frame.file)
+        if not path:
+            return False
+        keys = set(self.validation_bindings(binding, frame.file, follow_aliases=True))
+        body = frame.func.child_by_field_name('body') if frame.func is not None else frame.file.root
+        for node in self.request_header_nodes(body):
+            if node.type != 'call_expression' or node.end_byte > call.start_byte:
+                continue
+            args = self.ev.args_of(node)
+            target = node.child_by_field_name('function')
+            native_assign = (text(target, frame.file.src) == 'Object.assign'
+                             and self.ix.lookup(frame.file, target, 'Object') is None)
+            for index, arg in enumerate(args):
+                root, argument_path = self.member_path(arg, frame.file)
+                if not keys.intersection(self.validation_bindings(root, frame.file, follow_aliases=True)):
+                    continue
+                if not self.member_write_matches(argument_path, path):
+                    continue
+                if native_assign and index == 0:
+                    changed = set()
+                    for source in args[1:]:
+                        if source.type != 'object' or any(c.type not in ('pair', 'shorthand_property_identifier', 'comment')
+                                                          for c in source.named_children):
+                            return True
+                        value = self.ev.deref(self.ev.ev(source, frame.ctx))
+                        properties = self.ev.object_keys(value)
+                        if not isinstance(value, ObjV) or not value.complete or properties is None:
+                            return True
+                        changed.update(properties)
+                    if not any(self.member_write_matches((*argument_path, name), path) for name in changed):
+                        continue
+                return True
+        return False
 
     # ---------- errors ----------
     def error_response(self, node, frame, facts, how):
@@ -1713,6 +1766,19 @@ class HandlerAnalyzer:
         args = self.ev.args_of(node)
         ftext = text(fn, src)
         last = ftext.rsplit('.', 1)[-1]
+        callee = self.ev.call_target(fn, frame.ctx)
+        if isinstance(callee, MemberV) and isinstance(callee.base, InstV):
+            method = self.ev.inst_member(callee.base, callee.prop, None)
+            if isinstance(method, FuncV):
+                callee = method
+        if isinstance(callee, FuncV):
+            binding, path = self.member_path(fn, f)
+            if self.response_evidence and self.validation_binding_written(binding, f, member_path=path,
+                                                                          follow_aliases=bool(path)):
+                return unknown('modified-source-call')
+            if self.response_evidence and self.source_call_effects(node, fn, frame):
+                return unknown('unresolved-source-call-effects')
+            return self.function_result(callee, node, args, frame, depth, awaited)
         if ftext in ('String',) or last in STRING_METHODS or (last == 'sign' and 'jwt' in ftext.lower()) or \
                 (last in ('hash', 'hashSync') and 'bcrypt' in ftext.lower()):
             return {'type': 'string'}
@@ -1782,12 +1848,6 @@ class HandlerAnalyzer:
             if last in ('reduce',): return unknown('reduce-result')
             shape = self.model_call_shape(node, frame, depth)
             if shape is not None: return shape
-        callee = self.ev.call_target(fn, frame.ctx)
-        if isinstance(callee, FuncV):
-            return self.function_result(callee, node, args, frame, depth, awaited)
-        if isinstance(callee, MemberV) and isinstance(callee.base, InstV):
-            m = self.ev.inst_member(callee.base, callee.prop, None)
-            if isinstance(m, FuncV): return self.function_result(m, node, args, frame, depth, awaited)
         if isinstance(callee, ExtV):
             return unknown('external-call ' + ftext[:60], 'Value returned by external function `' + ftext[:60] + '` is not determinable from source.')
         return unknown('call ' + ftext[:60], 'Value returned by `' + ftext[:60] + '` is not determinable from source.')
