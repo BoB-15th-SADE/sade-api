@@ -176,6 +176,7 @@ class DocumentTag:
     identity: tuple
     outer: tuple = ()            # where the actual document sits inside a wrapper (array elements add no key)
     shape: int | None = None     # the consumed query's expanded value shape; absent on legacy constructed values
+    arrays: int = 0              # native array wrappers outside the selected document/query shape
 
 
 @dataclass(frozen=True)
@@ -193,6 +194,7 @@ class Trace:
     database_origin: tuple = ()             # model name, query identity, schema-field location; never lookup arguments
     database_unchanged: bool = False         # only the originally loaded field, cleared by explicit member assignment
     collections: tuple = ()                  # (member path, literal index or None for a query's homogeneous items)
+    value_shape: int | None = None           # source-proven leaf shape, used only after selecting that scalar value
 
 
 @dataclass(frozen=True)
@@ -330,32 +332,46 @@ class _Review:
             query_site = (written.file.rel, node.start_byte)
             tag = DocumentTag(model, identity, shape=shape_key)
 
-            def fields(schema, path=(), evidence=None, depth=0, collections=()):
+            def fields(schema, path=(), evidence=None, depth=0, collections=(), field_model=model, boundary=(), peers=()):
                 if depth > 12:
                     self.unresolved.add("mongoose_database_source_unresolved")
                     return
                 evidence = next((entry for entry in schema.get("x-sade-evidence", [])
                                  if entry.get("rule") == "mongoose-schema-path"), evidence)
+                component = schema.get("x-sade-mongoose-document")
+                if component:
+                    field_model = sc.mongoose_models.get(component)
+                    if field_model is None or not self.e.plain_mongoose_model(field_model):
+                        self.unresolved.add("mongoose_database_source_unresolved")
+                        return
+                    boundary = path
+                field_name = sc.deref(sc.mongoose_model_ref(field_model)).get("title")
                 if any(key in schema for key in ("anyOf", "oneOf", "allOf")):
                     for key in ("anyOf", "oneOf", "allOf"):
                         for child in schema.get(key, []):
-                            fields(child, path, evidence, depth + 1, collections)
+                            fields(child, path, evidence, depth + 1, collections, field_model, boundary, peers)
                 elif schema.get("type") == "array":
-                    fields(schema.get("items", {}), path, evidence, depth + 1, (*collections, (path, None)))
+                    fields(schema.get("items", {}), path, evidence, depth + 1, (*collections, (path, None)), field_model, boundary, peers)
                 elif schema.get("properties") is not None:
                     for key, child in schema["properties"].items():
                         if not child.get("writeOnly"):   # select:false fields are absent from ordinary reads
-                            fields(child, (*path, key), evidence, depth + 1, collections)
+                            fields(child, (*path, key), evidence, depth + 1, collections, field_model, boundary,
+                                   tuple(schema["properties"]))
                 elif schema.get("type") not in {"string", "number", "integer", "boolean", "null"}:
                     self.unresolved.add("mongoose_database_source_unresolved")
                 elif path:
-                    types = self.e.types_of(path[-1], name if len(path) == 1 else None, schema.get("type"))
-                    if types and evidence and name:
+                    if schema.get("x-sade-ref-model") or schema.get("type") == "null":
+                        return                        # an unpopulated ObjectId is not its referenced person's address
+                    types = self.e.types_of(path[-1], field_name if len(path) == len(boundary) + 1 else None,
+                                            schema.get("type"))
+                    types |= self.e.mongoose_postal_types(path, peers, name, schema)
+                    if types and evidence and field_name:
                         self.sourced = True
+                        value_shape = self.e.mongoose_register_shape(schema)
                         out.add(Trace(".".join(path), types, written.file.rel, line_of(node), path=path,
                                       via=item.via, document_tag=tag,
-                                      database_origin=(name, query_site, evidence["file"], evidence["line"]),
-                                      database_unchanged=True, collections=collections))
+                                      database_origin=(field_name, query_site, evidence["file"], evidence["line"]),
+                                      database_unchanged=True, collections=collections, value_shape=value_shape))
 
             fields(shape)
         return frozenset(out)
@@ -408,7 +424,7 @@ class _Review:
             elif item.path and item.path[0] == name:
                 tag = item.document_tag
                 if tag is not None:
-                    tag = replace(tag, outer=tag.outer[1:]) if tag.outer else None
+                    tag = replace(tag, outer=tag.outer[1:]) if tag.outer else self.e.mongoose_selected_tag(tag, name)
                 collections = tuple((path[1:], index) for path, index in item.collections if path[:1] == (name,))
                 out.add(replace(item, path=item.path[1:], document_tag=tag, collections=collections))
             elif not item.path:
@@ -431,14 +447,18 @@ class _Review:
             expected = item.collections[root][1]
             if index is not None and expected is not None and index != expected:
                 continue
-            out.add(replace(item, collections=(*item.collections[:root], *item.collections[root + 1:])))
+            tag = item.document_tag
+            if tag is not None and not tag.outer:
+                tag = replace(tag, arrays=tag.arrays - 1) if tag.arrays else self.e.mongoose_selected_tag(tag, indexed=True)
+            out.add(replace(item, collections=(*item.collections[:root], *item.collections[root + 1:]), document_tag=tag))
         return frozenset(out)
 
     def array_values(self, values, index=None, force=False):
         out = set()
         for item in values:
             if isinstance(item, Trace) and (item.database_origin or force):
-                item = replace(item, collections=(((), index), *item.collections))
+                tag = replace(item.document_tag, arrays=item.document_tag.arrays + 1) if item.document_tag else None
+                item = replace(item, collections=(((), index), *item.collections), document_tag=tag)
             elif isinstance(item, PendingRead):
                 item = replace(item, nested=True)
             elif force and isinstance(item, Bag):
@@ -530,9 +550,9 @@ class _Review:
             else:
                 if item.document_tag:
                     self.unresolved.add("mongoose_document_value_unresolved")
-                    out.add(replace(item, path=(), document_tag=None, uncertain=True, collections=()))
+                    out.add(replace(item, path=(), document_tag=None, uncertain=True, collections=(), value_shape=None))
                 else:
-                    out.add(replace(item, path=(), collections=()))
+                    out.add(replace(item, path=(), collections=(), value_shape=None))
         return frozenset(out)
 
     def value(self, node, frame) -> frozenset:
@@ -953,7 +973,7 @@ class _Review:
                 self.unresolved.add("mongoose_serialization_unresolved")
                 return frozenset()
             return self.serialized(_documented(receiver, document), method)
-        if document is None and method in {"toJSON", "toObject"} and receiver:
+        if (document is None or document[2]) and method in {"toJSON", "toObject"} and receiver:
             tags = {item.document_tag for item in receiver if isinstance(item, Trace)}
             whole = len(tags) == 1 and None not in tags and not next(iter(tags)).outer
             array = any(isinstance(item, Trace) and any(not path for path, _ in item.collections) for item in receiver)
@@ -976,9 +996,15 @@ class _Review:
                 return frozenset()
         scalar = receiver and all(isinstance(item, Trace) and item.database_origin and not item.path and
                                   not item.collections and not item.document_tag for item in receiver)
+        string_shape = self.e.mongoose_string_shape(receiver_node, frame) if scalar and method in STRING_METHODS else None
+        if scalar and method in STRING_METHODS and string_shape is False:
+            self.unresolved.add("mongoose_scalar_shape_unresolved")
+            return frozenset()                         # a known conversion takes precedence over the source leaf type
+        leaf_string = string_shape is None and all(item.value_shape is not None and
+            self.e._query_shapes[item.value_shape].get("type") == "string" for item in receiver if isinstance(item, Trace))
         if receiver and method in STRING_METHODS and (
                 document and document[2] and (self.e.mongoose_path_shape(document[1], document[2]) or {}).get("type") == "string"
-                or scalar and self.e.mongoose_string_shape(receiver_node, frame)):
+                or scalar and (string_shape is True or leaf_string)):
             flat = self.flatten(receiver, node, frame.file.rel)
             if method in STRING_FRAGMENT:
                 flat = frozenset(replace(item, fragment=True) for item in flat)
@@ -3164,6 +3190,7 @@ class NodePrivacy:
         self._mongoose = HandlerAnalyzer(tracer.ix, tracer.ev, tracer.a.schemas)
         self._query_analyzer = HandlerAnalyzer(tracer.ix, tracer.ev, tracer.a.schemas, response_evidence=True)
         self._query_shapes: dict = {}
+        self._selected_shapes: dict = {}
         self._plain_models: dict = {}
         self._mongoose_masks: dict = {}
         self.database_reads = False
@@ -3193,9 +3220,10 @@ class NodePrivacy:
         value = self.resolve(root, frame)
         if not isinstance(value, CallV) or self._mongoose.sc.library_of(value) != "mongoose-model":
             return None
-        # shortcut: projection/options, lean and populate need their own source-aware query shape rules.
+        # shortcut: projections/options and lean remain partial; populate paths are checked by HandlerAnalyzer.
         supported = len(args) <= 1 and all(
-            method == "exec" and not arguments for method, arguments, _ in calls[1:])
+            method == "exec" and not arguments or method == "populate" and len(arguments) == 1 and
+            string_value(arguments[0], frame.file.src) is not None for method, arguments, _ in calls[1:])
         return value, primary, supported
 
     def mongoose_query_shape(self, node, frame):
@@ -3233,7 +3261,66 @@ class NodePrivacy:
         from sade_code_worker.scan.node.engine.node_handler import Frame
         context = Frame(frame.file, getattr(frame.function, "node", None), frame.ctx)
         shape = self._query_analyzer.infer(node, context)
-        return self._mongoose.sc.deref(shape or {}).get("type") == "string"
+        kind = self._mongoose.sc.deref(shape or {}).get("type")
+        return kind == "string" if kind is not None else None
+
+    def mongoose_register_shape(self, shape):
+        key = len(self._query_shapes)
+        self._query_shapes[key] = shape
+        return key
+
+    def mongoose_selected_tag(self, tag, name=None, *, indexed=False):
+        if tag.shape is None:
+            return tag if indexed else None
+        cache_key = (tag.shape, name, indexed)
+        if cache_key not in self._selected_shapes:
+            def select(schema):
+                choices = [child for key in ("anyOf", "oneOf", "allOf") for child in schema.get(key, [])]
+                if choices:
+                    selected = [found for child in choices if (found := select(child)) is not None]
+                    return selected[0] if len(selected) == 1 else {'anyOf':selected} if selected else None
+                return schema.get('items') if indexed and schema.get('type') == 'array' else \
+                    schema.get('properties', {}).get(name) if not indexed else None
+
+            selected = select(self._query_shapes[tag.shape])
+            serialization = self._mongoose.mongoose_serialization
+            if selected is None or not serialization.contains_document(selected):
+                self._selected_shapes[cache_key] = None
+            else:
+                components = set()
+                def roots(schema):
+                    if component := schema.get('x-sade-mongoose-document'):
+                        components.add(component)
+                    if 'items' in schema: roots(schema['items'])
+                    for key in ('anyOf','oneOf','allOf'):
+                        for child in schema.get(key, []): roots(child)
+                roots(selected)
+                model = self._mongoose.sc.mongoose_models.get(next(iter(components))) if len(components) == 1 else None
+                self._selected_shapes[cache_key] = self.mongoose_register_shape(selected), model
+        selected = self._selected_shapes[cache_key]
+        if selected is None:
+            return None
+        shape, model = selected
+        return replace(tag, model=model or tag.model, shape=shape)
+
+    def mongoose_postal_types(self, path, peers, owner, schema):
+        from sade_code_worker.analysis.sensitive import rules
+        role = rules.model_role(owner)
+        address = next((entry for entry in self.ruleset.types if entry['id'] == 'address' and entry['enabled']), None)
+        if schema.get('type') != 'string' or role not in rules.PERSON or not address or not address['fields']:
+            return frozenset()
+        peer_keys = {rules.normalize(name) for name in peers}
+        if not (peer_keys & rules.POSTAL_LINES and peer_keys & rules.POSTAL_PARTS):
+            return frozenset()
+        tokens = list(path)
+        if len(tokens) > 1:
+            parent = rules.normalize(tokens[-2])
+            aliases = {rules.normalize(name) for name in address['fields']}
+            if parent.endswith('es') and parent[:-2] in aliases:
+                tokens[-2] = parent[:-2]               # an actual address-array use keeps the same postal role
+        field = rules.Field('response.body', tuple(tokens), None, peers, owner_model=role)
+        reasons = rules.builtin(field, 'address', address['fields'], False, contextual=True)
+        return frozenset({'address'}) if reasons else frozenset()
 
     def mongoose_document(self, node, frame):
         """A source-backed constructed/awaited document and the member path read from it; never a lean object."""
@@ -3366,8 +3453,15 @@ class NodePrivacy:
             shape = serialization.serialize(shape, method)
         elif options.get(method) is not None:
             shape = serialization.transform(options[method], shape)
-        if shape.get("x-sade-unknown"):
-            return None
+        pending = [shape]
+        while pending:
+            child = pending.pop()
+            if isinstance(child, dict):
+                if child.get("x-sade-unknown"):
+                    return None
+                pending.extend(child.values())
+            elif isinstance(child, list):
+                pending.extend(child)
         paths = set()
 
         def collect(shape, path=()):

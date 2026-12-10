@@ -122,7 +122,10 @@
           // findings·transformations의 fragment/uncertain은 true일 때만 선택: 일부 값/미확인 변환 경유
           // 확인한 Mongoose 조회 결과의 source에는 kind:"database_document", model, schema_field:{file,line}을 추가.
           // source.file/line은 실제 조회 위치, schema_field는 모델 필드 선언 근거. 기존 요청 source에는 세 필드가 없음.
-          // 조회 조건의 요청값과 조회 결과 필드를 연결하지 않음. 미소비 Query·미확인 타입/cast·projection/populate는 partial.
+          // 조회 조건의 요청값과 조회 결과 필드를 연결하지 않음. 미소비 Query·미확인 타입/cast·projection/lean은 partial.
+          // populate는 default 연결의 실제 ref 모델과 literal 최상위 경로만 연결. 동적 경로·옵션·다중 ref 후보는 partial.
+          // source.model은 필드 schema 모델이며 person-owned 우편주소 문맥은 현재 use별로 판단하고 공유 모델에 저장하지 않음.
+          // 선택한 child 문서는 자기 toJSON/toObject를 적용하며 scalar 읽기와 배열 index 경계는 별도로 유지.
           // find·모델 필드 배열은 전체 값/명시 index를 구분하며 array.email은 요소 필드로 해석하지 않음.
           // sync map/filter/find는 요소 경계를 보존. async map의 Promise 배열·미확인 spread/index/연산은 partial.
           // literal 배열 callback의 반환은 index별 근거를 확인할 때까지 partial이며 내부 로그 등은 별도 추적.
