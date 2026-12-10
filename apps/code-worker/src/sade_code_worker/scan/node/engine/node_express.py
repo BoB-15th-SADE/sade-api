@@ -162,6 +162,16 @@ def join_path(base, tail):
     return base.rstrip('/') + '/' + tail.lstrip('/')
 
 
+def required_segments(path):
+    """Exact segment count only for literal paths and whole, required named parameters."""
+    if not path.startswith('/') or '//' in path:
+        return None
+    segments = path.strip('/').split('/') if path.strip('/') else []
+    if any(not re.fullmatch(r':[A-Za-z_]\w*|[A-Za-z0-9_~.-]+', segment) for segment in segments):
+        return None
+    return len(segments)
+
+
 def words_name(method, path):
     segs = [s for s in path.split('/') if s and not s.startswith('{')]
     params = [s[1:-1] for s in path.split('/') if s.startswith('{')]
@@ -916,6 +926,12 @@ class ExpressBuilder:
                     continue
                 uncertain = len(names) != len(prior['paths'])
             elif before and prior['kind'] == 'route' and (descendant or prior['method'] in (method, 'all', None)):
+                count = None if descendant else required_segments(raw)
+                if count is not None and prior['paths'] and all(
+                        isinstance(value, Const) and isinstance(value.value, str)
+                        and (length := required_segments(value.value)) is not None and length != count
+                        for value in prior['paths']):
+                    continue
                 uncertain = prior['method'] is None or descendant and prior['method'] != 'all'
                 matches = False
                 for value in prior['paths']:
