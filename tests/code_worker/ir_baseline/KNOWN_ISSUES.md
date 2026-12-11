@@ -27,7 +27,7 @@
 | J4 | 놓친 라우트 | spring_security_jwt_login `/logout`, symfony_demo `* /logout` | 보안 설정이 등록하는 로그아웃 경로가 나오지 않는다 |
 | J5 | 놓친 호출 | spring_petclinic_microservices `CustomersServiceClient.java:36`, `VisitsServiceClient.java:43`(WebClient), robot_shop `CartHelper.java:40`(Apache HttpClient) | 서비스 간 호출이 edge로 나오지 않는다 |
 | J6 | 연결 못 한 호출 | spring_petclinic_microservices genai `AIDataProvider.java:43·71·80`, `VectorStoreController.java:67`; robot_shop `cart/server.js:362` | 정답은 서비스(customers-service, vets-service, catalogue)로 연결되는데 대상을 정하지 못한다(unresolved) |
-| J7 | 인증 판정 | laravel_realworld 7, robot_shop 32, spring_petclinic_microservices 20, symfony_demo 6, nest_auth_jwt 1 | 스캐너는 none_declared(nest는 declared), 정답은 anonymous. 정답 표기 기준 차이일 수도 있어 함께 본다 |
+| J7 | 인증 판정 | laravel_realworld 7, robot_shop 32, spring_petclinic_microservices 20, symfony_demo 6 | 스캐너는 none_declared, 정답은 anonymous(nest_auth_jwt 로그인 1개는 2026-12-10 확인 때 이미 anonymous로 맞음). 정답 표기 기준 차이일 수도 있어 함께 본다 |
 | J8 | Actuator | spring_petclinic_microservices 5개 서비스, robot_shop shipping | 정답에 없는 Actuator 경로가 나온다(정답은 노출 설정을 보고 불확실로 둠). Actuator 목록은 바꾸지 않는다는 규칙이라 기록만 |
 | J9 | 경로·위치 | symfony_demo | `/{_locale}/blog/`·`/{_locale}/admin/post/` 끝 `/` 표기 차이, `BlogController.php` 라우트 두 개의 줄 번호(48 → 정답 49·50) |
 | J10 | 연결 대상(주소) | microshop(2차) Gatekepper `pay-ship.service.ts`·`user-verse.service.ts`·`order-pro.service.ts` 16건 | 게이트웨이가 Compose 실행 때 쓰는 `.env.docker`(`http://payship` 등)가 아니라 `.env`의 `http://localhost:800x`를 읽어 서비스 대신 주소 localhost로 나온다. 정답은 서비스 payship·userverse로 연결(orderpro는 Compose 키 오타로 주소만) |
@@ -36,7 +36,7 @@
 | J13 | 대상 API 경로 | piggymetrics(2차) `AccountServiceImpl.java:51·90` | Feign 호출의 target_api가 context-path(config 서버 `shared/*.yml`의 `/uaa`, `/statistics`)를 붙인 경로로 나온다. 정답은 서비스 기준 경로(`/users`, `/{accountName}`). config 서버 설정 파일을 서비스 설정으로 읽지 않는다. 같은 호출의 개인정보 sink 경로도 같다 |
 | J14 | 놓친 호출 | piggymetrics(2차) `CustomUserInfoTokenServices.java:129`(account·statistics), `NotificationServiceImpl.java:40` | 서비스 간 호출 3건이 없다 |
 | J15 | 연결 못 한 호출 | devboard(2차) `ApplicationController.php:84` | Laravel → node-service 웹훅 POST가 대상 미확정(unresolved). 정답은 서비스 node-service `POST /webhooks/application-status` |
-| J16 | 인증·위치 | piggymetrics·microshop·devboard(2차) | OAuth2 리소스 서버(piggymetrics)·핸들러 안 HMAC 검사·사용자 정의 API 키 미들웨어(devboard)를 required로 보지 못함(none_declared·unknown). Laravel 라우트 위치가 routes/api.php가 아니라 컨트롤러 메서드. Spring Security 기본 `/login`·`/logout`·Actuator가 정답보다 많이 나옴(J4·J8과 같은 종류) |
+| J16 | 인증·위치 | piggymetrics·microshop·devboard(2차) | 핸들러 안 HMAC 검사(microshop)를 required로 보지 못함. OAuth2 리소스 서버(piggymetrics, `@EnableResourceServer` 기본 규칙과 `ResourceServerConfigurerAdapter`)와 사용자 정의 API 키 미들웨어 별칭(devboard `'api.key'`, 401로 막는 클래스)은 2026-12-10 해결. Laravel 라우트 위치가 routes/api.php가 아니라 컨트롤러 메서드. Spring Security 기본 `/login`·`/logout`·Actuator가 정답보다 많이 나옴(J4·J8과 같은 종류) |
 
 ## 이번 리팩터링에서 고치지 않는 것 (별도 이슈)
 
