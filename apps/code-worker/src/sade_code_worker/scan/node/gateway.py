@@ -17,6 +17,12 @@ from sade_code_worker.scan.routing.gateway_routes import Rewrite
 
 KIND = "express-proxy"
 PROXY_MODULES = {"http-proxy-middleware", "express-http-proxy"}
+# Options that change headers, timeouts, logging or responses but neither the upstream host nor the forwarded path.
+HPM_TRANSPORT_OPTIONS = {"changeOrigin", "ws", "secure", "xfwd", "headers", "timeout", "proxyTimeout", "logLevel",
+                         "logProvider", "logger", "followRedirects", "autoRewrite", "hostRewrite", "protocolRewrite",
+                         "cookieDomainRewrite", "cookiePathRewrite", "preserveHeaderKeyCase", "onError"}
+EHP_TRANSPORT_OPTIONS = {"preserveHostHdr", "parseReqBody", "reqAsBuffer", "reqBodyEncoding", "timeout", "limit",
+                         "memoizeHost", "userResDecorator", "userResHeaderDecorator", "proxyErrorHandler"}
 
 
 def _straight_statement(node, block, file, *, error_subscription=False):
@@ -223,7 +229,7 @@ def _rule(adapter, f, call, target, mount, manifest, gateway, where, ctx):
         address = _const(adapter, values[0]) if values else None
         options = values[1] if len(values) > 1 else None
         if options is not None and (not isinstance(options, ObjV) or not options.complete or options.spreads
-                                   or set(options.props) - {'https'}):
+                                   or set(options.props) - {'https'} - EHP_TRANSPORT_OPTIONS):
             return None, "proxy options are not a supported static declaration"
         strips, rewrite_map = True, None
     else:
@@ -231,7 +237,7 @@ def _rule(adapter, f, call, target, mount, manifest, gateway, where, ctx):
             return None, "proxy factory or major version is not supported"
         options = values[0]
         if (not isinstance(options, ObjV) or not options.complete or options.spreads
-                or set(options.props) - {'target', 'pathRewrite'}):
+                or set(options.props) - {'target', 'pathRewrite'} - HPM_TRANSPORT_OPTIONS):
             return None, "proxy options are not a supported static declaration"
         address = _const(adapter, ev.obj_get(options, "target")) if "target" in options.props else None
         rewrite_map = ev.deref(ev.obj_get(options, "pathRewrite")) if "pathRewrite" in options.props else None

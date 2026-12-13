@@ -5,7 +5,7 @@ user classes, static array loops and callbacks are followed with bound arguments
 express() / express.Router() / Router() can be tracked across files (require / import / module.exports / class fields).
 Values it cannot determine stay Unknown with a reason; registrations with unknown paths are reported, never invented.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import itertools
 import json
 import posixpath
@@ -194,6 +194,7 @@ class FuncV(Val):
     this: object = None
     name: str = ''
     cls: object = None
+    is_bound: bool = False
 
 
 @dataclass(eq=False)
@@ -205,6 +206,7 @@ class ModuleV(Val):
 class ExtV(Val):
     module: str
     path: tuple = ()
+    package: str | None = None   # scope of an imported Passport singleton
 
 
 @dataclass(eq=False)
@@ -365,6 +367,11 @@ class Evaluator:
         self.connection_modules = frozenset()
         self.connection_calls = {}
         self.passport_strategies = {}
+        self.passport_registrations = {}
+        self.modified_jwt_strategies = set()
+        self.modified_jwt_constructors = set()
+        self.modified_jwt_extractors = set()
+        self.module_loads = {}
         self.startup_entries = {}
         self.startup_packages = set()
         self.evaluated_modules = set()
@@ -449,6 +456,7 @@ class Evaluator:
                     if source is not None and not re.match(r'(?:import|export)\s+type\b', text(stmt, f.src)):
                         target = self.ix.resolve_module(rel, string_value(source, f.src))
                         if target is not None:
+                            self.module_loads.setdefault(rel, set()).add(target)
                             self.run_module(target)
                 self.run_stmt(stmt, ctx, [])
             except BudgetExceeded:
@@ -727,6 +735,7 @@ class Evaluator:
 
     def sig(self, v):
         if isinstance(v, Const): return ('c', repr(v.value))
+        if isinstance(v, ExtV): return ('external', v.module, v.path, v.package)
         if isinstance(v, ZodChoice): return ('zod-choice', v.source, id(v))
         if isinstance(v, ObjectChoice): return ('object-choice', v.source, tuple(self.sig(x) for x in v.alternatives))
         if isinstance(v, RouterV): return ('r', v.router.key)
@@ -953,6 +962,17 @@ class Evaluator:
         obj.enum = True
         return obj
 
+    def call_target(self, node, ctx):
+        """Bind a normal source function only at an actual object-member call; arrows keep lexical this."""
+        target = self.deref(self.ev(node, ctx))
+        if isinstance(target, FuncV) and target.node.type != 'arrow_function' and not target.is_bound:
+            receiver = self.ev(node.child_by_field_name('object'), ctx) if node.type in ('member_expression', 'subscript_expression') else None
+            return replace(target, this=receiver)
+        return target
+
+    def imported_external(self, file, module, path=()):
+        return ExtV(module, path, self.ix.package_of(file.rel) if module in {'passport', 'passport-jwt'} else None)
+
     def import_value(self, f, b):
         mode = 'require' if b.imported == 'cjs' else 'import'
         target = self.ix.resolve_module(f.rel, b.spec, mode)
@@ -964,8 +984,8 @@ class Evaluator:
             if data is not None:
                 v = self.json_value(data[1], f)
                 return v if b.imported in ('default', '*', 'cjs') else self.member(v, b.imported)
-            if b.imported in ('default', '*', 'cjs'): return ExtV(b.spec or '?', ())
-            return ExtV(b.spec or '?', (b.imported,))
+            if b.imported in ('default', '*', 'cjs'): return self.imported_external(f, b.spec or '?')
+            return self.imported_external(f, b.spec or '?', (b.imported,))
         if b.imported == 'cjs': return self.module_value(self.ix.files[target])
         return self.export_value(target, b.imported)
 
@@ -1022,7 +1042,7 @@ class Evaluator:
             return self.ev(n, self.top_ctx(f))
         if e[0] == 'reexport':
             target = self.ix.resolve_module(f.rel, e[1])
-            if target is None: return ExtV(e[1], () if e[2] in ('default', '*') else (e[2],))
+            if target is None: return self.imported_external(f, e[1], () if e[2] in ('default', '*') else (e[2],))
             return self.export_value(target, e[2], seen)
         return Unknown('export')
 
@@ -1191,13 +1211,26 @@ class Evaluator:
             return self.object(node, ctx)
         if t == 'array':
             items, complete = [], True
-            for c in node.named_children:
+            previous = '['
+            for c in node.children:
+                if c.type == 'comment':
+                    continue
+                if c.type in ('[', ']', ','):
+                    if c.type == ',' and previous in ('[', ','):
+                        complete = False
+                    previous = c.type
+                    continue
+                previous = c.type
                 if c.type == 'spread_element':
                     v = self.ev(c.named_children[0], ctx) if c.named_children else Unknown('spread')
                     v = self.deref(v)
-                    if isinstance(v, ArrV): items += v.items; complete &= v.complete
-                    else: complete = False; items.append(v)
-                elif c.type != 'comment':
+                    if isinstance(v, ArrV):
+                        items.extend(v.items)
+                        complete &= v.complete
+                    else:
+                        complete = False
+                        items.append(v)
+                else:
                     items.append(self.ev(c, ctx))
             arr = ArrV(items, node, complete)
             arr.file = f
@@ -1504,7 +1537,7 @@ class Evaluator:
         if isinstance(base, Const) and isinstance(base.value, str) and prop == 'length':
             return Const(len(base.value))
         if isinstance(base, ExtV):
-            return ExtV(base.module, base.path + (prop,))
+            return ExtV(base.module, base.path + (prop,), base.package)
         if isinstance(base, RouterV):
             return BoundV(base.router, prop)
         if isinstance(base, RouteChainV):
@@ -1736,6 +1769,8 @@ class Evaluator:
                       or (base.callee.path == ('Map',) and callee.prop in {'set', 'delete', 'clear'})))
                     or (isinstance(base, ArrV) and callee.prop in {'pop', 'push', 'shift', 'splice', 'unshift', 'fill', 'copyWithin'})):
                 base.membership_mutated = True
+                if isinstance(base, ArrV):
+                    base.complete = False
             # code-worker: new Set([...literals]).has(x) / [...literals].includes(x) with a known x
             if callee.prop in ('has', 'includes') and args:
                 members = self.literal_members(self.deref(base))
@@ -1767,14 +1802,18 @@ class Evaluator:
                     return Const(any(item.value == probe.value for item in items))
             if isinstance(base, ArrV) and callee.prop == 'concat':
                 items = list(base.items)
+                complete = base.complete
                 for a in args:
                     v = self.deref(self.ev(a, ctx))
-                    if isinstance(v, ArrV): items += v.items
-                    else: items.append(v)
-                return ArrV(items, node, base.complete)
+                    if isinstance(v, ArrV):
+                        items.extend(v.items)
+                        complete &= v.complete
+                    else:
+                        items.append(v)
+                return ArrV(items, node, complete)
             if isinstance(base, FuncV) and callee.prop in ('call', 'apply', 'bind'):
                 vals = self.arg_values(args, ctx)
-                if callee.prop == 'bind': return base
+                if callee.prop == 'bind': return replace(base, is_bound=True)
                 rest = vals[1:] if callee.prop == 'call' else (vals[1].items if len(vals) > 1 and isinstance(vals[1], ArrV) else [])
                 return self.call_func(FuncV(base.node, base.file, base.env, vals[0] if vals else None, base.name, base.cls), rest, node, ctx)
         self.side_effect_args(args, ctx, callee)
@@ -1868,8 +1907,13 @@ class Evaluator:
         for a in args:
             if a.type == 'spread_element':
                 v = self.deref(self.ev(a.named_children[0] if a.named_children else None, ctx))
-                if isinstance(v, ArrV): vals += v.items
-                else: vals.append(v)
+                if isinstance(v, ArrV):
+                    if v.complete:
+                        vals.extend(v.items)
+                    else:
+                        vals.append(Unknown('incomplete spread arguments', a))
+                else:
+                    vals.append(v)
             else:
                 vals.append(self.ev(a, ctx))
         return vals
@@ -1898,22 +1942,25 @@ class Evaluator:
         results = []
         for i, item in enumerate(arr.items[:200]):
             results.append(self.call_func(cb, [item, Const(i)], args[0], ctx, memo=False))
+        complete = arr.complete and len(results) == len(arr.items)
         if op in ('map', 'flatMap'):
-            out = ArrV(results, args[0], arr.complete)
+            out = ArrV(results, args[0], complete)
             if getattr(arr, 'listing', None) and all(isinstance(r, Const) for r in results): out.listing = arr.listing
             return out
         if op in ('some', 'every'):
             # code-worker: a list of literals tested with a callback that gives literals (redaction key lists)
-            if arr.complete and all(isinstance(r, Const) for r in results):
+            if complete and all(isinstance(r, Const) for r in results):
                 hits = [r.value not in (None, False, 0, '') for r in results]
                 return Const(any(hits) if op == 'some' else all(hits))
             return Unknown(op + ' over values not known statically')
         if op == 'filter':
             if all(isinstance(r, Const) for r in results):
-                out = ArrV([x for x, r in zip(arr.items, results) if r.value not in (None, False, 0, '')], args[0], arr.complete)
+                out = ArrV([x for x, r in zip(arr.items, results) if r.value not in (None, False, 0, '')], args[0], complete)
                 if getattr(arr, 'listing', None): out.listing = arr.listing
                 return out
             if getattr(arr, 'listing', None): return Unknown('directory listing filtered by a predicate not known statically')
+            if not complete:
+                return ArrV(arr.items, args[0], False)
         return arr
 
     def require(self, args, node, ctx):
@@ -1934,8 +1981,14 @@ class Evaluator:
             data = self.ix.json_module(ctx.file.rel, spec)
             if data is not None: return self.json_value(data[1], ctx.file)
             if spec != v.value: return Unknown('module path outside the scanned source', node)
-            return ExtV(v.value, ())
+            return self.imported_external(ctx.file, v.value)
         if self.collect_startup:
+            parent = node.parent
+            while parent is not None and parent.type in {'member_expression', 'variable_declarator',
+                    'lexical_declaration', 'variable_declaration', 'expression_statement'}:
+                parent = parent.parent
+            if not ctx.conditions and parent is not None and parent.type == 'program' and mode == 'require':
+                self.module_loads.setdefault(ctx.file.rel, set()).add(target)
             self.run_module(target)
         return ModuleV(self.ix.files[target])
 
@@ -2059,7 +2112,11 @@ class Evaluator:
             if cv.module in EXPRESS_MODULES and cv.path in (('Router',), ()):
                 return self.new_router('router' if cv.path else 'app', node, ctx)
             self.side_effect_args(args, ctx, cv)
-            return self.external_call(node, ctx, cv, args, new=True)
+            instance = self.external_call(node, ctx, cv, args, new=True)
+            if (cv.module, cv.path) == ('passport-jwt', ('Strategy',)) and cv.package not in self.modified_jwt_constructors:
+                from .passport_strategies import snapshot_extractor
+                snapshot_extractor(self, instance)
+            return instance
         self.side_effect_args(args, ctx, cv)
         return CallV(node, ctx.file, ctx, cv, args, new=True)
 
@@ -2103,22 +2160,39 @@ class Evaluator:
         f = ctx.file
         if left is None: return v
         self.mark_unmodelled_write(left, ctx)
-        if left.type == 'member_expression':
-            obj = left.child_by_field_name('object')
-            prop = text(left.child_by_field_name('property'), f.src)
-            if obj.type == 'this' and isinstance(ctx.this, InstV):
-                ctx.this.fields[prop] = v
+        if left.type in ('member_expression', 'subscript_expression'):
+            if left.type == 'member_expression':
+                prop = text(left.child_by_field_name('property'), f.src)
             else:
-                base = self.ev(obj, ctx)
-                if isinstance(base, InstV): base.fields[prop] = v
-                elif isinstance(base, ObjV): base.cache[prop] = v
-        elif left.type == 'subscript_expression':
-            # db[model.name] = model: a key the evaluator knows is a plain member assignment; any other key is not kept
-            key = self.deref(self.ev(left.child_by_field_name('index'), ctx))
-            if isinstance(key, Const) and isinstance(key.value, str):
-                base = self.ev(left.child_by_field_name('object'), ctx)
-                if isinstance(base, InstV): base.fields[key.value] = v
-                elif isinstance(base, ObjV): base.cache[key.value] = v
+                key = self.deref(self.ev(left.child_by_field_name('index'), ctx))
+                prop = key.value if isinstance(key, Const) and isinstance(key.value, str) else None
+            base = self.ev(left.child_by_field_name('object'), ctx)
+            if isinstance(base, InstV) and prop is not None: base.fields[prop] = v
+            elif isinstance(base, ObjV):
+                if prop is not None:
+                    base.cache[prop] = v
+                if prop == 'jwtFromRequest':
+                    base.jwt_extractor_assignment = (right, ctx)
+                if prop in {'jwtFromRequest', 'failWithError', 'credentialsRequired', 'authRequired', 'getToken', None} and (
+                        prop is None or ctx.conditions or node.parent.type != 'expression_statement'
+                        or node.parent.parent.type != 'program'):
+                    base.uncertain_auth_options = True
+            elif isinstance(base, ArrV):
+                base.membership_mutated = True
+                base.complete = False
+            target = self.deref(base)
+            if isinstance(target, ExtV) and (target.module, target.path) == ('passport', ()) and prop in {
+                    'authenticate', 'use', 'unuse', None}:
+                self.passport_registrations.setdefault(target.package, {})[None] = {}
+            elif isinstance(target, ExtV) and target.module == 'passport-jwt':
+                if not target.path and prop in {'Strategy', None}:
+                    self.modified_jwt_constructors.add(target.package)
+                if (not target.path and prop in {'ExtractJwt', None} or target.path == ('ExtractJwt',)
+                        and prop in {'fromAuthHeaderAsBearerToken', 'fromExtractors', None}):
+                    self.modified_jwt_extractors.add(target.package)
+            elif (isinstance(target, CallV) and target.new and isinstance(target.callee, ExtV)
+                  and (target.callee.module, target.callee.path) == ('passport-jwt', ('Strategy',))):
+                self.modified_jwt_strategies.add(self.sig(target))
         elif left.type == 'identifier':
             b = self.ix.lookup(f, left, text(left, f.src))
             if b is not None and b.kind in ('var', 'decl') and not b.path:
@@ -2159,6 +2233,10 @@ class Evaluator:
             scope = self.ix.package_of(ctx.file.rel)
             key = name.value if isinstance(name, Const) and isinstance(name.value, str) else None
             self.passport_strategies.setdefault((scope, key), set()).add(None if ctx.conditions else package)
+        if mod == 'passport' and path in {('use',), ('unuse',)}:
+            from .passport_strategies import observe
+            observe(self, callee, node, args, ctx)
+            return ExtV('passport', package=callee.package)
         if mod in ('url', 'node:url') and path == ('fileURLToPath',) and len(args) == 1:
             value = self.ev(args[0], ctx)
             if isinstance(value, Const) and isinstance(value.value, str) and value.value.startswith(ROOT_MARK + '/'):
@@ -2312,6 +2390,9 @@ class Evaluator:
             self.record(router, 'use', 'use', [], node, vals, ctx)
             return RouterV(router)
         if method == 'param':
+            if args:
+                self.record(router, 'param', 'param', self.path_values(args[0], self.ev(args[0], ctx), ctx),
+                            node, [(a, self.ev(a, ctx)) for a in args[1:]], ctx)
             return RouterV(router)
         if method in ('listen', 'set', 'enable', 'disable', 'engine', 'disable'):
             if method == 'listen' and self.collect_startup:

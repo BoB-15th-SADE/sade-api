@@ -56,12 +56,12 @@
     "artifact_sha256": null
    },
    "engine_version": "spring-mvc-code-evidence-v1",
-   "source_manifest_sha256": "ceb5561c2756534fdbd731bbb4e3c3d221104aff0b20f3f1496c56e4671c1b17",
+   "source_manifest_sha256": "6101dedc4dbfbc2dd4412685b783c4c7583758ee60051c2bb7d8ce0177f8fc3b",
    "status": "complete",
    "reasons": [],
    "definitions": [],
    "evidence": [],
-   "artifact_id": "455131f3c9389b14bc908d16361c4689754d9db0ece861c877bd6650fac83557",
+   "artifact_id": "280c2f45c27f829b839d2ca08eb6758cded016920576265fc0add1cf5b8a004a",
    "scan_id": "golden-spring_build_evidence"
   }
  }
