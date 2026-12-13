@@ -786,7 +786,7 @@ def reply(body: m.AssessmentChatInput) -> m.AssessmentChatReply:
         if needs_dashboard and review_index is None and review_count is None:
             remembered = None if question.api_refs else _remembered_api(conn, run, question)
             # A newer list without a single selection invalidates the old focus.
-            focused = _focused_apis(question, apis, remembered, [] if turns and "dialog_state" in turns[-1] else history)
+            focused = _focused_apis(question, apis, remembered, [] if turns and turns[-1].get("dialog_state") is not None else history)
         focus = focused[0] if len(focused) == 1 else None
         # A follow-up to a check that singled out an API needs the linked API's evidence,
         # not just the general catalog remediation for every API.

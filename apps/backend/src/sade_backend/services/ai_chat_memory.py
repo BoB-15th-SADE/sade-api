@@ -72,7 +72,10 @@ def referenced_api(question: str, turns: list[dict]) -> tuple[str | None, bool]:
                 return refs[number - offset - 1], False
             if 1 <= number <= len(refs):
                 return refs[number - 1], False
-            return None, True
+            if offset == 0:
+                return None, True
+            # "5번" after the page with 11~12 is on an earlier page of the same list
+            continue
         if len(refs) == 1:
             return refs[0], False
         if refs or view:
