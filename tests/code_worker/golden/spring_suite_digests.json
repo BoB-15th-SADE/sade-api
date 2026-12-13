@@ -4442,7 +4442,7 @@
   "scan:03b255588891b822709a0e87e8b6256bf734efd5b6270d6a4ce74c0a98c78509"
  ],
  "tests/code_worker/test_node_scan.py::test_express_proxy_middleware_is_a_gateway_route": [
-  "scan:7da8abe3757538b11837868e8852990c55bc26eb2385895d60e9cada78f3b4d5"
+  "scan:9bf5ba5d76610f4d5dfebdc6387944d211c738c4db7352a4248e85de3c9788b2"
  ],
  "tests/code_worker/test_node_scan.py::test_express_registers_map_entries_in_order_and_keeps_mutated_map_unresolved": [
   "scan:a13f42c5b69a5f55aef40154868d914eabe2a4413435c1316e32ee743922d45c"
