@@ -1,32 +1,20 @@
 {
- "express_shop": [
-  "route auth: orders-api GET /api/v1/orders/{id} answer=anonymous scanner=none_declared",
-  "route auth: users-api GET /health answer=anonymous scanner=none_declared",
-  "route auth: users-api POST /api/users answer=anonymous scanner=none_declared"
- ],
+ "express_shop": [],
  "link_rules_shop": [
-  "route auth: batch POST /jobs/members/{id} answer=anonymous scanner=none_declared",
-  "route auth: catalog GET /featured answer=anonymous scanner=none_declared",
-  "route auth: catalog GET /items answer=anonymous scanner=none_declared",
   "route auth: members GET /error answer=anonymous scanner=none_declared",
   "route auth: members GET /members/{id} answer=anonymous scanner=none_declared",
   "route auth: members GET /members/{id}/latest-order answer=anonymous scanner=none_declared",
   "route auth: members GET /members/{id}/orders answer=anonymous scanner=none_declared",
   "route auth: order-svc GET /error answer=anonymous scanner=none_declared",
-  "route auth: order-svc GET /orders/{id} answer=anonymous scanner=none_declared",
-  "route auth: reports GET /reports/orders/{id} answer=anonymous scanner=none_declared",
-  "route auth: storefront GET /items answer=anonymous scanner=none_declared"
+  "route auth: order-svc GET /orders/{id} answer=anonymous scanner=none_declared"
  ],
  "name_clash_shop": [
-  "route auth: bff GET /api/orders/{id} answer=anonymous scanner=none_declared",
   "route auth: cart-api GET /carts/{id} answer=anonymous scanner=none_declared",
   "route auth: legacy-orders GET /invoices/{id} answer=anonymous scanner=none_declared",
   "route auth: orders GET /error answer=anonymous scanner=none_declared",
   "route auth: orders GET /orders/{id} answer=anonymous scanner=none_declared"
  ],
  "polyglot_shop": [
-  "route auth: bff GET /api/carts/{id} answer=anonymous scanner=none_declared",
-  "route auth: bff POST /api/checkout answer=anonymous scanner=none_declared",
   "route auth: billing GET /api/invoices/{id} answer=anonymous scanner=none_declared",
   "route auth: billing POST /api/invoices answer=anonymous scanner=none_declared",
   "route auth: member-service GET /error answer=anonymous scanner=none_declared",

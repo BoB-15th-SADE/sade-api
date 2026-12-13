@@ -680,6 +680,9 @@ class _Review:
                 self.unresolved.add("mongoose_value_flow_unresolved")
                 return frozenset()
             sink = self.e.live_sink(node, frame)
+            flow = self.e.sinks.get((frame.file.rel, line_of(node))) or {}
+            if sink is not None and flow.get("kind") == "database":
+                sink = {**sink, **{key: flow[key] for key in ("system", "database") if flow.get(key)}}
             if sink is not None:
                 stored = self.mongoose_values(receiver, document[1], node, frame)
                 for path, trace in self.keyed(stored, node, frame.file.rel):

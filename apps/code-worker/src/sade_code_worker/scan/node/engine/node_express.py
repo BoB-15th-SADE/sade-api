@@ -7,6 +7,7 @@ bodies. Dynamic paths are reported as unresolved routes; nothing is invented.
 import copy
 import hashlib
 import re
+from dataclasses import dataclass
 
 from .node_index import text, line_of, string_value, param_patterns
 from .node_eval import (Ctx, Const, Unknown, ObjV, ArrV, FuncV, ModuleV, ExtV, ClassV, InstV, CallV, MemberV, RouterV, why,
@@ -161,6 +162,16 @@ def join_path(base, tail):
     return base.rstrip('/') + '/' + tail.lstrip('/')
 
 
+def required_segments(path):
+    """Exact segment count only for literal paths and whole, required named parameters."""
+    if not path.startswith('/') or '//' in path:
+        return None
+    segments = path.strip('/').split('/') if path.strip('/') else []
+    if any(not re.fullmatch(r':[A-Za-z_]\w*|[A-Za-z0-9_~.-]+', segment) for segment in segments):
+        return None
+    return len(segments)
+
+
 def words_name(method, path):
     segs = [s for s in path.split('/') if s and not s.startswith('{')]
     params = [s[1:-1] for s in path.split('/') if s.startswith('{')]
@@ -168,6 +179,12 @@ def words_name(method, path):
     name = method.lower() + ''.join(w[:1].upper() + w[1:] for w in re.findall(r'[A-Za-z0-9]+', base))
     if params: name += 'By' + ''.join(p[:1].upper() + p[1:] for p in re.findall(r'[A-Za-z0-9]+', params[-1]))
     return name
+
+
+@dataclass(frozen=True)
+class AuthRegistrationContext:
+    handlers: tuple | None = ()
+    uncertain_wrappers: frozenset = frozenset()
 
 
 class ExpressBuilder:
@@ -217,7 +234,7 @@ class ExpressBuilder:
                         ') is not mounted by any scanned app.use(); paths are relative to the router.'}
             if self.ir is not None: self.ir.root(r, service, r.kind)
             try:
-                ops += self.walk(r, '', [], [], (), service, note, r)
+                ops += self.walk(r, '', [], ([], AuthRegistrationContext()), (), service, note, r)
             except Exception as exc:            # one bad router must not abort the scan
                 self.error_diag(exc, r.file, r.node, 'router walk')
         return ops
@@ -270,6 +287,19 @@ class ExpressBuilder:
             out.append((n, x))
         return out
 
+    def registration_gap(self, event):
+        """Flattening retained items is not proof that the registered middleware array is complete."""
+        def complete(value, depth=0):
+            value = self.ev.deref(value)
+            if not isinstance(value, ArrV):
+                return True
+            return (depth < 6 and value.complete and not getattr(value, 'membership_mutated', False)
+                    and all(complete(item, depth + 1) for item in value.items))
+        if all(complete(value) for _, value in event['args']):
+            return None
+        return dict(self.describe(event['node'], Unknown('incomplete middleware array'), event['ctx']),
+                    auth_registration_unresolved=True, auth_only_gap=True)
+
     def mount_paths(self, e):
         """use(path?, ...): -> (paths [str|Unknown], handler args)"""
         args = e['args']
@@ -296,10 +326,25 @@ class ExpressBuilder:
         stack = stack + (router.key,)
         ops = []
         local = []                     # (relative prefix or None, middleware descriptor)
-        errs = list(errs) + list(self.error_handlers(router))
+        responses, auth_errors = errs
+        uses = (e for e in router.events if e['kind'] == 'use')
+        errs = (responses + self.error_handlers(router), self.auth_error_context(auth_errors, uses))
+        # Registrations on the same route() instance share its dispatch stack.
+        chain_errors = {}
+        for e in router.events:
+            chain = e.get('chain')
+            if chain is not None:
+                key = (chain.file.rel, chain.node.id)
+                chain_errors[key] = self.auth_error_context(chain_errors.get(key, errs[1]), [e])
         for e in router.events:
             try:
-                ops += self.walk_event(router, e, prefix, inherited, local, errs, stack, service, note, root, filt)
+                event_errors = errs
+                if e['kind'] == 'route':
+                    chain = e.get('chain')
+                    auth_errors = (chain_errors[(chain.file.rel, chain.node.id)] if chain is not None
+                                   else self.auth_error_context(errs[1], [e]))
+                    event_errors = (errs[0], auth_errors)
+                ops += self.walk_event(router, e, prefix, inherited, local, event_errors, stack, service, note, root, filt)
             except Exception as exc:            # report the registration, keep the rest of the router
                 self.error_diag(exc, e['file'], e['node'], 'route registration analysis')
         return ops
@@ -312,6 +357,9 @@ class ExpressBuilder:
                 items = self.flat_args(rest, e['file'])
                 children = [(n, v) for n, v in items if isinstance(v, RouterV)]
                 if not children:
+                    gap = self.registration_gap(e)
+                    if gap:
+                        local.append((None, dict(gap, dispatch_order=(router.events.index(e), -1))))
                     descs = []
                     for n, v in items:
                         d = self.describe(n, v, e['ctx'])
@@ -320,10 +368,14 @@ class ExpressBuilder:
                         if d.get('special'): self.special_mount(d, paths, prefix, e, service); continue
                         descs.append(d)
                     for p in paths:
-                        if isinstance(p, Unknown): continue
-                        for d in descs: local.append((p if p != '/' else None, d))
+                        for d in descs:
+                            unresolved = isinstance(p, Unknown) or bool(e['conditions'])
+                            local.append((None if isinstance(p, Unknown) or p == '/' else p,
+                                          dict(d, dispatch_order=(router.events.index(e), 0),
+                                               auth_registration_unresolved=unresolved)))
                     return ops
-                before = []
+                gap = self.registration_gap(e)
+                before = [gap] if gap else []
                 for n, v in items:
                     if isinstance(v, RouterV):
                         for p in paths:
@@ -331,8 +383,14 @@ class ExpressBuilder:
                             if isinstance(p, Unknown):
                                 self.unresolved_subtree(v.router, e, p, service)
                                 continue
-                            mws = inherited + [d for pp, d in local if pp is None or self.under(p, pp)] + before
+                            layers = [d for pp, d in local if pp is None or self.under(p, pp)]
+                            layers += self.preceding_handlers(router, e, p, '*', descendant=True)
+                            layers.sort(key=lambda d: d.get('dispatch_order', (0, 0)))
+                            mws = inherited + layers + before
                             conds = list(e['conditions'])
+                            if conds:
+                                mws = mws + [dict(self.describe(e['node'], Unknown('conditional mount'), e['ctx']),
+                                                  auth_registration_unresolved=True, auth_only_gap=True)]
                             sub = self.walk(v.router, join_path(prefix, p), mws, errs, stack, service, note, root, filt)
                             for op in sub:
                                 op.setdefault('mounted_by', []).append(e['file'].evidence(e['node'], 'router-mount'))
@@ -354,7 +412,8 @@ class ExpressBuilder:
         """app.all('/entries*', router) / app.get('/x', router): the router runs without a path prefix being stripped;
         only its routes matching the pattern (and method) are reachable through this registration."""
         ops = []
-        before = []
+        gap = self.registration_gap(e)
+        before = [gap] if gap else []
         method = e['method']
         for pv in e['paths']:
             pv = self.ev.deref(pv) if isinstance(pv, ModuleV) else pv
@@ -366,7 +425,13 @@ class ExpressBuilder:
             rx = pattern_regex(join_path(prefix, pv.value))
             for n, v in items:
                 if isinstance(v, RouterV):
-                    mws = inherited + [d for pp, d in local if pp is None or self.under(pv.value, pp)] + before
+                    layers = [d for pp, d in local if pp is None or self.under(pv.value, pp)]
+                    layers += self.preceding_handlers(self.ev.routers[stack[-1]], e, pv.value, method, descendant=True)
+                    layers.sort(key=lambda d: d.get('dispatch_order', (0, 0)))
+                    mws = inherited + layers + before
+                    if e['conditions']:
+                        mws = mws + [dict(self.describe(e['node'], Unknown('conditional route mount'), e['ctx']),
+                                          auth_registration_unresolved=True, auth_only_gap=True)]
                     if self.ir is not None: self.ir.route_handler(stack[-1], v.router, e, pv.value, service)
                     def f2(raw, verb, rx=rx, outer=filt):
                         if outer is not None and not outer(raw, verb): return False
@@ -420,6 +485,54 @@ class ExpressBuilder:
         self._err_cache[router.key] = out
         return out
 
+    def auth_error_context(self, inherited, registrations):
+        """All possible error handlers on this mount chain, or None for an unread layer."""
+        closed = inherited.handlers is not None
+        handlers = list(inherited.handlers or ())
+        uncertain = set(inherited.uncertain_wrappers)
+
+        def collect(value, depth, untrusted):
+            value = self.ev.deref(value)
+            if isinstance(value, ArrV):
+                if depth >= 6:
+                    return False
+                untrusted = untrusted or not value.complete or getattr(value, 'membership_mutated', False)
+                known = not untrusted
+                for item in value.items:
+                    if not collect(item, depth + 1, untrusted):
+                        known = False
+                return known
+            if untrusted:
+                if isinstance(value, FuncV):
+                    uncertain.add((value.file.rel, value.node.id))
+                return False
+            if isinstance(value, FuncV):
+                params = param_patterns(value.node)
+                # Express tests Function.length, which stops at the first default or rest.
+                arity = next((i for i, pattern, _, default, _ in params if default is not None
+                              or pattern is not None and pattern.type == 'rest_pattern'), len(params))
+                if value.is_bound and arity >= 4:
+                    return False
+                if arity == 4:
+                    handlers.append(value)
+                return True
+            if isinstance(value, RouterV) or isinstance(value, Const) and isinstance(value.value, str):
+                return True
+            if isinstance(value, CallV) and isinstance(value.callee, ExtV):
+                return (value.callee.module, value.callee.path) in {
+                    ('express', ('json',)), ('express', ('urlencoded',)), ('express', ('raw',)),
+                    ('express', ('text',)), ('express', ('static',)), ('cors', ()),
+                    ('passport', ('initialize',)), ('passport', ('authenticate',)),
+                }
+            return False
+
+        from .passport_strategies import reassigned_binding
+        for event in registrations:
+            for node, value in event['args']:
+                if not collect(value, 0, reassigned_binding(self.ev, node, event['ctx'])):
+                    closed = False
+        return AuthRegistrationContext(tuple(handlers) if closed else None, frozenset(uncertain))
+
     def error_handler_info(self, fv, e):
         facts = HandlerFacts()
         frame = Frame(fv.file, fv.node, Ctx(fv.file, dict(fv.env), fv.this, 1))
@@ -453,7 +566,8 @@ class ExpressBuilder:
         f = ctx.file
         v = self.ev.deref(v) if isinstance(v, ModuleV) else v
         label = text(node, f.src)[:120] if node is not None else '?'
-        d = {'name': re.sub(r'\s+', ' ', label), 'kind': 'other', 'values': [], 'evidence': f.evidence(node, 'route-middleware') if node is not None else None}
+        d = {'name': re.sub(r'\s+', ' ', label), 'kind': 'other', 'values': [], 'value': v,
+             'evidence': f.evidence(node, 'route-middleware') if node is not None else None}
         if isinstance(v, FuncV) and len(param_patterns(v.node)) == 4:
             d['error_handler'] = True
             return d
@@ -502,7 +616,9 @@ class ExpressBuilder:
                 registrations = self.ev.passport_strategies
                 explicit = self.ev.ev(args[0], v.ctx) if args else None
                 choices = explicit.items if isinstance(explicit, ArrV) and explicit.complete else [explicit]
-                if (choices and (scope, None) not in registrations
+                observed = self.ev.passport_registrations.get(v.callee.package, {})
+                if (choices and (scope, None) not in registrations and None not in observed
+                        and all(isinstance(item, Const) and len(observed.get(item.value, {})) == 1 for item in choices)
                         and all(isinstance(item, Const) and isinstance(item.value, str)
                                 and registrations.get((scope, item.value), {None}) <= FEDERATED_STRATEGIES.keys()
                                 for item in choices)):
@@ -750,6 +866,74 @@ class ExpressBuilder:
             stack.extend(n.named_children)
         return None
 
+    def preceding_handlers(self, router, event, raw, method, *, descendant=False):
+        """Include matching dispatch layers and router-local param callbacks in the access proof."""
+        descriptors = []
+        before = True
+        for order, prior in enumerate(router.events):
+            if prior is event:
+                before = False
+                continue
+            if prior['kind'] == 'param':
+                names = {text_name for value in prior['paths'] if isinstance(value, Const)
+                         and isinstance((text_name := value.value), str)}
+                params = set(re.findall(r':([A-Za-z_$][\w$]*)', raw))
+                if names and len(names) == len(prior['paths']) and names.isdisjoint(params):
+                    continue
+                uncertain = len(names) != len(prior['paths'])
+            elif before and prior['kind'] == 'route' and (descendant or prior['method'] in (method, 'all', None)):
+                count = None if descendant else required_segments(raw)
+                if count is not None and prior['paths'] and all(
+                        isinstance(value, Const) and isinstance(value.value, str)
+                        and (length := required_segments(value.value)) is not None and length != count
+                        for value in prior['paths']):
+                    continue
+                uncertain = prior['method'] is None or descendant and prior['method'] != 'all'
+                matches = False
+                for value in prior['paths']:
+                    pattern = pattern_regex(value.value) if isinstance(value, Const) and isinstance(value.value, str) else None
+                    if pattern is None:
+                        uncertain = True
+                    else:
+                        candidate = re.sub(r':([A-Za-z_$][\w$]*)(\([^)]*\))?\??', 'x', raw)
+                        matches |= pattern.fullmatch(candidate) is not None
+                        universal = value.value in {'*', '/*'} or value.value.endswith('*') and raw.startswith(value.value[:-1])
+                        if (':' in raw or descendant) and value.value != raw and not universal:
+                            base = re.split(r'[:*({]', value.value, maxsplit=1)[0]
+                            target = re.split(r'[:*({]', raw, maxsplit=1)[0]
+                            uncertain |= base.startswith(target) or target.startswith(base)
+                if not matches and not uncertain:
+                    continue
+            else:
+                continue
+            gap = self.registration_gap(prior)
+            if gap:
+                descriptors.append(dict(gap, dispatch_order=(order, -1)))
+            prior_items = self.flat_args(prior['args'], prior['file'])
+            if prior['kind'] == 'route' and any(isinstance(value, FuncV) and len(param_patterns(value.node)) == 4
+                                               for _, value in prior_items):
+                uncertain = True
+            for node, value in prior_items:
+                if isinstance(value, RouterV):
+                    uncertain = True  # Its dispatch path is not proven by this route's source functions.
+                descriptor = self.describe(node, value, prior['ctx'])
+                if descriptor is None:
+                    continue
+                if descriptor.get('error_handler') and prior['kind'] != 'param':
+                    continue
+                descriptor = dict(descriptor, dispatch_order=(order, 0))
+                if prior['kind'] == 'param' and isinstance(value, FuncV):
+                    descriptor.update(func=value, kind='authentication' if AUTH_READ.search(text(value.node, value.file.src)) else 'other',
+                                      basis='source', error_handler=False)
+                    descriptor['auth_param_names'] = names & params
+                    param_order = [name for name in re.findall(r':([A-Za-z_$][\w$]*)', raw) if name in names]
+                    descriptor['dispatch_order'] = (router.events.index(event), -1, min(
+                        (raw.index(':' + name) for name in param_order), default=0), order)
+                if uncertain or prior['conditions'] or descriptor.get('special'):
+                    descriptor['auth_registration_unresolved'] = True
+                descriptors.append(descriptor)
+        return descriptors
+
     def route_ops(self, router, e, prefix, inherited, local, errs, service, note, filt=None):
         f = e['file']
         ctx = e['ctx']
@@ -797,7 +981,11 @@ class ExpressBuilder:
                 self.diagnostics.append({'code': code, 'file': f.rel, 'line': line_of(e['node']), 'service': service, 'path': raw,
                                          'message': msg + ' (' + method.upper() + ' ' + raw + '); not listed as an API operation.'})
                 continue
-            mws = list(inherited) + [d for pp, d in local if pp is None or self.under(raw_rel if raw_rel.startswith('/') else '/' + raw_rel, pp)]
+            layers = [d for pp, d in local if pp is None or self.under(raw_rel if raw_rel.startswith('/') else '/' + raw_rel, pp)]
+            layers += self.preceding_handlers(router, e, raw_rel, method)
+            layers.sort(key=lambda d: d.get('dispatch_order', (0, 0)))
+            gap = self.registration_gap(e)
+            mws = list(inherited) + layers + ([gap] if gap else [])
             for n, v in mw_items:
                 d = self.describe(n, v, ctx)
                 if d is not None and not d.get('special') and not d.get('error_handler'): mws.append(dict(d, scope='route'))
@@ -812,7 +1000,8 @@ class ExpressBuilder:
                     seen.add(vpath)
                     dropped = gdropped + dropped
                     op = self.operation(service, verb, vpath, raw, gpatterns, vopt, gwildcard if not dropped or gwildcard and
-                                        '{' + str(gwildcard.get('parameter')) + '}' in vpath else None, e, hnode, hval, wrappers, mws, errs, note, router)
+                                        '{' + str(gwildcard.get('parameter')) + '}' in vpath else None, e, hnode, hval, wrappers, [d for d in mws if not d.get('auth_param_names')
+                                            or d['auth_param_names'] - set(dropped)], errs, note, router)
                     if dropped:
                         op['diagnostics'].append({'code': 'OPTIONAL_SEGMENT_VARIANT', 'message': 'Path variant without optional segment(s) ' +
                                                   ', '.join(':' + d + '?' for d in dropped) + ' of ' + raw + '.'})
@@ -894,6 +1083,8 @@ class ExpressBuilder:
         if not op.get('tags'): op['tags'], op['tag_origin'] = ['default'], 'fallback'
         op.setdefault('access', {'authentication_declared': False, 'authorization_declared': False, 'rate_limited': False, 'requirements': [],
                                  'wrappers': [], 'basis': 'Access analysis did not complete for this operation.'})
+        op.setdefault('auth_evidence', {'mode': 'unknown', 'conditions': ['express_analysis_incomplete'],
+                                        'declarations': [], 'checks': []})
         return op
 
     def fill(self, op, e, hnode, hval, fv, mws, errs, path, verb, router):
@@ -908,13 +1099,22 @@ class ExpressBuilder:
         # middleware: request reads, validation, uploads, early responses
         for d in mws:
             self.apply_middleware(d, facts, op)
-        self.assemble(op, facts, path, verb, errs)
+        response_handlers, auth_errors = errs
+        if fv is not None and op.get('handler_wrappers'):
+            # handler_of can expose an argument without proving the registered factory invokes it.
+            auth_errors = AuthRegistrationContext(auth_errors.handlers, auth_errors.uncertain_wrappers | {(fv.file.rel, fv.node.id)})
+        self.assemble(op, facts, path, verb, response_handlers)
         self.required_upload(op, fv, facts)
         self.parser_media(op, mws, verb)
         self.documentation(op, fv, e, hnode)
         self.tags(op, fv, e, router)
+        from .express_auth import analyze, openapi_security
+        open_path = not e['conditions'] and not op.get('handler_wrappers') and not any(
+            d.get('auth_registration_unresolved') for d in mws)
+        op['auth_evidence'] = analyze(self, hval, mws, auth_errors, route=(op['method'], path), open_path=open_path)
+        op['openapi_security'] = openapi_security(self, hval, mws, op['auth_evidence'], auth_errors, open_path=open_path)
         self.access(op, mws, service, fv)
-        self.a.middleware_descs[op['id']] = (list(mws), list(errs))   # code-worker: privacy follows them too
+        self.a.middleware_descs[op['id']] = ([d for d in mws if not d.get('auth_only_gap')], list(response_handlers))   # code-worker: privacy follows them too
 
     # ---------- middleware effects ----------
     def apply_middleware(self, d, facts, op):
@@ -1374,6 +1574,7 @@ class ExpressBuilder:
             if kind in ('infrastructure', 'upload', None) and not d.get('scheme'): continue
             w = {'name': d['name'], 'kind': kind, 'values': d.get('values') or [], 'evidence': d.get('evidence'), 'scope': d.get('scope', 'router')}
             if d.get('optional'): w['optional'] = True
+            if 'authentication_mode' in d: w['authentication_mode'] = d['authentication_mode']
             if d.get('scheme'): w['scheme'] = d['scheme']
             if d.get('basis'): w['basis'] = d['basis']
             wrappers.append(w)
@@ -1393,14 +1594,6 @@ class ExpressBuilder:
                         'requirements': sorted(set(str(r) for r in reqs)), 'wrappers': wrappers,
                         'basis': 'Express middleware lists (route, router.use, app.use and mount chains) classified by name and, for '
                                  'source middleware, by the headers / cookies they read; not runtime enforcement proof.'}
-        login = [w for w in wrappers if w['kind'] == 'federated_login']
-        handler_checks_auth = handler and AUTH_READ.search(text(handler.node, handler.file.src))
-        if login and not handler_checks_auth and all(w['kind'] in {'federated_login', 'validation', 'rate_limit'} for w in wrappers):
-            op['auth_evidence'] = {
-                'mode': 'anonymous', 'conditions': ['federated_login'],
-                'declarations': [{'name': w['name'], 'values': w['values'],
-                                  'source': {k: w['evidence'][k] for k in ('file', 'line')}}
-                                 for w in login if w.get('evidence')], 'checks': []}
         schemes = [s for s in schemes if s]
         if authn and schemes: op['security_requirements'] = sorted(set(schemes))
 
