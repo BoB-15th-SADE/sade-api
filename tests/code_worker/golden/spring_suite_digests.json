@@ -72,13 +72,13 @@
   "scan:002398585911ef3b4e70e1b0ffe41ecd969c82efd800d3a775bd13d464ac6df8"
  ],
  "tests/code_worker/test_call_resolution_source.py::test_array_methods_on_what_a_model_query_gave_back_are_not_database_calls": [
-  "scan:f2c3cbb11b5e3dcc35464dcefb8d54f974edc658bec09d43ac5efe6c7ab548d9"
+  "scan:3bf40b11a71e407c86dc1830602b60f3ddb09e40dd0c42964f90f72d0819a29b"
  ],
  "tests/code_worker/test_call_resolution_source.py::test_inherited_and_default_methods_are_found_on_the_receiver": [
   "scan:862b0b3e023a1daaea6683e696d5d4100b5544b802367bc1708fb3cd88273e43"
  ],
  "tests/code_worker/test_call_resolution_source.py::test_node_framework_parameters_count_as_library_calls": [
-  "scan:5fd23fafe68b7777a6467a659be0c4c8c9fee3355f3d7ba0df138a971cc61052"
+  "scan:576682e8810bbc54cd04fab0d6c63e409e8ae9db277592a6a59c3e46f45f8825"
  ],
  "tests/code_worker/test_call_resolution_source.py::test_privacy_follows_every_implementation": [
   "scan:72004cd14a02ec90b545a588adc39dc406cd019b1ebbd343024c45d2bdd468bf"
@@ -415,18 +415,18 @@
   "scan:5e89cc4098b7ab4da950c598e62981a832a3e395fa94a1243229bef0abc72169"
  ],
  "tests/code_worker/test_generic_evidence.py::test_generic_evidence_links_non_jvm_build_and_observation_by_digest_and_id": [
-  "scan:daacd6801debdecdbbe947e0c1135ec8d36aa679b34592cc4877b84e8090fd07",
-  "scan:0a3b705f055c72b7a88d4829f1049d2de74e1942c256ecb94a14f664d5416a52"
+  "scan:62af51fc1bf9c1497b11f55d0740babd8cf3b0285454ae2d1f0817843ee8ca1a",
+  "scan:ed11fd37cae84f456754101615745eb7105955014241c6a14e7f77d8460b6942"
  ],
  "tests/code_worker/test_ir_legacy_removal_parity.py::test_a_host_two_services_answer_to_stays_at_its_address_in_every_language[no-compose]": [
-  "scan:60274096d3232dc0de2a6dbde5401d59ee5748326c94a9f6b11cccc0b3db2415"
+  "scan:c0132bc5fb8e03b72dd8108b63ed84a5089dca4899e1a14cbf454b895ce00868"
  ],
  "tests/code_worker/test_ir_legacy_removal_parity.py::test_a_host_two_services_answer_to_stays_at_its_address_in_every_language[node-php]": [
-  "scan:9ba0a8139a7e33ea698c2528c7d22afa028fcbb85e12f3762d8bd7fdf7b665fa"
+  "scan:2b4cb6dfadafe272141147ba60d5cd0ed0b0271468c817b9f8c03d0311105d07"
  ],
  "tests/code_worker/test_ir_legacy_removal_parity.py::test_a_host_two_services_answer_to_stays_at_its_address_in_every_language[spring-node-php]": [
   "analyze:04c89d1af6807e7200588c01ed133c331d845b84b61fd68460844171526f05a1",
-  "scan:5ebe2391e6bb3a58815e47b7660b5bd525f360bcbd453bb32614238d5104dd73"
+  "scan:92f41dedf175b112026eb2cf199a8cb25a814b1a87c226cd26de695d7def5252"
  ],
  "tests/code_worker/test_ir_legacy_removal_parity.py::test_a_spring_only_scan_links_every_call_as_the_old_spring_linker_did": [
   "scan:9f98ddcf4813a559afc1c1a354b13a2f549d9212d5a66336f50441ebaf299fe5"
@@ -445,7 +445,7 @@
  ],
  "tests/code_worker/test_ir_legacy_removal_parity.py::test_target_api_unresolved_keeps_its_place_among_the_issues": [
   "analyze:9889f1f3d096c3ae6ca9cea81c47c3a10dec61abe5bbfb193897d0359676cf25",
-  "scan:3e89d1d89ea7d4ad4690ff62d14291ec9994c5ac1a31fe60e4e483e8ca4b26c0"
+  "scan:34a5eec45256d1c5256291b93816631f23bdacf825fc0b25e0f4088acd0409fb"
  ],
  "tests/code_worker/test_java_call_evidence.py::test_declared_field_injection_uses_literal_qualifier_and_primary": [
   "scan:a3b85ce2eb67b3dc3feeb5f418dfc29d4b4ec428a38b9e5747c7e3f3e4569693"
@@ -1315,7 +1315,7 @@
  ],
  "tests/code_worker/test_kotlin_spring.py::test_kotlin_controller_survives_when_node_backend_is_detected": [
   "analyze:c274ad1ab0f02a166bd43d3904a17177c5127c8f33bf35598f2e2611af3ceeba",
-  "scan:14a0d2f48ad6381db2875beb906c5aed3c6925111896b30a0c1b3e4d09b204fe"
+  "scan:3fa43db9fd3cb574b7d78edb96c6b05c1cce5540f07f2738a533696024a4c844"
  ],
  "tests/code_worker/test_kotlin_spring.py::test_kotlin_jdbc_template_reports_sql": [
   "scan:d5411e3b7873dae24703468647cdc930b5ad516166920d3a0d25529f3e38d6a5"
@@ -2080,13 +2080,13 @@
   "scan:8948df8c197b9c009472264642889a63dedde54f34fa184ac6fa49f63cdb0892"
  ],
  "tests/code_worker/test_library_models.py::test_node_collections_base64_and_function_references": [
-  "scan:44277a3e39c0545b142fe13db484f632cee9d9df36d4d6632c3e1506bb033c6b"
+  "scan:93a0671436f1c301b8df60a8e8c797bf7f30bbbcc738318242ced9bf20353b77"
  ],
  "tests/code_worker/test_library_models.py::test_node_marks_a_part_of_the_value_fragment_too": [
-  "scan:c38bc9034ee1f09e6919f1b17b11c635b9e399b36bd0a1e139831e4bd1a09a37"
+  "scan:918cd48f89042891839e237e479a02c2f769318ecc242f8fc7e94c602f3732de"
  ],
  "tests/code_worker/test_library_models.py::test_node_split_replace_and_match_may_leave_the_whole_value": [
-  "scan:22a603fd7d730af8591bf32b83e3c8a755b56f1128ae5137ae077f38c3d3c599"
+  "scan:5a122f2951b2b37e7fb9da0211933c4c414a5a246ac8c23a272b95c375a8af69"
  ],
  "tests/code_worker/test_mybatis_access.py::test_annotated_mapper_call_reached_through_service": [
   "scan:f7562fa22ca5a2a04be8e4e40fc40507219498bbf9805c64c7e52e911213f7ee"
@@ -2248,28 +2248,28 @@
   "scan:20361e25fdbf67f734dd998d36bf5378317c683be5a47999e86aae54cd05649b"
  ],
  "tests/code_worker/test_nginx_container_paths.py::test_a_block_only_virtual_host_keeps_its_own_decision": [
-  "scan:1344b14f82dc2961765f02a90e8269bc581df9c1afc077ccfbd1a62550a365a2"
+  "scan:792523fccb697a2599f616198d309b82f658666a4db86170c2175bec5de81838"
  ],
  "tests/code_worker/test_nginx_container_paths.py::test_a_more_specific_proxy_overrides_the_broad_forwarding_decision": [
-  "scan:7c590b6ec008a47d9e70558abe1994ced109086400c02c29eca0d50e908e4c88"
+  "scan:1794426bb3148c6024bb06c9879ce68cd3095797a19d9ad5160401896521b375"
  ],
  "tests/code_worker/test_nginx_container_paths.py::test_a_template_the_official_image_renders_from_a_mounted_folder": [
-  "scan:39b8d85de7ac0b45691deba73f7f208691cc37567f5a52d20f0ca404965816df"
+  "scan:eb12061e47dd6cc7d31c59196131791d556702914338d76c10a87a59000b64f1"
  ],
  "tests/code_worker/test_nginx_container_paths.py::test_an_upstream_of_several_instances_of_one_service_built_by_a_shared_dockerfile": [
-  "scan:1acdecdfebf46993ef095fc5217e974fbbb820eb2a8da1db39dba025bbcca6f7"
+  "scan:7165e1d239f59bb5d65efa5a99f64e37416f1b9b177474c2c012922e7b4033ae"
  ],
  "tests/code_worker/test_nginx_container_paths.py::test_copied_templates_with_container_path_includes_and_a_set_variable": [
-  "scan:e40432bd5e9e91d9b0e0b11bc74fa795e39c7b85b24af1816f7d61ae9fb7a6c7"
+  "scan:cb78677b7cc28f3408ecc56ae1dab98010a26dcaa49384069daf75e7f8203e0b"
  ],
  "tests/code_worker/test_nginx_container_paths.py::test_glob_includes_upstreams_in_another_file_and_an_include_that_is_not_in_the_repository": [
-  "scan:cdbe9338f8769d8a1406f439c6e9fc2653b158d0261a706c102c6949c210f623"
+  "scan:3c47ae1785765f46d7ce186ec5adc2291231a2ddf85345adc86aab46a60dc638"
  ],
  "tests/code_worker/test_nginx_container_paths.py::test_host_independent_entry_and_access_controls": [
-  "scan:14f2f13f97b41c0ca1aab24ba0e3584069b6844f1b925201f1277df092bb9a0b"
+  "scan:dfb0c4a5c0e42c010e3d754274819ac3262b6498f81cd4dcba8c61878568c35b"
  ],
  "tests/code_worker/test_nginx_container_paths.py::test_host_specific_block_and_forward_remain_separate": [
-  "scan:197260f16e666916f9ec87e6543bc4d3822f05b26f596755e7e6dffd730ed5f8"
+  "scan:d8bb67a61f6ea30c96dba403ed664faa4d5b2da5ae4297a8ee6a8c0c6a4d6b97"
  ],
  "tests/code_worker/test_node_compiler_flow.py::test_compiler_fills_only_the_verified_source_call": [
   "scan:d79dcbcc912d18121ff73d7c6d3738b953ee8504e5f775108e36d7718c740b1e",
@@ -2346,7 +2346,7 @@
   "scan:0e7348ffaf617e30df32eba87332c45d5aa951ccaedffc96e06032b3285af991"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[express]": [
-  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
+  "scan:03b255588891b822709a0e87e8b6256bf734efd5b6270d6a4ce74c0a98c78509"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[fastify_factories]": [
   "scan:0b2cf6674b5d1d1b6dd4ae90a7a7dd138e9527c671e7a9e860d945ac0041fa2b"
@@ -2368,16 +2368,16 @@
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[mixed]": [
   "analyze:41bdc41bed8ce417d33b3d9c558fa16c3a34eb4f023933bcbd7dff6e2cc312bd",
-  "scan:33bc5c6ef3880ac8891569c4d8ccd1fe16c4b05eda72aeaeb5a62cfe33609527"
+  "scan:216ab548af4ba179eab0420329ed58cba639f33f256a9d1148cebcd21fac30b1"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[nest]": [
   "scan:3e1005f877a68143d2f88e390dc6f896e729253e90399d7471a4d893d3657298"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[no_response]": [
-  "scan:5b67028f6092bd01ee61a409fbd95ebad3ae8988b1eb1478f315e10fe9ff4822"
+  "scan:c08a8766ffabd0249d33ed6bbbcbac39dcb584a821e106fb3047f35720e8c17b"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[privacy_express]": [
-  "scan:b86a9f6e63b7bbe18401770f2144d00567b5a48e2dba615e47a48218ad87ceb9"
+  "scan:b1c6cccc5c8c33a3cd339b557794b32b9ef110d5f6eaf327122a8f944694a2cf"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_are_accepted_by_the_sensitive_classification_input_check[privacy_nest]": [
   "scan:d858dc76155cb277f9804675f7126dd7f55761acb82e64bf19eae318d1b66b7a"
@@ -2386,7 +2386,7 @@
   "scan:fa17270d9e8ad1c027d040ca1078993261d17f9e760ab29eecdbc88362a55b20"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[express]": [
-  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
+  "scan:03b255588891b822709a0e87e8b6256bf734efd5b6270d6a4ce74c0a98c78509"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[fastify_factories]": [
   "scan:0b2cf6674b5d1d1b6dd4ae90a7a7dd138e9527c671e7a9e860d945ac0041fa2b"
@@ -2408,16 +2408,16 @@
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[mixed]": [
   "analyze:41bdc41bed8ce417d33b3d9c558fa16c3a34eb4f023933bcbd7dff6e2cc312bd",
-  "scan:33bc5c6ef3880ac8891569c4d8ccd1fe16c4b05eda72aeaeb5a62cfe33609527"
+  "scan:216ab548af4ba179eab0420329ed58cba639f33f256a9d1148cebcd21fac30b1"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[nest]": [
   "scan:3e1005f877a68143d2f88e390dc6f896e729253e90399d7471a4d893d3657298"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[no_response]": [
-  "scan:5b67028f6092bd01ee61a409fbd95ebad3ae8988b1eb1478f315e10fe9ff4822"
+  "scan:c08a8766ffabd0249d33ed6bbbcbac39dcb584a821e106fb3047f35720e8c17b"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[privacy_express]": [
-  "scan:b86a9f6e63b7bbe18401770f2144d00567b5a48e2dba615e47a48218ad87ceb9"
+  "scan:b1c6cccc5c8c33a3cd339b557794b32b9ef110d5f6eaf327122a8f944694a2cf"
  ],
  "tests/code_worker/test_node_contracts.py::test_node_artifacts_pass_the_json_schema_contracts[privacy_nest]": [
   "scan:d858dc76155cb277f9804675f7126dd7f55761acb82e64bf19eae318d1b66b7a"
@@ -2426,40 +2426,40 @@
   "scan:fa17270d9e8ad1c027d040ca1078993261d17f9e760ab29eecdbc88362a55b20"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_cd_facts_join_only_the_exact_scoped_connection[5433-resolved]": [
-  "scan:9a50feb946226cb7f3b8396c1bf9d5c75708cae12e6e2c7b157a3bd4daf588f7"
+  "scan:fc2187ff8b64ede45b7000716f71c4d6cec071cb57557369ad8ea652185147ac"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_cd_facts_join_only_the_exact_scoped_connection[None-candidate]": [
-  "scan:ee96efc281a29d58394e84ae6a907e98734674aff8c3f47ca8c04bd2dedaa14f"
+  "scan:f94a8b2bae6c2ea6e041e578cb58efa37557268b8ed8dde2eded06d66bac091d"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_cd_mismatch_or_conflicting_report_does_not_promote[committed]": [
-  "scan:4b227cc60ba0a028be9fbd45c3f1356fd40d4fa94c24c1af55a540e5a36e055b"
+  "scan:5d933b278808c294acae1561570717321eacfa392b0b2da35eb81932c09dbc47"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_cd_mismatch_or_conflicting_report_does_not_promote[conflict]": [
-  "scan:4b227cc60ba0a028be9fbd45c3f1356fd40d4fa94c24c1af55a540e5a36e055b"
+  "scan:5d933b278808c294acae1561570717321eacfa392b0b2da35eb81932c09dbc47"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_cd_mismatch_or_conflicting_report_does_not_promote[connection]": [
-  "scan:4b227cc60ba0a028be9fbd45c3f1356fd40d4fa94c24c1af55a540e5a36e055b"
+  "scan:5d933b278808c294acae1561570717321eacfa392b0b2da35eb81932c09dbc47"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_cd_mismatch_or_conflicting_report_does_not_promote[environment]": [
-  "scan:4b227cc60ba0a028be9fbd45c3f1356fd40d4fa94c24c1af55a540e5a36e055b"
+  "scan:5d933b278808c294acae1561570717321eacfa392b0b2da35eb81932c09dbc47"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_cd_mismatch_or_conflicting_report_does_not_promote[revision]": [
-  "scan:4b227cc60ba0a028be9fbd45c3f1356fd40d4fa94c24c1af55a540e5a36e055b"
+  "scan:5d933b278808c294acae1561570717321eacfa392b0b2da35eb81932c09dbc47"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_cd_mismatch_or_conflicting_report_does_not_promote[service]": [
-  "scan:4b227cc60ba0a028be9fbd45c3f1356fd40d4fa94c24c1af55a540e5a36e055b"
+  "scan:5d933b278808c294acae1561570717321eacfa392b0b2da35eb81932c09dbc47"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_cd_mismatch_or_conflicting_report_does_not_promote[version]": [
-  "scan:4b227cc60ba0a028be9fbd45c3f1356fd40d4fa94c24c1af55a540e5a36e055b"
+  "scan:5d933b278808c294acae1561570717321eacfa392b0b2da35eb81932c09dbc47"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_datasource_follows_object_and_parameter_from_compose": [
-  "scan:7a83e4a2bf470b239f6e98da521876b19e6164d2917d06508638fae4f65ce30a"
+  "scan:6941d69277e3bdb9ed26a51e174ec1c524524bb90c076283d6b0b77c81929243"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_distinct_clients_keep_connection_identity": [
-  "scan:cbb6667b892a34d2532995a5341f9a91ff81e12a4325d76cbb3805344fa21086"
+  "scan:e47451b42549b7f2ce2dd998f6b60428ca52ff7c582653c6edcffcbe25ff217f"
  ],
  "tests/code_worker/test_node_database_deployment.py::test_dynamic_postgres_import_and_forwarded_options_feed_the_drizzle_client": [
-  "scan:7779617986b9f746220fe471640de3dbde84b3c4ac55ec8f0292585f5f40c018"
+  "scan:806931bbd66131c6648583e162d2fe804a10dd32e0892858648eec9e5e049632"
  ],
  "tests/code_worker/test_node_database_kind.py::test_a_write_inside_a_drizzle_transaction_gets_the_package_s_one_kind": [
   "scan:281c0a152a84311b56a5dd750e0cc8df7d48388cdb807ae4d38ccc4504761024",
@@ -2478,10 +2478,1606 @@
   "scan:7cb1c911419f23fed6d7f5b0937f4c99c48e429b5eeba112c0dec585df260fc0"
  ],
  "tests/code_worker/test_node_dependency_sources.py::test_github_pinned_route_data_joins_the_application_without_scanning_a_second_app": [
-  "scan:47332d7509f8e7e81ec571b27c13c083cb8a56bbb5f6a71d02c0c1d6593a2764"
+  "scan:176dbc5327ccda057c43c2f34970ebe828984b9f072cc2aa969351ff6329e2fc"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_earlier_middleware_can_answer_before_a_later_authentication_gate[res.json({ok:true})]": [
+  "scan:9b9528abd5a415087e58ee156b8ee0a857912c180bff1d86311eacac66cc93b7"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_earlier_middleware_can_answer_before_a_later_authentication_gate[respond(req,res)]": [
+  "scan:4c1f552f609fe6af79be9ff06158f545618461da2489364be916e480ff3ff7e1"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_follows_a_returned_source_guard_and_keeps_unread_helpers_unknown": [
+  "scan:963121b2c58258fc435eec706eeb6ebf1bd752b6c3e3534925e2687c81b0aa7a"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_mounts_keep_auth_evidence_scoped_to_their_routes": [
+  "scan:80e8a537867bb13dff84e62e4508430e7044db3b7714c69d1c8053fed7f99b20"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[--anonymous]": [
+  "scan:dee0c8ce2aab24376c179a691fbf448278a6d4d635fa8036bbc428b75170ac01"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[-express.json({verify(req,res,buf){if(!req.headers.authorization) throw Error('missing');}}),-unknown]": [
+  "scan:7569876847108a9fbcd519c440da5f52b654e0467bb62891be0e98bb4b666ad2"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[const cors=require('cors');-cors((req,done)=>done(null,{})),-unknown]": [
+  "scan:f9ed199ba01aea4d5461446e44577fd870053997bcbdbe365b3ae15724ba67ae"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[const other=require('other-middleware');-other(),-unknown]": [
+  "scan:5c3a598d4c23745293fb97869a023625a4d4abf66de976185698ce47b54d3a93"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[const passport=require('passport');-passport.authenticate('jwt'),-required]": [
+  "scan:430ac84f36e5fc49006a13d6e597f5b24ba6010434790002213f0fb34f5fa19c"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[const passport=require('passport');-passport.authenticate('jwt', (err,user)=>{}),-unknown]": [
+  "scan:d94c1ee3817526b68fa57f5a4bdae2ded39ec620ad779d17a3bdff8ce631e75b"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[const passport=require('passport');-passport.authenticate(['jwt','anonymous']),-optional]": [
+  "scan:32774d1944b48afa96861e8fb1e6638b72114cbd1984c24a1e176846beba799e"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[const passport=require('passport');-passport.initialize(),-anonymous]": [
+  "scan:6893aa8fa4e77aad86c67f61c23bbf5b6ad73a3f4603b906c37d59778245fe66"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[const {expressjwt: jwt} = require('express-jwt'); const options={credentialsRequired:false};-jwt(options),-optional]": [
+  "scan:4d94f8f8fc3e5f737507e605c7eb9a53a45b2eef5c0d4943e54cfb0ea8ccdd9c"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[const {expressjwt: jwt} = require('express-jwt');-jwt({algorithms:['HS256']}),-required]": [
+  "scan:48fe7b90552a4cb12d3f59cf1bd54bb90a8af03af0f3cbaedc7956085c234d95"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[const {expressjwt: jwt} = require('express-jwt');-jwt({credentialsRequired:false}),-optional]": [
+  "scan:48f41f87cbb7d05ea3b6d12c20f326ef2864d6c81c4ef98244fd4529d8e83ce0"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[const {expressjwt: jwt} = require('express-jwt');-jwt({credentialsRequired:runtimeFlag}),-unknown]": [
+  "scan:3a174f44652e240ba5bf4c6e139979d5cf4619b6128724fab1eebeefbe3a776d"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_records_library_and_source_auth_modes[function requireAdmin(req,res,next) { next(); }-requireAdmin,-anonymous]": [
+  "scan:0be8ecf74f4f0ebbd68cbe5a47d098f709a9f60f7634711f10202cfc5f66f03b"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[const done=next; done(); if (!req.headers.authorization) return res.status(401).end();-unknown]": [
+  "scan:87d9ae558b5c101340bd2fd2b2de79ff516cef66d8ea085e4aff74ab924d24ec"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[const token=req.headers.authorization; next();-optional]": [
+  "scan:0a82ea1e3529414386ed793572fabe697d2d1cb81e5b520a8d2a0016a1f472e5"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[const token=req.headers['authorization']; if (!token) return res.sendStatus(401); next();-required]": [
+  "scan:2d250baebd880fad7fd11ec4f4ed24f192802e6e645aecc0db9389ef65f624d4"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[function forward(req,res,next){next();} forward(req,res,next); if (!req.headers.authorization) return res.status(401).end();-unknown]": [
+  "scan:5db8d02f51b516d3cd850f291ec7f852bb04880fa9f672d83c02772b85f34948"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[if (!req.get('Authorization')) return res.status(403).json({error:'missing'}); next();-required]": [
+  "scan:65f0460de37be36b0e4770f31d3a1cbdbf327f6da3218efd40486c9fc9a80693"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[if (!req.headers.authorization) return res.status(401).end(); next();-required]": [
+  "scan:1f63c8e12b5cb9854b57383b5b076aaebe2b55ecaeb3871c932c5264600569b1"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[if (!req.headers.authorization) return res.status(401); next();-unknown]": [
+  "scan:c40121b44ed33c4a466c0abe9e52c3d0feab2b58f73922a757466df464b21985"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[if (!req.headers.authorization) { const done=next; done(); return res.sendStatus(401); } next();-unknown]": [
+  "scan:15d2717a40bf60dbf16ae7e9a5ebd213fad20e4e55587807e8441f6d5281a2e0"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[if (!req.headers.authorization) { next(); return res.status(401).end(); } next();-unknown]": [
+  "scan:b66cecfc6eb2e69ee4ab901ff1b2b29212d151c716d73d6ed5c9859df9d17383"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[if (!req.headers.authorization) { res.status(401).end(); return; } next();-required]": [
+  "scan:6b6ad3e402ad492d71e4876c187812643603141aa2129e7eb14b1328caaf9368"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[if (!req.session.user) return res.status(401).end(); next();-required]": [
+  "scan:d7aebc9df12934ce6b5c8a54a1b7613177ebef8dcfdd57a3c33f8c14b985f0e1"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[if (enabled) { if (!req.headers.authorization) return res.status(401).end(); } next();-unknown]": [
+  "scan:f67b2a171436878295640fd2dfded1d8317fd2750ad767ef4a0c4b64b6926408"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[if (preview) return next(); if (!req.headers.authorization) return res.status(401).end(); next();-unknown]": [
+  "scan:7068d66ae9d2f1ebe32ad320e581df7166b83985f0ed2e20250202bee0ccbe89"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_express_source_guards_require_a_rejection_before_next[next(); if (!req.headers.authorization) return res.status(401).end();-unknown]": [
+  "scan:4f30a77827128888b89be5604f8ac7d6f4bde443deecf7e248061debf0da80cc"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_passport_anonymous_does_not_override_a_custom_callback_or_a_later_guard": [
+  "scan:ff652a8ac02302627de0ee1baa748ac9625312786815c6f07fd426f40ac18486"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_passport_anonymous_only_is_anonymous_in_inventory_and_openapi['anonymous']": [
+  "scan:455f53debc998f56b0ebabac4c8e67feab78c73bf17a0cd3b8ec441e988c3798"
+ ],
+ "tests/code_worker/test_node_express_auth.py::test_passport_anonymous_only_is_anonymous_in_inventory_and_openapi[['anonymous']]": [
+  "scan:ba548c0b0dda3926c58b16dc6a5844cd9a360ef2fdc1c8aeb49e53004c0da32f"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_closed_business_error_path_does_not_acquire_unknown_diagnostics": [
+  "scan:72dedfc0fab46fe8c6e8eaeeb7d8b4658b4749122447d5bc8844aab55e2efe47"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_known_policies_keep_existing_modes_and_conditions[-anonymous-conditions0]": [
+  "scan:7898cf1de4a502b56877421c938566c5b80631e0de4f7d36633ae66f1cc99edb"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_known_policies_keep_existing_modes_and_conditions[jwt({algorithms:['HS256']}),-required-conditions1]": [
+  "scan:81c744acabbb924e514129c1a8dab7a94a73f2d46761f71d0ea88f500d26bb3d"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_known_policies_keep_existing_modes_and_conditions[jwt({credentialsRequired:false}),-optional-conditions2]": [
+  "scan:c72f3039679969cddeb5cc8845bb8be7f03228ea0b34c877ebf785b5c7cd316d"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_repeated_unread_calls_do_not_duplicate_or_expose_source_values": [
+  "scan:40f35158625385a07e265977b8c7a6a1bd98579dc03747c61812337f60c103fb"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_unknown_conditions_identify_the_actual_unresolved_branch[if(!req.headers.authorization)return res.status(401);return res.json({ok:true});--reasons4]": [
+  "scan:64942e44c5739980e0839026af0664332e49f021c144352658bda481422e9188"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_unknown_conditions_identify_the_actual_unresolved_branch[req.get(runtimeHeader);return res.json({ok:true});--reasons5]": [
+  "scan:810f43d463d1ae0e1c87db472b624d96c0aa07f63b91c7821d7a88cfcfcabba6"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_unknown_conditions_identify_the_actual_unresolved_branch[return next(new Error(403));--reasons3]": [
+  "scan:efce0c938085e6538459b00b9b3785596b4f001936ed674d2221db7e3e252e5a"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_unknown_conditions_identify_the_actual_unresolved_branch[try{return res.json(await vendor.execute(req.body))}catch(error){next(error)}-const vendor=require('vendor');-reasons1]": [
+  "scan:a70e360a347d0c1808e8b855ad0c52abca98bca9a6c09fc0bb9dd4bac8c75ff0"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_unknown_conditions_identify_the_actual_unresolved_branch[try{return res.json(await work(req.body))}catch(error){next(error)}-const vendor=require('vendor');async function work(data){return vendor.execute(data)}-reasons2]": [
+  "scan:0543959ecb119ad3974105c3ac25644f7a8e43f3f431247622c41d098931f0da"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_unknown_conditions_identify_the_actual_unresolved_branch[unread(req);return res.json({ok:true});--reasons0]": [
+  "scan:83f5ab893b52d962a7e2da0979d09736003673cddc092dd1dd8d5c41c7939ef7"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_unknown_middleware_control_flow_keeps_its_distinct_reason[function early(req,res,next){res.json({ok:true});}app.get('/items',early,(req,res)=>res.json({ok:true}));-express_middleware_response_unresolved]": [
+  "scan:2f1afc8e17caa7121dd2f043d0a9b8c33a09986d40e023f2a946ad822ff8d679"
+ ],
+ "tests/code_worker/test_node_express_auth_diagnostics.py::test_unknown_middleware_control_flow_keeps_its_distinct_reason[function forward(req,res,next){next()}function gate(req,res,next){forward(req,res,next);if(!req.headers.authorization)return res.sendStatus(401);next()}app.get('/items',gate,(req,res)=>res.json({ok:true}));-express_helper_continuation_unresolved]": [
+  "scan:c49b78a53bcd8ab86ec3d65f064afaadb122c215fdee291892008907a163d9d4"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_deferred_assignment_or_redeclaration_invalidates_source_function[exports.disable=function(){hasUser=()=>true;}]": [
+  "scan:9459aa711f6e735cb2a27558b29e8853b13b4f25f5749309f3ca4af9dd9fcd40"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_deferred_assignment_or_redeclaration_invalidates_source_function[function hasUser(u){return true;}]": [
+  "scan:04deeea0ad0652e47f425ce88e786d86c3761c4518f77fcf41bcd32f9fc905a0"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_deferred_assignment_or_redeclaration_invalidates_source_function[setTimeout(()=>{hasUser=()=>true;},0)]": [
+  "scan:6922a988bcc7cdbb40e475e236ad2c153861779738d69f0dbbf7d0b3e64fe59a"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_explicitly_awaited_source_predicate_guards_login[next()-optional]": [
+  "scan:23ba881c9e6b062adfe1699837ef8177241abb3f773743f52ccae0360fffdcc0"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_explicitly_awaited_source_predicate_guards_login[res.sendStatus(401)-required]": [
+  "scan:51e73fe2132a0027dd7722c28743583dfc0fda914db9c5af10a9f103f40459b6"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_hoisted_or_shadowed_callback_names_cannot_prove_predicate_guards[const res=other;]": [
+  "scan:1ed6a0873641fb5e7085f9b37d7d3c628f4c8f7ba4d308e9b5e53450c5bb04f7"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_hoisted_or_shadowed_callback_names_cannot_prove_predicate_guards[function next(){}]": [
+  "scan:44e72bcc5eb00ff99eaf3771aaf4991ceed3c230efbb9f30ba780884c6398763"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_hoisted_or_shadowed_callback_names_cannot_prove_predicate_guards[if(false){var denied}]": [
+  "scan:3189d65ee6c255e239ab496bc7e3e3c8aaa8e25b60c8da6f91f1ac494f2cef7e"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_predicate_proof_requires_the_registered_source_wrapper[app.get('/items',gate.bind(null,{}),pass);]": [
+  "scan:b67afd922438b0bda976d321ba713f91e1880bebeeda123a8154281b9ff3b9e2"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_predicate_proof_requires_the_registered_source_wrapper[gate=pass; app.get('/items',gate,pass);]": [
+  "scan:67ace349b298d586cdbe64a773bdbc2d14d494fd1d2a3591040fc7a8e688cebd"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_reassigned_imported_predicate_stays_unknown": [
+  "scan:32abdd48f6fedde255e8a592eab8464f0e09e9af000902d74de3dc0829eb14cf"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_returned_predicate_uses_the_imported_helpers_source_and_argument_order": [
+  "scan:10baff1a6143f0d3ad278cefdd7eeed0f75b331bacebb1ff915fa5209b75e5db"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_unproven_predicate_stays_unknown[async function hasUser(u){audit(u);return !!u}-await hasUser(user)]": [
+  "scan:f9372cfed393e70c5f65e663b36bd640ab06d409e4389386109b33ff38e9dbf5"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_unproven_predicate_stays_unknown[async function hasUser(u){return !!u}-hasUser(user)]": [
+  "scan:ec1094580af193740c94dd44fd2bb4f826c48f0ddf841b77846461a0c0c340da"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_unproven_predicate_stays_unknown[async function hasUser(u){try{return await inspect(u)}catch{return true}}-await hasUser(user)]": [
+  "scan:7fd171f8b5c9d5c6fdbbee01eb6abd20289bc38212b4b1888b7937e3b5e97df0"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_unproven_predicate_stays_unknown[const hasUser=(u=>!!u).bind(null,true);-hasUser(user)]": [
+  "scan:ae9a91a0b4c3d64a9110265905d9b22f50068c28d98c6aeb9dff1a840c01de1a"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_unproven_predicate_stays_unknown[const hasUser=require('other-middleware');-await hasUser(user)]": [
+  "scan:6810087476e2e195f06ddae2aedd23ec9639d9c945bac1e1f8449b91d548a4c3"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_unproven_predicate_stays_unknown[const obj={hasUser:u=>!!u}; const hasUser=obj.hasUser;-hasUser(user)]": [
+  "scan:ea232d6a172b0bf1c4236902921dbdcd45b7c7874e2a20e3fc720a48a27083fa"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_unproven_predicate_stays_unknown[function hasUser(...u){return !!u}-hasUser(user)]": [
+  "scan:27f23e9bae02e3648ad48627a4c19d53791159d5584a669d7dfe36c36f7d95a1"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_unproven_predicate_stays_unknown[function hasUser(u){return !!u} hasUser=u=>true;-hasUser(user)]": [
+  "scan:0fc0eb4922d4c7d38025c918f8c6deab4e92317d6d3c900d36688589a57f4120"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_unproven_predicate_stays_unknown[function hasUser(u){return hasUser(u)}-hasUser(user)]": [
+  "scan:00b06a914862abc6b9d89a9a49b407da05230a2a2c9796f6d2e9286eeda8e5b6"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_unproven_predicate_stays_unknown[function hasUser(u=inspect()){return !!u}-hasUser(user)]": [
+  "scan:aee21a9892a2e274a85564551350e8d0df8e58403dac073724bfd31ea6b03587"
+ ],
+ "tests/code_worker/test_node_express_auth_helpers.py::test_unproven_predicate_stays_unknown[function* hasUser(u){return !!u}-hasUser(user)]": [
+  "scan:c25181d60d3d22321139a3333f8646dca8bb328a7bc3d7eaaa7a4df14acbc107"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[return next(new Error(403));-]": [
+  "scan:efce0c938085e6538459b00b9b3785596b4f001936ed674d2221db7e3e252e5a"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{fs.readFile('/fixture',vendor.authorize);return res.json({ok:true})}catch(error){next(error)}-const fs=require('node:fs');const vendor=require('vendor');]": [
+  "scan:a432e4f6e28917836c50bef85976521588f96ef8bda59befb9ea22d9299d023b"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{if(!req.headers.authorization)return res.sendStatus(401);return res.json({ok:true})}catch(error){next(error)}-]": [
+  "scan:03434f172d506a4ca67b26a0c969f8535132d8159bb61f303f1709043b8020bf"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{if(req.session.user)return res.json({ok:true})}catch(error){next(error)}-]": [
+  "scan:2633819234c1539db1b7cf628fb2c0895070d78bb1a8a18f83ec7312f36a2a29"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{jwt.verify(req.body.refreshToken,'fixture-key');return res.json({ok:true})}catch(error){next(error)}-const jwt=require('jsonwebtoken');]": [
+  "scan:2a8f0953b1f37295d9c49548e558d9ebe745ca94948901633c478d8345697b5c"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{new Vendor(req.body);return res.json({ok:true})}catch(error){next(error)}-const Vendor=require('vendor');]": [
+  "scan:7bb3cba1b420cb251af7f5d5f25ddd43cfeb3e5c25120430d7218c0625431fea"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.authorize(req.body)}catch(error){next(error)}-]": [
+  "scan:e929b725b34bc5ddda84152390b8621c3bd41033990718a4ac80b8d4bc334d98"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(Customer.findOne({},cb))}catch(error){next(error)}-const mongoose=require('mongoose');const vendor=require('vendor');const Customer=mongoose.model('customer',new mongoose.Schema({email:String}));let cb=null;cb=vendor.authorize;]": [
+  "scan:e35020fd69e3d28abd4d90cb219e903b085a991ceade9fd8f960132083f62697"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(Customer.findOne({},vendor.authorize))}catch(error){next(error)}-const mongoose=require('mongoose');const vendor=require('vendor');const Customer=mongoose.model('customer',new mongoose.Schema({email:String}));]": [
+  "scan:3eb29362469ae055fe5e0cc652a483596295e727f10f45e87880a7f48c50337c"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(JSON.parse(req.body))}catch(error){next(error)}-const vendor=require('vendor');JSON.parse=vendor.authorize;]": [
+  "scan:6f9185ebf9da0761ece8aef075eef939ac9a3edc80dbaa3bda835cb236bd351e"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(JSON.parse(req.body,vendor.authorize))}catch(error){next(error)}-const vendor=require('vendor');]": [
+  "scan:feae9cff194212ebee5636f047696014748c33bca97c2484dff7354cd2b6b64d"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(JSON.stringify(req.body,vendor.authorize))}catch(error){next(error)}-const vendor=require('vendor');]": [
+  "scan:e832d43143e754a59ea9f360f3eca9f8dc0a92be4a7106b9a4a3833bb34bde41"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(bcrypt.hash(req.body.password,10))}catch(error){next(error)}-const vendor=require('vendor');const bcrypt=require('bcrypt');bcrypt.hash=vendor.authorize;]": [
+  "scan:0334a8ad4f31960d5c355a2208b5b885950c8ba9d929350ba56568f575f189a2"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(bcrypt.hash(req.body.password,10,vendor.authorize))}catch(error){next(error)}-const bcrypt=require('bcrypt');const vendor=require('vendor');]": [
+  "scan:d9b4a94a5b83029950d97341488b9d75888ffe32fb70abc591076d80a73462db"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(bcrypt.hash(req.body.password,cb))}catch(error){next(error)}-const vendor=require('vendor');const bcrypt=require('bcrypt');let cb=10;cb=vendor.authorize;]": [
+  "scan:147e105975892fea4dc40bdb798023769d6898c1d2ee95ac45c71bb9b53dddfd"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(globalThis.unknownSDK(req.body))}catch(error){next(error)}-]": [
+  "scan:d94d3ea6989344647de2a087df76845726015c619712fdccee58ea29bd5eda16"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(jwt.sign(req.body,'fixture-key'))}catch(error){next(error)}-const vendor=require('vendor');const jwt=require('jsonwebtoken');jwt.sign=vendor.authorize;]": [
+  "scan:345773af18ad7c89ba7a2d95ef55559ab78927ac71d3a6e34ccd1f6ca7dab9ff"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(jwt.sign(req.body,'fixture-key',cb))}catch(error){next(error)}-const vendor=require('vendor');const jwt=require('jsonwebtoken');let cb=null;cb=vendor.authorize;]": [
+  "scan:4a044b2f5e6433b55d4883d1a894030abce78d50717d7ce415d1bd57c47a0459"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(jwt.sign(req.body,'fixture-key',vendor.authorize))}catch(error){next(error)}-const jwt=require('jsonwebtoken');const vendor=require('vendor');]": [
+  "scan:0b1b630ff8131151c62ef5b42808bca90c30217404940d120ddbc5c845e8f32a"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(run(vendor,req.body))}catch(error){next(error)}-const vendor=require('vendor');function run(sdk,data){const wrapper={sdk};return wrapper.sdk.authorize(data)}]": [
+  "scan:9aaf70a267b62d9e8302902ae6dd1055a644d6a14f0f8c3eb681a49185f39922"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(run(vendor.authorize,req.body))}catch(error){next(error)}-const vendor=require('vendor');function run(fn,data){const callbacks=[fn];return callbacks[0](data)}]": [
+  "scan:6fafa61f1d6cab4692ddd317bf917236ed71729a4c2dee0779cc185971e847c9"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(run(vendor.authorize,req.body))}catch(error){next(error)}-const vendor=require('vendor');function run(fn,data){const invoke=fn;return invoke(data)}]": [
+  "scan:8749b8327ec87c494de8c781ba58e081ae1dac30622245319b531040a0de5c42"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(run(vendor.authorize,req.body))}catch(error){next(error)}-const vendor=require('vendor');function run(fn,data){const {call}={call:fn};return call(data)}]": [
+  "scan:6990e36b5ba9dab4183c848597ca0f19811576a1282c8dea6dddc2e0a1dd15b4"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(run(vendor.authorize,req.body))}catch(error){next(error)}-const vendor=require('vendor');function run(fn,data){return fn(data)}]": [
+  "scan:b625344d4e3d7eee12a6dab1d4fa0741307b7fb4937693c5958c86215d756d46"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(work(req.body))}catch(error){next(error)}-const vendor=require('vendor');function work(data){return vendor.authorize(data)}]": [
+  "scan:9fe2c7ba35db79904d9feaaaf339ef7c08ab5a90301930461e256de46b1d62ac"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(work(req.body))}catch(error){next(error)}-const vendor=require('vendor');let work=()=>true;work=vendor.authorize;]": [
+  "scan:0d6f8d5b11c4f25e1df50e421f17f98a3cba231ac8874e44b0441de8e862805d"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{throw makeError()}catch(error){next(error)}-function makeError(){return new Error(403)}]": [
+  "scan:36bc9bf3f35b946764e4c05b393d9db6f62c18beb617409031f96ae9eea369eb"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{throw new Error('business')}catch(error){error='route';next(error)}-]": [
+  "scan:60ab593d6d8d669d68e0c81c30200f86156faba22106654ced354922334ef779"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{throw new Error('business')}catch(error){next=()=>res.send('replacement');next(error)}-]": [
+  "scan:340fbe4fce7914ae9ca3b851436d99d6f3d6f447dcb25a4bfe2910654db23b08"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{throw new Error('business')}catch(error){return next(makeError())}-]": [
+  "scan:14b5b59583ce3dc9d56839e2891ca9117a7b47f9dffa8b26e56e7a8ce312ae65"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{throw new Error(401)}catch(error){next(error)}-]": [
+  "scan:45db42245fadc255532ab295068830b53ea63847c0cf1e2a4d446640f09c4b38"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{unread(req);return res.json({ok:true})}catch(error){next(error)}-]": [
+  "scan:7fced7b5d489fe52ee33e8fa026c25521904a8f383c0ac11bfed984a2645462c"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{vendor.authorize(req.body);return res.json({ok:true})}catch(error){next(error)}-const vendor=require('vendor');]": [
+  "scan:e0926faac17af346769aef2edea4cf29695288d69159dd54fa17fa3b1328ac05"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_authentication_error_recovered_by_error_middleware_does_not_prove_required": [
+  "scan:adb1a271417da9c7d1b64c0cb283a8f009691467008d5ad6ea9911eca999cd64"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_business_catch_forwarding_without_access_credentials_is_anonymous[try{const hash=await bcrypt.hash(req.body.password,10);return res.json({ok:true})}catch(error){return next(error)}-const bcrypt=require('bcrypt');]": [
+  "scan:a114095dd40c7af65dd807f01c34c546b282872dd604a6fe30177797c9c79f64"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_business_catch_forwarding_without_access_credentials_is_anonymous[try{const ok=await bcrypt.compare(req.body.password,'stored');return res.json({ok})}catch(error){next(error)}-const bcrypt=require('bcrypt');]": [
+  "scan:364909a1049b39e275681daf60627323b7536a6cab8513a73d4f85cc0e5896d1"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_business_catch_forwarding_without_access_credentials_is_anonymous[try{return res.json(await create(req.body))}catch(error){next(error)}-const {create}=require('./service');]": [
+  "scan:948b8c796e907ebd818151fd98228fdfe4cc4680e3198f5c54569c1a363c49a6"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_business_catch_forwarding_without_access_credentials_is_anonymous[try{return res.json(create(req.body))}catch(error){return next(error)}-function create(data){return {email:data.email}}]": [
+  "scan:0e473d4b37dccd984e7499b39ca0ef74593065b6f05789684ea78d801e39423a"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_business_catch_forwarding_without_access_credentials_is_anonymous[try{return res.json({ok:true})}catch(error){error.status=500;next(error)}-]": [
+  "scan:dc141ab39104f9e2c7d16bfb0e52724d9f88a4f956f03c4c5bfb028c46bf4cfb"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_business_catch_forwarding_without_access_credentials_is_anonymous[try{return res.json({ok:true})}catch(problem){next(problem)}-]": [
+  "scan:77fc3e79bf068526090c5261f1257e40166a533143d591ed6107efb5e0010978"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_business_catch_forwarding_without_access_credentials_is_anonymous[try{return res.json({token:jwt.sign({email:req.body.email},'fixture-key')})}catch(error){next(error)}-const jwt=require('jsonwebtoken');]": [
+  "scan:16e3d53bcd0dbb875b75637a13d7cfc1e155e29e11e8f8586b10a1f9ac97395b"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_business_catch_forwarding_without_access_credentials_is_anonymous[try{throw new Error('business')}catch(error){return next(error)}-]": [
+  "scan:d24bb5644da68301953a45a67de89d61f5a430de6b17789591dac504269cc887"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_json_parse_without_an_execution_callback_remains_business_data_processing": [
+  "scan:d19b83338c36bc51f3d55b618c46eb4c9a13c7f23d39879ad515a90a5a34b7c0"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_model_namespace_does_not_make_unknown_plugin_methods_business_io": [
+  "scan:d3add21255a08b1335e17f6bcf76c95dab44ae204eb0429940f94fa5c7524f4c"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_prior_source_middleware_cannot_replace_framework_or_serialized_request_data[req.body={toJSON:vendor.authorize}]": [
+  "scan:dda338a282c842274b543e68a3e29ae0022b5366faa661c0c25516208913066f"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_prior_source_middleware_cannot_replace_framework_or_serialized_request_data[res.json=vendor.authorize]": [
+  "scan:d826aea9f990723e19f7a8be6767a06e582a45ad35191d233cf77a96f619e58a"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_protected_route_keeps_unknown_additional_requirements_out_of_openapi_security": [
+  "scan:8c94614c704ff0586afc5976099193967ab4b5ac29e4c18581137256a8414a84"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_source_known_model_operations_are_business_io[await Customer.findOne({email:req.body.email})]": [
+  "scan:c29a9bde2d85b36af2ecd9778cc7d7630c0365cfd5a97742c7e8083601ff401f"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_source_known_model_operations_are_business_io[await new Customer({email:req.body.email}).save()]": [
+  "scan:fd64a4749279976092136970dc8634ccc5eda80459270eac7faf46bbc034e45b"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_unchanged_primitive_argument_alias_is_still_business_data": [
+  "scan:ead34eca9755aaa3a190115b6682cfeeaa06951be704c24843026a9830d9091a"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_unmodeled_node_calls_cannot_hide_a_replaced_method_in_another_file[fs-fs]": [
+  "scan:f2499381453c76a9a03667c21bc7089027dec6f434809bff3eb8814889b61f98"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_unmodeled_node_calls_cannot_hide_a_replaced_method_in_another_file[fs-node:fs]": [
+  "scan:1ecefc6c716462c7c6e43d12ec7d4d1867cfd429814403bf55ba903ef6445c93"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_unmodeled_node_calls_cannot_hide_a_replaced_method_in_another_file[node:fs-fs]": [
+  "scan:f85845dcc7494fe489edf5866a07f32a5388816f8b3cdbaab233f7d6dfc6a660"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_unmodeled_node_calls_cannot_hide_a_replaced_method_in_another_file[node:fs-node:fs]": [
+  "scan:a7946f3be9d6789f217cbae2a5a3160e29388c9adbda4941584dcc879a259b95"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_unrelated_prior_response_decoration_remains_anonymous": [
+  "scan:9e758190631e91d549d28ea8c35db27aff7d69da7992c4f735d941d8c1e833e8"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_visible_custom_serialization_is_not_a_closed_business_response[const data=[{toJSON:vendor.authorize}];]": [
+  "scan:da6d7cbbc88f5053b4d5b9e17163d182c13c74e604d534b2b1627dd177b0051c"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_visible_custom_serialization_is_not_a_closed_business_response[const data={get email(){return vendor.authorize()}};]": [
+  "scan:b5b119e856f98bb3fea3cb80cf27ffa99822182ab856dfe4963e9c1a769ad842"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_visible_custom_serialization_is_not_a_closed_business_response[const data={nested:{toJSON:vendor.authorize}};]": [
+  "scan:bae1dcc27fb9769f2667f0728b18462dbe3fd9df7c099a76e71104438a595cef"
+ ],
+ "tests/code_worker/test_node_express_business_errors.py::test_visible_custom_serialization_is_not_a_closed_business_response[const data={toJSON:vendor.authorize};]": [
+  "scan:c4798dce64d630fec2ffd4f3d8c0272bee468b7ca09c62cdb5cd0ddc32a022a2"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_callable_or_reassigned_alias_is_not_promoted_to_business_data[const {value=require('vendor').execute}=req.body;return await helpers.hash(value)]": [
+  "scan:fb66ef733f037f2d547d619ec0438b371b8c34457c080232f084de3e183c6601"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_callable_or_reassigned_alias_is_not_promoted_to_business_data[let value=req.body.email;value=require('vendor').execute;return await helpers.hash(value)]": [
+  "scan:8313c7f784de55afd32bb05d5fff1ec190f939879b670ec675a136db3c4008aa"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_callable_or_reassigned_alias_is_not_promoted_to_business_data[return await helpers.hash(()=>req.headers.authorization)]": [
+  "scan:91f0b8c7d8e185c9400de07e84d10273842d7c0836b3c32fbf9a9359e47f9147"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_callable_or_reassigned_alias_is_not_promoted_to_business_data[return await helpers.hash({get value(){return req.headers.authorization}})]": [
+  "scan:b0493225a3df5ca9ead80613b7f6e6116f365b470e1bb739d50f1848d8ef9f29"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_class_repository_receives_request_data_without_becoming_an_auth_guard[lookup]": [
+  "scan:837beb74e9653cb84c1645f3adf9dac98894ae4adbae83394947f5fe6a05b72f"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_class_repository_receives_request_data_without_becoming_an_auth_guard[renamedOperation]": [
+  "scan:0e146c9664c69fc4b75b34f85ea06a724e5128f7d6eda671a76a258910cf0cdc"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_commonjs_business_delegate_uses_the_actual_receiver_and_argument": [
+  "scan:114da31ba2a9fa8c37a6632c54223321a542ff629f9de8731a1bcc79615193bf"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_default_or_rest_arguments_do_not_claim_a_closed_business_function[...value]": [
+  "scan:852c42bd3bbbf9356b8bb17ee8517ea2682df6b81639c89db17b23c560626fec"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_default_or_rest_arguments_do_not_claim_a_closed_business_function[value=()=>req.headers.authorization]": [
+  "scan:88dccce918b7fc4268e55a373c66de0e7d6e887097b372586608247d4d46432d"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_default_or_rest_arguments_do_not_claim_a_closed_business_function[{value=()=>req.headers.authorization}]": [
+  "scan:76f631e5aa0bbdf7d82790511fd23809f08dbff4bca9a0f25c5f1054085369fe"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_nested_closure_captured_request_keeps_the_authentication_dependency": [
+  "scan:977c3db564f1e53d839dbd3c584ffecd37278cb5c8e7ca010695988f43f5700b"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_request_saved_on_the_receiver_is_not_an_ordinary_business_value": [
+  "scan:9204d2c606d783723046cdef78e32662b3ea630ae38db34c627be558c6c83fde"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_same_class_method_with_another_receiver_does_not_reuse_a_business_summary": [
+  "scan:3be95d03b68bc7231f91e1e45d0f4784ccdd28db4167c9b8b1e23b934303f051"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_source_method_with_business_looking_name_still_reads_actual_authentication": [
+  "scan:752294d052aa4a19b58babb443920a888a5ac684a05f36a9717953eb6ccd8c6b"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_unchanged_request_data_aliases_preserve_the_business_argument_proof[const email=req.body.email;return await helpers.hash(email)]": [
+  "scan:7f15e6b68cb88740502907fdb108916f59330736b3a0b314ca35719a3a7aa4ec"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_unchanged_request_data_aliases_preserve_the_business_argument_proof[const email=req.body.email;return await helpers.hash({email})]": [
+  "scan:a903f60fb3b04d5331a7f58f7208a6b6e54fc60fd47d09a8327a7bf06046c27f"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_unchanged_request_data_aliases_preserve_the_business_argument_proof[const {email}=req.body;return await helpers.hash(email)]": [
+  "scan:0e16f9a81ebe6f3d1a94bd13436c021df34c1cda58bdceb71c3a6a8c80447b9f"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_undefined_catch_identifier_does_not_become_closed_error_forwarding": [
+  "scan:5d92b3ca5ab196bec57cea1d277ece2afc531bf1c4b51b5f330c70cac20dcfb0"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_unread_nested_credential_or_callback_is_not_business_data[const Fake={findOne:require('vendor').execute};module.exports=class{async read(data){return Fake.findOne({email:data})}}-return res.json(await service.read(req.body.email))]": [
+  "scan:e97aaa42fdafbc46d41d46fb4da4b051a2217fd2c8c7ebf3b0fcde0fdf912f29"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_unread_nested_credential_or_callback_is_not_business_data[const jwt=require('jsonwebtoken');module.exports=class{async read(data){return jwt.verify(data,'fixture-key')}}-return res.json({pending:service.read(req.body.token)})]": [
+  "scan:8a8830ccf0a95c4e37318d89efdd85950af1453269d6197ae62cca58fffbba80"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_unread_nested_credential_or_callback_is_not_business_data[module.exports=class{async read(box){return box.incoming.get('Authorization')}}-return res.json(await service.read({incoming:req}))]": [
+  "scan:f9ca83b8eb80c0ad4516721a822197062c5c7cf86ccb5c03387127d94fe34315"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_unread_nested_credential_or_callback_is_not_business_data[module.exports=class{async read(box){return box.incoming.headers.authorization}}-return res.json(await service.read({incoming:req}))]": [
+  "scan:372b51777c3852a69ef50786ab2728c76d4a349dca7a147c909e0f71cfb749b4"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_unread_nested_credential_or_callback_is_not_business_data[module.exports=class{async read(callback){return callback()}}-return res.json(await service.read(()=>req.headers.authorization))]": [
+  "scan:7ab0d59527b4ff32f18aa73dead8ac3cc02582e41b55f99c8401b894ea8b0d51"
+ ],
+ "tests/code_worker/test_node_express_business_source.py::test_unread_nested_credential_or_callback_is_not_business_data[module.exports=class{async read(data){return require('vendor').execute(data)}}-return res.json(await service.read(req.body))]": [
+  "scan:bc1bc098b7ef443f97ff6bc7e493f0aa92b8b2e7f836cd3de4766ba25834e1e2"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_credential_dynamic_or_detached_header_access_stays_unknown[incoming.get('Authorization')]": [
+  "scan:52fa55c646fcc6ae189ffd433c7ac3787e13be992dc409516459f3f6a6f87185"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_credential_dynamic_or_detached_header_access_stays_unknown[incoming.get]": [
+  "scan:40e34e6a03d328069e0c72938f5215533bf694280d061684ef06669351434869"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_credential_dynamic_or_detached_header_access_stays_unknown[incoming.header(value)]": [
+  "scan:bfbc32980f944135e8c1d68a48158fe608899c24353e04aae88ec70700657a3e"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_plain_header_call_without_a_catch_remains_anonymous[incoming.get('Content-Type')-]": [
+  "scan:858036a62d9ffe2694678fd9ce31f34ca108977d831a53de92261e10180d5f68"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_plain_header_call_without_a_catch_remains_anonymous[incoming.get('Content-Type')-async ]": [
+  "scan:237ac9746c3a4b8cf2a82c29b103dd58a77102c530dd5ac0ff25c4b42aadc4af"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_plain_header_call_without_a_catch_remains_anonymous[incoming.get('content-type')-]": [
+  "scan:9152b72ca7c76751313d6de13da23bc0a0cd774a4778a9b642a6fc51172cab64"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_plain_header_call_without_a_catch_remains_anonymous[incoming.get('content-type')-async ]": [
+  "scan:76b3e1d0d9e8d39b494e3786e873cecb1f28c1bc760e2e9c31ccaaccfcf010aa"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_plain_header_call_without_a_catch_remains_anonymous[incoming.header('host')-]": [
+  "scan:5f5408a74ba5461c5b9c540d98960ec8b73e8535e5f61de6bae3f092e8133e63"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_plain_header_call_without_a_catch_remains_anonymous[incoming.header('host')-async ]": [
+  "scan:cbcc4cbf1b90d6171e1a8fcd866d46e058142f15e30ade7886d9f027a39eec7a"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_plain_header_call_without_a_catch_remains_anonymous[incoming.headers.host-]": [
+  "scan:949363deee1fbae3def0ccb043860f4ae6fb79fb07cbe157bc5f50930c9dcd0a"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_plain_header_call_without_a_catch_remains_anonymous[incoming.headers.host-async ]": [
+  "scan:2d57a0b081535a2d065682b35930a93cd459151bda607d8ebea7a2d88d71b024"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_request_dependency_does_not_claim_anonymous[-req.headers.authorization]": [
+  "scan:2e0b121ede19ee735f121c8a249db3c91dd58715e6458e95b28065ed9ae56c84"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_request_dependency_does_not_claim_anonymous[const first=req;const incoming=first;-incoming.headers.authorization]": [
+  "scan:09cb3a997a195d7b8229ee660ad7104240c54b8c9fd67842681aa82ab2e750a0"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_request_dependency_does_not_claim_anonymous[const incoming=req;-incoming.get('Authorization')]": [
+  "scan:fe6e2a018247ff49f7b7f33314025166700e71925731dad95ab1bb52cf41d9eb"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_request_dependency_does_not_claim_anonymous[const incoming=req;-incoming.headers.authorization]": [
+  "scan:195a34b416e650ca02bd2ca5a34fdb4a8392635fa9d0a664cbee792580a1165b"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_request_dependency_does_not_claim_anonymous[const incoming=req;-incoming.headers['authorization']]": [
+  "scan:0ed06298bd1b2a2db903d9458b43841a66450ffce4ec6d73cb019ba2b15e747e"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_request_dependency_does_not_claim_anonymous[const renamed=req;-renamed.headers.authorization]": [
+  "scan:39e478087965f2731e944f4121900ea70520879601b4332d372342042aa2e215"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_captured_request_dependency_does_not_claim_anonymous[let incoming=req;incoming={};-incoming.headers.authorization]": [
+  "scan:fe6aee6e0c286ff55b6a627fe342c7c260c11ed7f90e84c668abafdbbb2ae7ea"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_nonrequest_or_shadowed_closure_does_not_invent_a_credential[const incoming=req;-async incoming=>incoming.headers.authorization-{headers:{authorization:'business'}}]": [
+  "scan:10240558253f2175c4dd0661b252375f7894f996202abaaca4db1dadde398c11"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_nonrequest_or_shadowed_closure_does_not_invent_a_credential[const incoming=req;-async value=>{const incoming={headers:{authorization:'business'}};return incoming.headers.authorization}-req.body.email]": [
+  "scan:cb3dc075bc735688f6bb658f85f0b52e1d17e8339d2653aee4b557566c36393c"
+ ],
+ "tests/code_worker/test_node_express_captured_request.py::test_nonrequest_or_shadowed_closure_does_not_invent_a_credential[const incoming={headers:{authorization:'business'}};-async value=>incoming.headers.authorization-req.body.email]": [
+  "scan:284b2248a5686263f51234668488a367f1a80f8d8478da787c9ac777206b0ba2"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_cookie_extractor_can_be_imported_from_source": [
+  "scan:2e83242df06ac06650771dae2640161da3064fa1da632eaf07eab966dc0b6a1b"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_pure_cookie_extractors_keep_jwt_policy_and_cookie_openapi[False-function(request) { return request.cookies['access_token']; }]": [
+  "scan:3b996face440c577ee909781a7e565561a3c10d798a4f16d24340e57eb300d23"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_pure_cookie_extractors_keep_jwt_policy_and_cookie_openapi[False-req=>req.cookies.access_token]": [
+  "scan:14cfc282a165afad3e4c17478df551a1fa9597f7dabadbdb1bce98415f2e518c"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_pure_cookie_extractors_keep_jwt_policy_and_cookie_openapi[False-req=>req.signedCookies.access_token]": [
+  "scan:eee68c8587f2aeef4c249e3835679260e37e8659f4168bf9819e57746f6bf012"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_pure_cookie_extractors_keep_jwt_policy_and_cookie_openapi[False-request=>request.cookies?.access_token]": [
+  "scan:014275d9f713dc9828b09550b7144a2675c164d896f90707711e460eb4113f68"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_pure_cookie_extractors_keep_jwt_policy_and_cookie_openapi[True-function(request) { return request.cookies['access_token']; }]": [
+  "scan:00b6b02f5f83d5039ccd7b33136321cc1069c1166c195bac5d73d3a1070aa71e"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_pure_cookie_extractors_keep_jwt_policy_and_cookie_openapi[True-req=>req.cookies.access_token]": [
+  "scan:788db24a5a460670372b2b4d98504ed78a192aba647162f37cb74bc6f3bb2987"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_pure_cookie_extractors_keep_jwt_policy_and_cookie_openapi[True-req=>req.signedCookies.access_token]": [
+  "scan:1f2408cbf64b9f2f9b845065b5462b3ce040292c22e3e04b3cf9db18041b93ea"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_pure_cookie_extractors_keep_jwt_policy_and_cookie_openapi[True-request=>request.cookies?.access_token]": [
+  "scan:871706ad87076f9472658ba1173c6f4048d5d1f0b92cccb99a24c3aaa2f960bb"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_unproven_cookie_extraction_stays_unknown[(req, unused=(req.cookies.token='fixed'))=>req.cookies.token]": [
+  "scan:d258b8eab0242acb4a31f5455ca46b15bc1ba85db0c55d0eafb134b51c8b2a40"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_unproven_cookie_extraction_stays_unknown[(req, unused=sideEffect())=>req.cookies.token]": [
+  "scan:2fb97ebd2d0910afc2b95dbf90544b499cc70a3b4e077907d981014dff0b5c7f"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_unproven_cookie_extraction_stays_unknown[({cookies})=>cookies.token]": [
+  "scan:e8fdb01a4109910d987d5911e2336701e21c5c0fb1299fdec7f5b933ba32925c"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_unproven_cookie_extraction_stays_unknown[function*(req) { return req.cookies.token; }]": [
+  "scan:996ebfc4df131efb51c4c0745fea91ff6f15a3513cc88f839910a92d02a51e01"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_unproven_cookie_extraction_stays_unknown[req=>config.cookies.token]": [
+  "scan:606c50c16d2d3e736c08929949f177fe12efd2b32fcca50a56bb25cacd049f27"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_unproven_cookie_extraction_stays_unknown[req=>readCookie(req)]": [
+  "scan:2ec692f197d0423c580c002f1f3861df294dd92e336b44784dab427bfbd2a9d3"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_unproven_cookie_extraction_stays_unknown[req=>req.cookies.token || 'fallback']": [
+  "scan:5880dcecfebea8293dbd198b5466a948ceaece4d816ee887fb715f6e109d4a4c"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_unproven_cookie_extraction_stays_unknown[req=>req.cookies[key]]": [
+  "scan:2653386f6eb487b21df87fc5b92ab710f4977ac479b325aaa6d47a95861e2ead"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_unproven_cookie_extraction_stays_unknown[req=>{ log(req); return req.cookies.token; }]": [
+  "scan:e86bf26740bc452337a022c1e4a2f2538ae20b1a512f09cff052fddcfb37b503"
+ ],
+ "tests/code_worker/test_node_express_cookie_jwt.py::test_unproven_cookie_extraction_stays_unknown[req=>{ req.cookies.token='fixed'; return req.cookies.token; }]": [
+  "scan:cb40811a2b4518606b2c0640d56ebc689b9ded786ba848487e3887e25ab4a857"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_awaited_verification_boolean_gates_the_only_dispatch[const ok=await check(req);if(ok)return next();return res.status(403).json({error:'denied'});]": [
+  "scan:9e5d5a8a84fd751793a759633c583977678ed4f32879cfd48d7233434c29aea7"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_awaited_verification_boolean_gates_the_only_dispatch[const ok=await check(req);if(ok){return next();}else{return res.sendStatus(401);}]": [
+  "scan:2cf28e729d92aee8c98c22a727b5043f138a762e80fd111d6e44eef446f03b85"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_awaited_verification_boolean_gates_the_only_dispatch[const valid=await check(req);if(!valid)return res.sendStatus(401);return next();]": [
+  "scan:8dbcf82c2366b8919981e7bbb537997b78dc654007f5fc26fd909a458e4f2d1c"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_awaited_verification_boolean_gates_the_only_dispatch[if(await check(req))return next();return res.status(403).end();]": [
+  "scan:77990f045cb60033456b3355ec392f389b64c48a4500812a58d0b1e5fd36957e"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_boolean_success_requires_the_actual_credential_verifier[const jwt=require('jsonwebtoken');\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify('unrelated-fixed-token','fixture-key');\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:4a1e268ec3bde57bd9fd4d66595bd3de5bee9af4ed651b833347bc5b4662873e"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_boolean_success_requires_the_actual_credential_verifier[const jwt=require('jsonwebtoken');\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key');\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return true;\\n};]": [
+  "scan:d78057b06e9283c8e2cb87fe593b63d01ef8dc3682c4f80a43513efa46aaa8b6"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_boolean_success_requires_the_actual_credential_verifier[const jwt=require('jsonwebtoken');\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key',(err,value)=>{});\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:5bbd11efc7a6b8d3407d58ce5e80fb897f094893a7322cd7c212810ff1819a2c"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_boolean_success_requires_the_actual_credential_verifier[const jwt=require('jsonwebtoken');\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=jwt.decode(signature.split(' ')[1]);\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:04e6be3d130fe9e8ed5c77cc35f278dd361ac3df75846ae39d69424afd359ef3"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_boolean_success_requires_the_actual_credential_verifier[const jwt=require('jsonwebtoken');\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  try{if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key');\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;}catch(err){return true;}\\n};]": [
+  "scan:c5ccee458534f1833f558918629d0b94896b73bb8bdecdc8ba2cc532b43f3f24"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_boolean_success_requires_the_actual_credential_verifier[const jwt=require('jsonwebtoken');\\nexports.check=async incoming=>{\\n  incoming.headers={authorization:'internal'};const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key');\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:fdef2361aa6d5616c6c8402efb0b9463a042aec2d6946d47a808605aa5aad285"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_boolean_success_requires_the_actual_credential_verifier[const jwt={verify:()=>({})};\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key');\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:964586895cc743d1c4ca88fd6b6da737b26d1e3df83a5ca8fc92262f9b7f9b58"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_boolean_success_requires_the_actual_credential_verifier[exports.check=async incoming=>true;]": [
+  "scan:7c122f39a938cf407e410918dc1274a44b8dc2432d688faf5ed573d203474f94"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_callback_alias_and_mutated_library_namespace_are_not_verifiers[(require('jsonwebtoken').verify)=()=>({});const jwt=require('jsonwebtoken');\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key');\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:e983e54c566c1438b7d441e9760dd62fc5752ab08daf3712f0b9e79c4ad91980"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_callback_alias_and_mutated_library_namespace_are_not_verifiers[Object.assign(require('jsonwebtoken'),{verify:()=>({})});const jwt=require('jsonwebtoken');\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key');\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:fc21ffcdf3bbc44f779cb7fa73898ede92858b67f4fd1e701c994496e518b0fc"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_callback_alias_and_mutated_library_namespace_are_not_verifiers[const jwt=require('jsonwebtoken');Object.assign(jwt,{verify:()=>({})});\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key');\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:4c389c453cd4c1dedda3a66eb011222d016edd1f7f852df5493a7f0d25017459"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_callback_alias_and_mutated_library_namespace_are_not_verifiers[const jwt=require('jsonwebtoken');\\nexports.check=async function*(incoming){\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key');\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:06078ff26a9e81723b98bc12bf741852f22a3534de16059a3219c69f30ec686f"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_callback_alias_and_mutated_library_namespace_are_not_verifiers[const jwt=require('jsonwebtoken');const box={jwt};box.jwt.verify=()=>({});\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key');\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:1600fa8770ccd514864996506ca14f52a3aa718fce0064099a0984258b47b6cf"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_callback_alias_and_mutated_library_namespace_are_not_verifiers[const jwt=require('jsonwebtoken');const done=(err,value)=>{};\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key',done);\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:c24f95406a28010c19fca23b9293284aab725786258627afe4433a1633f0a975"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_callback_alias_and_mutated_library_namespace_are_not_verifiers[require('jsonwebtoken').verify=()=>({});const jwt=require('jsonwebtoken');\\nexports.check=async incoming=>{\\n  const signature=incoming.get('Authorization');\\n  if(signature){\\n    const payload=await jwt.verify(signature.split(' ')[1],'fixture-key');\\n    incoming.user=payload;\\n    return true;\\n  }\\n  return false;\\n};]": [
+  "scan:b904d3d0c9a9fbae2ac80ddf2e3796104a6587e97d9615e7b73ce5c51659aa22"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_earlier_response_method_changes_or_escapes_invalidate_the_rejection_proof[app.use((req,res,next)=>{const output=res;output.json=()=>next();next()});]": [
+  "scan:a1aa9a30e502dfa63fa9489143492312713c0bb5fd1226897ad4b20afd2b0462"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_earlier_response_method_changes_or_escapes_invalidate_the_rejection_proof[app.use((req,res,next)=>{res.json=()=>next();next()});]": [
+  "scan:80ef51e22227b068a3b5dc5c13512b2a85654bc080ecc0543c3e07155876a259"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_earlier_response_method_changes_or_escapes_invalidate_the_rejection_proof[app.use((req,res,next)=>{unread(res);next()});]": [
+  "scan:decb0eb634d36a525146b4e4c306e6c8cd6a383f88db3caff9f2b30548688db0"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_earlier_response_method_changes_or_escapes_invalidate_the_rejection_proof[function alter(output){output.json=()=>null}app.use((req,res,next)=>{alter(res);next()});]": [
+  "scan:bac7e801b77fc66d99c22f713a0d6aa84835a6559505deafa5ee209c04ba95fe"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_express5_recovery_error_handler_keeps_async_rejection_unresolved": [
+  "scan:fa87fba0d6b0dec051c6291d8269dc2603a12115227a98fa724d365a5e70f335"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_helper_arguments_are_evaluated_before_the_verification[1-required]": [
+  "scan:942f7b047ec6cf503ae07a2dd6387709b119995d86838d804fd2dce37b8c4f65"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_helper_arguments_are_evaluated_before_the_verification[next()-unknown]": [
+  "scan:f76b6c59a551fe564fa1f2766f945a8780d8ca51b17b7faa02c9ed1cbc2c758d"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_jose_verification_requires_awaiting_its_promise[-unknown]": [
+  "scan:45c1c8f335cd97ca868903fe4c405b86f7519ee8dd59dd301629ec8980e6b9e5"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_jose_verification_requires_awaiting_its_promise[await -required]": [
+  "scan:fc3166975c2c0c62c052c632b9b5c563596c8484841565a8a3095ac4f76c2020"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_known_primitive_logging_does_not_change_the_verification_control_flow[console.log(incoming);-unknown-]": [
+  "scan:59de1d28a8042db54112b055547bcc03a650c4f3122e57645c801d20a4d3b983"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_known_primitive_logging_does_not_change_the_verification_control_flow[console.log(signature);-required-]": [
+  "scan:680fcedc97fd75c9aa2af3438e5013e5eb932f01e03a664280b31137f77fc04f"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_known_primitive_logging_does_not_change_the_verification_control_flow[console.log(signature);-unknown-console.log=()=>null;]": [
+  "scan:ed77380c1088fdd2bc337dc00266641fd778e9e8be3fe51e6494ea58792382c3"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_known_primitive_logging_does_not_change_the_verification_control_flow[console.log(signature);-unknown-const console={log:()=>null};]": [
+  "scan:cb2db6896c491d1fe9392adff33df00013602f990233f64dc859f7e62c4b38e3"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_known_primitive_logging_does_not_change_the_verification_control_flow[console.log(signature,()=>true);-unknown-]": [
+  "scan:23549af904dd59c6b3e17d1eb7c03cacf6d3cba5fba4f0ef38d3364282c3eaea"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_later_response_change_or_unrelated_decoration_does_not_undo_a_proven_guard[app.use((req,res,next)=>{function unused(res){res.json=()=>next()}next()});-]": [
+  "scan:325a1911a259241ce7f2f8a7e17fe98c24db358af7b50adb6fca761156ee12ca"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_later_response_change_or_unrelated_decoration_does_not_undo_a_proven_guard[app.use((req,res,next)=>{res.locals.note='context';next()});-]": [
+  "scan:7973d9f58302750e81b72e94163c9c8694d1690a039836483b407789610533b1"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_later_response_change_or_unrelated_decoration_does_not_undo_a_proven_guard[function overwrite(req,res,next){res.json=()=>next();next()}-overwrite,]": [
+  "scan:e6dd97cb0eab875266beab1a6360eed937d06b122fdd6419ee1efec2012197ed"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_original_client_header_is_required_only_before_a_source_middleware_replaces_it[False-required]": [
+  "scan:f14c311d0266eb7e4f515b154277e1844e2f8f67c351216832a813ef3d4ec790"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_original_client_header_is_required_only_before_a_source_middleware_replaces_it[True-unknown]": [
+  "scan:f3c0b68c4298b85b7d3a116e5ca58c2c53e7051ecd7968132271b7156e045341"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_patched_or_unknown_async_error_semantics_are_not_assumed_express4[-extra1]": [
+  "scan:a4a1d5ee801f649680b31d15f5d1798c1aa2e9728e97360a679ba4877ec09b00"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_patched_or_unknown_async_error_semantics_are_not_assumed_express4[require('express-async-errors');app.use((err,req,res,next)=>next());-extra0]": [
+  "scan:3e5b614feee3075df08638d177740bcd0a4fb29ce27ff9db8297ee884987d0ff"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_reassigned_callee_does_not_reuse_the_previous_verification_source[-required]": [
+  "scan:173069e7f0542ac6db86fd2f9817c7b3fb8204234fc3174479d0c305b6f48877"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_reassigned_callee_does_not_reuse_the_previous_verification_source[helpers.check=async()=>true;-unknown]": [
+  "scan:498a41479340e232d48b7107d4a50efd3c56689c440c6dc95ba3bce4dbfc29d8"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_rebinding_an_alias_does_not_erase_its_possible_prior_framework_write[let alias=req;alias.headers.authorization='internal';alias={};next();]": [
+  "scan:3f4f10a284bd2cb3a67312cb89c29a037fe91bae57cce64a8a56130b23c13c25"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_rebinding_an_alias_does_not_erase_its_possible_prior_framework_write[let output=res;output.json=()=>next();output={};next();]": [
+  "scan:f3800fa8590a04d9d878ba0c9eca46d2d1e1fa8b74ed3def496bfa646856bacf"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_recursive_delegate_arguments_cannot_dispatch_before_the_verification": [
+  "scan:226059217e23739dfaa989c54f613ca71d335188e47c827c5040fec3170fe4c0"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_source_header_syntax_and_import_alias_preserve_verifier_identity[incoming.header('Authorization')]": [
+  "scan:86cd6719bfc991ab3a71b4d709dfacf89c891ae1f6b419b517ddf357c48a6db7"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_source_header_syntax_and_import_alias_preserve_verifier_identity[incoming.headers.authorization]": [
+  "scan:f9840a3b13ce4540921b3021db8793fd3a62f8455327eedacca45a7488ead07f"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_source_header_syntax_and_import_alias_preserve_verifier_identity[incoming.headers['authorization']]": [
+  "scan:e71fe18b6cda2196e7e5545b15fb3f76537ad4a06ae63dfc899df3b1eaa06e61"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unmapped_earlier_request_parameter_does_not_prove_header_identity": [
+  "scan:57471bdb48f80ee1afb0614c7a2e191e629e51097efc41fa0f1489cd88d00354"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unproven_verifier_keeps_observed_reads_without_restoring_a_required_verdict": [
+  "scan:5bbd11efc7a6b8d3407d58ce5e80fb897f094893a7322cd7c212810ff1819a2c"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unread_commonjs_this_delegate_keeps_authentication_unknown": [
+  "scan:060cc6f7c9bde17c6078bf79b12579674008a88aa1c0fe2e93f464de913992c5"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unread_key_getter_cannot_dispatch_before_the_verifier": [
+  "scan:9f19f74d20e696fadab5dd9a2213fe044fff768e8fcce65327b38df0c8c9092a"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unread_serialization_or_getter_effect_cannot_prove_a_completed_rejection[container.denial-let forward;app.use((req,res,next)=>{forward=next;next()});const container={get denial(){forward();return{}}};]": [
+  "scan:0bcb584c65261368ae9bd79d51b65013bcfb734712e53f1413594587d6508442"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unread_serialization_or_getter_effect_cannot_prove_a_completed_rejection[denial-let forward;app.use((req,res,next)=>{forward=next;next()});const denial={toJSON(){forward();return{}}};]": [
+  "scan:d3d052b2af8f22f7fb29f1b09a434044da9dc5e511104065ea2939f2c1754137"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unread_serialization_or_getter_effect_cannot_prove_a_completed_rejection[unknownPayload-]": [
+  "scan:1f9c4610dcd65f79e5b8083127fd69fa05cc426fbdeba7508d805d35481b6fc5"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unsafe_consumption_or_dispatch_does_not_prove_authentication[const done=next;done();const ok=await check(req);if(ok)return next();return res.status(403).json({error:'denied'});]": [
+  "scan:25ec5a8b855081b6c870a5d921b548e9a28816f0af0ebe8cfd574f154fd436c7"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unsafe_consumption_or_dispatch_does_not_prove_authentication[const ok=await check(req);if(ok)return next();return res.status(403);]": [
+  "scan:e5a807e4c1ee7fd6eb7e122386e868b79bd8ce053eafe6fbe1be376430b5af43"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unsafe_consumption_or_dispatch_does_not_prove_authentication[const ok=await check({get:()=> 'internal'});if(ok)return next();return res.status(403).json({error:'denied'});]": [
+  "scan:03c47299181fe29605ccca00fcaff36e6a4d3f52b3b9b4df3b25b0d8056fa7c1"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unsafe_consumption_or_dispatch_does_not_prove_authentication[const ok=check(req);if(ok)return next();return res.status(403).json({error:'denied'});]": [
+  "scan:d04fcbde7a6a4a176d69f3b57f33bd583c6fbdbfc90c12e3c3d7128a1aec5a87"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unsafe_consumption_or_dispatch_does_not_prove_authentication[const pending=check(req);if(pending)return next();return res.sendStatus(403);]": [
+  "scan:fec52b66e17c70c01205e375f30d509fa258c2fa5c7d938bc5ba9ff687cdf50b"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unsafe_consumption_or_dispatch_does_not_prove_authentication[if(preview)return next();const ok=await check(req);if(ok)return next();return res.status(403).json({error:'denied'});]": [
+  "scan:d1464b1b2cccfe799eaadf6eea70591767d6973858a9bb2fdf0dfc69aae79f3e"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unsafe_consumption_or_dispatch_does_not_prove_authentication[let ok=await check(req);ok=true;if(ok)return next();return res.sendStatus(403);]": [
+  "scan:59ba72f68a219c7dbea256a914cab94cbe4e7b0f0fd6629187c807ea562a7406"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unsafe_consumption_or_dispatch_does_not_prove_authentication[next();const ok=await check(req);if(ok)return next();return res.status(403).json({error:'denied'});]": [
+  "scan:d18baaeecd4db6e8d89d75282e308b8ba7813eed1a65585af10cd552aee18c4a"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_unsafe_consumption_or_dispatch_does_not_prove_authentication[try{const ok=await check(req);if(ok)return next();return res.status(403).json({error:'denied'});}catch(err){return next();}]": [
+  "scan:34e7870e7232dd03302ac75f0863c9f63e7beccb6a4c6e1e66e579712353d891"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_valid_awaited_legacy_presence_predicates_keep_their_existing_required_mode[incoming.get('Authorization')]": [
+  "scan:5e477bf7fa7ff6cd5a57e9d7a0112e8ef23cbde9403da2cbfbff4aec0a36c72f"
+ ],
+ "tests/code_worker/test_node_express_helper_auth.py::test_valid_awaited_legacy_presence_predicates_keep_their_existing_required_mode[incoming.session.user]": [
+  "scan:28ecd67bfedd2245cb94f13892e05bc26ffad6403086a15642703e40b5d9a79c"
+ ],
+ "tests/code_worker/test_node_express_openapi.py::test_an_additional_unmodelled_handler_check_does_not_publish_incomplete_security": [
+  "scan:3d5002e5019f214534024f8fa6ac808aff5b8d51df6eb5db9ba9f43e4cb160c1"
+ ],
+ "tests/code_worker/test_node_express_openapi.py::test_custom_cookie_token_extraction_uses_cookie_security_instead_of_bearer": [
+  "scan:257f6a0e980d31da8ddc53f055bcd282512596b9c1c30e387dec8723d7f7adf7"
+ ],
+ "tests/code_worker/test_node_express_openapi.py::test_openapi_express_required_optional_anonymous_and_unknown": [
+  "scan:29a13c652087dc34a7019a9d9ac5cd9804150efcdf71dee47002dc7e793db584"
+ ],
+ "tests/code_worker/test_node_express_openapi.py::test_openapi_keeps_combined_middleware_requirements[jwt({credentialsRequired:false}),passport.authenticate('basic')-expected1]": [
+  "scan:4d8cfad5908ccde1da31ab9f9b1464bbefcae85cb2520f162e5e1ebbf41c6fa9"
+ ],
+ "tests/code_worker/test_node_express_openapi.py::test_openapi_keeps_combined_middleware_requirements[jwt({}),jwt({credentialsRequired:false})-expected2]": [
+  "scan:99186d98cd43501ad17cb4aacd5d6bbd9582752ebded290eaa7fd55ed2453f85"
+ ],
+ "tests/code_worker/test_node_express_openapi.py::test_openapi_keeps_combined_middleware_requirements[jwt({}),passport.authenticate('basic')-expected0]": [
+  "scan:c2decfd0b4b3a549b3b8801bc5de1ef124db2c390f74fb5d04f90e650b21d008"
+ ],
+ "tests/code_worker/test_node_express_openapi.py::test_raw_header_guard_does_not_claim_a_bearer_authentication_scheme": [
+  "scan:e0e8b34ab276fe4206e62c14b4b5daecefbb314ff274e2fa0a88368eb0919574"
+ ],
+ "tests/code_worker/test_node_express_openapi.py::test_registered_default_passport_jwt_strategy_uses_its_cookie_extractor": [
+  "scan:7666e7b5c9a6c0a04154d59c50df1d4d6637d67cd8d369735358bceb1027a8ea"
+ ],
+ "tests/code_worker/test_node_express_openapi.py::test_unknown_middleware_keeps_openapi_requirements_unresolved[jwt({}),other()]": [
+  "scan:62b6793098a678baeb76eb01fc0030254b9e86802e40980ecc27d0d87c965e88"
+ ],
+ "tests/code_worker/test_node_express_openapi.py::test_unknown_middleware_keeps_openapi_requirements_unresolved[other(),jwt({})]": [
+  "scan:120347cec215baceed386d603832b92b3b614a08e13790b37c766af518bf14f5"
+ ],
+ "tests/code_worker/test_node_express_optional.py::test_optional_jwt_stays_declared_without_becoming_mandatory_access[False-options]": [
+  "scan:f7bc41588719fdf7802815358fe321eebcfb181f200e91180b8880cd70f964e1"
+ ],
+ "tests/code_worker/test_node_express_optional.py::test_optional_jwt_stays_declared_without_becoming_mandatory_access[False-{credentialsRequired:false}]": [
+  "scan:a25ec6f8730cdef8b4feb6ae6201e1363658c48433ee6044be970f3c0ba38b3d"
+ ],
+ "tests/code_worker/test_node_express_optional.py::test_optional_jwt_stays_declared_without_becoming_mandatory_access[True-options]": [
+  "scan:f921567ee2df8b4e01de8cef241db02abecbdb23d356fdb44baa9410f4c93202"
+ ],
+ "tests/code_worker/test_node_express_optional.py::test_optional_jwt_stays_declared_without_becoming_mandatory_access[True-{credentialsRequired:false}]": [
+  "scan:2eb3441394845b0bee0fa7925a9962f7e0feacf14dcab4c4e9ddcae4acf65a41"
+ ],
+ "tests/code_worker/test_node_express_optional.py::test_passport_local_callback_remains_a_declaration_without_confirmed_access": [
+  "scan:60629e07c598810084cd11a6eb1af1e9e988f08de05f5dfd52205e9ec6cd75b2"
+ ],
+ "tests/code_worker/test_node_express_optional.py::test_source_behavior_overrides_an_optional_sounding_name": [
+  "scan:42d202f4f1a188102d726b6caf34b1be5123fa3e08ef84834bf4a145665994e5"
+ ],
+ "tests/code_worker/test_node_express_optional.py::test_unknown_library_policy_is_not_confirmed_as_mandatory_access": [
+  "scan:5f0dc4495f8e284b5030ca40afe8f72cacf24da028cc946ce2fb2f4f148ad7d2"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_parent_error_handler_can_resume_a_mounted_passport_request": [
+  "scan:4e0462034f71f1280e94058371c0897f5ebe2d55174982dae0af52dbec776e91"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_accepts_completed_failure_responses[if (err || !user) return res.redirect('/login');]": [
+  "scan:7d3933b1d6f045a3121f898e88a62d1d47be1768de9abc77c6aaf5d33629a658"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_accepts_completed_failure_responses[if (err || !user) return res.sendStatus(403);]": [
+  "scan:cea9fd880ee374908694e1d651a604c5a179dbcf70b58e2a35d57bcf537927d3"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_accepts_completed_failure_responses[if (err || !user) { res.status(401).end(); return; }]": [
+  "scan:28d43ea8e74e3cd88ebca6eeeee03ec6c5681590ff2c7d39960c54921baeffb3"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_accepts_completed_failure_responses[if (err) return res.status(500).end(); if (!user) return res.status(401).json({error:'missing'});]": [
+  "scan:dc82f7cabdc42a65900a1b4e6e22bc69d4aeb308a809a4ba9b7b8689cba96de2"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_allows_a_missing_user_only_as_optional_authentication": [
+  "scan:05db0f3d0a5822903da520ca972db19508c597bbf852363c0323d2eef86b3366"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[const done=next; if(err || !user) return done(); next();]": [
+  "scan:7d41ffc37ac4262a2826f0abcddbe346ffa2441a7113141d6c5e143fd63e6637"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[if(enabled && (err || !user)) return res.sendStatus(401); next();]": [
+  "scan:0a5d53470f70dbbfe392f2cb254422bbeaa02f7a1ea120b2bd199e312f42e8f5"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[if(err || !user) res.status(401).end(); next();]": [
+  "scan:99ba22b78ff2d630fa212e74c4a2ca732b54e199e6c45d5de151e66ca5bb7fbb"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[if(err || !user) return next(err); next();]": [
+  "scan:7cbbe1e16ace1cd48255bec74ce08013c631908eba26aeee1ce3a187f4557147"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[if(err || !user) return res.locals.json({error:'missing'}); next();]": [
+  "scan:52800708b3ba743bab461addd49c3eaa6d2bef012f3e2591f42417d2899c954c"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[if(err || !user) return res.status(401).json({error:dispatch(next)}); next();]": [
+  "scan:fb49a1c432fdad825218ace01d2a1f24a63317e855c0e91fc344ddb4cb219b63"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[if(err || !user) return res.status(401).status(200).end(); next();]": [
+  "scan:bd3f0d775ef4e8f02ee2bddb5125a8e2a486a9041b6c1d06ce0497f069ec22e7"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[if(err || !user) return res.status(401); next();]": [
+  "scan:9dad2fa2b2a7f76145b8984affaa2994bd9baf1e786336daabaa6925e92303b4"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[if(err) return next('route'); if(!user) return res.sendStatus(401); next();]": [
+  "scan:ec88d50b4541a54aceee8b3ed46766cab5febd8ea0976d2ccf2d0f45e02559e9"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[if(err) return next('router'); if(!user) return res.sendStatus(401); next();]": [
+  "scan:310c384f96cc71964a020d3a3bf8439736ca225ac9770a7fab7746b80b3bf775"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[if(preview) next(); if(err || !user) return res.sendStatus(401); next();]": [
+  "scan:8cfb9f33452676de2546894a3f649ca442200ea031f3d98ef7a72d12f4b8380f"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[next(); if(err || !user) return res.sendStatus(401);]": [
+  "scan:2f339411f18403e979d41c0adeacb8d71556891ef3d1f30a97910493b980a1ac"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_does_not_confirm_unread_or_early_dispatch_paths[user={}; if(err || !user) return res.sendStatus(401); next();]": [
+  "scan:5cd0866b66d02fde1f96c3c63afd685882c54685809ded0bbb9b4c411dd228a8"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_rejects_failures_before_next[-False]": [
+  "scan:e88df776e47eed9e62c8aaecd0ddadb5a298a6759a84e68069fc965c7572bf5a"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_rejects_failures_before_next[-True]": [
+  "scan:15a527fddf4bb5b5356f39a66f103c23c952c304d2a8ed126c2e212261392e33"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_rejects_failures_before_next[{session:false},-False]": [
+  "scan:855dadd38a85a1e9a3d0975c6079fd7a39f6967004bcfa6347417ca69b26009e"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_rejects_failures_before_next[{session:false},-True]": [
+  "scan:989d087d509b58f6b33d8df49c83865263972d49bf63dcec571325e0e072993e"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_resolves_an_import_alias_and_parameter_names": [
+  "scan:427bf09d3acbcd7f19c93e8fcdea5af2300c51e21a6e12dbfe3e3996ecbf9b74"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_callback_with_an_anonymous_strategy_stays_unconfirmed": [
+  "scan:614a14378360a044c4c08b1b9f01efdfde6f27967a0f1ca6975daec34d99e2d9"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[-required]": [
+  "scan:cee981433b1504758f03499b985771d497e0126a207698316170dd3a56c256b0"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[app.use((err,req,res,next)=>dispatch(err, next));-unknown]": [
+  "scan:570d330ba52be55c4ee5fda290f613c8de12bfad9ace6e20c3a8e3f253072250"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[app.use((err,req,res,next)=>next());-unknown]": [
+  "scan:5e247b356b9203e6817fb5a210e4541c20b609bf382afbd6315f2ae766c4fd4f"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[app.use((err,req,res,next)=>res.status(500).end());-required]": [
+  "scan:8d1496e0d08303e57e3a3ae6b1143258ddbcbf9ce982c51239790bab9ef1ea63"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[app.use((err,req,res,next)=>{if (retry) return next(); return next(err)});-unknown]": [
+  "scan:e51e997157c2a6d78142b4eae8e6033117d3229c4c8bd0e244349facbdb47b30"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[app.use((err,req,res,next,unused=next())=>res.sendStatus(500));-unknown]": [
+  "scan:b91252ea9cdbf8c136c8a248edf1e6c1ff13af463a83d6657f93f2cdacc8acb5"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[app.use((failure,request,response,proceed)=>{return proceed(failure)});-required]": [
+  "scan:b63c5bd70035a06afb064531db26d15adc180269dba77d88db89d4c1098defa4"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[app.use([...(settings.handlers || [])]);-unknown]": [
+  "scan:0907a8e0e40553e07f34b8935b62fb130bd76dcc508cf02834a57790c81e72de"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[app.use(express.json()); app.use(require('cors')());-required]": [
+  "scan:af79da7e859d23bacf82dd07b5045c56e396feb5c638caf6ebb088b3515c1a1d"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[app.use(require('other-middleware')());-unknown]": [
+  "scan:3ed6a94c64f52103440f49006bc6988dce2d61d9123444e5a6288629b3fa3947"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[const layers=[]; layers[index]=recovery; app.use(layers);-unknown]": [
+  "scan:d19589dedf66e32529ff7ea76b850ff5b1898fd905aad839315f4b154b36a021"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[const layers=[normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,normal,recovery]; app.use(layers.filter(()=>true));-unknown]": [
+  "scan:726ada839fdd4a5a06d6dab7f0d6a0fc77080fc9700131b89240c217720059b9"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[function recoverBound(extra,err,req,res,next){ next(); } app.use(recoverBound.bind(null,0));-unknown]": [
+  "scan:9d5c85d946df844e8af72313a8e7bd9981e1cf1c3f591e0cd5aa26a9b651706b"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[let handler=terminal; handler=recovery; app.use(handler);-unknown]": [
+  "scan:5619d57f6bc4d1ee2d692e9b5ca64d1dbf5bb835793246ddb65ae978cae45959"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[let layers=[terminal]; layers=[recovery]; app.use(layers);-unknown]": [
+  "scan:a4180a76bc8f4222e02c74267245127c0ad352a173a8d29437d8a8834801fa69"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[let layers=[terminal]; layers=[recovery]; const nested=[[layers]]; app.use(nested);-unknown]": [
+  "scan:caffa93794900bd810438d3aec7dd436dc31bc15cee1ce6301bc012191d555e1"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_forwarded_error_requires_a_closed_error_path[terminal=recovery; app.use(terminal);-unknown]": [
+  "scan:d6b5657498923a7f901f4205de33729c4e89f6c09165ed7d2447e2e171acc3ed"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_options_cannot_dispatch_before_authentication[{get session(){next();return false}},]": [
+  "scan:e2716e48180bcd36a8c89e2d896354f03c3fdbf70610965b691e449f03bca0cf"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_options_cannot_dispatch_before_authentication[{session:dispatch(next)},]": [
+  "scan:21d86828d9542f898252752414efbd46487530fdce3916527ea4b7c93203aea3"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_options_cannot_dispatch_before_authentication[{session:next()},]": [
+  "scan:991aba7058ffb27d4e6e502fad302c10d4bea68e74c2ab94915ffb12baa2684c"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_strategy_expression_cannot_dispatch_before_authentication": [
+  "scan:4e99aa9788cca195c06aefbc0be96986c9dfa4a0d8459f47080238bb9717a5dc"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_passport_wrapper_default_parameters_cannot_dispatch_before_authentication": [
+  "scan:074270477f1e73b47bd85105b367ee9e0f922286ab2373196ebe5c25093e8c07"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_route_local_error_handler_can_resume_a_passport_request[router.get('/items', gate, (err,req,res,next)=>next(), (req,res)=>res.end());]": [
+  "scan:7b064cf21ebe166cbbd6f816b4a7b4a6ec294d413568e08960a523a6ee01dc92"
+ ],
+ "tests/code_worker/test_node_express_passport_callback.py::test_route_local_error_handler_can_resume_a_passport_request[router.route('/items').get(gate, (req,res)=>res.end()).all((err,req,res,next)=>next());]": [
+  "scan:a4835a44e5b9099d1e0fb4a74931ec974f35d4d8e7d0a568d5fd2647fc62cb9c"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_imported_login_wrapper_preserves_its_defining_binding": [
+  "scan:a376fe32fdd0d203c203e331cbf352f7a24ac658d3bbd637087ff1e300d9e5a2"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_direct_failure_responses_require_the_registered_wrapper[-gate-,pass-required]": [
+  "scan:95f0498c3231666d83023a5522f462e9d8336d5c023339923de4cd5a785e7032"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_direct_failure_responses_require_the_registered_wrapper[const handlers=[gate];handlers[0]=pass;-gate-,pass-required]": [
+  "scan:ae62e789b487a00a33b7185762d938c433db55bba41f7b00a46fa5d6cf657536"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_direct_failure_responses_require_the_registered_wrapper[const handlers=[gate];handlers[0]=pass;-handlers-,pass-unknown]": [
+  "scan:2b825f8774fd2e8549cff09f42849d8a6e49cf73dae95f42d8cb8f418e558da5"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_direct_failure_responses_require_the_registered_wrapper[const inner=[gate];const handlers=[inner];inner[0]=pass;-handlers-,pass-unknown]": [
+  "scan:df7096aa813b9d96ab2f93c61c72793c01a64a50e4124d71be6e25502c019ca5"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_direct_failure_responses_require_the_registered_wrapper[gate=pass;-gate-,pass-unknown]": [
+  "scan:a0a05484b079aa69fb182c9a5a56db1536a7a8d11fc99f364155305c1dc42af0"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_direct_failure_responses_require_the_registered_wrapper[gate=pass;-gate--unknown]": [
+  "scan:8bf105e66a0b448f87562ac1fbe7c63aba966c41e7adc10f6f18bf1be207a29c"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_direct_failure_responses_require_the_registered_wrapper[let alias=gate;alias=pass;-alias-,pass-unknown]": [
+  "scan:89c10a842ddce6e4062b967ce5b5892ef0fcb5b7b1bf8b9edb2dd2e82952c03c"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_direct_failure_responses_require_the_registered_wrapper[let alias=gate;alias=pass;-gate-,pass-required]": [
+  "scan:fbffd0e4ad2142be310bf5e64e2a1c4a1e93d845d2177147b92112eb18981faf"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_direct_failure_responses_require_the_registered_wrapper[let handlers=[gate];handlers=[pass];-handlers-,pass-unknown]": [
+  "scan:634892c757242f9cebcd0e73aeb6adba4a6f395be7b97d1fd6722a52bcc11202"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_error_can_respond_without_forwarding": [
+  "scan:310ebeaa069eebd793941836eb9a1df2396e45c0f1920da7af83bc454d73b326"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_error_can_resume_in_an_express_error_handler": [
+  "scan:5b682fe7866ef42aafff513f38ef73b0ad2a6ab295b34dd05a289e8704449d16"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_requires_source_parameter_bindings[gate-(-).bind(null,{})]": [
+  "scan:89cfadc50ec5ec1bffea78fd52656c1a7cdca107882035fc87f7df46d41a8965"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_requires_source_parameter_bindings[gate.bind(null,{})--]": [
+  "scan:cdc6914738eb808ce739e3bbbed7298d589dcb4bb49d929ad4facdea12561995"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_success_and_error_preserve_authentication_evidence[logIn--loginErr-return ]": [
+  "scan:5c6cfcd3276748246af4c88c1256807cae7beb4ebe51a2983bb4e9d27f0688a8"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_login_success_and_error_preserve_authentication_evidence[login-{session:false},-err-]": [
+  "scan:f7b4547c23fc3a2de402630edc881c55cac384e1b995585dbcbd49ceaf8adabe"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_missing_user_can_bypass_login_only_as_optional_authentication": [
+  "scan:1a5d8993d483f055c9307d4970563768ba875f56149bd39956b43e71ca110fcc"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_named_authenticate_callback_can_shadow_the_request": [
+  "scan:fb601a9a75a08a00ec9e5ef51cd2e4a6e80a6a5d47bdc19ad38f815d8d1768b5"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_opaque_route_wrapper_cannot_confirm_login_for_its_argument": [
+  "scan:d91ef20b8a4f7a5e755a5c0ebc2ebdcb198bdf27343558ea7c6fedb533bb9ba5"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); if(preview) return next(); return req.login(user,e=>{if(e) return next(e); next();});]": [
+  "scan:87d5d8475da41584d472dd3bf7c597c1cc0fade77f157804c79b6bba0c8002c9"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); if(preview) return req.login(user,e=>{if(e) return next(e); next();}); next();]": [
+  "scan:f363a490e48862487d59f8680e9b5bddaf02974e39b5e646a2b2f8da7c2c075b"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); next(); return req.login(user,e=>{if(e) return next(e); next();});]": [
+  "scan:0adab40d4f6f00c4efa62aa97ce7996b4a65ac68ed37d94a71d9213cd59d0052"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); req.login(user,e=>{if(e) return next(e); next();}); next();]": [
+  "scan:a05fac6cece67c36f9911c167dd8159b644a270e8d104ca7350917d1ec2e276a"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); req.login(user,e=>{if(e) return res.sendStatus(403); res.end()}); next();]": [
+  "scan:9baa8f175c9529691d36774292cb9191e2ac6202ab6ea4c106239b7e887b75a5"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); req.login=custom; return req.login(user,e=>{if(e) return next(e); next();});]": [
+  "scan:a9fc995e770d6a4ec4689e4b34a6165255f8f9ea724557ff0611a428a85661c3"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return next(); return req.login(user,e=>{if(e) return next(e); next();});]": [
+  "scan:eb9da942feda7c7dbde70cfd15fdf50c84c04f7a55f46a3997068b1627abca4e"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return other.login(user,e=>{if(e) return next(e); next()});]": [
+  "scan:1a0f094b6a07fa94d4ced0ad9ca7e8ecf3f04a075a82d30d426f24068d898b14"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(other,e=>{if(e) return next(e); next()});]": [
+  "scan:aa0ce83865e70af36886393be4bfd692d93c57dfbe3fb99ed1587e1e0670fcc7"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,(e=next())=>{if(e) return next(e); next()});]": [
+  "scan:7c706f416b8715eb6df3c0f139b6b692062ab5dcab306d9712ebf0c5a7481930"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,async e=>{if(e) return next(e); next()});]": [
+  "scan:2f441b294f0499a89fa2be3524c540e01e2c1f3df18e52762d22147e6faa20d6"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,done);]": [
+  "scan:e35a799795d8aa2d74e3bb6694f3de4fc12f599c8def806805a8c552b098bfe2"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,e=>next());]": [
+  "scan:b3476bc026d5aad50df1cec5fabc82f756178a10245147d3e1ab30d3acb0e703"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,e=>{e=null; if(e) return next(e); next()});]": [
+  "scan:f881cfb561640d39f91311b181d2d10177e9bb643e969ea82af1e3777e78235b"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,e=>{if(!e) return res.sendStatus(403); next()});]": [
+  "scan:b5b8304e014d083955847c748e313c2d4f4161742cce975a7095d6e37a3e43a9"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,e=>{if(e) return next(e); dispatch(next)});]": [
+  "scan:170e7d03009fbbd1fcd573392b8ac1227593fd1f75aa9a5871215bce7408a4d5"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,e=>{if(e) return next(e); next();}); const req=other;]": [
+  "scan:774bcdc0fed9bb8ac73863bb78251942f78ccb6a23f27b0a9e2fa2be1eae4d87"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,e=>{if(e) return next(e); next();}); if(false){var req;}]": [
+  "scan:42340b13320322e5d3e9dc19b2aa49a0c38dffdb7a31862f3eb021f09af9efaf"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,e=>{if(e) return next(e); return next(); function next(){}});]": [
+  "scan:73b31e0e960457546ed21dee579ed3008abeba99a85b2fcbf909a89ce3570a8f"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,e=>{if(e) return next(err); next()});]": [
+  "scan:6c555aa85377db9b39e5a5267bbdd25f50417749bd674f7ab3030a86bc44a8ab"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,function next(e){if(e) return res.sendStatus(403); next()});]": [
+  "scan:c69e9683468d44376caef66af7d239537ca2a3911facae04650fcbeae72fc2f8"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,function*(e){if(e) return next(e); next()});]": [
+  "scan:81105cdb50e369c9517c32e9ff24d5cb932945551f6e1d254ff6b9ddf1c4a440"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,next=>{if(next) return res.sendStatus(403); next()});]": [
+  "scan:8fee6549e5151fefd91df2b6db88eb93dfd8545b8dd03b1e10a0076a76f5e22e"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); return req.login(user,{session:next()},e=>{if(e) return next(e); next()});]": [
+  "scan:f19fcb82f056555b7f8869bc01177d3ea7061ccbeb617dc957ef1783653c0bc5"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err || !user) return res.sendStatus(401); user=other; return req.login(user,e=>{if(e) return next(e); next();});]": [
+  "scan:1f7d04a53e7cde0144d21c449e3734cc133c2bab45f884af1e1ef63f8e213679"
+ ],
+ "tests/code_worker/test_node_express_passport_login.py::test_unconfirmed_login_completion_stays_unknown[if(err) return res.sendStatus(401); return req.login(user,e=>{if(e) return next(e); next();});]": [
+  "scan:943a841499b10968f6a5ed566a56dbb24eb2e617e1d149d7e7fa651d0dfd594e"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_a_foreign_package_passport_alias_is_not_the_local_singleton": [
+  "scan:150c5b8af5750ce9323d41ec74e2dd4e8e8dacd0444389688c9a0a7e90fe60d7"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_a_late_strategy_override_invalidates_an_earlier_registration": [
+  "scan:a9d7196e0bf4cdb8c542b05c0404d533d430596062f65f36a334d97533ec1e50"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_an_ambiguous_external_constructor_does_not_establish_transport": [
+  "scan:be1e64310f5cb79c6afa26ee76084ebcd8f615a06305f5d37186402d55995c9d"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_an_opaque_override_invalidates_a_callback_strategy_assumption": [
+  "scan:69b260b2745605a4fd17f050db85d8958dac7ee31ff9238caf3fdc55e29a7abd"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_anonymous_alternative_is_optional_and_keeps_every_extractor": [
+  "scan:ef7185435d6ab9710f0a4f3073402016287f4075351d68bec8d5b48b6ab8e159"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_cookie_extractor_reads_the_current_request[read-required]": [
+  "scan:c15bafe7ff3f1bd9e341c864a6771961dc33821a710716ada31557d245785fd4"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_cookie_extractor_reads_the_current_request[read.bind(null,{cookies:{token:'fixture'}})-unknown]": [
+  "scan:cb76b005cde1dee3ac707f7ebcc23e546ac03263f989f223cf5820b96ccfb3c1"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[False-((...args)=>args)(...values)]": [
+  "scan:aa094ec7786aeab7241636cb25ab54e2ae84a124af47c3557c002833d8ea93f9"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[False-[...values]]": [
+  "scan:7ae3e11c81f1e8278629e98ca413648e7826ca5a474c7f127082a342f3b1eb3b"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[False-[].concat(values)]": [
+  "scan:d4352e6eb9b9bb61fa16232097ddfcdd4d7eb0d54daeaf07e1f19fd7987260bd"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[False-values.concat([])]": [
+  "scan:fa345cb5c42e339c50e76f4a87947bbfbe324b6afe04dfeb100571ff539a3aa6"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[False-values.filter(v=>true)]": [
+  "scan:5c37226cfc0a1a6f735ef2095fea7d1f05b36fd69fb04bc07c731033731f8846"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[False-values.flatMap(v=>v)]": [
+  "scan:a301858ba37a9d02d7b2f1bc925d06767d4642097ef1681d13375f989766c4c9"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[False-values.map(v=>v)]": [
+  "scan:e49eff30e1fe3f72141cb62ea333e3ad20bc3f9a8ea32e90333d05a02fed7714"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[True-((...args)=>args)(...values)]": [
+  "scan:f79ee6298c2cbd6c0d9f5aa30aa950764192559dbe83021b1eea75633ee750b8"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[True-[...values]]": [
+  "scan:d85db6924cb4bb335909832c291445879cd42a0c1332d9c1452d456cb3e2c66f"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[True-[].concat(values)]": [
+  "scan:ad67df427bae96d3aeda1489cfbf6268519dc75b58229213c5f2986885491384"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[True-values.concat([])]": [
+  "scan:ed49f2c3391b08e96b1a010d97177ec6561dd93d8de4186cedda35a9d59682a2"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[True-values.filter(v=>true)]": [
+  "scan:b06341dbf10beaf1830a30a093d1889a1dd638182a7a6132d602c5c2bcd33971"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[True-values.flatMap(v=>v)]": [
+  "scan:8ba50dd76572c9c3e13b83580b59a3f00ea2b104f9563f24610b67832019054f"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_copies_of_changed_arrays_do_not_restore_known_membership[True-values.map(v=>v)]": [
+  "scan:4cc6182c61c4d403534cf39399843142befb6d895f0a4f13624a731d8992ce41"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_effective_authentication_options_include_later_writes_and_prototypes[const cfg={__proto__:{failWithError:true}};]": [
+  "scan:807caabef6fad57e85ddd92ae0e8a0eab5bb8b18c2847713341add57449b5d8d"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_effective_authentication_options_include_later_writes_and_prototypes[const cfg={}; cfg.failWithError=runtime;]": [
+  "scan:6818241536d89c9147d81913585750e3cd63b859fb7933dba4acd77a67fc79b2"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_effective_authentication_options_include_later_writes_and_prototypes[const cfg={}; cfg.failWithError=true;]": [
+  "scan:8817f62c79269627b34c9d89bcf8101af6a2ea908a14fb7387347a9ff772f066"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_extractor_alternatives_can_combine_with_later_basic_middleware[False]": [
+  "scan:44678995525fc1ee46f4352d8d88974b861d44044b34b39875fceb9c910c9b33"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_extractor_alternatives_can_combine_with_later_basic_middleware[True]": [
+  "scan:1354ebe52966af6bf2c8564e838d026f8d33c10ad881c47e8c4328ec9ebae571"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_jwt_options_are_read_at_construction[const cfg=options; const strategy=new JWT(cfg,verify); cfg.jwtFromRequest=req=>req.cookies.after;-bearer]": [
+  "scan:348ed2b7e6ff83ed291af176a7a7b56fb9c648ff6c17987bab1a68f80546c80e"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_jwt_options_are_read_at_construction[const cfg=options; if(enabled) cfg.jwtFromRequest=req=>req.cookies.conditional; const strategy=new JWT(cfg,verify);-None]": [
+  "scan:600e9c08a626625bd57eb527ed403115ba0ccc3fd120f40d97fa3c8f31190ae9"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_jwt_options_are_read_at_construction[const cfg={}; cfg.jwtFromRequest=req=>req.cookies.before; const strategy=new JWT(cfg,verify);-before]": [
+  "scan:bd526285108d9681480896192442a1b99392e35cf4157c116396a1080a2dd81b"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_missing_jwt_transport_does_not_invalidate_a_proven_terminal_callback": [
+  "scan:ec4a3212ffa8e7f30ccce3a7b20b239a3832d658487fc0897b33f1981a69d04c"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_named_strategy_from_imported_options_and_aliased_constructor": [
+  "scan:f7cc860a80b05a04fd254a3fe4781354971c839ad33ee54d31865ed9b475e26a"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_only_synchronous_extractor_values_are_passport_jwt_readers[{jwtFromRequest:async req=>req.cookies.token}]": [
+  "scan:fbdc09c81846f15648f8a95187cd82d0ec3f60a6d87f82aca753789361287b7d"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_only_synchronous_extractor_values_are_passport_jwt_readers[{set jwtFromRequest(req) { return req.cookies.token; }}]": [
+  "scan:145ce3718ba72b5c867ed47e663cf26c8865e8f73aa715643a01052c5625f322"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_reassigned_bindings_do_not_keep_their_original_strategy_or_extractor[let Ctor=JWT; Ctor=custom; passport.use('tenant',new Ctor(options,verify));]": [
+  "scan:e4435e15bb64e9deed11b63bffc1bc6711d3178c1246ad9e4ee05e4579491cb2"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_reassigned_bindings_do_not_keep_their_original_strategy_or_extractor[let item=new JWT(options,verify); item=custom; passport.use('tenant',item);]": [
+  "scan:7ff06b7f4c6ef5a84a99bc2006186f9abab15139f1b754a8baf0f5a14a968960"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_reassigned_bindings_do_not_keep_their_original_strategy_or_extractor[let read=extract.fromAuthHeaderAsBearerToken(); read=custom; const cfg={}; cfg.jwtFromRequest=read;passport.use('tenant',new JWT(cfg,verify));]": [
+  "scan:9c1b06c3cf992b59ae4621674602361e1a9c804ce41644163c2c402ef63a058d"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_reassigned_bindings_do_not_keep_their_original_strategy_or_extractor[let read=extract.fromAuthHeaderAsBearerToken(); read=custom;passport.use('tenant',new JWT({jwtFromRequest:read},verify));]": [
+  "scan:5225366cd1f8a0679e0cf5c918860b3e82aa551fec661a84c63f8f92361665b8"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_reassigned_extractor_factories_lose_their_library_transport[-extract.fromAuthHeaderAsBearerToken()-required]": [
+  "scan:2761d5269711248b90a0717632a6d1880996ff25443a36f7ca33e107713899bf"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_reassigned_extractor_factories_lose_their_library_transport[const lib=require('passport-jwt'); lib.ExtractJwt=custom;-lib.ExtractJwt.fromAuthHeaderAsBearerToken()-unknown]": [
+  "scan:c465b81a5dd19f273aef414578cede865200798d85743468819871ee6420effb"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_reassigned_extractor_factories_lose_their_library_transport[extract.fromAuthHeaderAsBearerToken=()=>req=>req.query.token;-extract.fromAuthHeaderAsBearerToken()-unknown]": [
+  "scan:227c13392f1e387b62e405788b09f45741bfc63587c561216667f2a1acc24332"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_reassigned_extractor_factories_lose_their_library_transport[extract.fromExtractors=()=>req=>req.query.token;-extract.fromExtractors([req=>req.cookies.token])-unknown]": [
+  "scan:8d74390c6520c5794e705f3155a42774ccc8118eed807785118d6e29750c1388"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_registration_does_not_cross_instances_or_packages": [
+  "scan:acd3fb6dffecb0da65c8ad9998d5ccb3cd894cc439eaddc2c0c32b01096a8668"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_registration_linkage_requires_the_passport_receiver[const auth=passport; auth['use']('tenant',new JWT(options,verify));-auth['authenticate']-required]": [
+  "scan:b54b42716defe58ab307f01d931c695b49180e0b9c992806c011b660520a087d"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_registration_linkage_requires_the_passport_receiver[const {use}=passport; use('tenant',new JWT(options,verify));-passport.authenticate-unknown]": [
+  "scan:929aafd64aabda43a54b7bbb4448a63f77ab3b96504149ae400eb4c4856e3f35"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_registration_linkage_requires_the_passport_receiver[passport.use('tenant',new JWT(options,verify)); const {authenticate}=passport;-authenticate-unknown]": [
+  "scan:ab9be3a26fac2b5c68ce3659a1c92157b56821083beac8388dc756ad3344f8a1"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_registration_module_must_be_loaded_unconditionally[-unknown]": [
+  "scan:802cb1d2ca5e8ce3090c329a6ebdff4f781c71890c77ea1de4c56dfaccc86a0a"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_registration_module_must_be_loaded_unconditionally[if(enabled) require('./setup');-unknown]": [
+  "scan:57a99dbb4bdadc49135fdc08651f61494c7aabc1f721a12e4b4be7adf3deae7b"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_registration_module_must_be_loaded_unconditionally[require('./setup');-required]": [
+  "scan:02b62546ec7572e467fefbe1344c2db22233ddafc78882fb1fcc08955673fe05"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_replaced_jwt_constructor_has_no_package_contract": [
+  "scan:4a71a77126f5f4f92570b2866e3e3de6fb8b02fc3e4b0c2de0db36a019f0b35f"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_replacing_a_passport_or_strategy_method_invalidates_its_library_contract[const copy=strategy; copy.authenticate=req=>{};]": [
+  "scan:980ed566718026a866820e591625a53e621a2bcc7555be985eb423b382c65ec7"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_replacing_a_passport_or_strategy_method_invalidates_its_library_contract[const p=passport; p.authenticate=(name)=>(req,res,next)=>next();]": [
+  "scan:2863ad5fef9a3d13bb0eb84284c558a51cdae042de65457f9bd96b47878cc055"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_replacing_a_passport_or_strategy_method_invalidates_its_library_contract[passport.unuse=function(){};]": [
+  "scan:f70bb91937e688ced5d28e12d7d2bba2e86a6159a27d1538df625b71b5b9916d"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_replacing_a_passport_or_strategy_method_invalidates_its_library_contract[passport['use']=function(){};]": [
+  "scan:830aaf71727123f04b196277f820e0867c4f7a67d844c8d3eb4b99be39699c06"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_replacing_a_passport_or_strategy_method_invalidates_its_library_contract[strategy['_jwtFromRequest']=req=>'fixture';]": [
+  "scan:d4a0d22701bfb82c88e5b1032c16e1d2a18743911b6b22952d8c59fc1cdac2ba"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_truncated_filtered_strategy_list_cannot_hide_an_anonymous_alternative": [
+  "scan:f62b8f5bd602eec788e414cfc8af2771ff96f9c44b2c83cfb875c3749bf16db7"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_uncertain_or_replaced_strategies_do_not_inherit_name_based_security[enabled && passport.use('basic',new JWT(options,verify));-basic]": [
+  "scan:f49f358e84a1405ec1ff8273ee3648bde5e92e3f18359f10d3cba59638b61c54"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_uncertain_or_replaced_strategies_do_not_inherit_name_based_security[if (enabled) passport.use('basic',new JWT(options,verify));-basic]": [
+  "scan:df29f3d534898464beb8766400dc1c5e5068e2c6c0b8a25882056527457def61"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_uncertain_or_replaced_strategies_do_not_inherit_name_based_security[passport.use('anonymous',new (require('other').Strategy)(options,verify));-anonymous]": [
+  "scan:bc43e83b7fdb080278558f4477535b2f0f179df3e0950e331882495a194edb14"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_uncertain_or_replaced_strategies_do_not_inherit_name_based_security[passport.use('basic',new (require('other').Strategy)(options,verify));-basic]": [
+  "scan:02cfab7af3f1c30efd205655ce1815bef1858c98d4feb476f758e750bae79e6b"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_uncertain_or_replaced_strategies_do_not_inherit_name_based_security[passport.use('basic',new JWT(options,verify)); passport.unuse('basic');-basic]": [
+  "scan:bd6e8c37b0b11a913c64e720aeafb284767a0538cfe9539e271f68b847d98ecc"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_uncertain_or_replaced_strategies_do_not_inherit_name_based_security[passport.use('basic',new JWT(options,verify)); passport.use('basic',new JWT(options,verify));-basic]": [
+  "scan:f73d9fe4c8c1ff6648cca85cbe11a4bdca3e64d91820fc553ee146f76f552bb5"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_uncertain_or_replaced_strategies_do_not_inherit_name_based_security[passport.use('jwt',new (require('other').Strategy)(options,verify));-jwt]": [
+  "scan:360f419a3a9e52975607605aba5b8e5caef94c419f4d8f0ba3ac32e15078446b"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_uncertain_or_replaced_strategies_do_not_inherit_name_based_security[passport.use('tenant',new JWT({jwtFromRequest:extract.fromExtractors([req=>req.cookies.a,opaque])},verify));-tenant]": [
+  "scan:5cbb24a9f099ae9ca49847b5b21b10458b810dda44b5ef4059daeed1e1e02d2b"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_uncertain_or_replaced_strategies_do_not_inherit_name_based_security[passport.use('tenant',new JWT({jwtFromRequest:require('other').ExtractJwt.fromAuthHeaderAsBearerToken()},verify));-tenant]": [
+  "scan:424cb0ed94da8334c795cdd959b5f534acfc293df6831a0e3a57db75d1716f8c"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_uncertain_or_replaced_strategies_do_not_inherit_name_based_security[passport.use(dynamicName,new JWT(options,verify));-basic]": [
+  "scan:ca1549af77f97f693d930ca06a84e3f3f5fbd41d2fee77b6a25b3bb3900e2823"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_unknown_array_members_prevent_an_exhaustive_strategy_or_extractor_list[const readers=[,extract.fromAuthHeaderAsBearerToken()];-'tenant']": [
+  "scan:6124c064ba442c90ab4f652cce42964f33cd3ea5f035af7334e90e8dea746018"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_unknown_array_members_prevent_an_exhaustive_strategy_or_extractor_list[const readers=[extract.fromAuthHeaderAsBearerToken()]; const names=['tenant']; names.unshift(opaque);-names]": [
+  "scan:f41a19f5ff437639d87c58448ee529f145a62bb6b0554a97469d86491672a161"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_unknown_array_members_prevent_an_exhaustive_strategy_or_extractor_list[const readers=[extract.fromAuthHeaderAsBearerToken()]; const names=[,'tenant'];-names]": [
+  "scan:6436a0abf66367e4a57887fb5f1aa19d4cb7a7557d5d754b868f773cf2c92020"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_unknown_array_members_prevent_an_exhaustive_strategy_or_extractor_list[const readers=[extract.fromAuthHeaderAsBearerToken()]; readers.unshift(opaque);-'tenant']": [
+  "scan:d7171feba61e3293ab1bf9e5c3840d93ef92dd70415cc47a23db52e29a3521f7"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_unread_failure_continuation_keeps_custom_strategy_unknown[runtimeOptions]": [
+  "scan:443c5020b77cb241c8565f99a8d5f91814b7bc534f3eac784f1c63ecd3249172"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_unread_failure_continuation_keeps_custom_strategy_unknown[{...dynamic}]": [
+  "scan:c2f71ba8a67b352a0ae9c97fc5b2015cbba2ec222fdf06818b969995dba9b46c"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_unread_failure_continuation_keeps_custom_strategy_unknown[{failWithError:true}]": [
+  "scan:c1d41d6e3c7b67e67bbb941417d3224dbf95a5101ceaa52f98dcf7474184bd9e"
+ ],
+ "tests/code_worker/test_node_express_passport_strategies.py::test_unregistered_jwt_has_no_confirmed_transport": [
+  "scan:cc1024af0fc637e939c2310a0badb7a61cdadc2c7b0a5452b9456cd52ccde7b1"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_does_not_confirm_unproven_login_redirects[if (!req.isAuthenticated()) res.redirect('/login'); next();]": [
+  "scan:2e6f6bf216d1f168382979d5d6cb61c375df2b50185a1caad3aa07d1e1ed3467"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_does_not_confirm_unproven_login_redirects[if (!req.isAuthenticated()) return res.redirect('/help'); next();]": [
+  "scan:a15ddcf34dabcb9611209e2ac34b11466bc585d9b258e4c25ce44a2c0779a8ca"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_does_not_confirm_unproven_login_redirects[if (!req.isAuthenticated()) return res.redirect(200, '/login'); next();]": [
+  "scan:099e3e907e83eb5ed456318cf2e9518bbbfd118e23b5ffa991812d350a7cd3e5"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_does_not_confirm_unproven_login_redirects[if (!req.isAuthenticated()) return res.redirect(destination); next();]": [
+  "scan:66c8400b0fb7160c5ca9741e14b32188b41c15651073517c8cf78d162e2f5338"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_does_not_confirm_unproven_login_redirects[if (enabled && !req.isAuthenticated()) return res.redirect('/login'); next();]": [
+  "scan:f1fa07fc2278aa443f0e6b439097f941ed9ecd334d3609251c9421e66257be5d"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_does_not_confirm_unproven_login_redirects[if (preview) return next(); if (!req.isAuthenticated()) return res.redirect('/login'); next();]": [
+  "scan:17f3b180885348f225521e1da00a0770c0e2c9fc6112163a913684bbd916af8c"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_does_not_confirm_unproven_login_redirects[if (req.isAuthenticated()) return res.redirect('/login'); next();]": [
+  "scan:fbe1ff2b5b7c165a7cd197afb9cf8d0f29a9f40966904181651088e7d3817b62"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_does_not_confirm_unproven_login_redirects[next(); if (!req.isAuthenticated()) return res.redirect('/login');]": [
+  "scan:d3bc1ddfa16adfaf5f508ed1b667692b1a3fa1fe3fd571379f736edec1ea017e"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_does_not_confirm_unproven_login_redirects[res.locals.redirect=()=>next(); if (!req.isAuthenticated()) return res.locals.redirect('/login'); next();]": [
+  "scan:f16d5f375a4c535c0b2e9df14180451008859972412bbc25e11a57f4fb5ba2c7"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_session_login_redirect_requires_authentication[return res.redirect('/login');]": [
+  "scan:2f8bd72f5dcf3c4714c2b81502f6e3ef2fc01ab5823cbc273adbfc37f3d0de1b"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_session_login_redirect_requires_authentication[return res.redirect(303, '/sign-in?next=/items');]": [
+  "scan:68de8d06a1c3d1f2a20cc309d395a706c77c457348d97ae32308bb350fd0e44e"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_session_login_redirect_requires_authentication[{ res.redirect('/signin'); return; }]": [
+  "scan:416e19f510f3b14464a415f657ec22f459c4ba2214f1cc1d0432311fcaf4e612"
+ ],
+ "tests/code_worker/test_node_express_patterns.py::test_express_session_user_login_redirect_in_an_inline_handler": [
+  "scan:043c294defa722f9a75715d1caf71cfea60a57798eba74d5d1a73dbee11965e9"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_a_disjoint_predecessor_guard_does_not_protect_another_route[/category/*]": [
+  "scan:ab67ceb0dffe805e3d34171b1f084f8ceca1364d00a997b5eba8faab71b4ba17"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_a_disjoint_predecessor_guard_does_not_protect_another_route[/category/:type(.*)]": [
+  "scan:81c8ffc1f6433caf9dc1a662e4d6a84e6130ef177e92a6af024cfefdf3cc4259"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_a_disjoint_predecessor_guard_does_not_protect_another_route[/category/:type]": [
+  "scan:dc587a49c0a7e9e551778328bd2ead0dfb244e1c8eb4af87a2487e02069bd8de"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_a_later_all_registration_does_not_protect_an_earlier_route": [
+  "scan:01accd2787011fa5e89843aaa5e25d4dd2d39bc159d8fd0ddb7d44b8b5e9fd78"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_a_literal_predecessor_cannot_protect_every_parameter_value[x]": [
+  "scan:0ebe7dfd80b768ba37c16ea938e8f37e21df929d155590a56270d2bacc57588e"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_a_literal_predecessor_cannot_protect_every_parameter_value[y]": [
+  "scan:2d2c5ba104a6f3b57de7af13b5b48b9616655eec475669794fc94371f53d6000"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_a_param_callback_does_not_apply_when_its_optional_segment_is_absent": [
+  "scan:998e4cd3fd93d9f7ec1ec692fdd7d6d79f35a574c7a0fc25654ee11495652196"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_an_error_handler_that_resumes_dispatch_keeps_authentication_unknown": [
+  "scan:757e97e8592cd7c49e8f4d57508ea087736a7c0776f71298152b96f7d85ae8de"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_federated_login_openapi_uses_the_final_authentication_evidence": [
+  "scan:dd19114adad8b3e4a638c72f5d42ecb83ba5d1f58c3c07c9b70441441783ef0e"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[app.get('/items',guards,(req,res)=>res.end());-const guards=[(req,res,next)=>next()];guards.push(require('other-middleware')());]": [
+  "scan:4cd3d317c5e19fa291db1c96c4a776e21c37fa30d67b5cbbf3908725aea8404f"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[app.get('/items',guards,(req,res)=>res.end());-const guards=[[...(runtimeGuards)]];]": [
+  "scan:41673578678dc8101a38128687bfe63aa50feffe84fa05f2a624664cf2333848"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[app.get('/items',guards,(req,res)=>res.end());-const guards=[];guards.push(gate);]": [
+  "scan:8df616b521b0877a8cfba689e1a5b41e778921dbe4ca8e65558755f80816164f"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[app.get('/items',guards,(req,res)=>res.end());-const guards=[gate];guards.pop();]": [
+  "scan:51cfd42f2df5592711dee70e3277345509eb588ac76dc80750623891f08c0ced"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[app.use(guards);app.get('/items',(req,res)=>res.end());-const guards=[(req,res,next)=>next()];guards.push(require('other-middleware')());]": [
+  "scan:eae4f31a4ca84261177d65d03b75e66a38ea86d5a33189357286587e314fa32a"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[app.use(guards);app.get('/items',(req,res)=>res.end());-const guards=[[...(runtimeGuards)]];]": [
+  "scan:49f2a0c16f2917f2e56a3423eb0e086ace9808a6ee80cf051dc5446270709b58"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[app.use(guards);app.get('/items',(req,res)=>res.end());-const guards=[];guards.push(gate);]": [
+  "scan:c697b040c29836d4d32fff7777d3935403c03f05fba073ed0dfaa1fac520fd7c"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[app.use(guards);app.get('/items',(req,res)=>res.end());-const guards=[gate];guards.pop();]": [
+  "scan:c35274437fa8c304890dd84c92d1c95851cadf73c2856ac965aacc4ad2dfd44b"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[const router=express.Router();router.get('/items',(req,res)=>res.end());app.get('/items',guards,router);-const guards=[(req,res,next)=>next()];guards.push(require('other-middleware')());]": [
+  "scan:1e01985bd8ba5ac9b1881f8c5712a8f14898ae4c7390773ae2e18b2ceeeb27ed"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[const router=express.Router();router.get('/items',(req,res)=>res.end());app.get('/items',guards,router);-const guards=[[...(runtimeGuards)]];]": [
+  "scan:67ac5dfe1eebd95c82dea4a1f74723da7def0998b74ce71d105b98aabac89745"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[const router=express.Router();router.get('/items',(req,res)=>res.end());app.get('/items',guards,router);-const guards=[];guards.push(gate);]": [
+  "scan:a9b35342be700b8f67c5742c803bac76f7aac87ae46de1f4329611efebd5c41b"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[const router=express.Router();router.get('/items',(req,res)=>res.end());app.get('/items',guards,router);-const guards=[gate];guards.pop();]": [
+  "scan:4c702b7671c8da668f4b4dc96d436981454566d468cec5f9eb01d9544edb4d88"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[const router=express.Router();router.get('/items',(req,res)=>res.end());app.use(guards,router);-const guards=[(req,res,next)=>next()];guards.push(require('other-middleware')());]": [
+  "scan:5e19f54cdd9b8fc49e3ba502508684572aba9acf0981be68b474a283b396f8f4"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[const router=express.Router();router.get('/items',(req,res)=>res.end());app.use(guards,router);-const guards=[[...(runtimeGuards)]];]": [
+  "scan:b70b2db53755e254a7412befd414ae661abd3592bc7c9777dd6737fbd4d4e741"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[const router=express.Router();router.get('/items',(req,res)=>res.end());app.use(guards,router);-const guards=[];guards.push(gate);]": [
+  "scan:d4fd1937bcd3c95b6df807a3b4181b8d32ff0666c097fdc4277dccb84fce623e"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_middleware_arrays_keep_registration_unresolved[const router=express.Router();router.get('/items',(req,res)=>res.end());app.use(guards,router);-const guards=[gate];guards.pop();]": [
+  "scan:d7efea825a7294bb6a9ecd17672d81bc0548387401c1e995a5b103a4ddf13011"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_registration_never_proves_an_open_route[app.use(prefix,(req,res,next)=>next());app.get('/items',(req,res)=>res.end());]": [
+  "scan:e878b309e7db35f392c1dc1b86d226a4b53bf48232498aaeecdca908f7ee017f"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_registration_never_proves_an_open_route[const router=express.Router();router.get('/items',(req,res)=>res.end());if(enabled)app.get('/items',router);]": [
+  "scan:54066f576aeaf4bf59bfcb71fd34eca0b24c26e155078ce69adbede20d074121"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_registration_never_proves_an_open_route[const router=express.Router();router.get('/items',(req,res)=>res.end());if(enabled)app.use(router);]": [
+  "scan:bb2ab1bac06b0b9adf59a63d432cc3f7043906715de1b4eab9403e447c69f46d"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_registration_never_proves_an_open_route[if(enabled)app.get('/items',(req,res)=>res.end());]": [
+  "scan:9732e99e8c9fed533469f2b3c6fb85ed52ff778c26f8e27339697e53efcf2164"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_incomplete_registration_never_proves_an_open_route[if(enabled)app.use((req,res,next)=>next());app.get('/items',(req,res)=>res.end());]": [
+  "scan:d3582d3978bfc5b638093396ce4f056ab5a11a56de67771e89f937e61a48c1a2"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_jwt_callback_must_finish_the_missing_token_path[res.sendStatus(401)-unknown]": [
+  "scan:d94d278956e3b2e09a128753b9e9f9447865f1b0f1878f57db7523a840abe7c2"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_jwt_callback_must_finish_the_missing_token_path[return next()-optional]": [
+  "scan:184c624a7904f15c89538724c46dd814e933d756a54b91208523ade69e055b3c"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_jwt_callback_must_finish_the_missing_token_path[return res.sendStatus(401)-required]": [
+  "scan:5ea0f5498c188b584cb3d7d7f8739f682206a05fed6393417256499fc9cc6201"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_library_credential_free_proof_requires_a_supported_explicit_policy[{credentialsRequired:enabled}-unknown]": [
+  "scan:9f4136bcae79a9571dab6b61f65fdb762a55d5660b5bd211040f1ec2a6790db0"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_library_credential_free_proof_requires_a_supported_explicit_policy[{credentialsRequired:false,getToken:req=>getToken(req)}-unknown]": [
+  "scan:e0019ada14603d8cc569c156a757d9de671a66d743237b828501a0efd159eaf9"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_library_credential_free_proof_requires_a_supported_explicit_policy[{credentialsRequired:false}-optional]": [
+  "scan:f79482836efbf9f15406a2688d420cb42216b679c718058c9888f49befd1fe07"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_library_credential_free_proof_requires_a_supported_explicit_policy[{}-required]": [
+  "scan:ce86a4865571fb826527a5012a88f6a12032255e386cbd9a59094476610fdbe7"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_library_namespace_aliases_and_imports_cannot_hide_factory_replacement[const lib=require('express-jwt');const alias=lib;alias.expressjwt=()=>gate;-lib.expressjwt]": [
+  "scan:11968335d75b338cf21d85064d10caff56db95d313434e204371565f8db984e2"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_library_namespace_aliases_and_imports_cannot_hide_factory_replacement[import * as lib from 'express-jwt';lib.expressjwt=()=>gate;-lib.expressjwt]": [
+  "scan:2190abc3b02295633bf6128f1dad7a04eef5815e9dea1651efd3dfe37af091cc"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_library_namespace_aliases_and_imports_cannot_hide_factory_replacement[import {expressjwt as factory} from 'express-jwt';factory=()=>gate;-factory]": [
+  "scan:c6f4badeafd265d8783e502ec6dba46bc4ddad6256a6fe8c87db71c794fda409"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_library_namespace_aliases_and_imports_cannot_hide_factory_replacement[require('express-jwt').expressjwt=()=>gate;-require('express-jwt').expressjwt]": [
+  "scan:8d3d56056f02de598d031cad3f6845fea315625ced8443df5117e9dc0d39182a"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_missing_credentials_forwarded_as_an_error_require_authentication": [
+  "scan:20c910e2001cd9fa0f9123a3a1697516ffddc27693f379ba3d1f96c1430bb2b4"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_mutated_or_conditional_library_options_do_not_prove_optional_authentication[const options={credentialsRequired:false};if(enabled)options.getToken=req=>req.cookies.token;]": [
+  "scan:86b80281921e546fa3ba7a44863707e501a3d05ed57c09b83610e56ff3c5a1d3"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_mutated_or_conditional_library_options_do_not_prove_optional_authentication[const options={credentialsRequired:false};options.getToken=req=>getToken(req);]": [
+  "scan:b61ebe6fe97e7681007ac03c828f2adba513a9ffd552a359a0a780826ef4d05f"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_mutated_or_conditional_library_options_do_not_prove_optional_authentication[const options={};if(enabled)options.credentialsRequired=false;]": [
+  "scan:183bdf772675d34d75a9c7aba2daf49338c24a6945fbd7a44e5e0c953d88227c"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_optional_requires_a_visible_credential_free_continuation[const token=req.headers.authorization; next();]": [
+  "scan:391cb092b10ebf46d9e3d0cafd916e75bdb12441391d7348501601f471492779"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_optional_requires_a_visible_credential_free_continuation[if(req.headers.authorization) { req.user='present'; } next();]": [
+  "scan:e2ee8b15cef59b45f4b8dfc7d36d62d1be2bccd7a66473d8be4ef583a87b46ab"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_param_callbacks_follow_path_order_before_authentication_is_concluded": [
+  "scan:b849861814f542a24ce57049bbb38c917821c2fedce3556e76baa7e95ac66c6f"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_parent_all_guard_is_inherited_by_a_mounted_router": [
+  "scan:b3400fdf7496163b281c048f08a8bc1dcbeb04a532f87004d3f98e5a4fe30d77"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_parent_all_guard_is_inherited_by_a_router_used_as_a_route_handler": [
+  "scan:3aafbfdf71bd0d8f5c846c734680fe74f49512d3a91ad7477c350930c960dc69"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_registered_guards_agree_in_inventory_and_openapi[app.all('*',gate); app.get('/items',done);-/items-required]": [
+  "scan:2af2940bc5e9c80eca339196aacf2df652852c395110c8d78e078566b46e94ef"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_registered_guards_agree_in_inventory_and_openapi[app.get('/items',gate,done);-/items-required]": [
+  "scan:e66d16158d6d314765a2ed9785f8c9f50e4f056a73e6a36a69a683406524a7c0"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_registered_guards_agree_in_inventory_and_openapi[app.param('id',gate); app.get('/items/:id',done);-/items/{id}-required]": [
+  "scan:ddc1c812d02f9535003ac55923c28329b50293a85fcfc8b1ca3d566a8a4a60fa"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_registered_guards_agree_in_inventory_and_openapi[app.route('/items').all(gate).get(done);-/items-required]": [
+  "scan:8abd23cff47bea3b3e8fe25362ca1d366dd72796e23d9a8db7cb9f68f4ed5c67"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_removed_federated_strategy_is_not_an_anonymous_login_path": [
+  "scan:f2ac09ca166e7262496b8b9b5050d1918c215a8020733650d4781b2a6110b029"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_replaced_library_factories_never_reuse_the_library_policy[cors-default-{}-if(!req.user)return res.sendStatus(401);next();]": [
+  "scan:6c8030ef1a6599b42ad3d15e129eecc68c15a089cddd7f631ee35e5eaebd0128"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_replaced_library_factories_never_reuse_the_library_policy[express-jwt-expressjwt-{credentialsRequired:false}-if(!req.user)return res.sendStatus(401);next();]": [
+  "scan:dc8f9d7fe56bba292db587e6aaa05f0fc81d2801fd9062585843fbc21eae4ad2"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_replaced_library_factories_never_reuse_the_library_policy[express-jwt-expressjwt-{}-next();]": [
+  "scan:ad8bf9706cd4fa91f9c52fb40af4f26c6a596b614cd2dfd76696c1768463a94d"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_replaced_library_factories_never_reuse_the_library_policy[passport-initialize-{}-if(!req.user)return res.sendStatus(401);next();]": [
+  "scan:660e21b0cfe0d4ddacc774dc43f85d976f376757632eed44ae4b0df238c74586"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_replacing_the_session_predicate_cannot_establish_authentication": [
+  "scan:365fccaf14b3c38cf64e9f618d50a39231a5bef1fa9fdc23197f649ba4ba210f"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_session_state_supplied_by_earlier_source_does_not_prove_authentication[req.isAuthenticated=()=>true]": [
+  "scan:01921f2caf45bebf56ca274c51a5aa67c293f5421b801b79a3de2328dda7c235"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_session_state_supplied_by_earlier_source_does_not_prove_authentication[req.user={id:1}]": [
+  "scan:dbfb8d9355ad893cca3a4e3ef209ea925e6453cbadf3d94e87257f1a179d6a9a"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_supported_main_authentication_patterns_remain_required[const jwt=require('jsonwebtoken');function gate(req,res,next){const token=req.headers.authorization; jwt.verify(token,'fixture',(err,user)=>{if(err)return res.sendStatus(401);req.user=user;next();});}]": [
+  "scan:5e5812845921beebb6e23ecaa4cd70010e8561d0fd74fc005246555dac5d6b8f"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_supported_main_authentication_patterns_remain_required[const {expressjwt}=require('express-jwt'); const gate=expressjwt({}).unless({path:['/public']});]": [
+  "scan:bbd057cd4bd8e8085c8ba2c2d9f7dca9b8348361657d64b5b527af29ecfac44a"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_supported_main_authentication_patterns_remain_required[const {requiresAuth}=require('express-openid-connect'); const gate=requiresAuth();]": [
+  "scan:0f02f68f07dc43ce82ad9193bb6ee230a2454b55d97e0c1584b1cc255a4b527c"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_supported_main_authentication_patterns_remain_required[function gate(req,res,next){if(!req.session.userId)return res.sendStatus(401);next();}]": [
+  "scan:a435ef4955a842a14630ab324908a0b78b3b1d35d2730511079ce33fdc7f8b92"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_supported_main_authentication_patterns_remain_required[function gate(req,res,next){if(req.isAuthenticated())return next();res.redirect('/login');}]": [
+  "scan:8e6a39a370731ec64dfb59fa13da1f85a2582ee9a97a0f0e45d7127c05c74d53"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_throwing_handler_does_not_claim_optional_authentication": [
+  "scan:a0c10382aba1dde3e41168fef073a09aabf6bfc5c8835ac10a521d7492c8dbc4"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_unless_only_exempts_the_declared_public_path": [
+  "scan:397c18f7da5f7bc94611c7359c0191386cc59e5ad546651c8cba25b045b5dd11"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_unproven_denials_do_not_claim_optional_authentication[-if (!req.user) throw new Error('unauthorized'); next();]": [
+  "scan:7e8c7b36a127dbb623f032c4bac2fef11e633b3bf048fa1afc846280e7795b44"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_unproven_denials_do_not_claim_optional_authentication[const basicAuth=require('basic-auth');-const user=basicAuth(req); if (!user || user.name!=='a' || user.pass!=='b') res.status(401).end(); else next();]": [
+  "scan:e1618795d1c844989c3968dc6e5b6b51cb139ee96a734cb1bb3d63399f85842a"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_unproven_denials_do_not_claim_optional_authentication[const createError=require('http-errors');-if (!req.headers.authorization) throw createError(401); next();]": [
+  "scan:46896396771d8e6737dcade5ad414bac0c401386fe8dab97ff402a8dc05583b9"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_unproven_denials_do_not_claim_optional_authentication[function currentUser(req,res){if(!req.session.user) res.status(401).end(); return req.session.user;}-currentUser(req,res); next();]": [
+  "scan:6ee0550e7c172100ee26f31e94c110b09cc6d1b979b29b3f30a0160f757ae302"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_unrelated_guards_do_not_protect_a_public_route[app.all('/elsewhere',gate);]": [
+  "scan:f4700e07b4056e1052b62f73728e2487f8b92ddb635ab3d7bd82097b5360d086"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_unrelated_guards_do_not_protect_a_public_route[app.param('other',gate);]": [
+  "scan:ea699170a832209fd4a8a19690afad4f9adce6400209fd6ee381b6a8836b8824"
+ ],
+ "tests/code_worker/test_node_express_review_regressions.py::test_unrelated_guards_do_not_protect_a_public_route[app.post('/items',gate);]": [
+  "scan:d217cf6ff7900817b2cf399d54be964c2bfa82241e20b0d56d661b0dd297bbd8"
  ],
  "tests/code_worker/test_node_express_versions.py::test_locked_express_five_does_not_promote_invalid_legacy_templates": [
-  "scan:acc8099cdaa28b731618030b23af8064fbced724b4e21bbf887dcfb7ac04e217"
+  "scan:eb4cc7841af0860de366da1b3a5277802a78d8ffb1c7d61699c0f9d2d8b5bb2e"
  ],
  "tests/code_worker/test_node_fastify.py::test_a_dynamic_fastify_route_is_reported_not_guessed": [
   "scan:0e1f18435c20e011a4946854f67f21ddd92f89143efc861ca80a08f2357e834c"
@@ -2627,15 +4223,15 @@
   "scan:eecc6a321357a55665f3f47fc01376e63b113c44d2a2f893fb50ab23462f57f2"
  ],
  "tests/code_worker/test_node_flow_origins.py::test_imported_repository_alternatives_and_unconsumed_cursor": [
-  "scan:71f1a32f68b2b2d1a715595c29c729eb542f83adc1b461a2ffcecac18c05793f",
-  "scan:cdc37a23edd5320b063b9f7ceed839e335dcc371433488b90ff8cc74a545af1f"
+  "scan:45fe92c1e2787990c3e9f2385d8dd5611a422858529197635b773a5dec945845",
+  "scan:4a326031d8fc582fd8995c4273ca59a82b7359475e24450bfadffbfec90fa0ac"
  ],
  "tests/code_worker/test_node_flow_origins.py::test_repository_delegation_respects_imports_exports_and_driver_condition": [
   "scan:098847fdb2287fdfd7ffe9860b7631a29a1bf3e373287d9121246f9093a7cafb",
   "scan:d0e7d1cc21922837ea538fc1cb48f6f082a4b7baa0b0864e7de2eb24fe07ea5a"
  ],
  "tests/code_worker/test_node_flow_origins.py::test_sdk_origins_and_late_binding_are_scoped_to_mounted_middleware": [
-  "scan:64a2ab6956552a36c6c58f78514231a4ed88c3b1fad61bb34896cd9f9bdab935"
+  "scan:e966529d203d2bd774516b5b2a74b3ce79f1afa0eb3f492fe4440f6653b56ab0"
  ],
  "tests/code_worker/test_node_flow_origins.py::test_shared_forwarder_keeps_each_invocation_and_background_provenance": [
   "scan:50555d416beb90286a30f5b61e5b3aa4cf9e9d1b2eec904ac1011ca962a7ad6d"
@@ -2644,76 +4240,76 @@
   "scan:90e8b84c4598c891f5e3ed70a6ac369792bd10b79d70ca53585095cf4e8ed0c4"
  ],
  "tests/code_worker/test_node_privacy.py::test_a_character_of_a_personal_value_is_followed_as_a_fragment": [
-  "scan:24ddac3b6e539ef66e273f6dd2663c9e1b7d7ff81ef90ef6707695314a73e6c8"
+  "scan:e38552254b9f773e32f77c092fcf28d26f0553379ed5b615cf548595476e3957"
  ],
  "tests/code_worker/test_node_privacy.py::test_a_function_given_as_an_argument_runs_where_the_callee_calls_it": [
-  "scan:af743c5235394960659c81cbc9e551fb9ff8325fbb1263ed5ed3329a3ddb7461"
+  "scan:8c7bee3f7cc18ee3cbb10cf5e0d584fd799e29834f2555fc82a34e1d39eb437c"
  ],
  "tests/code_worker/test_node_privacy.py::test_a_helper_called_many_times_is_read_once_per_argument_shape": [
-  "scan:c68cb5ee2605f3766fd4b5d03f0af418adff0cf9d712e29db955c7cf2f413f1e"
+  "scan:35bcc5c25f634ab1327a378643e6bd281cc719d3af26d229f056a551c3a8317b"
  ],
  "tests/code_worker/test_node_privacy.py::test_a_method_of_a_personal_value_the_scan_does_not_model_is_not_dropped_quietly": [
-  "scan:9c1f86638fb80cf2ed57eab2ab6bebb90b4b867a466078a8f044086c0aa4da5b"
+  "scan:1eff5e35c0e6a92eed5786604ac578c0f81df6db610f1f105ab73d4cee201238"
  ],
  "tests/code_worker/test_node_privacy.py::test_a_nest_exception_with_a_personal_value_keeps_the_result_partial": [
   "scan:bf66aeb728e85782e638529d5321c297a212b449e21a7f85d87d28a5b6357a18"
  ],
  "tests/code_worker/test_node_privacy.py::test_a_regex_literal_tests_or_matches_a_personal_value": [
-  "scan:78f79c0c1c5e883b1d12d2863b9ce90adee65e859e1525a5e6314ec4cf4842ec"
+  "scan:b47ca7e551c05b302a4c73a81b124e0892e85da7d43a5ea1db05fba6ad9888c8"
  ],
  "tests/code_worker/test_node_privacy.py::test_a_request_part_kept_under_a_key_is_not_read_through_another_key": [
-  "scan:f067e803e9c2725123ad35e06a6260f7571d4ad6b3b0e65fb3924a63cbdfff63"
+  "scan:1fce4bb89fe1e3cea09851b7d123a4e691e019e0bd177eb2f4a6091d8183648b"
  ],
  "tests/code_worker/test_node_privacy.py::test_a_saved_rule_matches_compound_node_field_names": [
-  "scan:41b31ee30867ea3f761cbb74910fb35f9bec3fa95414d9ea41d025a640cd4cce"
+  "scan:31460e664209c80e1b7a9b72674e898298a51f2a62bc456608c2c756cfe5ae02"
  ],
  "tests/code_worker/test_node_privacy.py::test_a_throw_in_an_async_express_4_handler_does_not_reach_the_error_handler": [
-  "scan:c45ed6423363de54eafc099d54fa42969d6843fb485188b9ac60fc1ca2398adb",
-  "scan:a69a94fa52b10662a73a4b20c437459abfb9164d8d554adf4cbf93a879f6c74d",
-  "scan:f214c1e7cc9d1ac64d46801244e2f093914831fef3538c54ec4799d15422ab1b"
+  "scan:8accce052226cd2e08b316c4f80e551244d9edb28b37896f73f71054307d753a",
+  "scan:02d506adb8203a265637ca70816ab3961a0b33d107c89dfab5ec8ae7a8b9d002",
+  "scan:bb5062fce94128fc4e0c4add4e79b0c89143cae6c11bcec26fd710825312f6d0"
  ],
  "tests/code_worker/test_node_privacy.py::test_a_thrown_value_reaches_the_error_handler_err_or_keeps_the_result_partial": [
-  "scan:9dbed7e594698d0cc2c8f3e7b39b79caab78b069b399e17e85fc2dce46250db8",
-  "scan:e6e447bfb98a065e8570b36dd702ae44a3f3cf81bbf55fc08b809255587fa245"
+  "scan:83bb18c92a1a110072922cfb11e551980c8dbb64d6e2ca5b182ab0d07df13b7e",
+  "scan:d16a9520e9a677e94a547001404cb2c8822f45de5c367654c5dcd7b158dd4939"
  ],
  "tests/code_worker/test_node_privacy.py::test_an_api_stopped_by_the_step_limit_before_reading_the_request_is_partial": [
-  "scan:f6f103c9aa5e311ea9e3ebf12fec12218001b173bf74aee7dc568998f127c365"
+  "scan:89ade83b91a85f0ca9b6038bec21c9dea23ade5f2e9c2bd6cef3d5c561b4a398"
  ],
  "tests/code_worker/test_node_privacy.py::test_api_history_reads_javascript_route_declarations": [
-  "scan:9f092eb0f189a495101c47822d3a55d22ea4269c9c742dfad97fdd2dd3858078"
+  "scan:734579f419025a959448a226bbd9a3c28fe5382ca4c8e2e785a9cbe085269b1f"
  ],
  "tests/code_worker/test_node_privacy.py::test_array_literal_elements_keep_their_members": [
-  "scan:96093b7315e1663ca2a9a1d1a59a4927abbbfb1d6ccd6aa31e51358fe2fbe861"
+  "scan:07fe9a439fed685df90be1bb83be06b0caec70de7439fc17f066384ab1e2f1e9"
  ],
  "tests/code_worker/test_node_privacy.py::test_branches_join_the_values_each_path_leaves": [
-  "scan:e8f2eee3b9bb3e4905b0f358bb3a6d756c5b46e25e558a4cecf11fe50ceabb95"
+  "scan:3b434589c84a551399d573dcd9ec1ee4cb0d4cdc69b14b1f7e487cb69644275c"
  ],
  "tests/code_worker/test_node_privacy.py::test_callbacks_given_to_a_call_are_read_with_the_variables_around_them": [
-  "scan:3cc6f458a511c62735dd8ac0cab5c6ce26163900de7ab126a2dff33d9c48bf68"
+  "scan:47d61c6a210e383f033bcd9f62192e18b7218c7b1219be719f4208d6b0b6fc01"
  ],
  "tests/code_worker/test_node_privacy.py::test_catch_starts_from_any_state_the_try_block_went_through": [
-  "scan:2a2155a9ac16e379cebdfb7107a018543d7d1fb2a3f46a85ff9243aee996aed2"
+  "scan:68b2ffe93ad30a9ee6ba685c3a1ed00099b2175b161dc3a68389487e1fcb3990"
  ],
  "tests/code_worker/test_node_privacy.py::test_closures_read_and_write_the_variables_of_their_scope": [
-  "scan:140193fcda2127cb9dabb41d577fcb019cdc446a75710c2051f6cc5f7b1d505c"
+  "scan:89742703e832024a6898b541b8ce0b9976674de7f1775d54d99227d550e4ee02"
  ],
  "tests/code_worker/test_node_privacy.py::test_code_after_finally_continues_only_from_blocks_that_completed": [
-  "scan:9b2727f41e1b26d5def09a1a07a2f9492ef25801e0bb41ce2daef066c7baf88a"
+  "scan:01fa86f70468c3c0728ad7f473e34d1a7307e931f16647ae27eb810762d93678"
  ],
  "tests/code_worker/test_node_privacy.py::test_compound_field_names_are_personal_and_typed_flags_are_not": [
-  "scan:61fb18355fda5874ad38192b5fb71062b5c3877dd610d746d56d8a3c4b3f4579"
+  "scan:3216f513838ad9a07c266a66ae9dd007004f18d27d6cd6cadef2f367e83fe927"
  ],
  "tests/code_worker/test_node_privacy.py::test_do_while_leaves_from_its_condition_not_from_before_the_loop": [
-  "scan:fe72a002fd257a383d5672ce37408e187980a287578b4cd5ecfd4302c6fe677a"
+  "scan:e081de226daef29a3eca403e6812cafd027ae4c8608bcf1a7ee418bb0964b3ea"
  ],
  "tests/code_worker/test_node_privacy.py::test_dynamic_read_of_an_object_the_trace_built_is_every_member_it_holds": [
-  "scan:3d2c0c9cfd121e7f9fceb6d2bf8d8bc0b753640fecc8039b6354baccec923e93"
+  "scan:3e0c048efa42a2a42c25f324a228696aa529635c1741b33a5aaeb221378340c7"
  ],
  "tests/code_worker/test_node_privacy.py::test_express_middleware_on_the_path_is_followed_or_keeps_the_result_partial": [
-  "scan:a1fbb73f583fb485bea96c463b2e393c0834792b3df77393574d0bb1ceff500c"
+  "scan:a21c8fc81d013ca9539e861c0300691d65006f64be0c57503e2984169e077bde"
  ],
  "tests/code_worker/test_node_privacy.py::test_express_values_reach_log_database_http_and_response": [
-  "scan:1846725b09579bb44b220ce6acc463181c7da457e01b6c4d01f122eb93bc8c80"
+  "scan:7a052e205154f0b95d721064eb67d45ce8f2f212b57c5bd1612f5ab0e877aec5"
  ],
  "tests/code_worker/test_node_privacy.py::test_fastify_hook_not_written_inline_keeps_the_reason_everywhere": [
   "scan:a8304b8f6d287d6485f534308a1571cfad7361b0c1629ccb96693fa5e13ac5c7"
@@ -2740,17 +4336,17 @@
   "scan:cbc5b261e36fdc91fd8f675d536b6281c96d067d68d0dd78ac623540c40de19b"
  ],
  "tests/code_worker/test_node_privacy.py::test_getters_of_an_object_literal_give_what_they_return": [
-  "scan:2086f95f9617443e27e8357529e1899f39ccdaedbd41553b1e726874fdf410c6"
+  "scan:588aa4d3077a33a5845247e30484c3552a8036b2f41206a3af75c7a7dda65d2e"
  ],
  "tests/code_worker/test_node_privacy.py::test_literal_argument_names_the_member_a_helper_reads": [
-  "scan:23eace68d1a67e295521210411c4c05c34f50d26b251a76751e80f5e22b871da"
+  "scan:3445bc221d0cd700c75f1ce8964441d20efd0ee57899355c81ce2361501830b0"
  ],
  "tests/code_worker/test_node_privacy.py::test_loop_bodies_are_read_until_the_values_stop_changing": [
-  "scan:d26d8a7ea25c917f7ba77c633719438ea266b7a34662f153336b46a65da713d4"
+  "scan:30cbdeef25ce7865b81ea12df40f50507c00c1eca9ec8d36efd3f62e029f72f5"
  ],
  "tests/code_worker/test_node_privacy.py::test_models_an_auto_loader_files_under_their_class_names_are_followed": [
-  "scan:661d3219dd2921d8104c6e6715cd00cdb7844923c31d67ab5552e95add491a76",
-  "scan:0db692182c3bce9d46ca8ec2a715ad1283b02188ec9e8b0720a6e65594220043"
+  "scan:daed1d9928e278f8bb810e330bb54920982cc892baf3571b22c15b2e1f6aada4",
+  "scan:80ae848786c2f225d0ba5bcdc2f21f72fb5cce1e74f3b5334e7edaba8be0cd70"
  ],
  "tests/code_worker/test_node_privacy.py::test_nest_dto_extending_an_unread_base_is_not_a_known_shape": [
   "scan:a19c14c5fab77fc53ee32c874f90bd541ac7e8ee48c180d7560aad11372304fc",
@@ -2783,88 +4379,88 @@
   "scan:b623f6b876ec0ee16ef4d14ed1a94642c61586b67d6a6157d33cd80b7c6417cf"
  ],
  "tests/code_worker/test_node_privacy.py::test_node_crypto_decipher_gives_the_value_back_and_subtle_digest_does_not": [
-  "scan:fbd3576297d04e0b7789b1ab4718a5a57e86c9c06229a5ee5bc8371be8ee347f"
+  "scan:85d26be7ba689e5f84fe8a9ccffeab3cc6b56b6cb5b85cddee6658a41ac208b8"
  ],
  "tests/code_worker/test_node_privacy.py::test_replace_with_a_function_gives_the_string_and_what_the_function_returns": [
-  "scan:29ad8d45b0a90b400210e78f4db18dc8bc95ef172c68332987d438336b5ec1b9"
+  "scan:606a6eec1e4c469efc00217508e013bd1fb423f19d4a57bf0a286f76a86b9e45"
  ],
  "tests/code_worker/test_node_privacy.py::test_the_domain_after_the_at_sign_is_not_the_email": [
-  "scan:d7ea94bec3e7083457353223ba4c6219f5e349b600ef7fa2a459d3f0066a9caa"
+  "scan:5d1b04bb008ece25d80992793a2157b89b4c7c0bdddf43809d3e50b94dd7fb3c"
  ],
  "tests/code_worker/test_node_privacy.py::test_transform_is_judged_by_what_the_call_is_not_by_its_name": [
-  "scan:788c3bc407b396e4672f7ea32bbed59a19a88a3403cc716df0df1ff29d29d803"
+  "scan:d4e6c14fd892432f689a1789d66eacafedd5f02f56124929317b5cc9ae694382"
  ],
  "tests/code_worker/test_node_privacy.py::test_util_format_and_lodash_get_pass_the_value_on": [
-  "scan:38ab3b9ad541c47d0266834bbe1cca5979e46584a3d7961ea5728a4f86534908"
+  "scan:83a7a88eafa50cca72c9d3f421af6326b7dad98e696fdb15bcec9159c1d62ecf"
  ],
  "tests/code_worker/test_node_privacy.py::test_what_is_not_followed_makes_the_result_partial": [
-  "scan:1846725b09579bb44b220ce6acc463181c7da457e01b6c4d01f122eb93bc8c80"
+  "scan:7a052e205154f0b95d721064eb67d45ce8f2f212b57c5bd1612f5ab0e877aec5"
  ],
  "tests/code_worker/test_node_privacy.py::test_writes_to_a_parameter_object_reach_the_callers_argument": [
-  "scan:aa5ec09123a4a8057e4a173dfc9562eeca375707490c2213b2bcf0fe1b8755be"
+  "scan:c1ac0244eed91ccd654e1f22f4e4bf913547d18a6ff68ece3457be6b9d9c2009"
  ],
  "tests/code_worker/test_node_privacy.py::test_writes_to_members_and_to_this_reach_the_object": [
-  "scan:849feff046e42ef9dcaa3f0bea0023a25d6eae5986ab5f94502c59537608f4c0"
+  "scan:cfbc1da70637afa954387e4759044e271acb92c24723628708f1b555c30cbadd"
  ],
  "tests/code_worker/test_node_scan.py::test_a_call_to_another_scanned_service_is_linked_to_its_api": [
-  "scan:00c855b63623df932ac8b7fa3afeaddb2b9f406e478176228a18730c8e469e9e"
+  "scan:fe9873cc8bd7fb74fb1a994ff541d09c8acbed0a5d3bdc3f474f22857ccbce81"
  ],
  "tests/code_worker/test_node_scan.py::test_a_library_package_below_the_service_still_gives_its_connection": [
-  "scan:491e63ce7701713a5ea8af98b1c59e2d962d54e3545f1c43dca5a3187af921a1"
+  "scan:d646f0731b94464c505be21e98a0522eaf7182f9223b2e858f07c085519e2deb"
  ],
  "tests/code_worker/test_node_scan.py::test_a_package_root_integration_folder_is_test_code_but_src_integration_is_source": [
-  "scan:63e0d3d6c810d651f47ddcdc4855a65d10326c64b03d9cf0ddea118df996684a"
+  "scan:5718ac56af1677aa2224459e9e7078e81de14d973921db0a5d37b3de08dc915d"
  ],
  "tests/code_worker/test_node_scan.py::test_a_parameter_typed_with_a_class_of_the_scan_is_followed": [
-  "scan:ea4c46144d0499bf376c2b9f80403b4587f0935fb450c391c3fcac6fbb54cb0e"
+  "scan:11c3473fcb59562bd31ae35e0cf105ae645ba1ace052a08c3d7e8addc630dc32"
  ],
  "tests/code_worker/test_node_scan.py::test_a_provider_with_use_class_names_the_implementation_behind_an_abstract_type": [
   "scan:fa17270d9e8ad1c027d040ca1078993261d17f9e760ab29eecdbc88362a55b20",
   "scan:315d3b664fb193e8796ce359f2e9181bc544c92455533ec2da90649a8c02350f"
  ],
  "tests/code_worker/test_node_scan.py::test_a_root_package_does_not_take_the_databases_of_the_service_packages_below_it": [
-  "scan:cb9c38780d2de031fb9a8f67070c75cf467252d00a2d694827e57026528f9c3c",
-  "scan:8acdae0f08f8a4c87314b00d518808fc5867a73ecbd3697db05117d08ecfc7bf"
+  "scan:9abb072557d4de6ef758e4205ffe029049a0194db097ce21986a67588502bb31",
+  "scan:e1da83438b618df1a893862b54deb8165666f5b54ee0e94cb6ba39fc40465021"
  ],
  "tests/code_worker/test_node_scan.py::test_a_route_registered_inside_a_condition_is_api_conditional": [
-  "scan:61d067f686cee1216bd0253b521c56e0c1886b97512ff4a92a65baa8bf5444e3"
+  "scan:f81d8d476469f2f8dfed83fefb03bb1f061add0ce2a8fddd55e47d3a9dfe0b27"
  ],
  "tests/code_worker/test_node_scan.py::test_built_in_http_server_branches_on_literal_method_and_path": [
   "scan:eae367f82562b81204aacbb82e5175291e63c3a9f17a397a5bc04be74da9b65e"
  ],
  "tests/code_worker/test_node_scan.py::test_compose_environment_beats_the_code_default_for_a_mount_prefix": [
-  "scan:09719bf06948b07145ba29c065995efc973620b7544694d38388dd490e86e14e"
+  "scan:1c343a0f05eb6a16a0c0bacd72c42fba1d36b13d5306d3e4ab5a4db20d8e7cb1"
  ],
  "tests/code_worker/test_node_scan.py::test_config_service_prefix_reads_register_as_and_the_deployment": [
   "scan:315d3b664fb193e8796ce359f2e9181bc544c92455533ec2da90649a8c02350f",
   "scan:1cb69914dca2480f4fc83fbe76e5eaff6b93bc3e60125a8ef7e42a4d1106b548"
  ],
  "tests/code_worker/test_node_scan.py::test_express_access_keeps_only_evidence_based_controls": [
-  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
+  "scan:03b255588891b822709a0e87e8b6256bf734efd5b6270d6a4ce74c0a98c78509"
  ],
  "tests/code_worker/test_node_scan.py::test_express_api_rows_contract_and_language_fields": [
-  "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
+  "scan:03b255588891b822709a0e87e8b6256bf734efd5b6270d6a4ce74c0a98c78509"
  ],
  "tests/code_worker/test_node_scan.py::test_express_proxy_middleware_is_a_gateway_route": [
-  "scan:46c6b56786bc49ff3c208ef3da4c39735606f10096655e7e9fc6260e830fa812"
+  "scan:7da8abe3757538b11837868e8852990c55bc26eb2385895d60e9cada78f3b4d5"
  ],
  "tests/code_worker/test_node_scan.py::test_express_registers_map_entries_in_order_and_keeps_mutated_map_unresolved": [
-  "scan:f0c71ff306aae5703895a02c9baac2b9daf8e414d86c5c63a322f1173067bea9"
+  "scan:a13f42c5b69a5f55aef40154868d914eabe2a4413435c1316e32ee743922d45c"
  ],
  "tests/code_worker/test_node_scan.py::test_express_served_application_and_repository_route_data": [
-  "scan:41388c81f9d2202544ce833d3752968f8ff36749a6d14703618600a22782fade"
+  "scan:ce924446ab5186bb5e7e822919803f4b9d2e7fbea25fceae30b41b0c22bb0fd0"
  ],
  "tests/code_worker/test_node_scan.py::test_flow_marks_conditional_calls_through_helpers_without_marking_sibling_calls": [
-  "scan:be24291887f7e395d03d4577038cd494a044f9ee2cb22f70b30c614e45703bcc"
+  "scan:393bcdfb24e5994febb68861c26737a190be07f9c2912f31bbf8dd98c2a66fbd"
  ],
  "tests/code_worker/test_node_scan.py::test_flows_follow_injected_services_to_databases_and_http": [
   "scan:2d11b0840c5fcde10a57b3f2912a0ee09cc94937a27bc0055fa9997b7f94f375"
  ],
  "tests/code_worker/test_node_scan.py::test_legacy_controller_dirs_respects_locked_loader_and_compilation_boundaries": [
-  "scan:e470f2c4ce5927e2138ebf050f239c459b94309aec261cb7c2ab61ce79dea254",
-  "scan:c5722c5b3d7b043da5d0bfffefcdd7924947a27103ef2e0722e8c63aaa0b665a",
+  "scan:57626bb86dc4c30ba2191f20af518cdd4669597edabb1754b5ad97990fa1f9ee",
+  "scan:a62472924ec3b0c0e3143828bd81dd8ab70bd8f57307d080dc191d896979cb6f",
   "scan:67d9876efbaef5ca31188e520db0e993d8126c1feb1b5a1b866371741f78f8e4",
-  "scan:2d6a8d0afd4696eac4b3cb253215443e232343a47376b94f61ca306e2849a350",
+  "scan:cd4f0db321bff55d41e3ee83df7b2b689dc47c18081cf63e475c6614863dc644",
   "scan:8419b02e5819ea6d43a1b39bc48357d3444286350aab60dec39325134c6a2b05",
   "scan:d6323eb3a91bc369902b85af8d3020f9f3116b3f5a30f7857a1ff2900fbfd089"
  ],
@@ -2873,15 +4469,15 @@
   "scan:0c041c5c4d868cf18d08d076f36c4c374c1de2815b20f4cdac89be44cb87d0bd"
  ],
  "tests/code_worker/test_node_scan.py::test_mongodb_access_with_an_environment_address_keeps_its_database_kind": [
-  "scan:ef8f835dadcc6554a25215ddb72dd3cc9e6c09a1870443feb294b573e853a5d8"
+  "scan:fb3ca3acb8b0140f9c17febb8ee29b20b218228daa6fe4e9c166b64b939be219"
  ],
  "tests/code_worker/test_node_scan.py::test_mongoose_flow_and_openapi_keep_each_methods_inventory_identity": [
-  "scan:8cd723f86950f8ad7d9659c6da88f71c52a9d38245e73e2c6b5ade77813b7024"
+  "scan:01b286c6cc2d171caa4ace584c95091d92078688cb16c1af02f0ed0f18f65465"
  ],
  "tests/code_worker/test_node_scan.py::test_monorepo_with_spring_and_node_keeps_the_spring_rows_unchanged": [
   "scan:d22e09f63b33ee4457fc0421f8c0bccfbe919d32f2d3254ef5e642e4c4f0e760",
   "analyze:41bdc41bed8ce417d33b3d9c558fa16c3a34eb4f023933bcbd7dff6e2cc312bd",
-  "scan:33bc5c6ef3880ac8891569c4d8ccd1fe16c4b05eda72aeaeb5a62cfe33609527"
+  "scan:216ab548af4ba179eab0420329ed58cba639f33f256a9d1148cebcd21fac30b1"
  ],
  "tests/code_worker/test_node_scan.py::test_nest_controllers_spread_from_an_aliased_esm_import": [
   "scan:f74ae59b8710525262df2e8c960687991e2365eb972380f92ee2f65008737eff"
@@ -2905,29 +4501,29 @@
   "scan:5a2c105b977f64c41dc91cc78daa7d2fbc9b23ae9f626bd04e42fde1f3203262"
  ],
  "tests/code_worker/test_node_scan.py::test_node_preload_arguments_do_not_replace_controller_application_entry": [
-  "scan:4985a4d89e2cbfecf00a71525bcf7d590dfb6e4c89b3ebb8a55d691c48c1fa2a",
-  "scan:da9f7c8f8949b41081122f8840969916aa8ec27eb408bfd761aa3815f69172ec",
+  "scan:f933c6cafff741ba2713392015e1ae62561a331b0bfeaa7458f255776c069ff1",
+  "scan:c7800fc2874439f25ffee67383fcc06b411402b9622cccb1f4f83e7f300f6589",
   "scan:827e04c7f3d1bbe935890e058bc97483bde105c1ab3a58deab1fd3c5103804cf"
  ],
  "tests/code_worker/test_node_scan.py::test_pages_api_without_method_dispatch_is_one_unresolved_method": [
   "scan:ae39021c8a566e8aa6baf81ad908f1177fccc5c71f20a5a31da754dee17335cd"
  ],
  "tests/code_worker/test_node_scan.py::test_promise_continuations_do_not_create_extra_flow_edges": [
-  "scan:840da2a2ca7c907d24de20bb9bc0ae03d559eef9450b0b6a6f2667076bca87e2"
+  "scan:20088b2aa9d1c07add36d3ea6c7a56488cdd214d1aa87f037278ff4c94e1dbcf"
  ],
  "tests/code_worker/test_node_scan.py::test_routing_controllers_selects_only_mounted_classes_in_the_requested_profile": [
-  "scan:a5af2a86f4c8474779093624a454d89ad8291d3573208e4c60579b9a20498dcd",
+  "scan:5c8be4e3ba84bf6f2cca76d49025fed082eee9c941c4e072c46b9ba3b405d5f0",
   "scan:2b519be03a349e9a78eb4582a73efedd218d8089aaa36d2dd0835c13d595d1cd"
  ],
  "tests/code_worker/test_node_scan.py::test_shared_express_handler_distinguishes_mount_parameters_and_middleware_calls": [
-  "scan:6eb6c15103cdd7132661c02b308c23aa32f79add40cfd3d22aedef09edb2f055",
-  "scan:c33c2d7b0e36fa353a52a281ef549175fde817ee619c34f41bcc5b93fcb4d3f8"
+  "scan:969614c18809a4714467a1635e05df40a8434cc9a6d0a94977958590e9e6f7d2",
+  "scan:b114f47beb688389decdce15f7cfb618d5e4f3f3109461c47424c07c6dc08250"
  ],
  "tests/code_worker/test_node_scan.py::test_spring_profile_request_does_not_override_a_node_environment_or_hide_an_unmatched_service": [
   "analyze:c269aea843a0669df3600d4352abace22ded0280fbfcb30b5485d15255c2a70c",
-  "scan:c5b44c5c4f72cb181d85af20802de9928e79932c9fc8b681099b3bd4124fe2ba",
-  "scan:2d330b9ce6fd5601e48472b1e081de66e336a8602764067ef0170c949fd4b621",
-  "scan:e3abdc712ed8f142ce9e239cd16e1f01efeeebe77722fe78f250c14114789d61"
+  "scan:d57a357ce68dc1023982b8801408f61d8144904bbfa723b0e07a7fcf7030e81a",
+  "scan:4ddcdc7971b425cf69ffa376f5034b7a206690c620b1cb951252a3879bef8be8",
+  "scan:5a31f4a116da0459bb3d6d495e8d1dcf5e77c9ca2d66596e5d6f0bc1b7e6cecc"
  ],
  "tests/code_worker/test_node_scan.py::test_unsupported_framework_is_reported_not_silent": [
   "scan:bb0048653d7ecd4489182d18d4dd7a19270abedbfe08acbe41e2eaecd54ff25f"
@@ -2938,19 +4534,19 @@
   "scan:105440296befb33fd8e0d39eed7d7e03add0bd149d8bf2739fe679ec0399542b"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_express_comparison_on_an_untyped_member_is_a_boolean": [
-  "scan:f11de8767f5cca618d551c42cf62d81d5180e144b45422801b5ad65686b58209"
+  "scan:dc14c016472bdfdf79b153071bd4537a1c3aa1d4617262f42fa24448812e295c"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_express_hashing_and_tokens_of_modelled_packages": [
-  "scan:3161da3768fe2d6906151fabb88aa83b10244a98decd5d1055734dcc2994c853"
+  "scan:5059daec908ef136aa5aef1bfaa10eead1772814efcbf1a6c48e6bf867022351"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_express_helper_given_the_request_reads_the_body": [
-  "scan:edd605d9791dcced616ca47d9ca1e6bc3eab78955c6f6a4afccb2e40157f4541"
+  "scan:7c0e518999fb6c1d50ae29b13ee195c35385a34741fda0436b2f94c01685f0b3"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_express_helper_given_the_response_sends_the_value": [
-  "scan:caf242a4f5cd43af717446ef8ec6de00917a0214e55bc1cf4c581c9256b6ead8"
+  "scan:08984f4f6b588748b55146c2d00727e2a6ef2363d60bfb27abb965b94d969c9d"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_express_zod_parse_gives_the_checked_value_back": [
-  "scan:600bac42d841cdea9de1f24d60931ad4833a0cd687f593d7bf54f45b1149cb7f"
+  "scan:7bec0002273eec97d66f64232dcbc1b1d0032cb8374661d1af40991033fe1bea"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_fastify_cookie_named_by_a_constant_map_is_not_a_dynamic_read": [
   "scan:77aec2665e218a31f145f6fa7ae92cbe58640cd0e20ebb2c57e37240b48f8267"
@@ -2968,13 +4564,13 @@
   "scan:a2ecf5d8db2a0b465239f4f93e9adf64b36e6cbbcac920df6fba270987e54f49"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_for_of_variable_is_each_element": [
-  "scan:3c675e4751b5d4c2345b15922d276dc60aca82b84675c1148506e0e214530239"
+  "scan:0593b47d0425c25ae542e13517d84fdc315ebe39cdf58a8652db9e19901efd83"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_mail_sent_with_nodemailer_is_an_outbound_flow": [
-  "scan:46876b524e067445230936fbecbf72faaaec7dadf8fe4ff403637280c57d0791"
+  "scan:8626edc18df067487ce12037c37eddf1a89e5ea569e8cbbd7771bc3be3da2864"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_member_overwritten_with_a_hash_before_saving_is_not_the_password": [
-  "scan:c18ef69ecdcc2ea0561a046c268094620950f6d76818d488167a66b4c1ae7207"
+  "scan:a58b59c7ab117455d04203d23d5610c55d4f1ae94c84835d73e3c299b1ccab9d"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_nest_catch_all_filter_logs_what_the_handler_threw": [
   "scan:0524e632354892bd10fc2ece8ee783074780994034584e29d6a3568aa0f73ce0"
@@ -3001,41 +4597,41 @@
   "scan:f4d9aa490121ea8edeb6583e2df24d052d6c700e694a2fb6d5841c50f4e10443"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_overwrite_on_some_paths_only_keeps_the_old_value": [
-  "scan:a70795ebfe2b45e7730e3ecce3e861f15e222aa0c538d65aebd91ad3138578f5"
+  "scan:d383a0c74b08ed26adfb5cc5e2baa68069a3014b59716430858610564eb3ab40"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_pino_redact_paths_are_not_logged": [
-  "scan:d1f5e57bf0dbb3fa190be1f0345a0ee95d5b3aab3ab5ec09468e8634a5a44188"
+  "scan:6f2c99fa29d6294b6f47a6409b6a9678a9a2c4236f81c421e4ad8738f4938b6a"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_redaction_applied_only_on_some_condition_keeps_the_value": [
-  "scan:26db623da66682b6f91dec8310ca339967043931749e56044a4eb2db8598f207",
-  "scan:5998f3230f4c1461eec24166f37d902f6acc157c9ce2286147402415d536062b",
-  "scan:58b93a96ee08600d0a3d60aa39f4db4e43bb644d989a7a7490fe4f7a4ce9e38c",
-  "scan:2adc5c36dfce9e6591011d9fa22775ec1d5ad1aed2b6c5c496ecb558d426d3fa",
-  "scan:b88bd1fd4585b9731c3689d8645d5d82981f6be77a31a50504bc97bf7b31dc13"
+  "scan:66fb3faf5b73eb7164e8d1b625177a37f8e5e47180feff6065107dd526040708",
+  "scan:1d79a6f3aa77ecadecab60b1aa9d9ff9294d0f9b2533385bf7f82ea117218b51",
+  "scan:9120e96d26774c23e566203aa4354e1fe5619a711d37ec33a0d5ce57d3a3d935",
+  "scan:2ae5a9d9c7b679a3f83399b8d981dbf265022dc5e6ea109933087e2749af7b66",
+  "scan:96d96581df453d3964c7ab98432cd37688406bd4b519d793f18b3864f4f0b3b1"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_replacer_allow_list_keeps_only_its_keys": [
-  "scan:3326aa0901637b4ad3704e2a3cd98997f6775e9556954d6e823bf438181bac0a"
+  "scan:03fc1f38b6edc9bee984c064f01299f3cdb1189f4029d471ff2c0528d60b1a82"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_replacer_that_cannot_be_read_keeps_the_value_marked_uncertain": [
-  "scan:0cc0868ed7d703f03f59a0fc4cb5c1e07bcc5749700d7872df5bee3afea615c9"
+  "scan:55d8c6eea6ae00c7679a52441c6f205e338bc06f3a0a1bfb63611ead1e6858a8"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_replacer_that_masks_secret_keys_lets_only_the_others_through": [
-  "scan:879bc9c194fdd0c2cb888378d023f25b2f206fed7e05d1ff688f1b7586cbdd88"
+  "scan:4077cc83b99c39158a2d6445f351eac34aa2e6799c42efda8e1e8d31368a1bca"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_set_algebra_on_personal_values_keeps_them": [
-  "scan:73f3d9c8c9e56fba5ea3fb4b1e527b382ca1ca971bfb33ce0bc8989661d9d726"
+  "scan:ce67eb28541f0c15da540da0a64cc7c71151d30ee1957ba35e12fbad38043762"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_spread_rebuild_and_object_assign_replace_the_member": [
-  "scan:f9bf20aba420e97b2437b5b855ba08a5a844a04a647d43f9232e8309f535718b"
+  "scan:45f72de5825111f1be6b110cbbec4f85636eba310b55c9649dff0125b054c7b0"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_switch_on_a_literal_argument_takes_its_own_case": [
-  "scan:d3707f830d10e72a9400969098972e519f2090a100ce14af1c573ec09793bd7b"
+  "scan:358d4479f8a3984f964c8f67223ec5a6bc537ab7d11ea49bb3e76920844b8f91"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_transaction_handle_is_the_database_client": [
-  "scan:619cf94e22dd11fecb75f4b6c07931c3be527ccc8860698ddaa4185e25501197"
+  "scan:c4809056be5af32245749d5237ecbde55af85b0f45f603bf562344973b2c53d8"
  ],
  "tests/code_worker/test_node_taint_hard.py::test_winston_format_that_deletes_a_key_drops_it": [
-  "scan:65ad653c6dddfba403adf3fa78b2acc912bb222146cfd355ea7e7518d08b55a5"
+  "scan:a732239f90840a53858ba6495594be130ce4fed6f8255abeb6aa334ada8dac69"
  ],
  "tests/code_worker/test_node_workflow_evidence.py::test_deployment_binding_and_partial_negative": [
   "scan:e0f99d8b17f907e9a2e18f20327b52a7e224578fc7fadbeb906cb14fc7db0500"
@@ -3625,8 +5221,8 @@
   "scan:e4f08a8211c2dcf2af1a1ed695300137eaf61475032114b170446c3c75e38833"
  ],
  "tests/code_worker/test_php_scan.py::test_php_joins_spring_kotlin_and_node_scans_without_changing_them[node]": [
-  "scan:362388c033fc7dda2c199e94de85fa37f8c8c51fa1151a1ae10fddb348263c3e",
-  "scan:d9854c62aea78e66f71753354f82780110f136ebca5e614067ad20382052f87d"
+  "scan:f0f98d9a0baee3d3539561dc1d0237c245a1702512e8ee21a8d477ddde7319d6",
+  "scan:afb7e6f3fb59e429f238219b331a8e3106df2b95e5af93cf0ab0e8c9d9508af2"
  ],
  "tests/code_worker/test_php_scan.py::test_php_joins_spring_kotlin_and_node_scans_without_changing_them[spring]": [
   "scan:5449c891ba0f0adfe15a316a17792d56ed6032122bedaa3d18b5dbae27002b42",
@@ -4580,35 +6176,35 @@
  ],
  "tests/code_worker/test_service_names.py::test_both_languages_show_the_deployment_name_and_keep_the_others": [
   "analyze:d8c1a867c4b76b860a214df23635ff3ce281551b69465119f56c959a28b721c0",
-  "scan:acb876c3f8084ae5eb6be1ccc7263014b79a2d44f9234dc7865f40614253cae8"
+  "scan:3dda369f7277f3c1fbea3bd4657f6894c9308a52fefc12ddea796a71fc53c8af"
  ],
  "tests/code_worker/test_service_names.py::test_without_deployment_files_the_names_stay_as_before": [
   "analyze:f84fe664f4e6b092131774b75bb1cce8fc9677604272f4f05a42c6f00b192246",
-  "scan:47fed163c969d0e17a4ad47cc33f06e2cefa5f428667e59a1be967a97b355acc"
+  "scan:5b62232c349dbc399f53325ef7477600213f3862451f68510ac9cd8a761247e6"
  ],
  "tests/code_worker/test_service_rename_mapping.py::test_logs_under_the_declared_name_meet_the_renamed_php_service": [
   "analyze:ca84cbb790506e3d97cfe15d6cdcb6fb2606b88f1a6eecf54d08dd5598ffa6be",
-  "scan:2a61ef77099aa9e51ab5dd2de5514798ee697e4f362ed49a79762fce242ccb58"
+  "scan:3e399a9b6a673bbc28709f0cff1a5c2d710bcabc17b0a577fd858b330dd2d646"
  ],
  "tests/code_worker/test_service_rename_mapping.py::test_logs_under_the_folder_name_meet_the_renamed_php_service": [
   "analyze:ca84cbb790506e3d97cfe15d6cdcb6fb2606b88f1a6eecf54d08dd5598ffa6be",
-  "scan:2a61ef77099aa9e51ab5dd2de5514798ee697e4f362ed49a79762fce242ccb58"
+  "scan:3e399a9b6a673bbc28709f0cff1a5c2d710bcabc17b0a577fd858b330dd2d646"
  ],
  "tests/code_worker/test_service_rename_mapping.py::test_logs_under_the_shared_name_for_the_other_service_stay_with_it": [
   "analyze:ca84cbb790506e3d97cfe15d6cdcb6fb2606b88f1a6eecf54d08dd5598ffa6be",
-  "scan:2a61ef77099aa9e51ab5dd2de5514798ee697e4f362ed49a79762fce242ccb58"
+  "scan:3e399a9b6a673bbc28709f0cff1a5c2d710bcabc17b0a577fd858b330dd2d646"
  ],
  "tests/code_worker/test_service_rename_mapping.py::test_the_renamed_php_service_keeps_its_declared_name_as_an_alias": [
   "analyze:ca84cbb790506e3d97cfe15d6cdcb6fb2606b88f1a6eecf54d08dd5598ffa6be",
-  "scan:2a61ef77099aa9e51ab5dd2de5514798ee697e4f362ed49a79762fce242ccb58"
+  "scan:3e399a9b6a673bbc28709f0cff1a5c2d710bcabc17b0a577fd858b330dd2d646"
  ],
  "tests/code_worker/test_service_rename_mapping.py::test_two_node_services_sharing_a_name_take_their_own_logs": [
   "analyze:98353eb604bcb4a31a76bfb847ff628c3967c1ddd4d3b0aea0cb947d1654bd89",
-  "scan:35a7a229ac01bce64f2c83d2bab72b52b9f575f24eb560ce17d16fbab223b0b0"
+  "scan:5ae0f47bdb4c59846a006eeffab67ee37b6847ffa101346a56e44df1738ff103"
  ],
  "tests/code_worker/test_service_rename_mapping.py::test_two_spring_services_sharing_a_name_take_their_own_logs": [
   "analyze:22df9edaa79d1042e6b70ea6c9cd982908149176b8fa3c099c6be64e81fbc955",
-  "scan:92cc4321ac168b83fa51c48a4e14345e7a3f9af845e0e11b84fc5e2cb42b7793"
+  "scan:35fd378d2f1ebb329f7aecc97a1f45ef74b893ef65db5957a2ae02e31cdbefe3"
  ],
  "tests/code_worker/test_spring_forms.py::test_add_path_prefix_applies_to_controllers_its_predicate_matches": [
   "scan:ea306ae5195300fe6ca6c9e86a9b410caa646788c72b027151234aba62361729"

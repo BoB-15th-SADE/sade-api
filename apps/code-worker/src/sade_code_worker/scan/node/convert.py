@@ -197,6 +197,9 @@ def access(op: dict) -> tuple[list[dict], list[dict]]:
         values = [str(value) for value in wrapper.get("values") or [] if str(value)]
         item = {"name": _declared_name(name), "arguments": values or _call_arguments(name), "source": source}
         declarations.append({**item, "scope": scopes.get(wrapper.get("scope"), "route_class"), "declared_at": source})
+        if framework == "express" and kind in {"authentication", "authorization", "credentials"} and (
+                wrapper.get("optional") or wrapper.get("authentication_mode") != "required"):
+            continue
         # NestJS: a guard counts once it is classified as access control (node_nest.guard_info); an unclassified guard
         # (read-only mode, impersonation, feature flag) or a public decorator is declared but does not demand a credential
         if (kind in NEST_ACCESS_KINDS if framework == "nestjs" else wrapper.get("basis") in {"library", "source"}):
@@ -334,8 +337,9 @@ def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict
     if evidence := op.get("response_evidence"):
         api["fields"]["response_evidence"] = response_evidence_rows(evidence)
     meta: dict = {"parameters_required": required_flags}
-    if op.get("framework") == "fastify":
+    if op.get("framework") in {"express", "fastify"}:
         meta["security"] = op.get("openapi_security")
+    if op.get("framework") == "fastify":
         meta["request_schemas"] = {_media(media): schema for media, schema in bodies.items()}
     if content and op.get("request_body_required") is not None:
         meta["body_required"] = bool(op["request_body_required"])
