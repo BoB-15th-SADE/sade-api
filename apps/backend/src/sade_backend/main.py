@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -7,8 +8,9 @@ import psycopg
 from fastapi import FastAPI, HTTPException, Request, Response
 
 from sade_backend import code_scan_auth, db, problems
-from sade_backend.api import ai, assessment_evidence, logs, policy, red_agent, results, settings, sensitive
+from sade_backend.api import ai, assessment_evidence, logs, policy, red_agent, results, settings, sensitive, slack, notifications
 from sade_backend.services import log_daily
+from sade_backend.services.notifications import worker as notification_worker
 from sade_common import settings as common_settings
 from sade_backend.code_sources import router as code_router
 from sade_common import db as common_db
@@ -55,8 +57,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         logs.apply_saved_sources()
     except (OSError, RuntimeError, psycopg.Error) as exc:
         log.error("could not write the syslog/kafka source files: %s", exc)
-    yield
-    db.close_pool()
+    notifier = notification_worker.start()
+    try:
+        yield
+    finally:
+        if notifier:
+            stop, thread = notifier
+            stop.set()
+            await asyncio.to_thread(thread.join, 25)
+        db.close_pool()
 
 
 app = FastAPI(
@@ -74,6 +83,8 @@ app.include_router(ai.router, prefix=API_PREFIX)
 app.include_router(red_agent.router, prefix=API_PREFIX)
 app.include_router(assessment_evidence.router, prefix=API_PREFIX)
 app.include_router(settings.router, prefix=API_PREFIX)
+app.include_router(slack.router, prefix=API_PREFIX)
+app.include_router(notifications.router, prefix=API_PREFIX)
 app.include_router(policy.router, prefix=API_PREFIX)
 app.include_router(logs.inputs, prefix=API_PREFIX)
 app.include_router(logs.router)

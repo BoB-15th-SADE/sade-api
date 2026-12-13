@@ -41,6 +41,7 @@ def no_running_clickhouse(monkeypatch):
     ClickHouse by accident: the address refuses at once unless a test sets its own (SADE_TEST_CLICKHOUSE_URL)."""
     from sade_backend.services import log_store
     monkeypatch.setenv("SADE_CLICKHOUSE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("SADE_NOTIFICATION_WORKER", "0")
     log_store.forget_cache()
 
 
@@ -71,11 +72,17 @@ def applied_migrations(conn) -> list[str]:
 @pytest.fixture(scope="session")
 def client(conn):
     old = os.environ.get("SADE_DATABASE_URL")
+    old_slack_worker = os.environ.get("SADE_NOTIFICATION_WORKER")
+    os.environ["SADE_NOTIFICATION_WORKER"] = "0"  # Tests drive the worker with a fake Slack transport explicitly.
     os.environ["SADE_DATABASE_URL"] = TEST_URL
     db.close_pool()
     with TestClient(app) as c:
         yield c
     db.close_pool()
+    if old_slack_worker is None:
+        os.environ.pop("SADE_NOTIFICATION_WORKER", None)
+    else:
+        os.environ["SADE_NOTIFICATION_WORKER"] = old_slack_worker
     if old is None:
         os.environ.pop("SADE_DATABASE_URL", None)
     else:

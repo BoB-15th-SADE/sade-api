@@ -15,6 +15,7 @@ import { control } from '../policy/ui';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import { NotificationSettings } from './NotificationSettings';
 
 export const PROVIDER_NAMES: Record<AIProviderId, string> = { gemini: 'Gemini', openai: 'OpenAI', bedrock: 'AWS Bedrock', openai_compatible: 'OpenAI Compatible' };
 const DESCRIPTIONS: Record<AIProviderId, string> = {
@@ -241,6 +242,7 @@ export function AISettingsPage() {
   return <>
     <PageHead title={t('Configuration')} actions={<Button asChild variant="outline"><Link to="/assessments">{t('Back to assessments')}</Link></Button>} />
     <ContextEditor key={data.context.version} data={data} />
+    <NotificationSettings />
     <div className="grid items-start gap-5 min-[1100px]:grid-cols-[300px_minmax(0,1fr)]">
       <Card title={t('Providers')} aside={data.free_only ? <Tag>{t('Free-only mode')}</Tag> : undefined}>
         <div className="space-y-2 p-3" role="group" aria-label={t('Model providers')}>

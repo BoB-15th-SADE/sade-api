@@ -44,6 +44,7 @@ import { policyHandlers, resetPolicyMocks, settingsHandlers } from './policy';
 import { scopeHandlers } from './scope';
 import { mockClientIpPage } from './client-ips';
 import { aiHandlers, resetAIMocks } from './ai';
+import { notificationHandlers, resetNotificationMocks } from './notifications';
 import { codeSourceHandlers, resetCodeSourceMocks } from './code-sources';
 import frameworkChecks from './backend/framework-checks.json';
 import apiImpact from './backend/api-impact.json';
@@ -103,6 +104,7 @@ export function resetMockState() {
   resetPolicyMocks();
   resetOverviewMocks();
   resetAIMocks();
+  resetNotificationMocks();
   resetCodeSourceMocks();
 }
 
@@ -449,6 +451,7 @@ const TRACE_PAGE = 3;
 export const handlers = [
   http.get(`${BASE}/sources/code/auth`, () => HttpResponse.json({ required: false, authenticated: true })),
   ...aiHandlers,
+  ...notificationHandlers,
   ...codeSourceHandlers,
   http.get(`${BASE}/assessment-evidence/availability`, () => HttpResponse.json({ enabled: false })),
   // Log Sources (/api/logs and /api/v1/inputs/log) come before the /api/v1 catch-all below.
