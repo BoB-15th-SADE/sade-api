@@ -51,7 +51,7 @@ sade:
 
 ### 여러 서비스의 배포 근거 수집하기
 
-SADE 서버의 `SADE_CI_MULTI_DEPLOY_TOOL_REF`에 `deploy-targets`를 지원하는 배포된 SADE 커밋의 전체 SHA를 지정합니다. 생성 YAML을 앱 저장소에 추가하고 **Settings → Secrets and variables → Actions → Variables**의 `SADE_DEPLOY_TARGETS`에 배포할 모듈, 서비스, 스크립트의 JSON 목록을 등록합니다. 재사용 워크플로를 직접 호출하는 경우 같은 목록을 `deploy-targets`로 전달합니다.
+기본 통합 릴리스로 만든 생성 YAML에는 `deploy-targets` 입력이 이미 들어 있습니다. SADE 서버에서 `SADE_CI_TOOL_REF`를 바꿔 쓰는 경우에는 `SADE_CI_MULTI_DEPLOY_TOOL_REF`에 `deploy-targets`를 지원하는 배포된 SADE 커밋의 전체 SHA를 지정합니다. 지정하지 않으면 단일 배포 대상 입력만 생성합니다. 생성 YAML을 앱 저장소에 추가하고 **Settings → Secrets and variables → Actions → Variables**의 `SADE_DEPLOY_TARGETS`에 배포할 모듈, 서비스, 스크립트의 JSON 목록을 등록합니다. 재사용 워크플로를 직접 호출하는 경우 같은 목록을 `deploy-targets`로 전달합니다.
 
 ```json
 [
@@ -69,7 +69,7 @@ SADE 서버의 `SADE_CI_MULTI_DEPLOY_TOOL_REF`에 `deploy-targets`를 지원하�
 빌드 Job의 `steps:` 아래에서 산출물이 만들어진 직후 호출합니다. 아래 예제는 같은 컴파일에서 만든 실행 JAR과 `sade-ci-input.json`을 넘깁니다. 빌드에서 컴파일러 기록을 생성하지 않는 경우에는 `compiler-input` 줄을 빼면 JAR 근거를 수집합니다.
 
 ```yaml
-- uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@3cc792f826575655c0e3fb353416d1adf5f0fc77
+- uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@6bdbe998f2b1b99cea0bbceca76bd251d3775516
   with:
     jar: target/app.jar
     compiler-input: target/sade-ci-input.json
@@ -100,7 +100,7 @@ npm 패키지는 `jar` 대신 `artifact-file`을 사용합니다. 이미지 근�
 ```yaml
 sade:
   needs: build
-  uses: BoB-15th-SADE/sade-api/.github/workflows/sade-cicd.yml@3cc792f826575655c0e3fb353416d1adf5f0fc77
+  uses: BoB-15th-SADE/sade-api/.github/workflows/sade-cicd.yml@6bdbe998f2b1b99cea0bbceca76bd251d3775516
   permissions:
     actions: read
     contents: read
@@ -146,7 +146,7 @@ SADE에 등록한 GitHub 연결에는 대상 저장소의 `Contents: Read`와 `A
 회사 배포 Job이 성공한 뒤 `sade-action`을 `phase: cd`로 호출합니다. 자동 재스캔을 사용하려면 CI에서 반환된 `artifact-id`를 CD에 전달합니다. 재사용 워크플로를 호출했다면 `needs.<CI-Job>.outputs.artifact-id`로 받을 수 있습니다. 별도 실행에서는 릴리스 메타데이터에 앱 커밋, CI 아티팩트 ID, 빌드 ID를 전달합니다.
 
 ```yaml
-- uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@3cc792f826575655c0e3fb353416d1adf5f0fc77
+- uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@6bdbe998f2b1b99cea0bbceca76bd251d3775516
   with:
     phase: cd
     ci-artifact-id: ${{ needs.ci.outputs.artifact-id }}

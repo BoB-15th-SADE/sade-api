@@ -9,7 +9,7 @@ permissions:
   packages: read
 jobs:
   sade:
-    uses: BoB-15th-SADE/sade-api/.github/workflows/sade-cicd.yml@3cc792f826575655c0e3fb353416d1adf5f0fc77
+    uses: BoB-15th-SADE/sade-api/.github/workflows/sade-cicd.yml@6bdbe998f2b1b99cea0bbceca76bd251d3775516
     with:
       build-tool: maven
       server: ${{ vars.SADE_URL }}
@@ -17,12 +17,16 @@ jobs:
       ca-cert: ${{ vars.SADE_CA_CERT }}
       scan-runner: ${{ vars.SADE_SCAN_RUNNER || vars.SADE_DEPLOY_RUNNER || 'ubuntu-latest'
         }}
-      module: ${{ vars.SADE_DEPLOY_SCRIPT != '' && vars.SADE_CICD_MODULE || '.' }}
-      service: ${{ vars.SADE_DEPLOY_SCRIPT != '' && vars.SADE_SERVICE || '' }}
-      deploy-script: ${{ vars.SADE_DEPLOY_SCRIPT }}
+      module: ${{ vars.SADE_DEPLOY_TARGETS == '' && vars.SADE_DEPLOY_SCRIPT != ''
+        && vars.SADE_CICD_MODULE || '.' }}
+      service: ${{ vars.SADE_DEPLOY_TARGETS == '' && vars.SADE_DEPLOY_SCRIPT != ''
+        && vars.SADE_SERVICE || '' }}
+      deploy-script: ${{ vars.SADE_DEPLOY_TARGETS == '' && vars.SADE_DEPLOY_SCRIPT
+        || '' }}
       deploy-runner: ${{ vars.SADE_DEPLOY_RUNNER }}
       deployment-environment: ${{ vars.SADE_DEPLOY_ENVIRONMENT || 'staging' }}
-      maven-index-tool-ref: 3cc792f826575655c0e3fb353416d1adf5f0fc77
+      deploy-targets: ${{ vars.SADE_DEPLOY_TARGETS }}
+      maven-index-tool-ref: 6bdbe998f2b1b99cea0bbceca76bd251d3775516
     secrets:
       SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
       SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN }}

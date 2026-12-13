@@ -10,7 +10,7 @@ from sade_backend.management_models import CiWorkflowModuleView, CiWorkflowView
 
 
 ACTION_REPOSITORY = "BoB-15th-SADE/sade-api"
-DEFAULT_ACTION_SHA = "3cc792f826575655c0e3fb353416d1adf5f0fc77"
+DEFAULT_ACTION_SHA = "6bdbe998f2b1b99cea0bbceca76bd251d3775516"
 WORKFLOW_PATH = ".github/workflows/sade-cicd.yml"
 
 
