@@ -2209,7 +2209,7 @@
   "scan:bc707da86c433ad85d684a0aec9116e1c3a864cd80cfd98aa6391360c788f30e"
  ],
  "tests/code_worker/test_next_app_router.py::test_mongoose_operations_and_http_are_scoped_to_each_export": [
-  "scan:258af26af99268763c99f576d63f9d40105bd47fb40cfd81ee0e3dea3f38a19e"
+  "scan:a1113149e5df61dc3c8b867cf4af95ec788c1c830d23037adabd1323e99a93e1"
  ],
  "tests/code_worker/test_next_app_router.py::test_pages_method_branches_keep_their_own_calls_and_source_locations": [
   "scan:d3e7a348623338037081684a4f808f58cf3d292aeed0ec4f9e1573e2a827c488"
@@ -2876,7 +2876,7 @@
   "scan:ef8f835dadcc6554a25215ddb72dd3cc9e6c09a1870443feb294b573e853a5d8"
  ],
  "tests/code_worker/test_node_scan.py::test_mongoose_flow_and_openapi_keep_each_methods_inventory_identity": [
-  "scan:8cd723f86950f8ad7d9659c6da88f71c52a9d38245e73e2c6b5ade77813b7024"
+  "scan:474c848a694d730db151dfbbc211adc570d3bf510d4ffa145f346ce73d510113"
  ],
  "tests/code_worker/test_node_scan.py::test_monorepo_with_spring_and_node_keeps_the_spring_rows_unchanged": [
   "scan:d22e09f63b33ee4457fc0421f8c0bccfbe919d32f2d3254ef5e642e4c4f0e760",

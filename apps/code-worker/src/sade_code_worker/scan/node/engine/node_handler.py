@@ -132,11 +132,15 @@ class HandlerFacts:
 
 
 class HandlerAnalyzer:
-    def __init__(self, index, evaluator, schemas):
+    def __init__(self, index, evaluator, schemas, *, response_evidence=False):
         self.ix = index
         self.ev = evaluator
         self.sc = schemas
         self._class_status_cache = {}
+        self._source_return_depth = 0
+        self.response_evidence = response_evidence
+        from .node_mongoose_serialization import MongooseSerialization
+        self.mongoose_serialization = MongooseSerialization(schemas)
 
     # ---------- entry ----------
     def frame_for(self, fv, label=''):
@@ -821,6 +825,8 @@ class HandlerAnalyzer:
             facts.diagnostics.append({'code': 'DYNAMIC_STATUS', 'message': 'Status code expression not statically known: ' + extra.get('status_expression', ''), 'line': line_of(n)})
             st = 'default'
         if schema is not None and schema.get('x-sade-void'): schema, media = None, None
+        if schema is not None and media == 'application/json':
+            schema = self.mongoose_serialization.serialize(schema)
         self.add_response(facts, st, media, schema, ev, origin, extra)
 
     def stringified(self, node, f):
@@ -1071,7 +1077,7 @@ class HandlerAnalyzer:
         return self.class_error_status(cls, args, fr, depth)
 
     # ---------- value shapes ----------
-    def infer(self, node, frame, depth=0):
+    def infer(self, node, frame, depth=0, *, awaited=False):
         """Schema of the value an expression produces (response bodies)."""
         if node is None: return None
         if depth > 8: return unknown('inference-depth-limit')
@@ -1079,7 +1085,7 @@ class HandlerAnalyzer:
         src = f.src
         t = node.type
         if t in ('parenthesized_expression', 'await_expression', 'non_null_expression'):
-            return self.infer(node.named_children[0] if node.named_children else None, frame, depth + 1)
+            return self.infer(node.named_children[0] if node.named_children else None, frame, depth + 1, awaited=awaited or t == 'await_expression')
         if t in ('as_expression', 'satisfies_expression'):
             target = node.named_children[-1]
             if len(node.named_children) == 1 or text(target, src) in ('any', 'unknown', 'const') or t == 'satisfies_expression':
@@ -1124,7 +1130,7 @@ class HandlerAnalyzer:
             if text(node, src).startswith('typeof'): return {'type': 'string'}
             return {'type': 'number'}
         if t == 'identifier' or t == 'shorthand_property_identifier':
-            return self.infer_identifier(node, frame, depth)
+            return self.infer_identifier(node, frame, depth, awaited=awaited)
         if t == 'member_expression':
             return self.infer_member(node, frame, depth)
         if t == 'subscript_expression':
@@ -1139,7 +1145,7 @@ class HandlerAnalyzer:
                 except (ValueError, IndexError): pass
             return unknown('computed-member')
         if t in ('call_expression',):
-            return self.infer_call(node, frame, depth)
+            return self.infer_call(node, frame, depth, awaited=awaited)
         if t == 'new_expression':
             ctor = node.child_by_field_name('constructor')
             name = text(ctor, src)
@@ -1148,7 +1154,7 @@ class HandlerAnalyzer:
             if isinstance(v, ClassV):
                 return self.class_value(v, node, frame)
             if isinstance(v, CallV) and self.sc.library_of(v) == 'mongoose-model':
-                return self.sc.mongoose_model_ref(v)
+                return self.mongoose_serialization.document(self.sc.mongoose_model_ref(v))
             if isinstance(v, ExtV) and v.path and v.path[-1] in ('Map',): return {'type': 'object'}
             if isinstance(v, ExtV) and v.path and v.path[-1] in ('Set', 'Array'): return {'type': 'array'}
             return unknown('constructed-external ' + name[:60])
@@ -1191,7 +1197,10 @@ class HandlerAnalyzer:
                 name = text(c, f.src)
                 s = self.infer_identifier(c, frame, depth + 1) or {}
             elif c.type == 'spread_element':
-                inner = self.sc.deref(self.infer(c.named_children[0], frame, depth + 1) or {})
+                inner = self.infer(c.named_children[0], frame, depth + 1) or {}
+                if self.mongoose_serialization.is_document(inner):
+                    return unknown('mongoose-document-spread')
+                inner = self.sc.deref(inner)
                 if inner.get('properties'):
                     for k2, v2 in inner['properties'].items():
                         props[k2] = v2
@@ -1219,12 +1228,12 @@ class HandlerAnalyzer:
     def binding_frame(self, b, frame):
         return frame if b.file is frame.file else Frame(b.file, None, Ctx(b.file, {}))
 
-    def infer_identifier(self, node, frame, depth):
+    def infer_identifier(self, node, frame, depth, *, awaited=False):
         f = frame.file
         name = text(node, f.src)
         if name in frame.subst:
             n2, fr2 = frame.subst[name]
-            return self.infer(n2, fr2, depth + 1)
+            return self.infer(n2, fr2, depth + 1, awaited=awaited)
         if name == 'undefined': return {'x-sade-void': True}
         b = self.ix.lookup(f, node, name)
         if b is None:
@@ -1259,7 +1268,10 @@ class HandlerAnalyzer:
                             return unknown('destructured-property ' + p)
                 return base
             if value.type in ('arrow_function', 'function_expression'): return unknown('function-value')
-            return self.infer(value, fr, depth + 1)
+            shape = self.infer(value, fr, depth + 1, awaited=awaited)
+            if self.mongoose_serialization.contains_document(shape) and self.mongoose_instance_changed(node, frame):
+                return unknown('modified-mongoose-document')
+            return shape
         if b.kind == 'param':
             fn = b.node
             # callback parameter: .then(x => ...), .map(x => ...), Model.find({}, (err, docs) => ...)
@@ -1271,13 +1283,13 @@ class HandlerAnalyzer:
                     prop = text(callee.child_by_field_name('property'), b.file.src)
                     obj = callee.child_by_field_name('object')
                     if prop == 'then' and b.index == 0:
-                        return self.infer(obj, self.binding_frame(b, frame), depth + 1)
+                        return self.infer(obj, self.binding_frame(b, frame), depth + 1, awaited=True)
                     if prop in ('map', 'forEach', 'filter', 'find', 'some', 'every', 'flatMap') and b.index == 0:
                         arr = self.sc.deref(self.infer(obj, self.binding_frame(b, frame), depth + 1) or {})
                         return arr.get('items') or unknown('array-item')
                     if b.index == 1 and len(self.ev.args_of(call)) >= 1 and self.ev.args_of(call)[-1] == fn:
                         # node-style callback: Model.findById(id, (err, doc) => ...)
-                        shape = self.model_call_shape(call, self.binding_frame(b, frame), depth)
+                        shape = self.model_call_shape(call, self.binding_frame(b, frame), depth, awaited=True)
                         if shape is not None: return shape
             # typed parameter
             for i, pattern, tnode, default, decs in param_patterns(fn):
@@ -1295,6 +1307,56 @@ class HandlerAnalyzer:
             arr = self.sc.deref(self.infer(right, self.binding_frame(b, frame), depth + 1) or {})
             return arr.get('items') or unknown('loop-item')
         return unknown('binding ' + b.kind)
+
+    def mongoose_effect_nodes(self, body):
+        """Own helper nodes, stopping a straight block at its unconditional return or throw."""
+        stack = [body] if body is not None else []
+        while stack:
+            node = stack.pop()
+            if node.type in FUNCTION_TYPES: continue
+            yield node
+            children = node.named_children
+            if node.type == 'statement_block':
+                for i, child in enumerate(children):
+                    if child.type in ('return_statement', 'throw_statement'):
+                        children = children[:i + 1]
+                        break
+            stack.extend(reversed(children))
+
+    def mongoose_instance_changed(self, value, frame):
+        """A member alias or an unread helper must not preserve stale serializer deletions."""
+        serialization = self.mongoose_serialization
+        identities = serialization.instance_identities(self.ev.ev(value, frame.ctx))
+        if identities is None: return True
+        if not identities: return False
+        return self.mongoose_instance_effects(identities, frame)
+
+    def mongoose_instance_effects(self, identities, frame, sources=()):
+        serialization = self.mongoose_serialization
+        body = frame.func.child_by_field_name('body') if frame.func is not None else frame.file.root
+        for node in self.mongoose_effect_nodes(body):
+            target = None
+            if node.type in ('assignment_expression', 'augmented_assignment_expression'):
+                target = node.child_by_field_name('left')
+            elif node.type == 'update_expression' or (node.type == 'unary_expression' and
+                    text(node.child_by_field_name('operator'), frame.file.src) == 'delete'):
+                target = node.child_by_field_name('argument')
+            while target is not None:
+                if serialization.identity(self.ev.deref(self.ev.ev(target, frame.ctx))) in identities: return True
+                target = target.child_by_field_name('object') if target.type in ('member_expression', 'subscript_expression') else None
+            if node.type != 'call_expression' or self.is_res_chain(node, frame): continue
+            callee = self.ev.call_target(node.child_by_field_name('function'), frame.ctx)
+            if isinstance(callee, FuncV) and any(default is not None for _,_,_,default,_ in param_patterns(callee.node)):
+                return True
+            for argument in self.ev.args_of(node):
+                actual = serialization.instance_identities(self.ev.ev(argument, frame.ctx))
+                if actual is None or identities.intersection(actual): return True
+            if isinstance(callee, FuncV):
+                key = (callee.file.rel, callee.node.id)
+                if len(sources) >= 3 or key in sources or callee.is_bound: return True
+                sub = Frame(callee.file, callee.node, Ctx(callee.file, dict(callee.env), callee.this, 1), parent=frame)
+                if self.mongoose_instance_effects(identities, sub, (*sources, key)): return True
+        return False
 
     def last_assignment(self, d, name, f):
         scope = d.parent.parent if d.parent is not None else None
@@ -1368,13 +1430,24 @@ class HandlerAnalyzer:
             return unknown('member ' + text(node, f.src)[:60])
         return unknown('member ' + prop + ' not in inferred shape')
 
-    def infer_call(self, node, frame, depth):
+    def infer_call(self, node, frame, depth, *, awaited=False):
         f = frame.file
         src = f.src
         fn = node.child_by_field_name('function')
         args = self.ev.args_of(node)
         ftext = text(fn, src)
         last = ftext.rsplit('.', 1)[-1]
+        if fn.type == 'member_expression' and last in ('toJSON', 'toObject'):
+            shape = self.infer(fn.child_by_field_name('object'), frame, depth + 1)
+            if self.mongoose_serialization.is_document(shape):
+                if args: return unknown('mongoose-serialization-call-options')
+                return self.mongoose_serialization.serialize(shape, last)
+        callee = self.ev.call_target(fn, frame.ctx)
+        if isinstance(callee, MemberV) and isinstance(callee.base, InstV):
+            actual = self.ev.inst_member(callee.base, callee.prop, None)
+            if isinstance(actual, FuncV): callee = actual
+        if self.response_evidence and isinstance(callee, FuncV):
+            return self.function_result(callee, args, frame, depth, awaited=awaited)
         if ftext in ('String',) or last in STRING_METHODS or (last == 'sign' and 'jwt' in ftext.lower()) or \
                 (last in ('hash', 'hashSync') and 'bcrypt' in ftext.lower()):
             return {'type': 'string'}
@@ -1407,7 +1480,7 @@ class HandlerAnalyzer:
                     return dict(EXPRESS_VALIDATOR_ERRORS)
             if last in ('toJSON', 'toObject', 'get', 'lean', 'exec', 'populate', 'select', 'sort', 'limit', 'skip', 'orFail', 'then') and \
                     not (last == 'get' and args and string_value(args[0], src) not in (None,) and not text(args[0], src).startswith('{')):
-                shape = self.model_call_shape(node, frame, depth)
+                shape = self.model_call_shape(node, frame, depth, awaited=awaited)
                 if shape is not None: return shape
                 return self.infer(obj, frame, depth + 1)
             if last in ('map', 'flatMap') and args:
@@ -1425,7 +1498,7 @@ class HandlerAnalyzer:
                 if arr.get('type') == 'array': return arr.get('items') or {}
             if last in ('includes', 'some', 'every', 'has', 'startsWith', 'endsWith', 'test'): return {'type': 'boolean'}
             if last in ('reduce',): return unknown('reduce-result')
-            shape = self.model_call_shape(node, frame, depth)
+            shape = self.model_call_shape(node, frame, depth, awaited=awaited)
             if shape is not None: return shape
         callee = self.ev.deref(self.ev.ev(fn, frame.ctx))
         if isinstance(callee, FuncV):
@@ -1437,12 +1510,14 @@ class HandlerAnalyzer:
             return unknown('external-call ' + ftext[:60], 'Value returned by external function `' + ftext[:60] + '` is not determinable from source.')
         return unknown('call ' + ftext[:60], 'Value returned by `' + ftext[:60] + '` is not determinable from source.')
 
-    def function_result(self, fv, args, frame, depth):
+    def function_result(self, fv, args, frame, depth, *, awaited=False):
         rt = fv.node.child_by_field_name('return_type')
         if rt is not None:
             s = self.sc.ts(rt, fv.file)
             if not s.get('x-sade-unknown') and not s.get('x-sade-void'): return s
-        if depth > 5: return unknown('call-depth-limit')
+        if self._source_return_depth >= 5: return unknown('call-depth-limit')
+        if any(c.type == '*' for c in fv.node.children): return unknown('generator-result')
+        if self.response_evidence and any(c.type == 'async' for c in fv.node.children) and not awaited: return unknown('unawaited-promise')
         sub = Frame(fv.file, fv.node, Ctx(fv.file, dict(fv.env), fv.this, 1), parent=frame, depth=frame.depth + 1)
         for i, pattern, tnode, default, decs in param_patterns(fv.node):
             if pattern is not None and pattern.type == 'identifier' and i < len(args):
@@ -1450,7 +1525,12 @@ class HandlerAnalyzer:
         rets = self.return_exprs(fv.node)
         if not rets: return {'x-sade-void': True} if fv.node.child_by_field_name('body') is not None and \
             fv.node.child_by_field_name('body').type == 'statement_block' else unknown('no-return')
-        shapes = [self.infer(r, sub, depth + 2) for r in rets[:6]]
+        self._source_return_depth += 1
+        try:
+            shapes = [self.infer(r, sub, 0, awaited=awaited) for r in rets[:6]]
+        finally:
+            self._source_return_depth -= 1
+        if any(value is None or value.get('x-sade-unknown') for value in shapes): return unknown('unresolved-return-alternative')
         known = [s for s in shapes if s and not s.get('x-sade-unknown') and not s.get('x-sade-void')]
         return self.union(known) if known else (shapes[0] if shapes else unknown('function-result'))
 
@@ -1461,13 +1541,24 @@ class HandlerAnalyzer:
     def model_value(self, node, frame):
         """Expression -> ('mongoose'|'sequelize'|'prisma'|'typeorm'|'name', schema thunk) when it denotes a model / repository."""
         v = self.ev.deref(self.ev.ev(node, frame.ctx))
-        return self.model_of_value(v, node, frame)
+        model = self.model_of_value(v, node, frame)
+        if model is not None and model[0] == 'mongoose-document':
+            # Evaluator source returns erase Promise consumption; verify the actual receiver expression too.
+            shape = self.infer(node, frame)
+            if shape is None or shape.get('x-sade-unknown'): return None
+        return model
 
     def model_of_value(self, v, node=None, frame=None):
         sc = self.sc
         if isinstance(v, CallV):
             lib = sc.library_of(v)
-            if lib == 'mongoose-model': return ('mongoose', lambda: sc.mongoose_model_ref(v))
+            if lib == 'mongoose-model':
+                name = self.ev.ev(v.args[0], v.ctx) if v.args else None
+                if isinstance(name, Const) and isinstance(name.value, str):
+                    return ('mongoose', lambda: sc.mongoose_model_ref(v))
+                return None
+            document = self.mongoose_document_model(v)
+            if document is not None: return ('mongoose-document', lambda: sc.mongoose_model_ref(document))
             ft = text(v.node.child_by_field_name('function') or v.node, v.file.src) if v.node.type == 'call_expression' else ''
             if ft.endswith('.define'):
                 args = self.ev.args_of(v.node)
@@ -1478,9 +1569,6 @@ class HandlerAnalyzer:
                 if args:
                     ent = self.ev.deref(self.ev.ev(args[0], v.ctx))
                     if isinstance(ent, ClassV): return ('typeorm', lambda: sc.class_ref(ent.node, ent.file))
-            if isinstance(v.callee, CallV) is False and ft.endswith('.model') and self.ev.args_of(v.node):
-                name = string_value(self.ev.args_of(v.node)[0], v.file.src)
-                if name and name in sc.models(): return ('mongoose', sc.models()[name])
         if isinstance(v, ClassV):
             reg = sc.models()
             if v.name in reg: return ('class', lambda: sc.class_ref(v.node, v.file) if self.is_decorated_model(v) else reg[v.name]())
@@ -1499,16 +1587,40 @@ class HandlerAnalyzer:
                 if name: return ('prisma', lambda: sc.prisma_model(name))
             # db.User / models.User (dynamic sequelize index) -> registry by name
             if re.fullmatch(r'[A-Z]\w*', v.prop or '') and v.prop in sc.models():
-                return ('name', sc.models()[v.prop])
+                return self.registry_model(v.prop)
         if isinstance(v, (Unknown, ExtV)) and node is not None and node.type == 'identifier' and frame is not None:
             name = text(node, frame.file.src)
-            if re.fullmatch(r'[A-Z]\w*', name) and name in sc.models(): return ('name', sc.models()[name])
+            if re.fullmatch(r'[A-Z]\w*', name) and name in sc.models(): return self.registry_model(name)
         if isinstance(v, Unknown) and node is not None and node.type == 'member_expression' and frame is not None:
             prop = text(node.child_by_field_name('property'), frame.file.src)
             if sc.prisma_models and re.search(r'prisma', text(node.child_by_field_name('object'), frame.file.src), re.I):
                 name = sc.prisma_name(prop)
                 if name: return ('prisma', lambda: sc.prisma_model(name))
-            if re.fullmatch(r'[A-Z]\w*', prop) and prop in sc.models(): return ('name', sc.models()[prop])
+            if re.fullmatch(r'[A-Z]\w*', prop) and prop in sc.models(): return self.registry_model(prop)
+        return None
+
+    def registry_model(self, name):
+        thunk = self.sc.models()[name]
+        if self.sc.deref(thunk()).get('x-sade-model', '').startswith('mongoose '): return None
+        return ('name', thunk)
+
+    def mongoose_document_model(self, value):
+        """A constructed document or consumed single-document query retains its model identity."""
+        if value.new:
+            model = self.ev.deref(value.callee)
+            return model if self.sc.library_of(model) == 'mongoose-model' else None
+        parent = value.node.parent
+        while parent is not None and parent.type == 'parenthesized_expression': parent = parent.parent
+        if parent is None or parent.type != 'await_expression': return None
+        current = value
+        for _ in range(8):
+            callee = current.callee
+            if not isinstance(callee, MemberV): return None
+            base = self.ev.deref(callee.base)
+            if callee.prop in ('findOne', 'findById') and self.sc.library_of(base) == 'mongoose-model':
+                return base
+            if callee.prop not in QUERY_PASS - {'lean', 'then', 'catch', 'finally'} or not isinstance(base, CallV): return None
+            current = base
         return None
 
     def is_decorated_model(self, cls):
@@ -1536,7 +1648,7 @@ class HandlerAnalyzer:
         if isinstance(v, Unknown): return False
         return False
 
-    def model_call_shape(self, node, frame, depth):
+    def model_call_shape(self, node, frame, depth, *, awaited=False):
         """`Model.find(...)...exec()` -> schema with inferred confidence, or None."""
         f = frame.file
         calls = []
@@ -1555,10 +1667,16 @@ class HandlerAnalyzer:
             else:
                 cur = cur.named_children[0] if cur.named_children else None
         if not calls or cur is None: return None
-        if cur.type == 'new_expression':
+        model = self.model_value(cur, frame)
+        if model is None and cur.type == 'new_expression':
             cur = cur.child_by_field_name('constructor')
             if cur is None: return None
-        model = self.model_value(cur, frame)
+            model = self.model_value(cur, frame)
+            constructor = self.ev.deref(self.ev.ev(cur, frame.ctx))
+            if model is not None and model[0] == 'mongoose' and isinstance(constructor, InstV) and \
+                    isinstance(constructor.cls, ExtV) and constructor.cls.module == 'mongoose' and \
+                    constructor.cls.path[-1:] == ('Model',) and constructor.fields.get('__type_node__') is not None:
+                model = ('mongoose-document', model[1])
         if model is None: return None
         kind, thunk = model
         primary = None
@@ -1567,6 +1685,33 @@ class HandlerAnalyzer:
             primary = (name, args, n); break
         if primary is None: return None
         name, args, n = primary
+        query_lean = False
+        if kind in ('mongoose', 'mongoose-document'):
+            if self.response_evidence and not awaited: return unknown('unawaited-mongoose-result')
+            if kind == 'mongoose-document':
+                return self.inferred(self.mongoose_serialization.document(thunk()), 'mongoose document save') if name == 'save' and len(calls) == 1 else unknown('mongoose-document-call')
+            if name == 'save': return None
+            following = calls[calls.index(primary) + 1:]
+            for method, arguments, _ in following:
+                if method != 'lean': continue
+                if not arguments: query_lean = True
+                elif len(arguments) == 1:
+                    flag = self.ev.ev(arguments[0], frame.ctx)
+                    if not isinstance(flag, Const) or not isinstance(flag.value, bool): return unknown('mongoose-lean-options')
+                    query_lean = flag.value
+                else: return unknown('mongoose-lean-options')
+            if any(method not in QUERY_PASS - {'then', 'catch', 'finally'} for method, _, _ in following):
+                return unknown('mongoose-query-chain')
+            if any(method == 'populate' for method, _, _ in following):
+                if name not in ('find', 'findOne', 'findById'): return unknown('mongoose-populate-query')
+                if len(args) > 1 or any(method in ('select', 'setOptions') for method, _, _ in following):
+                    return unknown('mongoose-populate-query-options')
+                populated = self.mongoose_populate_shape(thunk(), following, frame, lean=query_lean)
+                if populated.get('x-sade-unknown'): return populated
+                if not query_lean:
+                    populated = self.mongoose_serialization.document(populated)
+                s = {'type': 'array', 'items': populated} if name == 'find' else nullable(populated)
+                return self.inferred(s, 'mongoose model ' + name + ' populate')
         if kind == 'prisma':
             include = select = None
             if args:
@@ -1593,9 +1738,15 @@ class HandlerAnalyzer:
             else: return None
             return self.inferred(s, 'prisma-client ' + name)
         if name in MANY:
-            s = {'type': 'array', 'items': thunk()}
+            base = thunk()
+            if kind == 'mongoose' and name == 'find' and not query_lean:
+                base = self.mongoose_serialization.document(base)
+            s = {'type': 'array', 'items': base}
         elif name in ONE or (name == 'update' and kind in ('typeorm',)):
             s = thunk()
+            if kind == 'mongoose' and not query_lean:
+                s = self.mongoose_serialization.document(s)
+            if kind == 'mongoose' and name in ('findOne', 'findById'): s = nullable(s)
         elif name in COUNTS:
             s = {'type': 'integer'}
         elif name == 'findAndCountAll':
@@ -1609,6 +1760,31 @@ class HandlerAnalyzer:
         else:
             return None
         return self.inferred(s, kind + ' model ' + name)
+
+    def mongoose_populate_shape(self, schema, calls, frame, *, lean=False):
+        # shortcut: only literal top-level paths; add nested paths/options with their own evidence rules.
+        out = copy.deepcopy(self.sc.deref(schema))
+        owner = next((e.get('file') for e in out.get('x-sade-evidence', []) if e.get('rule') == 'mongoose-model'), None)
+        props = out.get('properties')
+        if not isinstance(props, dict): return unknown('mongoose-populate-parent')
+        source_props = dict(props)
+        for method, args, _ in calls:
+            if method != 'populate': continue
+            path = string_value(args[0], frame.file.src) if len(args) == 1 else None
+            if not path or not re.fullmatch(r'[A-Za-z_$][\w$]*', path) or path not in props:
+                return unknown('mongoose-populate-path-or-options')
+            field = self.sc.deref(source_props[path])
+            array = field.get('type') == 'array'
+            target = self.sc.deref(field.get('items', {})) if array else field
+            ref = field.get('x-sade-ref-model') or target.get('x-sade-ref-model')
+            populated = self.sc.mongoose_ref_model(ref, owner) if isinstance(ref, str) else unknown('mongoose-populate-ref')
+            if not lean:
+                populated = self.mongoose_serialization.document(populated)
+            if array:
+                props[path] = {**field, 'items': populated}
+            else:
+                props[path] = nullable(populated)
+        return out
 
     def inferred(self, s, how):
         s = dict(s)
