@@ -142,6 +142,108 @@ data class Req(val phone: String)
     @PostMapping("/x") fun x(@RequestBody r: Req): String { smsWebClient.post().uri("/send").bodyValue(r.phone).retrieve(); return "ok" }
 }
 '''),
+    # a mapper bean builds the response DTO; the controller wraps it in a ResponseEntity made with its constructor
+    "response_entity_constructor": ('''
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+class SignupRequest { public String email; }
+@jakarta.persistence.Entity class Member { @jakarta.persistence.Id public Long id; public String email; Member(String email) { this.email = email; } }
+class MemberDto { public final String email; MemberDto(String email) { this.email = email; } }
+interface MemberRepository extends JpaRepository<Member, Long> {}
+@org.springframework.stereotype.Component class MemberMapper { MemberDto toDto(Member m) { return new MemberDto(m.email); } }
+@org.springframework.stereotype.Service class MemberService {
+    private final MemberRepository repository;
+    private final MemberMapper mapper;
+    MemberService(MemberRepository repository, MemberMapper mapper) { this.repository = repository; this.mapper = mapper; }
+    MemberDto create(SignupRequest r) { Member m = new Member(r.email); repository.save(m); return mapper.toDto(m); }
+}
+@RestController class C {
+    private final MemberService service;
+    C(MemberService service) { this.service = service; }
+    @PostMapping("/x") ResponseEntity<MemberDto> x(@RequestBody SignupRequest r) { MemberDto dto = service.create(r); return new ResponseEntity<>(dto, HttpStatus.OK); }
+}
+''', '''
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+data class SignupRequest(val email: String)
+@jakarta.persistence.Entity data class Member(@jakarta.persistence.Id var id: Long? = null, var email: String = "")
+data class MemberDto(val email: String)
+interface MemberRepository : JpaRepository<Member, Long>
+@org.springframework.stereotype.Component class MemberMapper { fun toDto(m: Member): MemberDto = MemberDto(email = m.email) }
+@org.springframework.stereotype.Service class MemberService(private val repository: MemberRepository, private val mapper: MemberMapper) {
+    fun create(r: SignupRequest): MemberDto { val m = Member(email = r.email); repository.save(m); return mapper.toDto(m) }
+}
+@RestController class C(private val service: MemberService) {
+    @PostMapping("/x")
+    fun x(@RequestBody r: SignupRequest): ResponseEntity<MemberDto> {
+        val dto = service.create(r)
+        return ResponseEntity(dto, HttpStatus.OK)
+    }
+}
+'''),
+    # a RestTemplate made in place, in a static helper / an object: an outbound call like an injected one
+    "rest_template_made_in_place": ('''
+import org.springframework.web.client.RestTemplate;
+class ResetRequest { public String email; }
+class AuditClient {
+    static void notifyReset(String email) { new RestTemplate().postForObject("https://hooks.example.net/v1/reset", java.util.Map.of("email", email), String.class); }
+}
+@RestController class C {
+    @PostMapping("/x") String x(@RequestBody ResetRequest r) { AuditClient.notifyReset(r.email); return "ok"; }
+}
+''', '''
+import org.springframework.web.client.RestTemplate
+data class ResetRequest(val email: String)
+object AuditClient {
+    fun notifyReset(email: String) { RestTemplate().postForObject("https://hooks.example.net/v1/reset", mapOf("email" to email), String::class.java) }
+}
+@RestController class C {
+    @PostMapping("/x") fun x(@RequestBody r: ResetRequest): String { AuditClient.notifyReset(r.email); return "ok" }
+}
+'''),
+    # RestClient.create(base) used in place
+    "rest_client_made_in_place": ('''
+class ResetRequest { public String email; }
+@RestController class C {
+    @PostMapping("/x") String x(@RequestBody ResetRequest r) { RestClient.create("https://hooks.example.net").post().uri("/v1/reset").body(r.email).retrieve(); return "ok"; }
+}
+''', '''
+data class ResetRequest(val email: String)
+@RestController class C {
+    @PostMapping("/x") fun x(@RequestBody r: ResetRequest): String { RestClient.create("https://hooks.example.net").post().uri("/v1/reset").body(r.email).retrieve(); return "ok" }
+}
+'''),
+    # a lookup by the value (derived finder, exists check) reads the table: only the log is a sink
+    "lookup_is_not_a_write": ('''
+class LoginRequest { public String email; }
+@jakarta.persistence.Entity class Member { @jakarta.persistence.Id public Long id; public String email; }
+interface MemberRepository extends JpaRepository<Member, Long> { Member findByEmail(String email); boolean existsByEmail(String email); }
+@RestController class C {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(C.class);
+    private final MemberRepository repository;
+    C(MemberRepository repository) { this.repository = repository; }
+    @PostMapping("/x") String x(@RequestBody LoginRequest r) {
+        Member m = repository.findByEmail(r.email);
+        if (repository.existsByEmail(r.email)) { log.info("login {}", r.email); }
+        return "ok";
+    }
+}
+''', '''
+data class LoginRequest(val email: String)
+@jakarta.persistence.Entity data class Member(@jakarta.persistence.Id var id: Long? = null, var email: String = "")
+interface MemberRepository : JpaRepository<Member, Long> {
+    fun findByEmail(email: String): Member?
+    fun existsByEmail(email: String): Boolean
+}
+@RestController class C(private val repository: MemberRepository) {
+    private val log = org.slf4j.LoggerFactory.getLogger(C::class.java)
+    @PostMapping("/x") fun x(@RequestBody r: LoginRequest): String {
+        val m = repository.findByEmail(r.email)
+        if (repository.existsByEmail(r.email)) { log.info("login {}", r.email) }
+        return "ok"
+    }
+}
+'''),
 }
 
 
@@ -165,3 +267,17 @@ fun String.f(r: Req) = with(r) { g(object : Runnable { override fun run() { h() 
     holders = [source.encode()[holder.start_byte:holder.end_byte].decode() if holder is not None else None
                for _, _, holder in method.this_scopes]
     assert holders == ["r", None, None]                     # with(r), then the object expression and its body
+
+
+@pytest.mark.parametrize("name, kinds", [("response_entity_constructor", {"database", "response"}),
+                                         ("rest_template_made_in_place", {"http"}),
+                                         ("rest_client_made_in_place", {"http"}),
+                                         ("lookup_is_not_a_write", {"log"})])
+def test_each_language_reports_the_sinks_of_the_pair(name, kinds):
+    for language, source in zip(("java", "kotlin"), PAIRS[name]):
+        apis, calls = _result(language, source)
+        _, findings = apis[("POST", "/x")]
+        assert {kind for _, kind, _, _ in findings} == kinds, (language, findings)
+        if "http" in kinds:
+            assert [(target, method, path) for target, method, path, _ in calls] == \
+                [("http_https_hooks_example_net", "POST", "/v1/reset")], (language, calls)

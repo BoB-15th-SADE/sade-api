@@ -10,8 +10,8 @@ from sade_code_worker.scan.spring_boot.kotlin_native import (
     method_candidates, receiver_type, shadowed_by_import, text, top_level_call, type_name,
 )
 from sade_code_worker.scan.spring_boot.privacy_flows import (
-    _BAG_READS, _BAG_SAFE, _BAG_SAFE_CONSUMERS, _BAG_VIEWS, _LOG_METHODS, _LOG_TYPES, _MAP_TYPES, _Frame, _Member,
-    _Review, _Trace, _member,
+    _BAG_READS, _BAG_SAFE, _BAG_SAFE_CONSUMERS, _BAG_VIEWS, _LOG_METHODS, _LOG_TYPES, _MAP_TYPES, _RESPONSE_TYPES,
+    _Frame, _Member, _Review, _Trace, _member, _type_name,
 )
 
 # a value read through these is not the value: a size, a position, a boolean
@@ -994,6 +994,8 @@ class KotlinPrivacy:
         if receiver is None and name[:1].isupper() and (made := _resolve_class(self.flows.classes, owner, name)):
             # the arguments as before, and under the members that hold them, so box.email reads r.email
             return self.review.merge(flowing, self.initialize(made, values, argument_names, depth))
+        if receiver is None and values and _type_name(owner, name) in _RESPONSE_TYPES | {"ResponseEntity", "HttpEntity"}:
+            return values[0]           # ResponseEntity(body, status): the body is the response, as in Java's new
         if receiver is None and name in _LIST_FACTORIES:
             return flowing
         if receiver is None and name in {"Pair", "Triple"}:
@@ -1062,7 +1064,18 @@ class KotlinPrivacy:
             return received
         constructed = _resolve_class(self.flows.classes, owner, declared) if declared else None
         if name == "copy" and constructed and constructed.record_fields:
-            return self.review.merge(received, flowing)
+            made = JavaMethod("<init>", constructed.name, constructed.node, [],
+                              [(item, kind, []) for item, kind in self.constructor_parameters(constructed)])
+            bound = bind_arguments(made, tuple(argument_names) if argument_names else (None,) * len(values), values)
+            if not bound:
+                return self.review.merge(received, flowing)
+            # copy(firstName = r.firstName?.trim() ?: user.firstName): each argument replaces that member, the
+            # others keep what the copied object holds
+            held = self.initialize(constructed, values, argument_names, depth)
+            if flowing and not held:
+                return self.review.merge(received, flowing)
+            kept = tuple(trace for trace in received if not (trace.path and trace.path[0].name in bound))
+            return self.review.merge(kept, held)
         if name == "buildString" and literal is not None:
             self.review.unresolved.add("kotlin_builder_untranslated")
             return self.run_lambda(literal, frame, depth, [], labels, repeat=False)[0]

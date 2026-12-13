@@ -819,6 +819,8 @@ class _Review:
         line = node.start_point.row + 1
         if sink["kind"] == "database":
             self.raised.append(({"database"}, (trace,)))          # a driver or constraint message may echo it
+            if sink.get("operation") == "read":
+                return          # findByEmail(email), a SELECT: the value is looked up with, not stored
         key = (trace.field, trace.file, trace.line, sink["kind"], frame.owner.file, line)
         if len(self.findings) >= _MAX_FLOWS and key not in self.findings:
             self.unresolved.add("finding_limit")

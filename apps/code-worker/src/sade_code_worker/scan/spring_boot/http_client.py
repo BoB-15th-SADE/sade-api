@@ -836,7 +836,7 @@ def _restclient_call(call: Node, owner: JavaClass, method: JavaMethod,
         return None
     chain = call.child_by_field_name("object")
     verb = None
-    client_receiver = None
+    client_receiver = inline_client = None
     for _ in range(8):
         if chain is None or chain.type != "method_invocation":
             break
@@ -846,6 +846,12 @@ def _restclient_call(call: Node, owner: JavaClass, method: JavaMethod,
             if _receiver_type(owner, method, receiver, owner.source) in {"RestClient", _REST_CLIENT}:
                 verb = candidate
                 client_receiver = receiver
+                break
+            if (receiver.type == "method_invocation"            # RestClient.create(..).post(): a client made in place
+                    and _text(receiver.child_by_field_name("name"), owner.source) == "create"
+                    and _text(receiver.child_by_field_name("object"), owner.source) in {"RestClient", _REST_CLIENT}):
+                verb = candidate
+                inline_client = receiver
                 break
         chain = receiver
     if verb is None:
@@ -942,6 +948,12 @@ def _restclient_call(call: Node, owner: JavaClass, method: JavaMethod,
     base_url = None
     base_property_key = None
     base_from_bean = False
+    if url and _relative_address(url) and inline_client is not None:
+        base_args = inline_client.child_by_field_name("arguments")
+        base_first = base_args.named_children[0] if base_args and base_args.named_children else None
+        base = constants.value(base_first, owner.source, owner) if base_first else None
+        if base and urlparse(base).scheme in {"http", "https"}:
+            base_url = base
     if url and _relative_address(url) and client_receiver is not None:
         field_name = _text(client_receiver, owner.source).removeprefix("this.")
         roots = _PARSER.parse(owner.source).root_node
