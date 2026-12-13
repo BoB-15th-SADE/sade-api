@@ -371,6 +371,10 @@ class Evaluator:
         self.nest_apps = []
         self.started_nest_apps = set()
         self.listening_apps = set()
+        self.startup_calls = []       # actual source calls, never callbacks merely found in declarations
+        self.modified_use_apps = set()
+        self.modified_gateway_modules = set()
+        self.startup_entry = None
         self.entry_exports = set()
         self.source_startup = False
         self.collect_startup = False
@@ -389,6 +393,7 @@ class Evaluator:
                 if self.budget_hit:
                     break
                 self.entry_directory = working_directory
+                self.startup_entry = rel
                 if self.entry_directory is None and is_package_entry:
                     pkg = self.ix.package_of(rel)
                     profile, source = self.env_values.get(pkg, {}).get('NODE_ENV', (None, {}))
@@ -401,6 +406,7 @@ class Evaluator:
                         self.collect_entry_export(rel)
                     except BudgetExceeded:
                         self.budget_hit = True
+            self.startup_entry = None
             # A Nest package whose entry starts its applications in other processes (fork / worker threads of a
             # computed path) leaves no NestFactory.create on the startup path: each file that creates one is its
             # own entry, read the same way.
@@ -714,7 +720,9 @@ class Evaluator:
         if key in router.keys: return
         router.keys.add(key)
         router.events.append({'kind': kind, 'method': method, 'paths': path_vals, 'args': args, 'node': call,
-                              'file': ctx.file, 'ctx': ctx, 'conditions': ctx.conditions, 'chain': chain})
+                              'file': ctx.file, 'ctx': ctx, 'conditions': ctx.conditions, 'chain': chain,
+                              'startup_entry': self.startup_entry if self.from_entry else None,
+                              'startup_calls': tuple(self.startup_calls)})
         return router.events[-1]
 
     def sig(self, v):
@@ -1207,10 +1215,16 @@ class Evaluator:
         if t == 'assignment_expression':
             return self.assign(node, ctx)
         if t == 'augmented_assignment_expression':
+            self.mark_unmodelled_write(node.child_by_field_name('left'), ctx, binding=True)
             return Unknown('augmented assignment')
+        if t == 'update_expression':
+            self.mark_unmodelled_write(node.child_by_field_name('argument'), ctx, binding=True)
+            return Unknown('update expression')
         if t == 'unary_expression':
             operator = node.child_by_field_name('operator')
             op = text(operator, src)
+            if op == 'delete':
+                self.mark_unmodelled_write(node.child_by_field_name('argument'), ctx)
             if op == 'void':
                 self.ev(node.child_by_field_name('argument'), ctx)
                 return Const(None)
@@ -1962,11 +1976,14 @@ class Evaluator:
                     continue
                 env[(f.rel, fv.node.id, name)] = self.destructure(v, path, dv, Ctx(f, env, fv.this, ctx.depth + 1))
         self.interpreted.add((f.rel, fv.node.id))
+        stable = not reassigned_binding(self, node.child_by_field_name('function') if node is not None else None, ctx)
+        self.startup_calls.append((node, ctx.file, fv.node, f, tuple(ctx.conditions), stable))
         try:
             result = self._run_function(fv, env, Ctx(f, env, fv.this, ctx.depth + 1, ctx.conditions))
         finally:
             self.active.discard(key)
             self.call_sites.pop()
+            self.startup_calls.pop()
         if memo: self.call_memo[key] = result
         return result
 
@@ -2061,12 +2078,31 @@ class Evaluator:
             sup = self.superclass(cls)
             if isinstance(sup, ClassV): self.construct(sup, inst, vals, node, ctx)
 
+    def mark_unmodelled_write(self, target, ctx, *, binding=False):
+        if target is None:
+            return
+        if target.type in ('member_expression', 'subscript_expression'):
+            base = self.deref(self.ev(target.child_by_field_name('object'), ctx))
+            prop = (text(target.child_by_field_name('property'), ctx.file.src) if target.type == 'member_expression'
+                    else string_value(target.child_by_field_name('index'), ctx.file.src))
+            if isinstance(base, RouterV) and prop in {'use', None}:
+                self.modified_use_apps.add(base.router.key)
+            if isinstance(base, ExtV) and base.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
+                self.modified_gateway_modules.add(base.module)
+        elif binding and target.type == 'identifier':
+            declaration = self.ix.lookup(ctx.file, target, text(target, ctx.file.src))
+            if declaration is not None and declaration.kind in ('var', 'decl') and not declaration.path:
+                key = (declaration.file.rel, declaration.node.id,
+                       self.activation(ctx, declaration.node, declaration.file) if declaration.file is ctx.file else 0)
+                self.assigned[key] = Unknown('unmodelled write', target)
+
     def assign(self, node, ctx):
         left = node.child_by_field_name('left')
         right = node.child_by_field_name('right')
         v = self.ev(right, ctx)
         f = ctx.file
         if left is None: return v
+        self.mark_unmodelled_write(left, ctx)
         if left.type == 'member_expression':
             obj = left.child_by_field_name('object')
             prop = text(left.child_by_field_name('property'), f.src)
@@ -2085,7 +2121,7 @@ class Evaluator:
                 elif isinstance(base, ObjV): base.cache[key.value] = v
         elif left.type == 'identifier':
             b = self.ix.lookup(f, left, text(left, f.src))
-            if b is not None and b.kind == 'var' and not b.path:
+            if b is not None and b.kind in ('var', 'decl') and not b.path:
                 key = (b.file.rel, b.node.id, self.activation(ctx, b.node, b.file) if b.file is f else 0)
                 self.assigned[key] = v
                 if key in self.var_memo and is_unknown(self.var_memo[key]): self.var_memo[key] = v
@@ -2096,6 +2132,23 @@ class Evaluator:
     # ---------- framework calls ----------
     def ext_call(self, callee, node, args, ctx):
         mod, path = callee.module, callee.path
+        # Passing a native registration object to unmodelled code invalidates its identity proof.
+        if (mod, path) != ('global', ('Object', 'assign')):
+            for argument in args:
+                exposed = self.deref(self.ev(argument, ctx))
+                if isinstance(exposed, RouterV):
+                    self.modified_use_apps.add(exposed.router.key)
+                elif isinstance(exposed, ExtV) and exposed.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
+                    self.modified_gateway_modules.add(exposed.module)
+        if (mod, path) == ('global', ('Object', 'assign')) and args:
+            receiver = self.deref(self.ev(args[0], ctx))
+            if isinstance(receiver, ExtV) and receiver.module in {'express', 'cors', 'express-http-proxy', 'http-proxy-middleware'}:
+                self.modified_gateway_modules.add(receiver.module)
+            if isinstance(receiver, RouterV):
+                for arg in args[1:]:
+                    keys = self.object_keys(self.deref(self.ev(arg, ctx)))
+                    if keys is None or 'use' in keys:
+                        self.modified_use_apps.add(receiver.router.key)
         if mod == 'passport' and path == ('use',) and self.from_entry and args:
             strategy = self.deref(self.ev(args[-1], ctx))
             constructor = strategy.callee if isinstance(strategy, CallV) and strategy.new else None
@@ -2274,3 +2327,26 @@ class Evaluator:
         if node is not None and node.type == 'regex':
             return [Unknown('regular-expression path ' + text(node, ctx.file.src)[:80], node)]
         return [v]
+
+
+def reassigned_binding(ev, node, ctx, depth=0):
+    """A cached initializer is insufficient proof once the referenced binding has been assigned."""
+    if not ev.assigned or node is None or not hasattr(node, "type"):
+        return False
+    if depth >= 16:
+        return True
+    if node.type in {"identifier", "shorthand_property_identifier"}:
+        binding = ev.ix.lookup(ctx.file, node, text(node, ctx.file.src))
+        if binding is None or binding.kind not in {"var", "decl"}:
+            return False
+        activation = ev.activation(ctx, binding.node, binding.file)
+        if (binding.file.rel, binding.node.id, activation) in ev.assigned:
+            return True
+        return binding.kind == "var" and reassigned_binding(ev, binding.node.child_by_field_name("value"), ctx, depth + 1)
+    field = {"member_expression": "object", "subscript_expression": "object", "call_expression": "function",
+             "new_expression": "constructor"}.get(node.type)
+    if field:
+        return reassigned_binding(ev, node.child_by_field_name(field), ctx, depth + 1)
+    if node.type in {"array", "parenthesized_expression", "spread_element"}:
+        return any(reassigned_binding(ev, child, ctx, depth + 1) for child in node.named_children)
+    return False

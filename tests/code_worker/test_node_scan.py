@@ -758,7 +758,8 @@ def test_express_proxy_middleware_is_a_gateway_route():
     assert route["route"]["gateway_kind"] == "express-proxy"
     assert route["route"]["rewrite"] == {"kind": "replace_prefix", "from": "/api/orders", "to": ""}
     orders = _apis(artifacts)[("orders", "GET", "/{id}")]
-    assert orders["exposure"]["status"] == "EXPOSED" and orders["exposure"]["urls"][0]["path"] == "/api/orders/{id}"
+    # A proxy target hostname alone does not establish this service's public URL.
+    assert orders["exposure"]["status"] == "UNKNOWN"
     assert "GATEWAY_RULE_SKIPPED" in [issue["code"] for issue in artifacts["code_flow.json"]["scan"]["issues"]]
 
 

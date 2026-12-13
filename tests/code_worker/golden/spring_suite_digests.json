@@ -2846,7 +2846,7 @@
   "scan:406609c5ed30c722b3bb2252f78c534749d9a6d688201dfa5c0e1c6da99820df"
  ],
  "tests/code_worker/test_node_scan.py::test_express_proxy_middleware_is_a_gateway_route": [
-  "scan:46c6b56786bc49ff3c208ef3da4c39735606f10096655e7e9fc6260e830fa812"
+  "scan:99e29fc0f84338bc84e4330c6cc9a03addaac622918f486e95160faedeb1cb92"
  ],
  "tests/code_worker/test_node_scan.py::test_express_registers_map_entries_in_order_and_keeps_mutated_map_unresolved": [
   "scan:f0c71ff306aae5703895a02c9baac2b9daf8e414d86c5c63a322f1173067bea9"
