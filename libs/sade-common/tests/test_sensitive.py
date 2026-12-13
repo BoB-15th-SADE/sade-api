@@ -1,4 +1,5 @@
 """sade_common.sensitive: the one set of sensitive data rules (docs/SENSITIVE_RULES.md). All values are made up."""
+import copy
 import json
 import pathlib
 import re
@@ -57,6 +58,36 @@ def test_saved_rules_join_the_builtin_types():
     assert rules.value_types("2.5", search=False) == set()
     reasons = {(s["rule"], tuple(s["engines"])) for s in rules.skipped}
     assert reasons == {("rule_2", ("code_scan",)), ("rule_4", ("code_scan", "csv_upload", "syslog", "kafka"))}
+
+
+def test_user_types_are_the_field_names_people_declared():
+    base = sensitive.effective(None)
+    assert base.user_types("name") == frozenset() and base.user_names == {}
+    rules = sensitive.effective({"custom_rules": [
+        {"type_id": "name", "mode": "field", "names": ["name"]},              # a built-in name of the same type
+        {"type_id": "email", "mode": "field", "names": ["mailbox"]},
+        {"type_id": "phone", "mode": "field", "names": ["fax"], "enabled": False},
+        {"type_id": "email", "mode": "value", "pattern": r"MAIL-\d{4}"}],
+        "builtin_overrides": {"builtin:name:field": {"names": [*sensitive.field_names("name"), "title"]}}})
+    assert rules.user_types("name") == {"name"} and rules.user_types("Mail_Box") == {"email"}
+    assert rules.user_types("title") == {"name"}                              # added to the built-in rule
+    assert rules.user_types("fullName") == frozenset()                        # a bundled name re-listed there
+    assert rules.user_types("fax") == frozenset() and rules.user_types("userEmail") == frozenset()
+    assert rules.field_types("name") == base.field_types("name")
+    off = sensitive.effective({"enabled_types": sensitive.type_ids()[1:],
+                               "custom_rules": [{"type_id": "name", "mode": "field", "names": ["name"]}]})
+    assert off.user_types("name") == frozenset()
+
+
+def test_a_declared_builtin_name_changes_the_version_and_other_versions_stay():
+    base = sensitive.effective(None)
+    declared = sensitive.effective({"custom_rules": [{"type_id": "name", "mode": "field", "names": ["name"]}]})
+    assert declared.types == base.types and declared.version != base.version   # scans now report it as declared
+    new_name = {"custom_rules": [{"type_id": "email", "mode": "field", "names": ["mailbox"]}]}
+    types = copy.deepcopy(base.types)
+    next(t for t in types if t["id"] == "email")["fields"].append("mailbox")
+    assert sensitive.effective(new_name).version == sensitive._hash(
+        {"schema": sensitive.SCHEMA, "normalize": sensitive.NORMALIZE, "types": list(types)})
 
 
 def test_builtin_field_override_replaces_names_and_restore_recovers_the_original_version():

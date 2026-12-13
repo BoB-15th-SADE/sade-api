@@ -193,8 +193,10 @@ def uncertain_context(field, kind, names):
     return False
 
 
-def builtin(field, kind, names, hint, binding=False, *, contextual=False):
-    """Static field semantics; explicit bindings and formats remain authoritative."""
+def builtin(field, kind, names, hint, binding=False, *, contextual=False, declared=False):
+    """Static field semantics; explicit bindings and formats remain authoritative. declared: a person named this
+    field for this type (a saved field rule or a name added to a built-in rule), so the context checks that keep a
+    built-in name from matching (a bare `name` outside a person, a nonperson owner) do not apply."""
     key = normalize(field.name)
     parents = [normalize(t) for t in field.tokens[:-1] if isinstance(t, str)]
     aliases = {normalize(n) for n in names}
@@ -231,18 +233,20 @@ def builtin(field, kind, names, hint, binding=False, *, contextual=False):
                 match, contextual_reason = True, 'POSTAL_ADDRESS_CONTEXT'
     if key == "value" and parents and name_key(parents[-1]) in alias_keys:
         match = True
-    if kind == "account_number" and key == "number" and not financial:
+    declared = declared and name_key(key) in alias_keys
+    if kind == "account_number" and key == "number" and not financial and not declared:
         match = False
     if kind == "address" and {name_key(p) for p in parents} & alias_keys and key in (
             "street", "street_address", "road_name", "line1", "line2", "address_line1", "address_line2"):
         match = True
-    if kind == "name" and not binding and (owner in NONPERSON or key == "name" and not person):
+    if kind == "name" and not binding and not declared and (owner in NONPERSON or key == "name" and not person):
         match = False
-    if kind in ("address", "health", "biometric") and nonperson and not binding and contextual_reason != 'POSTAL_ADDRESS_CONTEXT':
+    if (kind in ("address", "health", "biometric") and nonperson and not binding and not declared
+            and contextual_reason != 'POSTAL_ADDRESS_CONTEXT'):
         match = False
-    if kind == "access_token" and key == "authorization" and field.location.endswith(".header"):
+    if kind == "access_token" and key == "authorization" and field.location.endswith(".header") and not declared:
         match = hint
-    if kind == "session_cookie" and key in ("cookie", "set_cookie"):
+    if kind == "session_cookie" and key in ("cookie", "set_cookie") and not declared:
         match = False
     if not (match or binding or hint):
         return []
@@ -251,6 +255,8 @@ def builtin(field, kind, names, hint, binding=False, *, contextual=False):
         reasons.append("APPROVED_FIELD_BINDING")
     if match:
         reasons.append(contextual_reason or "KEY_MATCH")
+    if declared:
+        reasons.append("USER_RULE")
     if hint:
         reasons.append("DECLARED_FORMAT")
     if person:
@@ -299,7 +305,10 @@ def classify(declaration, cfg, analysis_date):
         rule = rulebook.default_rule(kind, ALL_TYPES[kind], cfg)
         if rule["enabled"] and in_scope(rule):
             contextual = textual and (kind != 'password' or declaration.schema.get('format') in (None, 'password'))
-            reasons = builtin(f, kind, rule["names"], hint == kind, contextual=contextual)
+            # a name a person added to the built-in rule is theirs; the bundled names keep their context checks
+            added = rule["modified"] and name_key(f.name) in (
+                {name_key(n) for n in rule["names"]} - {name_key(n) for n in ALL_TYPES[kind]["aliases"]})
+            reasons = builtin(f, kind, rule["names"], hint == kind, contextual=contextual, declared=added)
             add(kind, reasons, rule)
             if contextual and not reasons:
                 uncertain = uncertain or uncertain_context(f, kind, rule['names'])
@@ -313,9 +322,10 @@ def classify(declaration, cfg, analysis_date):
         if rule["mode"] == "field" and name_key(f.name) not in {name_key(n) for n in rule["names"]}:
             continue
         if kind in ALL_TYPES:
-            reasons = builtin(f, kind, rule["names"], False, binding=rule["mode"] == "path")
+            reasons = builtin(f, kind, rule["names"], False, binding=rule["mode"] == "path",
+                              declared=rule["mode"] == "field")
         else:
-            reasons = ["APPROVED_FIELD_BINDING" if rule["mode"] == "path" else "KEY_MATCH"]
+            reasons = ["APPROVED_FIELD_BINDING"] if rule["mode"] == "path" else ["KEY_MATCH", "USER_RULE"]
         add(kind, reasons, rule)
         approved = approved or bool(reasons)
     for kind, match in matches.items():

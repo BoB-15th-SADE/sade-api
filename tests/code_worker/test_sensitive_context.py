@@ -236,6 +236,25 @@ def test_a_saved_rule_for_another_name_leaves_an_unread_field_unresolved():
     assert result['state'] == 'unresolved' and not labels(result)
 
 
+@pytest.mark.parametrize('tokens', [('item', 'name'), ('product', 'name'), ('name',)])
+def test_a_saved_name_rule_is_reported_where_the_builtin_name_is_not(tokens):
+    # ItemRequest.name, a product's name: the built-in `name` needs a person around it; a saved rule does not
+    assert 'name' not in labels(decision(tokens))
+    result = decision(tokens, cfg=saved({'type_id': 'name', 'mode': 'field', 'names': ['name']}))
+    assert labels(result) == {'name'}
+    assert 'USER_RULE' in next(m for m in result['matches'] if m['type_id'] == 'name')['reasons']
+
+
+def test_a_name_added_to_a_builtin_rule_is_reported_and_the_bundled_names_keep_their_context():
+    from sade_common.sensitive import code_worker_config, field_names
+    names = [*field_names('name'), 'title']
+    cfg, _ = code_worker_config({'builtin_overrides': {'builtin:name:field': {'names': names}}})
+    assert labels(decision(('product', 'title'), cfg=cfg)) == {'name'}
+    assert 'name' not in labels(decision(('product', 'name'), cfg=cfg))     # a bundled name: context still applies
+    default = decision(('user', 'name'))
+    assert labels(default) == {'name'} and 'USER_RULE' not in default['matches'][0]['reasons']
+
+
 def test_context_decisions_keep_source_paths_and_reach_mapper_without_business_names():
     bundle = sample_bundle()
     bundle['inventory'].setdefault('$defs', {})['Shared'] = {'type': 'object',
