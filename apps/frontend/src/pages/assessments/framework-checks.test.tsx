@@ -11,7 +11,6 @@ import { checkMessage, groupCheckMessage, renumber, shortNumber } from './check-
 const data = mock as unknown as Omit<FrameworkChecks, 'run'>;
 const all = data.areas.flatMap(a => a.items.flatMap(i => i.checks));
 const shadow = all.find(c => c.id === '3.2.5-1')!;
-const shadowItem = data.areas.flatMap(a => a.items).find(i => i.id === '3.2.5')!;
 
 it('numbers the six areas 1 to 6 and keeps ISMS-P and legal numbers as they are', () => {
   expect(shortNumber('3.2.5')).toBe('2.5');
@@ -28,50 +27,30 @@ it('fills the framework copy text from one finding and lists every API in the gr
   expect(one).toContain(first!.evidence);
   expect(one).toContain('근거: API 보안 관리 프레임워크 2.5');
   expect(one).not.toMatch(/\{(method|path|service|evidence)\}/);
-  const group = groupCheckMessage(shadow.copy_template!, shadow, shadow.findings);
+  const group = groupCheckMessage(shadow.copy_template!, shortNumber(shadow.number), shadow.findings);
   expect(group.split('\n')[0]).toBe(`[API 보안 조치 요청] 2.5 ① 대상 API ${shadow.findings.length}건`);
   expect(group).toContain(`  - ${second!.method} ${second!.path} (${second!.service}): ${second!.evidence}`);
-});
-
-it('folds areas and items, and opens the failing ones when filtered', async () => {
-  renderApp('/assessments', { lang: 'ko' });
-  const card = (await screen.findByText('API 보안 관리 점검')).closest('section')!;
-  expect(within(card).getByRole('button', { name: /취약/ })).toHaveTextContent(String(data.summary.fail));
-  expect(screen.queryByText('지금 먼저 할 일')).not.toBeInTheDocument();
-  const reviewFilter = within(card).getByRole('button', { name: '점검 ' + data.summary.manual });
-  fireEvent.click(reviewFilter);
-  expect(await screen.findByText(all.find(c => c.status === 'manual')!.question)).toBeVisible();
-  expect(screen.queryByText(shadow.question)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '전체 점검 항목 접기' }));
-  fireEvent.click(screen.getByRole('button', { name: '전체 점검 항목 보기' }));
-  expect(screen.getByRole('button', { name: /^2\. 목록 및 명세 관리/ })).toHaveAttribute('aria-expanded', 'true');
-  const item = screen.getByRole('button', { name: new RegExp('^2\\.5 ' + shadowItem.name.replace(/[()]/g, '\\$&')) });
-  expect(item).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.queryByText(shadow.question)).not.toBeInTheDocument();
-  fireEvent.click(within(card).getByRole('button', { name: /취약/ }));
-  expect(await screen.findByText(shadow.question)).toBeInTheDocument();
-  expect(screen.queryByText(all.find(c => c.status === 'manual')!.question)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /^2\. 목록 및 명세 관리/ }));
-  expect(screen.queryByText(shadow.question)).not.toBeInTheDocument();
 });
 
 it('puts the ticked vulnerable APIs in the remediation request it shows and copies', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.assign(navigator, { clipboard: { writeText } });
   renderApp('/assessments', { lang: 'ko' });
-  fireEvent.click(await screen.findByRole('button', { name: '전체 점검 항목 보기' }));
-  fireEvent.click(screen.getByRole('button', { name: '모두 펼치기' }));
-  fireEvent.click(await screen.findByText(shadow.question));
+  fireEvent.click(await screen.findByText(shadow.rules[0]!.title));
   const failing = shadow.findings.filter(f => f.status === 'fail');
   expect(await screen.findByText(failing[0]!.evidence)).toBeInTheDocument();
-  const pre = () => document.querySelector('pre')!;
-  expect(pre().textContent).toBe(groupCheckMessage(shadow.copy_template!, shadow, failing));
-  expect(screen.getByText(`조치 요청서 (취약 API ${failing.length}건 중 ${failing.length}건 선택)`)).toBeInTheDocument();
+  const pre = () => document.querySelector('pre')!.textContent!;
+  expect(pre().split('\n')[0]).toBe(`[API 보안 조치 요청] ${failing[0]!.service} 대상 API ${failing.length}건`);
+  expect(pre()).toContain('근거: 기업 API 보안 관리 안내서 3.2.2 ④ API 목록 관리');
+  for (const f of failing) expect(pre()).toContain(`  - ${f.method} ${f.path}`);
+  expect(screen.getByText(`${failing[0]!.service} 조치 요청서 (API ${failing.length}개 중 ${failing.length}개 선택)`)).toBeInTheDocument();
   // Untick all but the first: the request becomes the one-API text.
   for (const f of failing.slice(1)) fireEvent.click(screen.getByRole('checkbox', { name: `${f.method} ${f.path}을(를) 조치 요청서에 포함` }));
-  expect(pre().textContent).toBe(checkMessage(shadow.copy_template!, failing[0]!));
+  const one = pre();
+  expect(one.split('\n')[0]).toBe(`[API 보안 조치 요청] ${failing[0]!.method} ${failing[0]!.path} (${failing[0]!.service})`);
+  expect(one).toContain(failing[0]!.evidence);
   fireEvent.click(screen.getByRole('button', { name: '조치 요청서 복사' }));
-  await waitFor(() => expect(writeText).toHaveBeenCalledWith(checkMessage(shadow.copy_template!, failing[0]!)));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(one));
   fireEvent.click(screen.getByRole('checkbox', { name: `${failing[0]!.method} ${failing[0]!.path}을(를) 조치 요청서에 포함` }));
   expect(screen.getByText('조치 요청서에 포함할 취약 API를 선택하십시오.')).toBeInTheDocument();
   expect(screen.getAllByRole('link', { name: /상세 정보/ })[0]).toHaveAttribute('href', expect.stringContaining('/apis/' + failing[0]!.api_ref));
@@ -79,11 +58,9 @@ it('puts the ticked vulnerable APIs in the remediation request it shows and copi
 });
 
 it('shows five APIs per page in a check', async () => {
-  const many = all.find(c => c.findings.length > 5)!;
+  const many = all.find(c => c.rules.length && c.status === 'fail' && c.findings.length > 5)!;
   renderApp('/assessments', { lang: 'ko' });
-  fireEvent.click(await screen.findByRole('button', { name: '전체 점검 항목 보기' }));
-  fireEvent.click(screen.getByRole('button', { name: '모두 펼치기' }));
-  fireEvent.click(await screen.findByText(many.question));
+  fireEvent.click(await screen.findByText(many.rules.map(r => r.title).join(', ')));
   const pages = await screen.findByRole('navigation', { name: 'API 목록 페이지' });
   expect(pages).toHaveTextContent(`${many.findings.length}건 중 1-5`);
   fireEvent.click(within(pages).getByRole('button', { name: '다음' }));
@@ -97,9 +74,7 @@ it('asks the chat about a check only when the user clicks, and reopens the saved
     if (request.method === 'POST') posts.push(await request.clone().json() as Record<string, unknown>);
   });
   renderApp('/assessments', { lang: 'ko' });
-  fireEvent.click(await screen.findByRole('button', { name: '전체 점검 항목 보기' }));
-  fireEvent.click(screen.getByRole('button', { name: '모두 펼치기' }));
-  fireEvent.click(await screen.findByText(shadow.question));
+  fireEvent.click(await screen.findByText(shadow.rules[0]!.title));
   expect(posts).toEqual([]);
   fireEvent.click(await screen.findByRole('button', { name: '점검 ' + shortNumber(shadow.id) + ' AI에게 묻기' }));
   const dialog = await screen.findByRole('complementary', { name: 'SADE AI' });

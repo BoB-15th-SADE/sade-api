@@ -13,7 +13,7 @@ it('keeps core asset navigation and primary Rules, with dark mode where Settings
   const nav = within(screen.getByRole('navigation', { name: 'Main navigation' }));
   expect(nav.getByRole('link', { name: 'Overview' })).toBeInTheDocument();
   fireEvent.click(nav.getByRole('button', { name: 'SADE AI' }));
-  expect(nav.getByRole('link', { name: 'Assessment' })).toHaveAttribute('href', '/assessments');
+  expect(nav.getByRole('link', { name: 'Action list' })).toHaveAttribute('href', '/assessments');
   expect(nav.getByRole('link', { name: 'Configuration' })).toHaveAttribute('href', '/ai-configuration');
   fireEvent.click(nav.getByRole('button', { name: 'APIs' }));
   for (const name of ['Inventory', 'Flows']) expect(nav.getByRole('link', { name: new RegExp('^' + name) })).toBeInTheDocument();
@@ -60,8 +60,8 @@ it('opens the rule-judged checks without running a model or writing anything', a
   const requests: string[] = [], writes: string[] = [];
   server.events.on('request:start', ({ request }) => { requests.push(new URL(request.url).pathname); if (request.method !== 'GET') writes.push(request.url); });
   renderApp('/assessments');
-  expect(await screen.findByRole('heading', { level: 1, name: 'Assessment' })).toBeInTheDocument();
-  expect(await screen.findByText('Framework checks')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { level: 1, name: 'Action list' })).toBeInTheDocument();
+  expect(await screen.findByText('Fix now')).toBeInTheDocument();
   expect(requests).toContain('/api/v1/framework-checks');
   expect(writes).toEqual([]);
   expect(screen.queryByText('Coming Soon')).toBeNull();

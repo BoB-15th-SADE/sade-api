@@ -3311,6 +3311,70 @@
         "title": "CheckItem",
         "type": "object"
       },
+      "CheckRule": {
+        "description": "A SADE rule that judges the check, by its own id (data/finding_rules.json).",
+        "properties": {
+          "fix": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Fix",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk"
+          },
+          "severity": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "standards": {
+            "items": {
+              "$ref": "#/components/schemas/StandardRef"
+            },
+            "title": "Standards",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "verify": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Verify",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "severity",
+          "standards"
+        ],
+        "title": "CheckRule",
+        "type": "object"
+      },
       "CiWorkflowInput": {
         "properties": {
           "branch": {
@@ -6767,6 +6831,13 @@
             ],
             "title": "Reason"
           },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/CheckRule"
+            },
+            "title": "Rules",
+            "type": "array"
+          },
           "sources": {
             "items": {
               "type": "string"
@@ -6803,7 +6874,8 @@
           "reason",
           "counts",
           "findings",
-          "copy_template"
+          "copy_template",
+          "rules"
         ],
         "title": "FrameworkCheck",
         "type": "object"
@@ -6934,6 +7006,13 @@
               }
             ]
           },
+          "standards": {
+            "items": {
+              "$ref": "#/components/schemas/Standard"
+            },
+            "title": "Standards",
+            "type": "array"
+          },
           "summary": {
             "$ref": "#/components/schemas/FrameworkCheckSummary"
           }
@@ -6943,7 +7022,8 @@
           "framework",
           "summary",
           "rule_count",
-          "areas"
+          "areas",
+          "standards"
         ],
         "title": "FrameworkChecks",
         "type": "object"
@@ -14804,6 +14884,103 @@
           "next_cursor"
         ],
         "title": "SpecificationsView",
+        "type": "object"
+      },
+      "Standard": {
+        "description": "An outside standard the rules are mapped to. A mapping is a reference, not a compliance verdict.",
+        "properties": {
+          "controls": {
+            "items": {
+              "$ref": "#/components/schemas/StandardControl"
+            },
+            "title": "Controls",
+            "type": "array"
+          },
+          "edition": {
+            "title": "Edition",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "edition",
+          "source_url",
+          "controls"
+        ],
+        "title": "Standard",
+        "type": "object"
+      },
+      "StandardControl": {
+        "properties": {
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "name_ko": {
+            "title": "Name Ko",
+            "type": "string"
+          },
+          "todo": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Todo",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "name_ko"
+        ],
+        "title": "StandardControl",
+        "type": "object"
+      },
+      "StandardRef": {
+        "properties": {
+          "control": {
+            "title": "Control",
+            "type": "string"
+          },
+          "framework": {
+            "title": "Framework",
+            "type": "string"
+          }
+        },
+        "required": [
+          "framework",
+          "control"
+        ],
+        "title": "StandardRef",
         "type": "object"
       },
       "StateCounts": {

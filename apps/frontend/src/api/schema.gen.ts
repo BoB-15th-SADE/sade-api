@@ -1676,6 +1676,35 @@ export interface components {
        */
       status: "pass" | "fail" | "not_applicable" | "disabled" | "needs_data";
     };
+    /**
+     * CheckRule
+     * @description A SADE rule that judges the check, by its own id (data/finding_rules.json).
+     */
+    CheckRule: {
+      /**
+       * Fix
+       * @default []
+       */
+      fix?: string[];
+      /** Id */
+      id: string;
+      /** Risk */
+      risk?: string | null;
+      /**
+       * Severity
+       * @enum {string}
+       */
+      severity: "high" | "medium" | "low";
+      /** Standards */
+      standards: components["schemas"]["StandardRef"][];
+      /** Title */
+      title: string;
+      /**
+       * Verify
+       * @default []
+       */
+      verify?: string[];
+    };
     /** CiWorkflowInput */
     CiWorkflowInput: {
       /** Branch */
@@ -2682,6 +2711,8 @@ export interface components {
       question: string;
       /** Reason */
       reason: string | null;
+      /** Rules */
+      rules: components["schemas"]["CheckRule"][];
       /** Sources */
       sources: string[];
       /**
@@ -2737,6 +2768,8 @@ export interface components {
       /** Rule Count */
       rule_count: number;
       run: components["schemas"]["RunRef"] | null;
+      /** Standards */
+      standards: components["schemas"]["Standard"][];
       summary: components["schemas"]["FrameworkCheckSummary"];
     };
     /** FrameworkRef */
@@ -5097,6 +5130,45 @@ export interface components {
       items: components["schemas"]["SpecificationView"][];
       /** Next Cursor */
       next_cursor: string | null;
+    };
+    /**
+     * Standard
+     * @description An outside standard the rules are mapped to. A mapping is a reference, not a compliance verdict.
+     */
+    Standard: {
+      /** Controls */
+      controls: components["schemas"]["StandardControl"][];
+      /** Edition */
+      edition: string;
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /** Source Url */
+      source_url: string;
+    };
+    /** StandardControl */
+    StandardControl: {
+      /** Evidence */
+      evidence?: string | null;
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /** Name Ko */
+      name_ko: string;
+      /**
+       * Todo
+       * @default []
+       */
+      todo?: string[];
+    };
+    /** StandardRef */
+    StandardRef: {
+      /** Control */
+      control: string;
+      /** Framework */
+      framework: string;
     };
     /**
      * StateCounts

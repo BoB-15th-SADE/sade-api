@@ -95,7 +95,7 @@ def test_a_public_api_answering_card_numbers_fails_response_minimisation():
     ("code+spec", "declared", "absent", None, "unknown", "확인"),
     ("code+spec", "declared", True, False, "unknown", "예외 사유"),
     ("code+spec", "not_declared", True, False, "unknown", "예외 사유"),
-    ("code+spec", "not_declared", None, None, "fail", "보안 요구사항"),
+    ("code+spec", "not_declared", None, None, "unknown", "비교할 수 없습니다"),
     ("code+spec", "declared", None, None, "unknown", "확인"),
     ("code+spec", "declared", False, True, "fail", "불일치"),
     ("spec", "declared", False, None, "pass", None),

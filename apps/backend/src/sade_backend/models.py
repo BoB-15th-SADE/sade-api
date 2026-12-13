@@ -1789,6 +1789,22 @@ class CheckCounts(Model):
     pass_: int = Field(alias="pass")
 
 
+class StandardRef(Model):
+    framework: str  # a standard id from FrameworkChecks.standards
+    control: str
+
+
+class CheckRule(Model):
+    """A SADE rule that judges the check, by its own id (data/finding_rules.json)."""
+    id: str
+    title: str
+    severity: Literal["high", "medium", "low"]  # SADE's default, not a standard's grade
+    risk: str | None = None  # what can go wrong, in one sentence
+    fix: list[str] = []  # what to change for this finding; lines taken from the guide name their source
+    verify: list[str] = []  # how to confirm the fix, after the guide's check method where it has one
+    standards: list[StandardRef]
+
+
 class FrameworkCheck(Model):
     id: str
     number: str
@@ -1805,6 +1821,8 @@ class FrameworkCheck(Model):
     findings: list[CheckFinding]
     # Placeholders {method} {path} {service} {evidence}; null when the framework gives no copy text.
     copy_template: str | None
+    # Empty when SADE does not judge the check.
+    rules: list[CheckRule]
 
 
 class FrameworkCheckItem(Model):
@@ -1836,12 +1854,30 @@ class FrameworkRef(Model):
     source_url: str
 
 
+class StandardControl(Model):
+    id: str
+    name: str
+    name_ko: str
+    todo: list[str] = []
+    evidence: str | None = None
+
+
+class Standard(Model):
+    """An outside standard the rules are mapped to. A mapping is a reference, not a compliance verdict."""
+    id: str
+    name: str
+    edition: str
+    source_url: str
+    controls: list[StandardControl]
+
+
 class FrameworkChecks(Model):
     run: RunRef | None
     framework: FrameworkRef
     summary: FrameworkCheckSummary
     rule_count: int
     areas: list[FrameworkCheckArea]
+    standards: list[Standard]
 
 
 # GET /apis/{api_ref}/impact: who calls one API and what it reaches (services/impact.py)

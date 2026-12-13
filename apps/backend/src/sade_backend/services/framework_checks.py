@@ -1,8 +1,8 @@
 """Framework checks judged from SADE's own facts, with no model call.
 
-data/framework_checks.json holds the 103 checks of the 41 framework controls (unit, sources, applies-to and, for 36,
-a copy-ready remediation text). RULES decides a few of them per API from the mapping result; every other check is
-shown with why SADE does not decide it. Evidence text holds names, counts and times only, never a logged value.
+data/framework_checks.json holds the 103 checks of the 41 framework controls (unit, sources, applies-to and, for 40,
+a copy-ready remediation text). The rules in RULE_FUNCS decide a few of them per API from the mapping result, through
+the table in data/finding_rules.json; every other check is shown with why SADE does not decide it. Evidence text holds names, counts and times only, never a logged value.
 """
 import json
 import re
@@ -38,6 +38,7 @@ CREDENTIALS = {"password", "access_token", "refresh_token", "api_key", "session_
 # Test, debug and documentation paths that should not be open in production (3.3.3). A narrow name heuristic.
 DEBUG_PATH = re.compile(r"/(actuator|debug|test|tests|swagger-ui|swagger|api-docs|v3/api-docs|h2-console|\.git|phpinfo)(/|$)",
                         re.IGNORECASE)
+HEALTH_PROBE = re.compile(r"/actuator/health(/(liveness|readiness))?/?$", re.IGNORECASE)
 
 # One API's outcome for one check: None = the check does not apply to this API.
 Outcome = tuple[str, str] | None
@@ -282,7 +283,9 @@ def r_bypass(api, ctx):                                                # 3.3.2-3
 
 
 def r_debug_path(api, ctx):                                            # 3.3.3-1
-    if not DEBUG_PATH.search(api.path_template):
+    # Spring Boot's health probe is the one actuator endpoint exposed on the web by default, for load balancers;
+    # it returns only UP/DOWN unless details are switched on, so it is not a debug path.
+    if not DEBUG_PATH.search(api.path_template) or HEALTH_PROBE.search(api.path_template):
         return None
     if api.external == "public":
         return "fail", f"외부 접근 가능 경로: {api.path_template}"
@@ -306,8 +309,17 @@ def r_auth_defined(api, ctx):                                          # 3.4.1-1
     if spec_security.value is False:
         return "pass", "명세에 적용되는 인증 방식이 정의돼 있습니다."
     if api.access.auth.spec == "not_declared":
-        return "fail", "명세에 적용되는 보안 요구사항이 정의돼 있지 않습니다."
+        # A spec without security is a documentation gap, judged by spec_security; there is nothing to compare here.
+        return "unknown", "명세에 인증 방식이 없어 코드와 비교할 수 없습니다."
     return "unknown", "명세에 선언된 인증 방식을 확인할 수 없습니다."
+
+
+def r_spec_security(api, ctx):                                         # 3.2.1-3
+    if not api.sources.spec:
+        return None
+    if api.access.auth.spec == "not_declared":
+        return "fail", "명세에 이 API의 인증 방식(security)이 적혀 있지 않습니다."
+    return "pass", "명세에 인증 방식이 적혀 있습니다."
 
 
 def r_server_auth(api, ctx):                                           # 3.4.3-1
@@ -403,15 +415,23 @@ def r_log_credentials(api, ctx):                                       # 3.6.1-3
     return "unknown", "필드와 로그 구분 불가 (인증정보 필드 존재)"
 
 
-RULES: dict[str, Rule] = {
-    "3.1.1-1": r_importance, "3.1.3-1": r_owner, "3.2.1-1": r_spec, "3.2.1-3": r_spec_metadata,
-    "3.2.2-1": r_spec_matches, "3.2.3-1": r_inventory_reflects_logs,
-    "3.2.4-1": r_first_found, "3.2.4-2": r_last_called, "3.2.4-3": r_period_calls, "3.2.5-1": r_shadow,
-    "3.2.9-2": r_unused, "3.3.2-3": r_bypass, "3.3.3-1": r_debug_path, "3.4.1-1": r_auth_defined,
-    "3.4.3-1": r_server_auth, "3.5.1-1": r_sensitive, "3.5.1-2": r_sensitive_records,
-    "3.5.2-2": r_public_response, "3.5.4-1": r_plain_http,
-    "3.5.7-2": r_rrn, "3.6.1-3": r_log_credentials,
+# The rule functions by their own ids. data/finding_rules.json ties each rule to framework checks and outside
+# standards, so a renumbered framework changes that table, not the rules.
+RULE_FUNCS: dict[str, Rule] = {
+    "importance": r_importance, "owner": r_owner, "spec": r_spec, "spec_metadata": r_spec_metadata, "spec_security": r_spec_security,
+    "spec_matches": r_spec_matches, "inventory_reflects_logs": r_inventory_reflects_logs,
+    "first_found": r_first_found, "last_called": r_last_called, "period_calls": r_period_calls, "shadow": r_shadow,
+    "unused": r_unused, "bypass": r_bypass, "debug_path": r_debug_path, "auth_defined": r_auth_defined,
+    "server_auth": r_server_auth, "sensitive": r_sensitive, "sensitive_records": r_sensitive_records,
+    "public_response": r_public_response, "plain_http": r_plain_http, "rrn": r_rrn, "log_credentials": r_log_credentials,
 }
+FINDING_RULES = json.loads((Path(__file__).parent.parent / "data" / "finding_rules.json").read_text(encoding="utf-8"))
+RULE_META = {r["id"]: r for r in FINDING_RULES["rules"]}
+# Check id -> the ids of the rules that judge it.
+RULES: dict[str, list[str]] = {}
+for _rule in FINDING_RULES["rules"]:
+    for _check in _rule["checks"]:
+        RULES.setdefault(_check, []).append(_rule["id"])
 EVIDENCE_SCOPE = {
     "3.2.1-3": "선택한 명세의 운영 서버 표시, info.version, info.contact.name을 확인합니다. 실제 배포 버전과의 일치는 별도로 확인합니다.",
     "3.2.4-1": "SADE가 코드, 명세, 로그에서 API를 처음 발견해 이력에 저장한 시각을 확인합니다. 최초 호출 시각은 별도 기록입니다.",
@@ -432,27 +452,46 @@ MANUAL_REASON = {
 ORDER = ("fail", "unknown", "pass")
 
 
+def _rule_refs(rule_ids: list[str]) -> list[dict]:
+    refs = []
+    for rid in rule_ids:
+        meta = RULE_META[rid]
+        refs.append({"id": rid, "title": meta["title"], "severity": meta["severity"], "risk": meta.get("risk"),
+                     "fix": meta.get("fix", []), "verify": meta.get("verify", []),
+                     "standards": [{"framework": f["id"], "control": c} for f in FINDING_RULES["frameworks"]
+                                   for c in meta.get(f["id"], [])]})
+    return refs
+
+
 def _check_result(check: dict, apis: list[ApiDetail], ctx: dict) -> dict:
-    rule = RULES.get(check["id"])
+    rule_ids = RULES.get(check["id"], [])
     base = {"id": check["id"], "number": check["번호"], "question": check["점검_항목"], "action": check["조치_사항"],
             "action_details": check.get("조치_세부", []), "unit": check["단위"], "sources": check["확인_자료"],
-            "applies_to": check["적용_조건"], "copy_template": check.get("복사용_조치")}
-    if rule is None:
+            "applies_to": check["적용_조건"], "copy_template": check.get("복사용_조치"), "rules": _rule_refs(rule_ids)}
+    if not rule_ids:
         key = "조직" if check["단위"] == "조직" else "저장소" if check["단위"] == "저장소" else \
             "불가" if check["SADE_판단_초안"] == "불가" else "준비"
         return {**base, "status": "manual", "reason": MANUAL_REASON[key], "counts": None, "findings": []}
+    rules = [RULE_FUNCS[r] for r in rule_ids]
     if base["unit"] == "조직":
-        outcome = rule(None, ctx) if apis or "log_keys" in ctx else None
-        status, reason = outcome or ("not_applicable", "수집 기간에 관측된 호출이 없어 대조할 경로가 없습니다.")
+        outcomes = [rule(None, ctx) for rule in rules] if apis or "log_keys" in ctx else []
+        outcomes = [o for o in outcomes if o]
+        if not outcomes:
+            status, reason = "not_applicable", "수집 기간에 관측된 호출이 없어 대조할 경로가 없습니다."
+        else:
+            status = next(s for s in ORDER if any(o[0] == s for o in outcomes))
+            reason = " / ".join(o[1] for o in outcomes if o[0] == status)
         # An unmapped log path has no inventory API reference.
         return {**base, "status": status, "reason": reason, "counts": None, "findings": []}
 
     findings, counts = [], {"fail": 0, "unknown": 0, "pass": 0}
     for api in apis:
-        outcome = rule(api, ctx)
-        if outcome is None:
+        # One API's result for this check: the worst of its rules that apply.
+        outcomes = [o for o in (rule(api, ctx) for rule in rules) if o is not None]
+        if not outcomes:
             continue
-        status, evidence = outcome
+        status = next(s for s in ORDER if any(o[0] == s for o in outcomes))
+        evidence = " / ".join(o[1] for o in outcomes if o[0] == status)
         counts[status] += 1
         if status != "pass":
             findings.append({"api_ref": api.api_ref, "method": api.method, "path": api.path_template,
@@ -487,7 +526,9 @@ def evaluate(apis: list[ApiDetail], *, evidence: dict | None = None) -> dict:
         areas.append({"id": area["번호"], "name": area["이름"], "description": area["설명"], "items": items})
     meta = CATALOG["meta"]
     return {"framework": {"name": meta["이름"], "edition": meta["판"], "source_url": meta["출처"]},
-            "summary": summary, "rule_count": len(RULES), "areas": areas}
+            "summary": summary, "rule_count": len(RULES), "areas": areas,
+            "standards": [{"id": f["id"], "name": f["name"], "edition": f["edition"], "source_url": f["source_url"],
+                           "controls": f["controls"]} for f in FINDING_RULES["frameworks"]]}
 
 
 def _spec_documents(conn, inputs):

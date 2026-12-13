@@ -29,6 +29,7 @@ export type ImpactStep = ApiImpact['upstream'][number];
 export type FrameworkCheck = FrameworkChecks['areas'][number]['items'][number]['checks'][number];
 export type CheckFinding = FrameworkCheck['findings'][number];
 export type CheckStatus = FrameworkCheck['status'];
+export type CheckRule = FrameworkCheck['rules'][number];
 // Older responses may omit the Fastify evidence fields.
 type DetailResult = Ok<'/api/v1/apis/{api_ref}'>;
 type ScopeKeys = 'observation_reason' | 'access_scope' | 'access_scope_evidence' | 'external_access_unconfirmed' | 'auth_evidence';

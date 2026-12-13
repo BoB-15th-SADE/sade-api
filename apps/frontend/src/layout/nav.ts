@@ -8,7 +8,7 @@ export type NavEntry = ({ kind: 'link'; icon: IconName } & NavLink) | ({ kind: '
 export const SIDEBAR_KO = {
   Overview: '개요', Connect: '연동', Specifications: 'API 명세', 'Source Code': '소스 코드', 'Log Sources': '로그 소스',
   APIs: 'API 자산', Inventory: '인벤토리', Flows: '호출 흐름', Rules: '규칙', 'Data Types': '데이터 유형',
-  'Access Scope': '접근 범위', Assessment: '보안 점검', Configuration: '설정',
+  'Access Scope': '접근 범위', 'Action list': '조치 목록', Configuration: '설정',
   'SADE overview': 'SADE 개요', 'Main navigation': '주 메뉴', Account: '계정', Language: '언어',
 };
 
@@ -34,7 +34,7 @@ export const NAV: NavEntry[] = [
     { id: 'scoperules', label: 'Access Scope' },
   ] },
   { kind: 'group', label: 'SADE AI', icon: 'sade', subs: [
-    { id: 'assessments', label: 'Assessment' },
+    { id: 'assessments', label: 'Action list' },
     { id: 'ai-configuration', label: 'Configuration' },
   ] },
 ];

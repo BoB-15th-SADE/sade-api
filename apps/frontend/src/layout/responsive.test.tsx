@@ -31,7 +31,7 @@ it.each([519, 899])('opens Rules and Connect in reachable popups at %ipx media w
   const ai = nav.getByRole('button', { name: 'SADE AI' });
   fireEvent.click(ai);
   const aiPopup = await screen.findByRole('dialog', { name: 'SADE AI' });
-  expect(within(aiPopup).getByRole('link', { name: 'Assessment' })).toHaveAttribute('href', '/assessments');
+  expect(within(aiPopup).getByRole('link', { name: 'Action list' })).toHaveAttribute('href', '/assessments');
   expect(within(aiPopup).getByRole('link', { name: 'Configuration' })).toHaveAttribute('href', '/ai-configuration');
   fireEvent.keyDown(aiPopup, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'SADE AI' })).toBeNull());
