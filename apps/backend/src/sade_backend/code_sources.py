@@ -314,6 +314,9 @@ def generate_ci_workflow(source_id: UUID, body: CiWorkflowInput):
     multi_deploy_sha = os.environ.get("SADE_CI_MULTI_DEPLOY_TOOL_REF", "")
     if multi_deploy_sha and not re.fullmatch(r"[0-9a-f]{40}", multi_deploy_sha):
         raise HTTPException(503, "Set SADE_CI_MULTI_DEPLOY_TOOL_REF to a full SADE integration release commit SHA.")
+    if not multi_deploy_sha and action_sha == ci_workflow.DEFAULT_ACTION_SHA:
+        # The default release supports deploy-targets. A custom SADE_CI_TOOL_REF may not, so it keeps single-target YAML.
+        multi_deploy_sha = action_sha
 
     prefix = f"/repos/{body.repo}"
     branch = _github_get(api, token, f"{prefix}/branches/{quote(body.branch, safe='')}")
