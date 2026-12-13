@@ -520,6 +520,8 @@
   "Collapse SADE AI": "SADE AI 접기",
   "Resize SADE AI": "SADE AI 폭 조절",
   "Current API": "현재 API",
+  "Compare with previous analysis": "이전 분석과 비교",
+  "Compare this API with the previous analysis.": "이 API를 이전 분석과 비교해 줘.",
   "Ask without {api}": "{api} 빼고 묻기",
   "Ask without this API": "이 API 빼고 묻기",
   "Ask AI about check {n}": "점검 {n} AI에게 묻기",

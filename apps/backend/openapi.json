@@ -2225,6 +2225,21 @@
             ],
             "title": "Check Id"
           },
+          "inventory_filters": {
+            "additionalProperties": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxProperties": 21,
+            "title": "Inventory Filters",
+            "type": "object"
+          },
+          "inventory_filters_incomplete": {
+            "default": false,
+            "title": "Inventory Filters Incomplete",
+            "type": "boolean"
+          },
           "language": {
             "default": "ko",
             "enum": [
@@ -2233,6 +2248,18 @@
             ],
             "title": "Language",
             "type": "string"
+          },
+          "memory_chat_id": {
+            "anyOf": [
+              {
+                "pattern": "^chat-[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Chat Id"
           },
           "model": {
             "anyOf": [

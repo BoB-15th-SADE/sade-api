@@ -77,6 +77,8 @@ class AssessmentChatInput(StrictModel):
     api_refs: list[Annotated[str, StringConstraints(min_length=1, max_length=4000)]] = Field(default_factory=list, max_length=4)
     # Continue a saved conversation; without it a new one is saved.
     chat_id: str | None = Field(default=None, pattern=r'^chat-[0-9a-f]{32}$')
+    # The conversation this browser last used when it opened a different analysis.
+    memory_chat_id: str | None = Field(default=None, pattern=r'^chat-[0-9a-f]{32}$')
     # The framework check the question started from, in dashboard numbers ("4.1-1").
     check_id: str | None = Field(default=None, pattern=r'^\d\.\d{1,2}-\d{1,2}$')
     # A connected model to answer with; without it the model chosen in AI settings.
@@ -85,6 +87,35 @@ class AssessmentChatInput(StrictModel):
     model: str | None = Field(default=None, max_length=200)
     # The dashboard page open beside the chat, by its route ("/ai-configuration"). Unknown routes are ignored.
     page: str | None = Field(default=None, max_length=60, pattern=r'^/[a-z0-9/-]*$')
+    # Recompute visible results for the selected run. Never accept counts or rows from the client.
+    inventory_filters: dict[str, Annotated[str, StringConstraints(min_length=1, max_length=512)]] = Field(
+        default_factory=dict, max_length=21)
+    inventory_filters_incomplete: bool = False
+
+    @field_validator('inventory_filters')
+    @classmethod
+    def valid_filters(cls, values):
+        choices = {
+            "state": {"shadow", "zombie", "none"},
+            "kind": {"api", "gateway_probe", "external_target", "observation"},
+            "source": {"code", "spec", "log", "unknown"},
+            "access_scope": {"public", "partner", "internal", "unknown"},
+            "status": {"documented", "not_in_spec", "shadow", "unknown"},
+            "usage": {"ok", "not_called", "no_logs_for_service", "undetermined", "route_not_found",
+                      "gateway_not_called", "gateway_scope_incomplete"},
+            "sensitive": {"true", "false"}, "gateway_bypass": {"true"},
+        }
+        keys = set(choices) | {"priority_grade", "priority_status", "service", "external", "exposure",
+                               "analysis_status", "auth", "method", "label", "q", "scan_id",
+                               "added_since_run_id", "added_since_scan_id"}
+        for key, value in values.items():
+            if key not in keys or "\x00" in value or not value.strip():
+                raise ValueError("Invalid inventory filter")
+            if key == "sensitive" and value not in choices[key]:
+                raise ValueError("Invalid sensitivity")
+            if key in choices and not set(value.split(",")) <= choices[key]:
+                raise ValueError("Invalid inventory filter value")
+        return values
 
 
 class AssessmentChatAnswer(StrictModel):

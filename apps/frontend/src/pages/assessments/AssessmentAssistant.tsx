@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type P
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { ArrowUp, History, LoaderCircle, PanelRightClose, PanelRightOpen, SquarePen, Settings2, Trash2, X } from 'lucide-react';
-import { ASK_EVENT } from './ask';
-import { MissedFields } from './missed-fields';
+import { ASK_EVENT, type ImplicitFlowApi } from './ask';
+import { MissedFields, checkMissedFields, type FieldCheck } from './missed-fields';
 import { useApiDetail } from '../../api/hooks';
 import { Method } from '../../components/values';
 import { Button } from '@/components/ui/button';
@@ -14,17 +14,20 @@ import {
 import { apiGet, request } from '../../api/client';
 import { useRun } from '../../api/run';
 import { useLang, useT } from '../../i18n/i18n';
+import { readFlowParams } from '../flows/params';
+import { FILTER_KEYS, readInventoryParams } from '../inventory/params';
 import { PROVIDER_NAMES } from './AISettingsPage';
 import { shortNumber } from './check-copy';
 
 type DisplayTurn = { question: string; answer: string; apiLinks: ChatLink[]; model: string };
+type TimelineTurn = DisplayTurn | { question: string; pending: true } | { fieldId: number; check: FieldCheck };
 type ChatRequest = { body: ChatInput; controller: AbortController };
 
 function UserMessage({ children }: { children: string }) {
   return <p className="m-0 ml-auto w-fit max-w-[88%] whitespace-pre-wrap rounded-xl bg-primary-soft px-3.5 py-2.5 text-sm [overflow-wrap:anywhere]">{children}</p>;
 }
 
-function LinkedAnswer({ turn, runId }: { turn: DisplayTurn; runId: string | null }) {
+function LinkedAnswer({ turn, runId, onApiOpen }: { turn: DisplayTurn; runId: string | null; onApiOpen: (apiRef: string) => void }) {
   if (!runId || !turn.apiLinks.length) return turn.answer;
   // The server indexes Unicode code points rather than JavaScript UTF-16 code units.
   const chars = Array.from(turn.answer);
@@ -37,6 +40,12 @@ function LinkedAnswer({ turn, runId }: { turn: DisplayTurn; runId: string | null
       const path = chars.slice(link.start, link.end).join('');
       return <span key={link.start}>{before}
         <Link to={'/apis/' + encodeURIComponent(link.api_ref) + '?run_id=' + encodeURIComponent(runId)}
+          state={{ revealFromAssistant: true }}
+          onClick={event => {
+            if (event.button === 0 && !event.defaultPrevented && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) {
+              onApiOpen(link.api_ref);
+            }
+          }}
           className="font-medium text-primary-text underline underline-offset-2 hover:text-foreground">{path}</Link>
       </span>;
     })}
@@ -55,6 +64,27 @@ function useScreenApi(): string | null {
   return pathname === '/inventory' || pathname === '/flows' ? params.get('api') : null;
 }
 
+// Use the table's normalized filters or the label selected on the service map.
+// Never pass arbitrary URL parameters or a partial selection.
+function inventoryContext(page: string, search: string) {
+  if (page !== '/inventory' && page !== '/flows') return {};
+  const params = new URLSearchParams(search);
+  const filters: Record<string, string> = {};
+  if (page === '/flows') {
+    const { mode, api, data } = readFlowParams(params);
+    if (mode === 'map' && api === null && data) filters.label = data;
+  } else {
+    const { query } = readInventoryParams(params);
+    for (const key of [...FILTER_KEYS, 'scan_id'] as const) {
+      const value = query[key];
+      if (value === undefined) continue;
+      filters[key] = Array.isArray(value) ? value.join(',') : String(value);
+    }
+  }
+  if (Object.values(filters).some(value => value.length > 512)) return { inventory_filters_incomplete: true };
+  return Object.keys(filters).length ? { inventory_filters: filters } : {};
+}
+
 // What the panel showed, kept in this browser so a page reload brings it back as it was.
 type Remembered = { open?: boolean; collapsed?: boolean; chatId?: string | null; runId?: string | null };
 const REMEMBER_KEY = 'sade-chat-state';
@@ -65,26 +95,28 @@ const remember = (next: Remembered) => {
   try { localStorage.setItem(REMEMBER_KEY, JSON.stringify({ ...remembered(), ...next })); } catch { /* a convenience only */ }
 };
 
-export function AssessmentAssistant() {
+export function AssessmentAssistant({ implicitFlowApi }: { implicitFlowApi: ImplicitFlowApi | null }) {
   const { run } = useRun();
   const [params] = useSearchParams();
   const [open, setOpenState] = useState(() => remembered().open === true);
   const setOpen = (next: boolean) => { setOpenState(next); remember({ open: next }); };
   const runId = params.get('run_id') ?? (run.kind === 'ready' ? run.runId : null);
   // An API picked on screen with Ask (askSadeAi) stands in for the API in the address until the page changes.
-  const { pathname } = useLocation();
-  const [asked, setAsked] = useState<{ apiRef: string; pathname: string } | null>(null);
+  const { pathname, key } = useLocation();
+  const [asked, setAsked] = useState<{ apiRef: string; locationKey: string } | null>(null);
   useEffect(() => {
     const onAsk = (e: Event) => {
-      // The router's path: with a hash router window.location.pathname is the same on every screen.
-      setAsked({ apiRef: (e as CustomEvent<{ apiRef: string }>).detail.apiRef, pathname });
+      // A new API selection in Flows changes the address without changing the pathname.
+      setAsked({ apiRef: (e as CustomEvent<{ apiRef: string }>).detail.apiRef, locationKey: key });
       setOpen(true);
     };
     window.addEventListener(ASK_EVENT, onAsk);
     return () => window.removeEventListener(ASK_EVENT, onAsk);
   });
   const addressApi = useScreenApi();
-  const screenApi = asked && asked.pathname === pathname ? asked.apiRef : addressApi;
+  const defaultApi = pathname === '/flows' && params.get('mode') === 'api' && implicitFlowApi?.runId === runId
+    ? implicitFlowApi.apiRef : null;
+  const screenApi = asked?.locationKey === key ? asked.apiRef : addressApi ?? defaultApi;
   const page = pathname.startsWith('/apis/') ? '/apis' : pathname;
   return <AssistantPanel key={runId ?? ''} runId={runId} screenApi={screenApi} page={page} open={open} onOpenChange={setOpen} />;
 }
@@ -138,6 +170,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
   onOpenChange: (open: boolean) => void;
 }) {
   const t = useT(), { lang } = useLang(), cache = useQueryClient();
+  const { pathname, search, key } = useLocation();
   const config = useAIConfig(open);
   const models = chatModels(config.data);
   const [picked, setPicked] = useState<string | null>(null);
@@ -150,19 +183,26 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
     const last = remembered();
     return runId && last.runId === runId ? last.chatId ?? null : null;
   });
+  const [memoryChatId, setMemoryChatId] = useState<string | null>(() => {
+    const last = remembered();
+    return runId && last.runId !== runId ? last.chatId ?? null : null;
+  });
   const [checkId, setCheckId] = useState<string | null>(null);
   const [input, setInput] = useState('');
-  const [turns, setTurns] = useState<DisplayTurn[]>([]);
+  const [turns, setTurns] = useState<TimelineTurn[]>([]);
   const chats = useChats(runId, open && view === 'history');
   const messages = useRef<HTMLDivElement>(null);
-  // Red Agent's missed-field check, started from the quick action; each start runs it again.
-  const [fieldRun, setFieldRun] = useState(0);
+  const fieldSequence = useRef(0);
+  const pendingCheck = useRef<AbortController | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const pending = useRef<AbortController | null>(null);
   const [collapsed, setCollapsed] = useState(() => remembered().collapsed === true);
   const [width, setWidth] = useState(savedWidth);
   const room = useRoomForPanel();
   const docked = room >= WIDTH.min;
+  const revealApi = (apiRef: string) => {
+    if (!docked || pathname === '/apis/' + encodeURIComponent(apiRef)) setCollapsed(true);
+  };
   // The width shown: the chosen width, narrowed to the room the page leaves when docked.
   const shown = docked ? Math.min(width, room) : Math.min(width, window.innerWidth - 16);
   // How much room the page leaves on its right (Shell reads --sade-chat-push).
@@ -190,8 +230,8 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
     if (event.key === 'ArrowRight') { event.preventDefault(); resize(shown - WIDTH.step); }
   };
   // The screen API the user removed; moving to another API brings the new one back.
-  const [left, setLeft] = useState<string | null>(null);
-  const focusApi = runId && screenApi && screenApi !== left ? screenApi : null;
+  const [left, setLeft] = useState<{ ref: string; key: string } | null>(null);
+  const focusApi = runId && screenApi && !(left?.key === key && left.ref === screenApi) ? screenApi : null;
   const chat = useMutation({
     mutationFn: async ({ body, controller }: ChatRequest) =>
       (await request<ChatReply>('POST', '/ai/chat', { body, signal: controller.signal })).data,
@@ -200,27 +240,36 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
     onSuccess: (result, { body, controller }) => {
       if (controller.signal.aborted) return;
       setChatId(result.chat_id);
-      setTurns(previous => [...previous, { question: body.question, answer: result.answer, apiLinks: result.api_links, model: result.model }]);
+      setMemoryChatId(null);
+      setTurns(previous => previous.map(turn => 'pending' in turn
+        ? { question: body.question, answer: result.answer, apiLinks: result.api_links, model: result.model } : turn));
       void cache.invalidateQueries({ queryKey: ['ai-chats', runId] });
     },
     onError: (_error, { body, controller }) => {
-      if (!controller.signal.aborted) setInput(previous => previous || body.question);
+      if (controller.signal.aborted) return;
+      setTurns(previous => previous.filter(turn => !('pending' in turn)));
+      setInput(previous => previous || body.question);
     },
     onSettled: (_result, _error, { controller }) => {
       if (pending.current === controller) pending.current = null;
     },
   });
-  const opening = useMutation({
-    mutationFn: (id: string) => apiGet<ChatDetail>('/ai/chats/' + id),
-    onSuccess: detail => {
-      setChatId(detail.id);
-      setCheckId(detail.check_id ?? null);
-      setTurns(detail.items.map(turn => ({ question: turn.question, answer: turn.answer, apiLinks: turn.api_links, model: turn.model })));
-      setView('chat');
-    },
-    // A remembered conversation that was deleted meanwhile: start a new one instead of continuing a missing one.
-    onError: () => setChatId(null),
-  });
+  const opening = useMutation({ mutationFn: (id: string) => apiGet<ChatDetail>('/ai/chats/' + id) });
+  function openSaved(id: string) {
+    // Mutation callbacks belong to the most recent selection and are detached by opening.reset().
+    opening.mutate(id, {
+      onSuccess: detail => {
+        resetRequests();
+        setChatId(detail.id);
+        setMemoryChatId(null);
+        setCheckId(detail.check_id ?? null);
+        setTurns(detail.items.map(turn => ({ question: turn.question, answer: turn.answer, apiLinks: turn.api_links, model: turn.model })));
+        setInput('');
+        setView('chat');
+      },
+      onError: () => setChatId(null),
+    });
+  }
   const remove = useMutation({
     mutationFn: async (id: string) => { await request('DELETE', '/ai/chats/' + id); return id; },
     onSuccess: id => {
@@ -230,11 +279,20 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
     },
   });
 
-  function startNew(question = '', fromCheck: string | null = null) {
+  function resetRequests() {
     pending.current?.abort();
     pending.current = null;
+    pendingCheck.current?.abort();
+    pendingCheck.current = null;
     chat.reset();
+  }
+
+  function startNew(question = '', fromCheck: string | null = null) {
+    opening.reset();
+    resetRequests();
+    if (runId) remember({ chatId: null, runId });
     setChatId(null);
+    setMemoryChatId(null);
     setCheckId(fromCheck);
     setTurns([]);
     setInput(question);
@@ -246,15 +304,18 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
   useEffect(() => onAskAI(detail => {
     onOpenChange(true);
     setCollapsed(false);
-    if (detail.chatId) opening.mutate(detail.chatId);
+    if (detail.chatId) openSaved(detail.chatId);
     else startNew(detail.question ?? '', detail.checkId ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
-  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => () => {
+    pending.current?.abort();
+    pendingCheck.current?.abort();
+  }, []);
   useEffect(() => { remember({ collapsed }); }, [collapsed]);
-  useEffect(() => { if (runId) remember({ chatId, runId }); }, [chatId, runId]);
+  useEffect(() => { if (runId && chatId) remember({ chatId, runId }); }, [chatId, runId]);
   useEffect(() => {
-    if (chatId) opening.mutate(chatId);
+    if (chatId) openSaved(chatId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
@@ -264,19 +325,35 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
     if (open && !collapsed && runId) composer.current?.focus();
   }, [open, collapsed, runId]);
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const question = input.trim();
-    if (!runId || !provider || !question || pending.current) return;
+  // Reserve the row when requested, so a slow check and a chat reply can finish in either order.
+  const findFields = async () => {
+    if (!runId || pendingCheck.current || opening.isPending) return;
+    const controller = new AbortController();
+    pendingCheck.current = controller;
+    const fieldId = ++fieldSequence.current;
+    setTurns(previous => [...previous, { fieldId, check: { status: 'pending' } }]);
+    const check = await checkMissedFields(runId, controller.signal);
+    if (controller.signal.aborted) return;
+    pendingCheck.current = null;
+    setTurns(previous => previous.map(turn => 'fieldId' in turn && turn.fieldId === fieldId ? { fieldId, check } : turn));
+  };
+  const sendQuestion = (question: string) => {
+    if (!runId || !question || pending.current || opening.isPending) return;
     const controller = new AbortController();
     pending.current = controller;
+    setTurns(previous => [...previous, { question, pending: true }]);
     chat.mutate({
-      body: { run_id: runId, question, language: lang, provider: provider.provider, model: choice!.model, api_refs: focusApi ? [focusApi] : [], page,
-              ...(chatId ? { chat_id: chatId } : checkId ? { check_id: checkId } : {}) },
+      body: { run_id: runId, question, language: lang, provider: provider?.provider, model: choice?.model, api_refs: focusApi ? [focusApi] : [], page,
+              ...inventoryContext(page, search),
+              ...(chatId ? { chat_id: chatId } : { check_id: checkId, memory_chat_id: memoryChatId }) },
       controller,
     });
     setInput('');
     composer.current?.focus();
+  };
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (provider) sendQuestion(input.trim());
   };
   const where = provider ? t(isLocalModel(provider) ? 'Your question and analysis summary go only to your own model server.'
     : 'Your question and analysis summary are sent to {name}.', { name: PROVIDER_NAMES[provider.provider] }) : null;
@@ -330,7 +407,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
             : chats.isError ? <p role="alert" className="m-0 px-4 py-4 text-sm text-danger">{chats.error.message}</p>
             : !chats.data.items.length ? <p className="m-0 px-4 py-10 text-center text-sm text-muted-foreground">{t('No saved conversations for this analysis yet.')}</p>
             : <ul className="m-0 list-none p-0">{chats.data.items.map(c => <li key={c.id} className="flex items-center gap-2 border-b border-line px-2 py-1">
-              <button type="button" onClick={() => opening.mutate(c.id)} className="min-w-0 flex-1 rounded-md px-2 py-2 text-left hover:bg-muted/50">
+              <button type="button" onClick={() => openSaved(c.id)} className="min-w-0 flex-1 rounded-md px-2 py-2 text-left hover:bg-muted/50">
                 <span className="block truncate text-sm">{c.title}</span>
                 <span className="mt-0.5 block text-xs text-muted-foreground">
                   {c.check_id ? t('Check {n}', { n: shortNumber(c.check_id) }) + ', ' : ''}{t('{n} questions', { n: c.turns })}, {new Date(c.updated_at).toLocaleString()}
@@ -343,33 +420,35 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
             </li>)}</ul>}
           {(opening.isError || remove.isError) && <p role="alert" className="m-0 px-4 py-3 text-sm text-danger">{(opening.error ?? remove.error)!.message}</p>}
         </div> : <div ref={messages} role="log" aria-relevant="additions" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4">
-          {!turns.length && !fieldRun && !chat.isPending && !chat.isError && <div className="mx-auto mt-12 max-w-[19rem] text-center">
+          {!turns.length && !chat.isPending && !chat.isError && <div className="mx-auto mt-12 max-w-[19rem] text-center">
             <p className="m-0 text-lg font-semibold">{t('What would you like to know?')}</p>
             <p className="mt-2 mb-0 text-sm leading-relaxed text-muted-foreground">{t(runId ? 'Ask about your current API analysis.' : 'Complete an analysis to ask about your APIs.')}</p>
           </div>}
-          {turns.map((turn, index) => <div key={index} className="space-y-3">
-            <UserMessage>{turn.question}</UserMessage>
-            <p className="m-0 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
-              <LinkedAnswer turn={turn} runId={runId} />
-            </p>
-          </div>)}
-          {chat.isPending && <div className="space-y-3">
-            {chat.variables && <UserMessage>{chat.variables.body.question}</UserMessage>}
-            <p role="status" className="m-0 flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{t('AI is answering…')}</p>
-          </div>}
-          {chat.isError && <p role="alert" className="m-0 rounded-lg border border-line px-3 py-2 text-sm text-danger">{chat.error.message}</p>}
-          {fieldRun > 0 && runId && <div className="space-y-3">
+          {turns.map((turn, index) => 'check' in turn ? <div key={'fields-' + turn.fieldId} className="space-y-3">
             <UserMessage>{t('Find missed personal data fields')}</UserMessage>
-            <MissedFields runId={runId} run={fieldRun} />
-          </div>}
+            <MissedFields check={turn.check} />
+          </div> : <div key={index} className="space-y-3">
+            <UserMessage>{turn.question}</UserMessage>
+            {'pending' in turn ? <p role="status" className="m-0 flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{t('AI is answering…')}</p>
+            : <p className="m-0 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
+              <LinkedAnswer turn={turn} runId={runId} onApiOpen={revealApi} />
+            </p>}
+          </div>)}
+          {chat.isError && <p role="alert" className="m-0 rounded-lg border border-line px-3 py-2 text-sm text-danger">{chat.error.message}</p>}
         </div>}
         <form className="shrink-0 border-t border-line px-4 py-3" onSubmit={submit}>
-          {focusApi && runId && <ScreenApi runId={runId} apiRef={focusApi} onRemove={() => setLeft(focusApi)} />}
-          {runId && provider && <div className="mb-2 flex">
-            <button type="button" onClick={() => setFieldRun(n => n + 1)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-muted-foreground hover:bg-sunk hover:text-foreground">
+          {focusApi && runId && <ScreenApi runId={runId} apiRef={focusApi} onRemove={() => setLeft({ ref: focusApi, key })} />}
+          {runId && (provider || focusApi || chatId || memoryChatId) && <div className="mb-2 flex flex-wrap gap-1.5">
+            {(focusApi || chatId || memoryChatId) && <button type="button" disabled={chat.isPending || opening.isPending}
+              onClick={() => sendQuestion(t('Compare this API with the previous analysis.'))}
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-muted-foreground hover:bg-sunk hover:text-foreground disabled:opacity-50">
+              <History className="size-3.5" />{t('Compare with previous analysis')}
+            </button>}
+            {provider && <button type="button" onClick={findFields}
+              disabled={opening.isPending || turns.some(turn => 'check' in turn && turn.check.status === 'pending')}
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-muted-foreground hover:bg-sunk hover:text-foreground disabled:opacity-50">
               <img src="/logo-white.svg" alt="" className="size-3.5 object-contain invert dark:invert-0" />{t('Find missed personal data fields')}
-            </button>
+            </button>}
           </div>}
           <div className="flex items-end gap-2">
             <textarea ref={composer} value={input} onChange={event => setInput(event.target.value)} maxLength={1000} rows={2} disabled={!runId || !provider}
@@ -381,7 +460,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
                   event.currentTarget.form?.requestSubmit();
                 }
               }} />
-            <Button type="submit" size="icon" className="size-10" disabled={!runId || !provider || !input.trim() || chat.isPending} aria-label={t('Ask')}><ArrowUp /></Button>
+            <Button type="submit" size="icon" className="size-10" disabled={!runId || !provider || !input.trim() || chat.isPending || opening.isPending} aria-label={t('Ask')}><ArrowUp /></Button>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             {models.length ? <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
