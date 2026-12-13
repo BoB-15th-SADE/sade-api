@@ -22,7 +22,7 @@ import copy
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from functools import lru_cache
 from importlib import resources
@@ -306,6 +306,9 @@ class Ruleset:
     types: every type with `enabled`, its field names and value rules (the form the version hash is taken over).
     names: name_key → ids of the enabled types that field name means. value_rules: the enabled types' value rules.
     skipped: saved rules some target cannot apply, with the targets (code_scan, csv_upload, syslog, kafka) and why.
+    user_names: name_key → ids of the enabled types a person declared that field name for (a saved field rule, or a
+    name added to a built-in field rule). Code scans report these as declared, without the context checks they apply
+    to built-in names (a bare `name` outside a person type).
     """
 
     version: str
@@ -318,6 +321,7 @@ class Ruleset:
     sequences: tuple[tuple[tuple[str, ...], str], ...] = ()
     carriers: frozenset[str] = frozenset()
     stop: frozenset[str] = frozenset()
+    user_names: dict[str, frozenset[str]] = field(default_factory=dict)
 
     @property
     def type_ids(self) -> list[str]:
@@ -325,6 +329,10 @@ class Ruleset:
 
     def field_types(self, name: Any) -> frozenset[str]:
         return self.names.get(name_key(name), frozenset())
+
+    def user_types(self, name: Any) -> frozenset[str]:
+        """Types a person declared this exact field name for (no compound names): a subset of field_types."""
+        return self.user_names.get(name_key(name), frozenset())
 
     def source_types(self, name: Any, declared_type: Any = None) -> frozenset[str]:
         """Types a request field name means for a taint source: the exact name (field_types), else a compound one.
@@ -512,6 +520,8 @@ def _effective(payload_text: str) -> Ruleset:
               "values": [{**v, "match": "search", "origin": "builtin"} for v in t["values"]]}
              for t in doc["types"]]
     skipped: list[dict] = []
+    builtin_keys = {t["id"]: {name_key(n) for n in t["fields"]} for t in doc["types"]}
+    declared: dict[str, set[str]] = {}  # type id → name_key of the field names a person declared for it
     if isinstance(payload, dict):
         known = {t["id"] for t in types}
         defaults = builtin_rule_defaults()
@@ -527,6 +537,8 @@ def _effective(payload_text: str) -> Ruleset:
             target = next(t for t in types if t["id"] == definition["type_id"])
             if definition["mode"] == "field":
                 target["fields"] = list(override["names"]) if override["enabled"] else []
+                declared.setdefault(target["id"], set()).update(
+                    name_key(n) for n in target["fields"] if name_key(n) not in builtin_keys[target["id"]])
             else:
                 value = next(v for v in target["values"] if v["id"] == definition["value_id"])
                 if not override["enabled"]:
@@ -553,6 +565,7 @@ def _effective(payload_text: str) -> Ruleset:
             if rule.get("mode") == "field":
                 names = [n for n in rule.get("names") or [] if isinstance(n, str) and name_key(n)]
                 target["fields"].extend(n for n in names if n not in target["fields"])
+                declared.setdefault(target["id"], set()).update(name_key(n) for n in names)
             elif rule.get("mode") == "value" and rule.get("pattern"):
                 try:
                     compile_pattern(rule["pattern"])
@@ -570,14 +583,22 @@ def _effective(payload_text: str) -> Ruleset:
         enabled = {t["id"] for t in types}
     for t in types:
         t["enabled"] = t["id"] in enabled
-    version = _hash({"schema": SCHEMA, "normalize": NORMALIZE, "types": types})
+    # A declared name that is also a built-in name of the type leaves `types` as it was, yet scans now report it as
+    # declared: only those enter the hash, so every other ruleset keeps the version it had.
+    hidden = {type_id: sorted(keys & builtin_keys.get(type_id, set())) for type_id, keys in declared.items()
+              if keys & builtin_keys.get(type_id, set())}
+    version = _hash({"schema": SCHEMA, "normalize": NORMALIZE, "types": types,
+                     **({"user_fields": hidden} if hidden else {})})
     names: dict[str, set[str]] = {}
+    user_names: dict[str, set[str]] = {}
     rules: list[ValueRule] = []
     for t in types:
         if not t["enabled"]:
             continue
         for field_name in t["fields"]:
             names.setdefault(name_key(field_name), set()).add(t["id"])
+        for key in declared.get(t["id"], ()):
+            user_names.setdefault(key, set()).add(t["id"])
         for v in t["values"]:
             rules.append(ValueRule(t["id"], v["id"], v["match"], v["pattern"], v.get("not_before"),
                                    v.get("not_after"), v.get("validator"), v.get("contains")))
@@ -590,7 +611,8 @@ def _effective(payload_text: str) -> Ruleset:
                  if name_words(field_name) and name_key(field_name) not in exact_only}
     return Ruleset(version, tuple(copy.deepcopy(types)), {k: frozenset(v) for k, v in names.items()},
                    tuple(rules), frozenset(t["id"] for t in types if t["enabled"]), tuple(skipped),
-                   tuple(sorted(sequences)), frozenset(compound.get("carriers", [])), frozenset(compound.get("stop", [])))
+                   tuple(sorted(sequences)), frozenset(compound.get("carriers", [])), frozenset(compound.get("stop", [])),
+                   {k: frozenset(v) for k, v in user_names.items()})
 
 
 # ---- code-worker rule file (A) ------------------------------------------------------------------------------------

@@ -598,10 +598,11 @@ class _Review:
 
     # ----- sources -----
     def types(self, name: str, owner_type: str | None = None, declared: str | None = None) -> frozenset[str]:
-        """Exact rule names, else compound ones (newEmail, userPhone: sade_common.sensitive Ruleset.source_types)."""
+        """Exact rule names, else compound ones (newEmail, userPhone: sade_common.sensitive Ruleset.source_types).
+        A bare `name` counts only inside a person type, unless a person declared it (Ruleset.user_types)."""
         found = set(self.flows.ruleset.source_types(name, declared))
         if name_key(name) == "name" and not person_type(owner_type):
-            found.discard("name")
+            found -= {"name"} - self.flows.ruleset.user_types(name)
         return frozenset(found)
 
     def write_only_member(self, owner: JavaClass, field: str) -> _Member:

@@ -3021,10 +3021,11 @@ class NodePrivacy:
         return owner is None or self.async_throws[owner]
 
     def types_of(self, name: str, owner: str | None = None, declared: str | None = None) -> frozenset:
-        """Exact rule names, else compound ones (newEmail, userPhone: sade_common.sensitive Ruleset.source_types)."""
+        """Exact rule names, else compound ones (newEmail, userPhone: sade_common.sensitive Ruleset.source_types).
+        A bare `name` outside a person type keeps only the types a person declared for it (Ruleset.user_types)."""
         key = name_key(name)
         if key == "name" and not person_type(owner):
-            return frozenset()
+            return self.ruleset.user_types(name)
         return self.ruleset.source_types(name, declared)
 
     def resolve(self, fn, frame):

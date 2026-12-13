@@ -1316,12 +1316,13 @@ class PhpPrivacy:
 
     def types_of(self, name: str, owner: str | None = None) -> frozenset:
         """Exact rule names, else compound ones (x-user-email, newEmail: sade_common.sensitive Ruleset.source_types,
-        as Node.js and Spring); a Laravel dot path (profile.phone, users.*.email) is typed by its last key."""
+        as Node.js and Spring); a Laravel dot path (profile.phone, users.*.email) is typed by its last key. A bare
+        `name` outside a person type keeps only the types a person declared for it (Ruleset.user_types)."""
         last = str(name).rsplit(".", 1)[-1] if "." in str(name) else str(name)
         if not last or last == "*" or last.isdigit():
             return frozenset()
         if self.name_key(last) == "name" and not person_type(owner):
-            return frozenset()
+            return self.ruleset.user_types(last)
         return self.ruleset.source_types(last)
 
     def sink_site(self, file: PhpFile, node: Node) -> dict | None:

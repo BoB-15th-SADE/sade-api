@@ -1098,14 +1098,15 @@ class PythonPrivacy:
 
     def types_of(self, name: str, annotation: str = "", owner: str | None = None) -> frozenset:
         """Personal types of a request field: EmailStr is an email and SecretStr a password whatever the name;
-        else the shared name rules (`name` only on a class that names a person, as PHP and Spring)."""
+        else the shared name rules (`name` only on a class that names a person, as PHP and Spring, or where a person
+        declared it: Ruleset.user_types)."""
         types = set()
         if re.search(r"\bEmailStr\b", annotation):
             types.add("email")
         if re.search(r"\bSecret(Str|Bytes)\b", annotation):
             types |= self.ruleset.source_types(name) or {"password"}
         if self.name_key(name) == "name" and not person_type(owner):
-            return frozenset(types)
+            return frozenset(types | self.ruleset.user_types(name))
         base = re.sub(r"^(Optional|Annotated)\[", "", annotation).split("[")[0].split("|")[0].split(",")[0].strip()
         return frozenset(types | self.ruleset.source_types(name, base or None))
 
