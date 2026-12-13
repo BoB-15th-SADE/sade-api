@@ -548,7 +548,8 @@ def _kotlin_routes(owner: JavaClass, classes: dict,
             parts = [item for item in statement.named_children if "comment" not in item.type]
             names = loop_names(parts[0]) if len(parts) == 3 else None
             if names is not None:
-                return loop_body(statement, names, parts[1], parts[2], state)
+                # a loop that registers nothing (logging, setup) is not a route problem
+                return loop_body(statement, names, parts[1], parts[2], state) if adds_routes(statement) else None
         if statement.type != "call_expression" or not statement.named_children:
             if adds_routes(statement):
                 problems.append((line, f"Kotlin router DSL statement `{written(statement, 80)}` is not read statically"))
@@ -568,7 +569,7 @@ def _kotlin_routes(owner: JavaClass, classes: dict,
             lam = child(trailing, "lambda_literal")
             names = loop_names(child(lam, "lambda_parameters") if lam is not None else None)
             if names is not None:
-                return loop_body(statement, names, callee.named_children[0], trailing, state)
+                return loop_body(statement, names, callee.named_children[0], trailing, state) if adds_routes(statement) else None
         if name == "nest" and trailing is not None:
             receiver = callee.named_children[0] if callee.type == "navigation_expression" else (args[0] if args else None)
             alternatives = predicate(receiver, state) if receiver is not None else None
