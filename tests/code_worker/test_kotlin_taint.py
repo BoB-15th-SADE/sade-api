@@ -605,3 +605,29 @@ def test_a_member_of_a_class_the_grammar_did_not_read_whole_is_partial():
                         'class P(val email: String) { val label: String get() = email }\n')
     assert taint["status"] == "partial", taint
     assert "expression_unresolved" in taint["unresolved"], taint
+
+
+def test_a_copy_argument_with_an_elvis_default_is_the_new_member():
+    # copy(email = r.email?.trim() ?: m.email): the copy holds the request value under email, read back by n.email
+    taint, sinks = _scan('''    @PostMapping("/x")
+    fun x(@RequestBody r: Req): String {
+        val m = MemberStore().load() ?: throw IllegalStateException("none")
+        val n = m.copy(email = r.email?.trim() ?: m.email)
+        log.info("updated ${n.email}")
+        repository.save(n)
+        return "ok"
+    }''', 'class MemberStore { fun load(): Member? = null }\n')
+    assert {("email", "log", "C.x"), ("email", "database", "C.x")} <= {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+def test_a_member_a_copy_replaces_no_longer_holds_the_old_value():
+    taint, sinks = _scan('''    @PostMapping("/x")
+    fun x(@RequestBody r: Req): String {
+        val m = Member()
+        m.email = r.email
+        val n = m.copy(email = "none")
+        log.info("updated ${n.email}")
+        return "ok"
+    }''')
+    assert not sinks and taint["status"] == "complete", (taint, sinks)

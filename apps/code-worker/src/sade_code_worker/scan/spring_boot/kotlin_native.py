@@ -477,6 +477,15 @@ def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
         return implicit_receiver(owner, method, receiver, classes)[0]
     if written == "super":
         return owner.name
+    if receiver.type == "binary_expression" and len(receiver.named_children) == 2 and any(
+            part.type == "?:" for part in receiver.children):
+        # repository.findByEmail(e) ?: throw NotFound(): the left side's type when the right side leaves or agrees
+        left, right = receiver.named_children
+        found = receiver_type(owner, method, left, classes, _seen)
+        if right.type in {"throw_expression", "return_expression"} or (
+                found and receiver_type(owner, method, right, classes, _seen) == found):
+            return found
+        return None
     if receiver.type == "call_expression":
         call = next(calls(receiver, owner.source), None)
         if call is None or classes is None:
@@ -486,6 +495,8 @@ def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
             return logger                               # val log = LoggerFactory.getLogger(..)
         if call.receiver is None and call.name[:1].isupper():
             constructed = _resolve_class(classes, owner, call.name)
+            if constructed is None and owner.imports.get(call.name) in _CLIENTS_MADE_IN_PLACE:
+                return call.name                        # RestTemplate().postForObject(..), as Java's new RestTemplate()
             return constructed.name if constructed else None
         target_name = receiver_type(owner, method, call.receiver, classes, _seen)
         target = _resolve_class(classes, owner, target_name) if target_name else None
@@ -569,6 +580,8 @@ _LOGGER_FACTORIES = {
     "org.slf4j.LoggerFactory.getLogger": "org.slf4j.Logger",
     "LogManager.getLogger": "org.apache.logging.log4j.Logger",
 }
+# library clients a call may build in place (no bean): their calls are read as the injected client's are
+_CLIENTS_MADE_IN_PLACE = {"org.springframework.web.client.RestTemplate"}
 KOTLIN_LOG_TYPES = {"mu.KLogger", "io.github.oshai.kotlinlogging.KLogger"}
 _LITERAL_TYPES = {"string_literal": "String", "multiline_string_literal": "String", "character_literal": "Character"}
 

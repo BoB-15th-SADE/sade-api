@@ -96,6 +96,20 @@ def test_a_string_utils_call_not_modelled_keeps_call_target_unresolved():
     assert "call_target_unresolved" in _reasons(taint)
 
 
+def test_a_jdbc_select_by_the_value_is_a_lookup_and_an_insert_stores_it():
+    handlers = ('@PostMapping("/x") void x(@RequestParam String email) '
+                '{ jdbc.queryForObject("SELECT id FROM members WHERE email = ?", Long.class, email); }'
+                '@PostMapping("/y") void y(@RequestParam String email) '
+                '{ jdbc.update("INSERT INTO members(email) VALUES (?)", email); }'
+                'private final JdbcTemplate jdbc; C(JdbcTemplate jdbc) { this.jdbc = jdbc; }')
+    imports = "import org.springframework.jdbc.core.JdbcTemplate;\n"
+    flows, read = _app(handlers, imports=imports)
+    _, write = _app(handlers, imports=imports, path="/y")
+    assert not read["findings"] and read["status"] == "complete"
+    assert [(f["sink"]["kind"], f["sink"]["operation"]) for f in write["findings"]] == [("database", "write")]
+    assert flows == {("email", ("email",), "database", "C.y")}
+
+
 # ----- objects -----
 def test_a_nested_record_read_through_a_call_chain_is_an_accessor():
     flows, taint = _app('@PostMapping("/x") void x(@RequestBody Req req) { log.info(req.user().email()); log.info(req.user().plan()); }',
