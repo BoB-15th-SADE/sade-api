@@ -34,10 +34,99 @@ def test_dev_and_prod_profiles_give_their_own_path_and_parameter():
     assert (prod["path"], prod["fields"]["request"]["parameters"][0]["name"]) == ("/orders", "id")
 
 
-def test_without_known_profiles_a_profile_dependent_path_stays_unresolved():
+def test_without_a_profile_the_path_uses_the_value_spring_reads_with_no_active_profile():
     api, issues = orders_api()
-    assert api["path"] is None
-    assert {"MAPPING_CONFIG_UNRESOLVED", "PARAMETER_CONFIG_UNRESOLVED"} <= {issue["code"] for issue in issues}
+    assert api["path"] == "/orders"
+    assert api["code"]["path_profile"] == {"profile": "default", "settings": [{
+        "key": "orders.path", "value": "/orders", "file": "src/main/resources/application.yml", "line": 5,
+        "profiles": [{"profile": "dev", "value": "/dev/orders", "file": "src/main/resources/application-dev.yml",
+                      "line": 2}]}]}
+    codes = {issue["code"] for issue in issues}
+    assert "MAPPING_CONFIG_UNRESOLVED" not in codes and "PARAMETER_CONFIG_UNRESOLVED" in codes
+    [marked] = [issue for issue in issues if issue["code"] == "MAPPING_PROFILE_DEPENDENT"]
+    assert marked["at"] == "/apis/0/path"
+    assert "orders.path=/orders" in marked["detail"] and "dev=/dev/orders" in marked["detail"]
+
+
+def test_a_chosen_or_declared_profile_is_not_marked():
+    files = {"src/main/resources/application.yml":
+             "spring:\n  application:\n    name: orders\n  profiles:\n    active: dev\norders:\n  path: /orders\n  key: id\n"}
+    for api, issues in (orders_api(profiles={"orders": ["dev"]}), orders_api(profiles={"orders": ["prod"]}),
+                        orders_api(files)):
+        assert "path_profile" not in api["code"]
+        assert "MAPPING_PROFILE_DEPENDENT" not in {issue["code"] for issue in issues}
+
+
+def test_a_key_only_profile_files_set_stays_unresolved_and_lists_the_candidates():
+    files = {"src/main/resources/application.yml": "spring:\n  application:\n    name: orders\norders:\n  key: id\n",
+             "src/main/resources/application-live.yml": "orders:\n  path: /live/orders\n"}
+    api, issues = orders_api(files)
+    assert api["path"] is None and "path_profile" not in api["code"]
+    [unresolved] = [issue for issue in issues if issue["code"] == "MAPPING_CONFIG_UNRESOLVED"]
+    assert unresolved["at"] == "/apis/0/path"
+    assert ("orders.path is set only in profiles: dev=/dev/orders (src/main/resources/application-dev.yml:2), "
+            "live=/live/orders (src/main/resources/application-live.yml:2)") in unresolved["detail"]
+    assert "MAPPING_PROFILE_DEPENDENT" not in {issue["code"] for issue in issues}
+    assert orders_api(files, {"orders": ["live"]})[0]["path"] == "/live/orders"
+
+
+def test_application_default_file_applies_when_no_profile_is_active():
+    files = {"src/main/resources/application-default.properties": "orders.path=/default/orders\n"}
+    api, _ = orders_api(files)
+    assert api["path"] == "/default/orders"
+    [setting] = api["code"]["path_profile"]["settings"]
+    assert (setting["value"], setting["file"]) == ("/default/orders", "src/main/resources/application-default.properties")
+    assert [item["profile"] for item in setting["profiles"]] == ["dev"]
+
+
+def test_profile_documents_in_the_base_file_and_equal_profile_values():
+    files = {"src/main/resources/application.yml":
+             "spring:\n  application:\n    name: orders\norders:\n  path: /orders\n  key: id\n"
+             "---\nspring:\n  config:\n    activate:\n      on-profile: \"!local\"\norders:\n  path: /shared/orders\n",
+             "src/main/resources/application-dev.yml": "orders:\n  path: /shared/orders\n"}
+    api, issues = orders_api(files)
+    assert api["path"] == "/shared/orders"           # the !local document applies with no active profile
+    assert "path_profile" not in api["code"]         # dev sets the same value: the path does not depend on it
+    assert "MAPPING_PROFILE_DEPENDENT" not in {issue["code"] for issue in issues}
+
+
+def test_declared_default_profile_and_compose_environment_keep_their_value():
+    files = {"src/main/resources/application.yml":
+             "spring:\n  application:\n    name: orders\n  profiles:\n    default: dev\norders:\n  path: /orders\n"}
+    api, issues = orders_api(files)
+    assert api["path"] == "/dev/orders" and "path_profile" not in api["code"]
+    compose = {"compose.yml": "services:\n  orders:\n    build: .\n    environment:\n      ORDERS_PATH: /env/orders\n"}
+    api, issues = orders_api(compose)
+    assert api["path"] == "/env/orders" and "path_profile" not in api["code"]
+    assert "MAPPING_PROFILE_DEPENDENT" not in {issue["code"] for issue in issues}
+
+
+def test_included_profiles_leave_the_default_value_unknown():
+    files = {"src/main/resources/application.yml":
+             "spring:\n  application:\n    name: orders\n  profiles:\n    include: dev\norders:\n  path: /orders\n"}
+    api, issues = orders_api(files)
+    assert api["path"] is None and "path_profile" not in api["code"]
+    assert "MAPPING_CONFIG_UNRESOLVED" in {issue["code"] for issue in issues}
+
+
+def test_every_key_of_the_path_that_a_profile_changes_is_listed():
+    files = {"src/main/java/demo/Orders.java": textwrap.dedent("""\
+                package demo;
+                import org.springframework.web.bind.annotation.*;
+                @RestController @RequestMapping("${api.base}/${api.version:v1}")
+                class Orders {
+                    @GetMapping("${orders.path}") String list() { return ""; }
+                }
+                """),
+             "src/main/resources/application.yml":
+             "spring:\n  application:\n    name: orders\napi:\n  base: /api\norders:\n  path: /orders\n",
+             "src/main/resources/application-dev.yml": "api:\n  base: /dev-api\norders:\n  path: /orders\n",
+             "src/main/resources/application-live.yml": "api:\n  base: /live-api\n"}
+    api, issues = orders_api(files)
+    assert api["path"] == "/api/v1/orders"
+    assert [(item["key"], [value["profile"] for value in item["profiles"]])
+            for item in api["code"]["path_profile"]["settings"]] == [("api.base", ["dev", "live"])]
+    assert [issue["at"] for issue in issues if issue["code"] == "MAPPING_PROFILE_DEPENDENT"] == ["/apis/0/path"]
 
 
 def test_profile_declared_in_configuration_is_used():

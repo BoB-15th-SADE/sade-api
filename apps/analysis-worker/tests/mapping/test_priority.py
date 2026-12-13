@@ -155,6 +155,9 @@ HARMLESS = [{"code": "TYPE_UNRESOLVED", "at": "/$defs/Other/properties/x"}, {"co
     ([{"code": "API_MAPPING_UNRESOLVED", "at": "/apis", "detail": "External Fastify plugin registration"}], None),
     ([{"code": "ACCESS_DECLARATION_UNRESOLVED", "at": "/apis/1/code/access"}], None),   # may be a shared wrapper
     ([{"code": "ACCESS_DECLARATION_UNRESOLVED", "at": "/apis/0/code/access"}], None),
+    # the path another Spring profile sets differently may fall under another security rule there
+    ([{"code": "MAPPING_PROFILE_DEPENDENT", "at": "/apis/0/path"}], None),
+    ([{"code": "MAPPING_PROFILE_DEPENDENT", "at": "/apis/1/path"}], True),
 ])
 def test_anyone_may_call_needs_nothing_unread_that_may_hold_a_guard(issues, anonymous):
     open_api = code_api("shop", "GET", "/items")
@@ -190,6 +193,13 @@ def test_an_apis_fields_count_as_classified_per_api_even_when_the_scan_missed_ot
     api = next(a for a in result["sade.apis"] if a["sade.path_template"] == "/items")
     assert ("sensitive_field_coverage" not in api["sade.priority"]["missing_inputs"]) is covered
     assert "classified_apis" not in api["sade.sensitive_analysis"]["code"]
+
+
+def test_a_path_another_profile_sets_differently_leaves_every_field_read():
+    from sade_analysis_worker.mapping.classified import _unread_here
+    issue = {"code": "MAPPING_PROFILE_DEPENDENT", "at": "/apis/0/path", "detail": "/api/v1/items uses ..."}
+    assert not _unread_here([issue], 0)
+    assert _unread_here([{**issue, "code": "MAPPING_CONFIG_UNRESOLVED"}], 0)
 
 
 @pytest.mark.parametrize(("conditions", "issues", "anonymous"), [

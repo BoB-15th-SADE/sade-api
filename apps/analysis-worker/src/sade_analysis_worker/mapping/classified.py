@@ -7,7 +7,7 @@ from sade_common.fields import flatten_fields
 # scan-wide issues about which routes exist or under what prefix: neither leaves the fields of a found API unread.
 FIELDS_KNOWN = frozenset({"COMMIT_UNKNOWN", "API_HISTORY_UNAVAILABLE", "SERVICE_NAME_FALLBACK",
                           "ACCESS_DECLARATION_UNRESOLVED", "ACCESS_ARGUMENTS_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED",
-                          "RESPONSE_STATUS_UNRESOLVED", "PLAIN_PHP_MAPPING"})
+                          "RESPONSE_STATUS_UNRESOLVED", "PLAIN_PHP_MAPPING", "MAPPING_PROFILE_DEPENDENT"})
 ROUTE_LIST_ISSUES = frozenset({"API_MAPPING_UNRESOLVED", "PATH_PREFIX_UNRESOLVED"})
 
 
