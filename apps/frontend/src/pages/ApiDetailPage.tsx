@@ -1,4 +1,5 @@
-import { Link, useParams, useSearchParams } from 'react-router';
+import { useEffect, useRef } from 'react';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { useApiDetail } from '../api/hooks';
 import { Icon } from '../components/Icon';
@@ -25,6 +26,15 @@ function Detail({ runId, apiRef }: { runId: string; apiRef: string }) {
     return next;
   }, { replace: true });
   const detail = useApiDetail(runId, apiRef);
+  const location = useLocation();
+  const title = useRef<HTMLSpanElement>(null);
+  const reveal = location.state?.revealFromAssistant === true;
+  useEffect(() => {
+    if (reveal && detail.isSuccess) {
+      title.current?.scrollIntoView({ block: 'start' });
+      title.current?.focus({ preventScroll: true });
+    }
+  }, [reveal, detail.isSuccess, location.key]);
 
   const back = (
     <Button variant="outline" size="icon" asChild>
@@ -67,7 +77,7 @@ function Detail({ runId, apiRef }: { runId: string; apiRef: string }) {
         back={back}
         actions={<Button variant="outline" asChild><Link to={`/flows?run_id=${encodeURIComponent(runId)}&mode=api&api=${encodeURIComponent(apiRef)}&impact=1`}>{t('View in Flows')}</Link></Button>}
         title={
-          <span className="flex items-baseline gap-2.5 [overflow-wrap:anywhere]">
+          <span ref={title} tabIndex={-1} className="flex items-baseline gap-2.5 [overflow-wrap:anywhere]">
             <Method method={api.method} className="text-[16px]" />
             <span className={mono}>{api.path_template}</span>
           </span>

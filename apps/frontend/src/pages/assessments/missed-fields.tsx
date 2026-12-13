@@ -1,8 +1,7 @@
 // Red Agent in the SADE AI chat: finds the fields the Data Types rules missed, one line per field in one place of one
 // kind of resource, grouped by data type. Every line is model judgment; it becomes a Data Types field rule only when
 // a person adds it.
-import { useEffect, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError, request } from '../../api/client';
 import { usePolicyGet, usePolicyWrite, type SensitiveRules, type SensitiveRulesPut } from '../../api/policy';
@@ -60,11 +59,19 @@ function MissedFieldRow({ m, done, disabled, onAdd }: { m: MissedField; done: bo
   );
 }
 
-export function MissedFields({ runId, run }: { runId: string; run: number }) {
+export type FieldCheck = { status: 'pending' } | { status: 'done'; data: MissedFieldsResult } | { status: 'error'; error: unknown };
+
+export async function checkMissedFields(runId: string, signal: AbortSignal): Promise<FieldCheck> {
+  try {
+    const { data } = await request<MissedFieldsResult>('POST', '/red-agent/missed-fields', { query: { run_id: runId }, signal });
+    return { status: 'done', data };
+  } catch (error) {
+    return { status: 'error', error };
+  }
+}
+
+export function MissedFields({ check }: { check: FieldCheck }) {
   const t = useT();
-  const check = useMutation({
-    mutationFn: async () => (await request<MissedFieldsResult>('POST', '/red-agent/missed-fields', { query: { run_id: runId } })).data,
-  });
   const rules = usePolicyGet<SensitiveRules>('/rules/sensitive');
   const save = usePolicyWrite<SensitiveRules, SensitiveRulesPut>('PUT', '/rules/sensitive');
   const [added, setAdded] = useState<Set<string>>(new Set());
@@ -81,16 +88,14 @@ export function MissedFields({ runId, run }: { runId: string; run: number }) {
     if (!body.enabled_types.includes(m.label)) body.enabled_types = [...body.enabled_types, m.label];
     save.mutate(body, { onSuccess: () => setAdded(a => new Set(a).add(keyOf(m))) });
   };
-  const start = check.mutate;
-  useEffect(() => { start(); }, [run, start]);
-  const items = check.data?.items ?? [];
+  const items = check.status === 'done' ? check.data.items : [];
   const byType = [...new Set(items.map(m => m.label))].map(label => ({ label, items: items.filter(m => m.label === label) }));
   return (
     <section aria-label={t('Missed fields')} className="text-sm">
-      {check.isPending && <p role="status" className="m-0 text-sm text-muted-foreground">{t('Checking fields…')}</p>}
-      {check.isError && <Problem error={check.error} />}
+      {check.status === 'pending' && <p role="status" className="m-0 text-sm text-muted-foreground">{t('Checking fields…')}</p>}
+      {check.status === 'error' && <Problem error={check.error} />}
       {save.isError && <Problem error={save.error} />}
-      {check.data && (
+      {check.status === 'done' && (
         <p className="m-0 mb-2 text-[13px] text-muted-foreground">
           {t('{found} of {checked} fields', { found: items.length, checked: check.data.checked })}
           {check.data.truncated && ` ${t('(first {n} only)', { n: check.data.checked })}`}

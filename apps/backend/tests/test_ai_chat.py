@@ -32,7 +32,7 @@ def test_chat_uses_the_chosen_model_and_keeps_raw_inputs_out(monkeypatch, no_run
     monkeypatch.setattr(ai_assessments, "provider_row", lambda conn, name: {"provider": name, **settings})
     monkeypatch.setattr(ai_assessments, "context", lambda conn: {"active_provider": "gemini", "business_context": "",
                                                                  "infrastructure_md": ""})
-    monkeypatch.setattr(ai_chat, "_save_turn", lambda body, run_id, row, answer, links: "chat-" + "0" * 32)
+    monkeypatch.setattr(ai_chat, "_save_turn", lambda body, *args: "chat-" + "0" * 32)
     monkeypatch.setattr(ai_assessments, "credentials", lambda row: {"api_key": "TEST-KEY"})
     monkeypatch.setattr(ai_assessments, "run_or_error", lambda conn, run: SimpleNamespace(run_id=run))
     monkeypatch.setattr(framework_checks, "load_apis", lambda conn, run_id: [record])
@@ -90,7 +90,7 @@ def test_chat_sends_the_whole_framework_outline_in_dashboard_numbers(monkeypatch
     monkeypatch.setattr(ai_assessments, "context", lambda conn: {"business_context": "주문 서비스", "infrastructure_md": ""})
     body = m.AssessmentChatInput(run_id="run-1", question="프레임워크 4.3과 4.1.1에 대해 설명해줘")
     payload, _ = ai_chat._context_payload(object(), "run-1", body, [])
-    assert payload["company"] == {"business_context": "주문 서비스", "infrastructure_md": None}
+    assert payload["company"] == {"business_context": "주문 서비스", "infrastructure_evidence": []}
     framework = payload["framework"]
     # Every area and item, numbered as on screen (3.4 shows as 4), with the totals stated.
     assert framework["totals"] == {"areas": 6, "items": 41, "checks": 103}
@@ -207,3 +207,179 @@ def test_the_chat_answers_with_another_registered_model_of_the_provider_only(mon
     with pytest.raises(ProblemException) as error:
         ai_assessments.can_execute(gemini, "gemini-3.5-pro")
     assert error.value.status_code == 409
+
+def test_recalled_api_yields_to_current_question_and_method():
+    post = _record("payment-service", "POST", "/payments")
+    get = _record("payment-service", "GET", "/payments")
+    current = _record("order-service", "GET", "/other")
+    apis = [post, get, current]
+    body = m.AssessmentChatInput(run_id="latest", question="지난번에 본 API, 뭐가 달라졌어?")
+    assert ai_chat._focused_apis(body, apis, post.api_key, []) == [post]
+    named = body.model_copy(update={"question": "GET /payments는 최신 분석에서 뭐가 달라졌어?"})
+    assert ai_chat._focused_apis(named, apis, post.api_key, []) == [get]
+    unrelated = body.model_copy(update={"question": "전체 API 우선순위 알려줘"})
+    assert ai_chat._focused_apis(unrelated, apis, post.api_key, []) == []
+
+
+def test_document_retrieval_quotes_only_relevant_sections():
+    document = "## 배포\n운영에는 두 서버가 있어요.\n\n## 좀비 API 기준\n30일간 호출이 없으면 확인해요."
+    assert ai_chat.ai_chat_evidence.find_document_evidence("좀비 API 기준이 뭐야?", document) == [
+        {"section": "좀비 API 기준", "excerpt": "30일간 호출이 없으면 확인해요."}]
+
+
+def test_comparison_does_not_report_missing_logs_as_zero(monkeypatch):
+    from datetime import UTC, datetime
+
+    when = datetime(2026, 12, 13, tzinfo=UTC)
+    run = ai_chat.results.Run("new", when, {"input_scope": "team-a"}, "1", "5", None, "2")
+    conn = SimpleNamespace(execute=lambda sql, params: SimpleNamespace(
+        fetchone=lambda: {"run_id": "old", "finished_at": when, "log_window": None}))
+    current = api("payment-service", "POST", "/payments", sources="code+log", status="documented", calls=0)
+    current["sade.usage"]["reason"] = "not_called"
+    previous = api("payment-service", "POST", "/payments", sources="code", status="documented")
+    previous["sade.usage"]["reason"] = "no_logs_for_service"
+    monkeypatch.setattr(ai_chat.results, "get_api", lambda conn, run_id, key, listed_only=False: previous)
+    record = ApiDetail.model_validate({**current, "api_ref": api_ref.encode(current["sade.api_key"])})
+    text = ai_chat.ai_chat_evidence.compare_api(conn, run, record, "ko")
+    assert "서비스 로그 없음 → 0건" in text
+    assert ai_chat._inventory_links(text, [record])[0].api_ref == record.api_ref
+
+def test_short_auth_question_sends_only_auth_evidence_and_suggests_usage():
+    record = _record("order-service", "POST", "/orders")
+    record.usage.calls = 12
+    record.usage.reason = "ok"
+    body = m.AssessmentChatInput(run_id="current", question="POST /orders는 인증이 필요해?")
+    payload, _ = ai_chat._context_payload(object(), body.run_id, body, [], apis=[record])
+    assert set(payload) == {"language", "latest_question", "current_apis"}
+    assert "authentication_by_source" in payload["current_apis"][0]
+    assert "usage" not in payload["current_apis"][0]
+    assert "code_location" not in payload["current_apis"][0]
+    evidence = ai_chat.ai_chat_evidence
+    offer = evidence.suggest_follow_up(record, body.question, "ko", [])
+    history = [{"question": body.question, "answer": "네, 인증이 필요해요.\n\n" + offer}]
+    assert evidence.accepted_follow_up("ㅇㅇ", history) == "usage"
+    assert evidence.suggest_follow_up(record, body.question, "ko", history) is None
+
+
+def test_plain_chat_formats_lists_and_follow_up_as_separate_paragraphs():
+    answer = "인증이 필요해요.\n* 코드에 선언돼 있어요.\n\n\n사용량도 궁금하세요?"
+    assert ai_chat._tidy(answer) == "인증이 필요해요.\n\n- 코드에 선언돼 있어요.\n\n사용량도 궁금하세요?"
+    assert ai_chat._tidy("안녕하세요. 인증이 필요해요.", answer_question=True) == "인증이 필요해요."
+
+def test_missing_fields_include_the_spec_upload_and_a_separate_sample_value_step():
+    record = _record("payment-service", "POST", "/api/payments")
+    guidance = ai_chat.ai_chat_evidence.field_guidance
+    answer = guidance(record, "이거 필드값도 볼 수 있나?", "ko")
+    assert "POST /api/payments" in answer
+    assert "연동 → API 명세" in answer and "OpenAPI JSON" in answer and "requestBody 또는 parameters" in answer
+    assert "가상 데이터" in answer and "API 클라이언트" in answer
+    assert len(answer.split("\n\n")) == 3
+    assert "responses" in guidance(record, "응답 필드도 확인할 수 있어?", "ko")
+    assert "가상 데이터" not in guidance(record, "요청 필드 이름과 타입은?", "ko")
+
+
+def test_field_guidance_defers_available_schema_to_the_normal_answer():
+    record = _record("payment-service", "POST", "/api/payments", ["order_id"])
+    guidance = ai_chat.ai_chat_evidence.field_guidance
+    assert guidance(record, "요청 필드 이름은 뭐야?", "ko") is None
+    assert guidance(record, "이 API 인증이 필요해?", "ko") is None
+    assert "API 상세의 필드 탭" in guidance(record, "실제 요청값 볼 수 있어?", "ko")
+
+
+def test_short_acceptance_lists_response_fields_for_the_api_from_the_offer(monkeypatch):
+    raw = api("user-service", "POST", "/verifications", sources="code", status="not_in_spec", fields=[
+        field("request", "body", ["verificationRef"], "str"),
+        field("response", "body", ["status"], "str"),
+        field("response", "body", ["verificationId"], "str"),
+    ])
+    record = ApiDetail.model_validate({**raw, "api_ref": api_ref.encode(raw["sade.api_key"])})
+    other = _record("order-service", "GET", "/orders")
+    question = "POST /verifications 필드가 뭔데?"
+    history = [{"question": question, "answer": "요청 필드는 verificationRef예요.\n\n"
+                                               "추가로 응답 필드나 다른 정보도 확인해 드릴까요?"}]
+    evidence = ai_chat.ai_chat_evidence
+    assert evidence.accepted_follow_up("어어", history) == "response_fields"
+    assert evidence.accepted_follow_up("어어", [{**history[0], "answer": "응답 필드도 있어요."}]) is None
+    assert evidence.suggest_follow_up(record, question, "ko", []) == "응답 필드도 보여드릴까요?"
+    assert evidence.suggest_follow_up(other, question, "ko", []) is None
+    first = m.AssessmentChatInput(run_id="run", question=question)
+    payload, _ = ai_chat._context_payload(object(), "run", first, [], apis=[record, other])
+    assert [field["name"] for field in payload["current_apis"][0]["fields"]] == ["verificationRef"]
+    conn = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchall=lambda: history))
+    monkeypatch.setattr(ai_chat.db, "connection", lambda: nullcontext(conn))
+    monkeypatch.setattr(ai_assessments, "run_or_error", lambda conn, run: SimpleNamespace(run_id=run))
+    monkeypatch.setattr(ai_chat, "_chat_row", lambda *args: {"run_id": "run"})
+    monkeypatch.setattr(ai_chat, "_remembered_api", lambda *args: record.api_key)
+    monkeypatch.setattr(ai_assessments, "provider_row", lambda conn, provider: {"provider": provider, "model": "model"})
+    monkeypatch.setattr(framework_checks, "load_apis", lambda *args: [record, other])
+    monkeypatch.setattr(ai_chat, "_save_turn", lambda body, *args: body.chat_id)
+    monkeypatch.setattr(ai_providers, "generate", lambda *args, **kwargs: pytest.fail("The response schema is available."))
+
+    body = m.AssessmentChatInput(run_id="run", chat_id="chat-" + "0" * 32, provider="gemini",
+                                 question="어어", api_refs=[other.api_ref])
+    result = ai_chat.reply(body)
+    assert "status" in result.answer and "verificationId" in result.answer
+    assert "verificationRef" not in result.answer
+    assert [link.api_ref for link in result.api_links] == [record.api_ref]
+
+
+def test_review_reason_uses_the_api_link_from_the_prior_recommendation(monkeypatch):
+    record = _record("user-service", "POST", "/verifications")
+    record.priority = record.priority.model_copy(update={
+        "grade": "P1", "matched_rules": ["P1_EXTERNAL_HTTP_SENSITIVE"],
+    })
+    other = _record("order-service", "GET", "/orders")
+    turns = [{
+        "question": "가장 먼저 조치해야하는 api는 머야?", "answer": "POST /verifications부터 확인해 보세요.",
+        "api_links": [{"api_ref": record.api_ref}],
+    }, {
+        "question": "이유도 간단히 설명 ㄱ", "answer": "어떤 내용의 이유인지 알려 주세요.", "api_links": [],
+    }]
+    conn = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchall=lambda: turns))
+    monkeypatch.setattr(ai_chat.db, "connection", lambda: nullcontext(conn))
+    monkeypatch.setattr(ai_assessments, "run_or_error", lambda conn, run: SimpleNamespace(run_id=run))
+    monkeypatch.setattr(ai_chat, "_chat_row", lambda *args: {"run_id": "run"})
+    monkeypatch.setattr(ai_assessments, "provider_row", lambda conn, provider: {"provider": provider, "model": "model"})
+    monkeypatch.setattr(framework_checks, "load_apis", lambda *args: [record, other])
+    monkeypatch.setattr(ai_chat, "_save_turn", lambda body, *args: body.chat_id)
+    monkeypatch.setattr(ai_providers, "generate", lambda *args, **kwargs: pytest.fail("The priority rule is available."))
+
+    body = m.AssessmentChatInput(run_id="run", chat_id="chat-" + "0" * 32, provider="gemini",
+                                 question="조치해야하는 이유가 머냐고", api_refs=[other.api_ref])
+    result = ai_chat.reply(body)
+    assert "P1" in result.answer and "외부 HTTP" in result.answer and "암호화 없이" in result.answer
+    assert "OpenAPI" not in result.answer
+    assert [link.api_ref for link in result.api_links] == [record.api_ref]
+
+def test_small_talk_on_an_api_page_uses_only_conversation_evidence(monkeypatch):
+    monkeypatch.setattr(ai_chat.db, "connection", lambda: nullcontext(object()))
+    monkeypatch.setattr(ai_assessments, "run_or_error", lambda conn, run: SimpleNamespace(run_id=run))
+    monkeypatch.setattr(ai_assessments, "provider_row", lambda conn, provider: {
+        "provider": provider, "model": ai_providers.FREE_MODEL, "region": "us-east-1",
+        "base_url": "", "auth_method": "aws_keys",
+    })
+    monkeypatch.setattr(ai_assessments, "can_execute", lambda *_: None)
+    monkeypatch.setattr(ai_assessments, "credentials", lambda _: {"api_key": "TEST-KEY"})
+    monkeypatch.setattr(ai_chat, "_save_turn", lambda *args: "chat-" + "1" * 32)
+    monkeypatch.setattr(framework_checks, "load_apis", lambda *_: pytest.fail("Small talk loaded the inventory."))
+
+    def generate(provider, model, credential, region, system, payload, schema, **options):
+        assert model == ai_providers.FREE_MODEL
+        assert system == ai_chat.ai_chat_conversation.SYSTEM
+        assert payload == {"language": "ko", "latest_question": "내가 누구게?", "previous_turns": []}
+        return schema(answer="힌트 하나만 주세요!"), {}
+
+    monkeypatch.setattr(ai_providers, "generate", generate)
+    body = m.AssessmentChatInput(run_id="run", api_refs=["selected"], provider="gemini", question="내가 누구게?")
+    assert ai_chat.reply(body).answer == "힌트 하나만 주세요!"
+
+
+def test_casual_correction_and_dashboard_followups_keep_their_context():
+    conversation = ai_chat.ai_chat_conversation
+    saved = [{"question": "이 API 인증이 필요해?", "answer": "POST /orders는 인증이 필요해요."},
+             {"question": "저는 도토리라고 불러 주세요.", "answer": "반가워요, 도토리님!"}]
+    assert not conversation.uses_dashboard("아니 너 말고 나", saved, focused=True)
+    assert conversation.conversation_payload("아니 너 말고 나", "ko", saved)["previous_turns"] == saved[1:]
+    assert not conversation.uses_dashboard("오늘 좀 지쳤어", saved, focused=True)
+    assert conversation.uses_dashboard("안녕, 이 API에 인증 필요해?", saved)
+    assert conversation.uses_dashboard("왜 그런 거야?", saved[:1])

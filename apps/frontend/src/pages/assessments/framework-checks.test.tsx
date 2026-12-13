@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw/http';
 import { expect, it, vi } from 'vitest';
 import { renderApp } from '../../test/render';
 import { server } from '../../test/setup';
+import { decodeApiRef } from '../../api/client';
 import type { FrameworkChecks } from '../../api/types';
 import { MOCK_AI_CONFIG, mockChats } from '../../mocks/ai';
 import mock from '../../mocks/backend/framework-checks.json';
@@ -161,7 +162,7 @@ it('opens chat outside Assessment, continues a saved conversation, sends the API
       api_links: [{ start, end: start + path.length, api_ref: ref }],
     } : { answer: 'AI answer ' + posts.length, chat_id, provider: 'gemini', model: 'gemini-3.5-flash-lite', api_links: [] });
   }));
-  renderApp('/inventory', { lang: 'en' });
+  renderApp('/inventory?label=email&access_scope=public,partner&method=GET,POST,bad&tab=shadow&sensitive=false&gateway_bypass=true&arbitrary=ignored&sort=priority', { lang: 'en' });
   fireEvent.click(await screen.findByRole('button', { name: 'Open SADE AI chat' }));
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Ask about this analysis' })).toBeEnabled());
   const dialog = await screen.findByRole('complementary', { name: 'SADE AI' });
@@ -174,6 +175,11 @@ it('opens chat outside Assessment, continues a saved conversation, sends the API
   expect(await within(dialog).findByText('AI answer 1')).toBeVisible();
   expect(posts[0]).toMatchObject({ question: 'What are the top priority APIs?', language: 'en', provider: 'gemini', model: 'gemini-3.5-flash-lite', page: '/inventory' });
   expect(posts[0]).not.toHaveProperty('chat_id');
+  expect(posts[0]?.inventory_filters).toEqual({
+    label: 'email', access_scope: 'public,partner', method: 'GET,POST', state: 'shadow',
+    sensitive: 'false', gateway_bypass: 'true',
+  });
+  expect(posts[0]).not.toHaveProperty('inventory_filters_incomplete');
 
   fireEvent.change(question, { target: { value: 'Why that one?' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Ask' }));
@@ -203,7 +209,8 @@ it('opens chat outside Assessment, continues a saved conversation, sends the API
   fireEvent.change(question, { target: { value: 'Is this API risky?' } });
   fireEvent.click(within(reopened).getByRole('button', { name: 'Ask' }));
   await waitFor(() => expect(posts).toHaveLength(4));
-  expect(posts[3]).toMatchObject({ question: 'Is this API risky?', api_refs: [ref] });
+  expect(posts[3]).toMatchObject({ question: 'Is this API risky?', api_refs: [ref], page: '/apis' });
+  expect(posts[3]).not.toHaveProperty('inventory_filters');
   fireEvent.click(within(reopened).getByRole('button', { name: 'Ask without POST /api/orders' }));
   expect(within(reopened).queryByText('Current API')).not.toBeInTheDocument();
   fireEvent.change(question, { target: { value: 'And in general?' } });
@@ -219,6 +226,84 @@ it('opens chat outside Assessment, continues a saved conversation, sends the API
   const model = await screen.findByLabelText('Model ID');
   await waitFor(() => expect(model).toHaveFocus());
 });
+
+async function openScreenChat(url: string) {
+  const posts: Record<string, unknown>[] = [];
+  server.use(http.post('/api/v1/ai/chat', async ({ request }) => {
+    posts.push(await request.json() as Record<string, unknown>);
+    return HttpResponse.json({ answer: 'OK', chat_id: 'chat-' + '1'.padStart(32, '0'), provider: 'gemini', model: 'gemini-3.5-flash-lite', api_links: [] });
+  }));
+  renderApp(url, { lang: 'en' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Open SADE AI chat' }));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Ask about this analysis' })).toBeEnabled());
+  const dialog = await screen.findByRole('complementary', { name: 'SADE AI' });
+  const ask = async (question: string) => {
+    const index = posts.length;
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Ask about this analysis' }), { target: { value: question } });
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Ask' })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Ask' }));
+    await waitFor(() => expect(posts).toHaveLength(index + 1));
+    return posts[index]!;
+  };
+  return { dialog, ask };
+}
+
+it.each([
+  ['/inventory?ignored=skip&method=invalid', undefined, undefined],
+  ['/inventory?label=email&q=' + 'a'.repeat(513), undefined, true],
+  ['/flows?data=email&service=ignored', { label: 'email' }, undefined],
+  ['/flows?data=' + 'a'.repeat(513), undefined, true],
+] as const)('sends only the active filters from Inventory or Flows and flags oversized selections (%#)', async (url, filters, incomplete) => {
+  const { ask } = await openScreenChat(url);
+  const body = await ask('How many APIs?');
+  expect(body.inventory_filters).toEqual(filters);
+  expect(body.inventory_filters_incomplete).toBe(incomplete);
+});
+
+it('sends the API automatically shown in Flows and drops it on returning to the service map', async () => {
+  const { dialog, ask } = await openScreenChat('/flows?mode=api');
+  const list = await screen.findByRole('list', { name: 'APIs' });
+  await within(dialog).findByText('Current API');
+  const selected = within(list).getByRole('button', { current: true });
+  const body = await ask('What is this API?');
+  expect(body.api_refs).toHaveLength(1);
+  const key = decodeApiRef((body.api_refs as string[])[0]!)!;
+  for (const piece of key.split(':')) expect(selected).toHaveTextContent(piece);
+  const other = within(list).getAllByRole('button').find(item => item !== selected)!;
+  fireEvent.click(other);
+  await waitFor(() => expect(other).toHaveAttribute('aria-current', 'true'));
+  const changed = await ask('What about this one?');
+  expect(changed.api_refs).not.toEqual(body.api_refs);
+  const nextKey = decodeApiRef((changed.api_refs as string[])[0]!)!;
+  for (const piece of nextKey.split(':')) expect(other).toHaveTextContent(piece);
+  fireEvent.click(screen.getByRole('tab', { name: 'Service map' }));
+  await waitFor(() => expect(within(dialog).queryByText('Current API')).not.toBeInTheDocument());
+  expect((await ask('What is on this map?')).api_refs).toEqual([]);
+});
+
+it('tracks Inventory panel changes and only omits the current selection when requested', async () => {
+  const { dialog, ask } = await openScreenChat('/inventory');
+  const links = await waitFor(() => {
+    const items = document.querySelectorAll<HTMLAnchorElement>('tbody a[href^="/apis/"]');
+    expect(items.length).toBeGreaterThan(1);
+    return Array.from(items);
+  });
+  const ref = (index: number) => links[index]!.pathname.split('/').at(-1);
+  fireEvent.click(links[0]!);
+  await within(dialog).findByText('Current API');
+  expect((await ask('Which API?')).api_refs).toEqual([ref(0)]);
+  fireEvent.click(within(dialog).getByRole('button', { name: /^Ask without / }));
+  expect((await ask('In general?')).api_refs).toEqual([]);
+  fireEvent.click(links[1]!);
+  await within(dialog).findByText('Current API');
+  expect((await ask('What changed?')).api_refs).toEqual([ref(1)]);
+  fireEvent.click(links[0]!);
+  await within(dialog).findByText('Current API');
+  expect((await ask('Back to this one?')).api_refs).toEqual([ref(0)]);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  await waitFor(() => expect(within(dialog).queryByText('Current API')).toBeNull());
+  expect((await ask('And now?')).api_refs).toEqual([]);
+}, 30_000);
 
 it('keeps saved conversations in a list that can be reopened and deleted', async () => {
   renderApp('/inventory', { lang: 'en' });
@@ -399,4 +484,24 @@ it('says so when nothing is linked to the API, instead of one box on an empty ca
   renderApp('/flows?mode=api&api=b3JkZXItc2VydmljZTpQT1NUOi9hcGkvb3JkZXJz&impact=1', { lang: 'en' });
   expect(await screen.findByText('No API or DB table is linked to this API. Code and logs show no calls to or from it.')).toBeInTheDocument();
   expect(document.querySelector('[data-node]')).toBeNull();
+}, 20_000);
+
+it('reveals the API and moves focus to its title when the answer links to the open API', async () => {
+  const path = '/api/orders';
+  const ref = 'b3JkZXItc2VydmljZTpQT1NUOi9hcGkvb3JkZXJz';
+  server.use(http.post('/api/v1/ai/chat', () => HttpResponse.json({
+    answer: path, chat_id: 'chat-' + '4'.padStart(32, '0'), provider: 'gemini', model: 'gemini-3.5-flash-lite',
+    api_links: [{ start: 0, end: path.length, api_ref: ref }],
+  })));
+  renderApp('/apis/' + ref + '?run_id=run-20261106-0900');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open SADE AI chat' }));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Ask about this analysis' })).toBeEnabled());
+  fireEvent.change(screen.getByRole('textbox', { name: 'Ask about this analysis' }), { target: { value: 'Where is this API?' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+  fireEvent.click(await screen.findByRole('link', { name: path }));
+  expect(await screen.findByRole('button', { name: 'Expand SADE AI' })).toBeVisible();
+  const heading = await within(screen.getByRole('main')).findByRole('heading', { level: 1, name: /\/api\/orders/ });
+  await waitFor(() => expect(heading).toContainElement(document.activeElement as HTMLElement));
+  fireEvent.click(screen.getByRole('button', { name: 'Expand SADE AI' }));
+  expect(await screen.findByRole('link', { name: path })).toBeVisible();
 }, 20_000);
