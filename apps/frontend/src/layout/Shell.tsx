@@ -10,6 +10,7 @@ import { LangScope, useLang, useT } from '../i18n/i18n';
 import { NAV, SIDEBAR_KO, containsPage, isGroup, type NavGroup, type NavLink } from './nav';
 import { LogsChangedBanner } from '../pages/logs/stored';
 import { AssessmentAssistant } from '../pages/assessments/AssessmentAssistant';
+import { SetImplicitFlowApi, type ImplicitFlowApi } from '../pages/assessments/ask';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/lib/theme';
@@ -329,16 +330,17 @@ const LOG_PAGES = new Set(['/logs', '/csv', '/syslog', '/kafka']);
 
 export function Shell({ children }: { children: ReactNode }) {
   const logs = LOG_PAGES.has(useLocation().pathname);
+  const [implicitFlowApi, setImplicitFlowApi] = useState<ImplicitFlowApi | null>(null);
   return (
     <>
       <LangScope words={SIDEBAR_KO}><Sidebar /></LangScope>
       <div className="fixed top-(--sade-shell-inset) right-[calc(var(--sade-shell-inset)+var(--sade-chat-push,0px))] bottom-(--sade-shell-inset) left-(--sade-sbw) overflow-auto overscroll-y-contain rounded-xl border bg-background [scrollbar-gutter:stable]">
         <main className={cn('flex min-h-full flex-col gap-7 px-8 py-7', logs && 'whitespace-pre-line')} id="content">
           <NewResultsBanner />
-          {children}
+          <SetImplicitFlowApi value={setImplicitFlowApi}>{children}</SetImplicitFlowApi>
         </main>
       </div>
-      <AssessmentAssistant />
+      <AssessmentAssistant implicitFlowApi={implicitFlowApi} />
     </>
   );
 }

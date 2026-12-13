@@ -407,11 +407,11 @@ def _api_where(run_id: str, filters: ApiFilters) -> tuple[list[str], list[Any]]:
     return where, params
 
 
-def get_api(conn: psycopg.Connection, run_id: str, api_key: str) -> dict[str, Any] | None:
+def get_api(conn: psycopg.Connection, run_id: str, api_key: str, *, listed_only: bool = False) -> dict[str, Any] | None:
     """The API's payload with `history` (ops.api_history)."""
     row = conn.execute(
         f"SELECT payload, {HISTORY_SQL} AS history, {SERVICE_SOURCES_SQL} AS service_sources"
-        " FROM result.inventory WHERE run_id = %s AND api_key = %s",
+        " FROM result.inventory WHERE run_id = %s AND api_key = %s" + (f" AND {LISTED_SQL}" if listed_only else ""),
         (run_id, api_key),
     ).fetchone()
     return with_history(row["payload"], row["history"], row["service_sources"]) if row else None

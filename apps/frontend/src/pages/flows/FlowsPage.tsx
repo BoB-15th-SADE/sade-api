@@ -1,7 +1,7 @@
 // Flows: the way in from Clients, through gateways and services, to databases and outside targets.
 // One node can be explored; a sensitive data type's flow or a request can be lit.
 // Loaded on demand (React.lazy), so React Flow and ELK stay out of the other screens' bundle.
-import { createContext, useCallback, useContext, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router';
 import { useAllApis, useApiDetail, useApiImpact, useAssetOverview, useDataFlows, useFlow, useFlowExplore, useServices, useStatus } from '../../api/hooks';
@@ -34,6 +34,7 @@ import { PriorityBadge, priorityReason } from '../../components/priority';
 import { SourceBadges } from '../inventory/look';
 import { useT } from '../../i18n/i18n';
 import { PageHead } from '../../layout/Shell';
+import { SetImplicitFlowApi } from '../assessments/ask';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
@@ -650,6 +651,12 @@ function ApiFlows({ runId, params, update }: { runId: string; params: FlowParams
   const shown = params.api === null && chosen ? { ...params, api: chosen, impact: true } : params;
   const apiKey = chosen === null ? null : decodeApiRef(chosen);
   const invalidApi = chosen !== null && (!apiKey || chosen.length > 4000 || encodeApiRef(apiKey) !== chosen);
+  const setImplicitApi = useContext(SetImplicitFlowApi);
+  useEffect(() => {
+    if (params.api !== null || !chosen || invalidApi) return;
+    setImplicitApi({ runId, apiRef: chosen });
+    return () => setImplicitApi(null);
+  }, [runId, chosen, invalidApi, params.api, setImplicitApi]);
   return <div className="grid grid-cols-[minmax(240px,280px)_minmax(0,1fr)] max-[900px]:grid-cols-1">
     <div className="h-[calc(100dvh-236px)] min-h-[440px] max-[900px]:h-80"><ApiFlowList data={data} selected={chosen} onSelect={pick} /></div>
     <div className="min-w-0">

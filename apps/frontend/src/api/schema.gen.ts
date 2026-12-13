@@ -1304,12 +1304,23 @@ export interface components {
       chat_id?: string | null;
       /** Check Id */
       check_id?: string | null;
+      /** Inventory Filters */
+      inventory_filters?: {
+        [key: string]: string;
+      };
+      /**
+       * Inventory Filters Incomplete
+       * @default false
+       */
+      inventory_filters_incomplete?: boolean;
       /**
        * Language
        * @default ko
        * @enum {string}
        */
       language?: "ko" | "en";
+      /** Memory Chat Id */
+      memory_chat_id?: string | null;
       /** Model */
       model?: string | null;
       /** Page */
