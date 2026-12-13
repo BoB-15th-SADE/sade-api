@@ -72,6 +72,14 @@ AUTOCONFIG_FILE = re.compile(r"(?:^|/)src/main/resources/META-INF/(?:spring/org\
                              r"AutoConfiguration\.imports|spring\.factories)$")
 CONFIGURATION = {"Configuration", "AutoConfiguration", "SpringBootApplication", "Import", "ComponentScan"}
 HTTP_SECURITY = re.compile(r"\b(?:Server)?HttpSecurity\b|WebSecurityConfigurerAdapter")
+# spring-security-oauth2 @EnableResourceServer adds a WebSecurityConfigurerAdapter of its own: Boot's default chain backs
+# off, and that chain has no form login and turns CSRF off.
+RESOURCE_SERVER = re.compile(r"@(?:[\w.]+\.)?EnableResourceServer\b|\bResourceServerConfigurerAdapter\b")
+# a security configuration is there, but not one read here (the chain is built elsewhere)
+SECURITY_UNREAD = re.compile(r"@(?:[\w.]+\.)?Enable(?:WebSecurity|WebFluxSecurity|OAuth2Sso|AuthorizationServer)\b"
+                             r"|\bSecurity(?:Web)?FilterChain\b")
+# string and char literals come first so "/api/**" or "x//y" inside them is never read as a comment
+_COMMENTS = re.compile(r"\"\"\".*?\"\"\"|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|/\*.*?\*/|//[^\n]*", re.S)
 
 
 def plural(word: str) -> str:
@@ -132,6 +140,43 @@ def fqn(clazz: JavaClass) -> str:
 def _boolean(raw: str, key: str) -> bool | None:
     match = re.search(r"\b" + key + r"\s*=\s*(true|false)\b", raw)
     return None if match is None else match.group(1) == "true"
+
+
+def _bracket(code: str, start: int) -> tuple[str, int]:
+    """(text inside the bracket opened at code[start], index after its closing bracket); strings are skipped."""
+    depth, quote, i = 0, None, start
+    while i < len(code):
+        char = code[i]
+        if quote:
+            if char == "\\":
+                i += 1
+            elif char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char in "({[":
+            depth += 1
+        elif char in ")}]":
+            depth -= 1
+            if depth == 0:
+                return code[start + 1:i], i + 1
+        i += 1
+    return code[start + 1:], len(code)
+
+
+def configurer_calls(code: str, name: str) -> list[bool]:
+    """One entry per call of a security configurer (formLogin, logout, csrf ...): True when that call turns it off.
+    Java: formLogin(AbstractHttpConfigurer::disable), formLogin(f -> f.disable()), formLogin().disable(). Kotlin trailing
+    lambdas: formLogin { it.disable() }, formLogin { f: FormLoginConfigurer<HttpSecurity?> -> f.disable() }, and the
+    Kotlin DSL's formLogin { disable() } (also inside http { .. }), for HttpSecurity and ServerHttpSecurity."""
+    out = []
+    for match in re.finditer(r"\b" + name + r"\s*([({])", code):
+        argument, end = _bracket(code, match.start(1))
+        if match.group(1) == "(" and not argument.strip():
+            out.append(re.match(r"\s*\.\s*disable\s*\(", code[end:]) is not None)
+        else:
+            out.append(re.search(r"::\s*disable\b|\bdisable\s*\(\s*\)", argument) is not None)
+    return out
 
 
 class LibraryEndpoints:
@@ -656,9 +701,9 @@ class LibraryEndpoints:
         out = []
         dep = self.dep(application, "spring-boot-starter-security", "spring-security-config")
         if dep:
-            configs = [(clazz.file, text) for clazz in self.own_classes(application)
-                       if HTTP_SECURITY.search(text := clazz.source.decode("utf-8", "replace"))]
-            configs = list(dict(configs).items())
+            texts = {clazz.file: _COMMENTS.sub(lambda m: m.group(0) if m.group(0)[0] in "\"'" else "\n" * m.group(0).count("\n"), clazz.source.decode("utf-8", "replace"))
+                     for clazz in self.own_classes(application)}
+            configs = [(file, text) for file, text in texts.items() if HTTP_SECURITY.search(text) or RESOURCE_SERVER.search(text)]
             code = "\n".join(text for _, text in configs)
 
             def where(name: str) -> dict:
@@ -668,35 +713,41 @@ class LibraryEndpoints:
                         return {"file": file, "line": text.count("\n", 0, match.start()) + 1}
                 return dep      # on by default (logout) or from Boot's default chain
 
-            def off(name: str) -> bool:
-                # Java: formLogin(AbstractHttpConfigurer::disable), formLogin(f -> f.disable()), formLogin().disable().
-                # Kotlin trailing lambdas: formLogin { it.disable() }, formLogin { f -> f.disable() }, and the Kotlin
-                # DSL's formLogin { disable() } (also inside http { .. }), for HttpSecurity and ServerHttpSecurity.
-                return re.search(r"\b" + name + r"\s*\(\s*(?:[\w.]+::disable|\w+\s*->\s*\w+\s*\.\s*disable\s*\(\s*\))|\b" + name +
-                                 r"\s*\(\s*\)\s*\.\s*disable\s*\(|\b" + name +
-                                 r"\s*\{\s*(?:(\w+)\s*->\s*\1\s*\.\s*|it\s*\.\s*)?disable\s*\(\s*\)\s*;?\s*\}", code) is not None
+            def on(name: str) -> bool:     # some call of the configurer leaves it on
+                return not all(configurer_calls(code, name) or [True])
 
-            def on(name: str) -> bool:
-                return re.search(r"\b" + name + r"\s*[({]", code) is not None and not off(name)
-
-            def value(name: str) -> str | None:
-                match = re.search(r"\b" + name + r"\s*\(\s*\"([^\"]+)\"", code)
+            def value(name: str) -> str | None:      # Java / Kotlin loginPage("/x"), Kotlin DSL loginPage = "/x"
+                match = re.search(r"\b" + name + r"\s*(?:\(|=)\s*\"([^\"]+)\"", code)
                 return match.group(1) if match else None
 
+            uncertain = None
             if not configs:          # Spring Boot's default chain: form login with the generated page, HTTP basic, logout
-                form, oauth, saml, logout = True, False, False, True
+                form, oauth, saml, logout, csrf_off = True, False, False, True, False
                 page = processing = logout_url = None
+                unread = next((file for file, text in texts.items() if SECURITY_UNREAD.search(text)), None)
+                if unread:           # a configuration is there but not read: keep the default chain, say it is a guess
+                    uncertain = f"security configuration in {unread} is not read; Spring Boot's default chain assumed"
+                    self.issues.append({"code": "SECURITY_CHAIN_UNREAD", "at": "/apis",
+                                        "detail": f"{application.module}: {uncertain}; its login and logout APIs may not exist"})
             else:
-                form, oauth, saml, logout = on("formLogin"), on("oauth2Login"), on("saml2Login"), not off("logout")
+                # Spring Security 6 adds form login only when a chain calls formLogin (Boot's default chain is gone once
+                # the application declares its own); logout is on in every HttpSecurity unless turned off
+                form, oauth, saml = on("formLogin"), on("oauth2Login"), on("saml2Login")
+                logout = not any(configurer_calls(code, "logout"))
+                csrf_off = any(configurer_calls(code, "csrf")) or any(RESOURCE_SERVER.search(text) for _, text in configs)
                 page, processing, logout_url = value("loginPage"), value("loginProcessingUrl"), value("logoutUrl")
                 # a WebSecurityConfigurerAdapter that does not override configure(HttpSecurity) keeps form login
                 if any("WebSecurityConfigurerAdapter" in text and not re.search(r"\bHttpSecurity\b", text)
                        for _, text in configs):
                     form = True
             default_page = (form or oauth or saml) and not page
+            # Servlet LogoutConfigurer without CSRF matches GET, POST, PUT and DELETE on the logout URL; WebFlux: POST only
+            logout_get = csrf_off and re.search(r"\bHttpSecurity\b|WebSecurityConfigurerAdapter|" + RESOURCE_SERVER.pattern,
+                                                code) is not None
 
-            def add(method: str, path: str, name: str, source: dict) -> None:
-                out.append(self.api(application, "spring-security", method, path, name, source, dep, used))
+            def add(method: str, path: str, name: str, source: dict, **extra: Any) -> None:
+                out.append(self.api(application, "spring-security", method, path, name, source, dep, used,
+                                    uncertain=uncertain, **extra))
 
             if default_page:
                 add("GET", "/login", "login-page", where("formLogin"))
@@ -704,7 +755,9 @@ class LibraryEndpoints:
                 add("POST", processing or page or "/login", "form-login", where("formLogin"))
             if logout:
                 add("POST", logout_url or "/logout", "logout", where("logout"))
-                if default_page:
+                if logout_get:       # shortcut: PUT and DELETE also log out then; only GET is listed
+                    add("GET", logout_url or "/logout", "logout", where("logout"), csrf="disabled")
+                elif default_page:
                     add("GET", logout_url or "/logout", "logout-page", where("logout"))
             if oauth:
                 prefix = "spring.security.oauth2.client.registration."
