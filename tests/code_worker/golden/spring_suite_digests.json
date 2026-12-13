@@ -2209,7 +2209,7 @@
   "scan:bc707da86c433ad85d684a0aec9116e1c3a864cd80cfd98aa6391360c788f30e"
  ],
  "tests/code_worker/test_next_app_router.py::test_mongoose_operations_and_http_are_scoped_to_each_export": [
-  "scan:258af26af99268763c99f576d63f9d40105bd47fb40cfd81ee0e3dea3f38a19e"
+  "scan:a1113149e5df61dc3c8b867cf4af95ec788c1c830d23037adabd1323e99a93e1"
  ],
  "tests/code_worker/test_next_app_router.py::test_pages_method_branches_keep_their_own_calls_and_source_locations": [
   "scan:d3e7a348623338037081684a4f808f58cf3d292aeed0ec4f9e1573e2a827c488"
@@ -2712,10 +2712,10 @@
   "scan:e929b725b34bc5ddda84152390b8621c3bd41033990718a4ac80b8d4bc334d98"
  ],
  "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(Customer.findOne({},cb))}catch(error){next(error)}-const mongoose=require('mongoose');const vendor=require('vendor');const Customer=mongoose.model('customer',new mongoose.Schema({email:String}));let cb=null;cb=vendor.authorize;]": [
-  "scan:e35020fd69e3d28abd4d90cb219e903b085a991ceade9fd8f960132083f62697"
+  "scan:f98b549dd77421e54f73077d7200ef275a9aa3f849d2e2e1b5c8103616f49845"
  ],
  "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(Customer.findOne({},vendor.authorize))}catch(error){next(error)}-const mongoose=require('mongoose');const vendor=require('vendor');const Customer=mongoose.model('customer',new mongoose.Schema({email:String}));]": [
-  "scan:3eb29362469ae055fe5e0cc652a483596295e727f10f45e87880a7f48c50337c"
+  "scan:85c1070f65c7ac3fddd725440ce91d7b51ff7c5049748c4126c6fb5a78c09a85"
  ],
  "tests/code_worker/test_node_express_business_errors.py::test_auth_or_unread_error_paths_remain_unknown[try{return res.json(JSON.parse(req.body))}catch(error){next(error)}-const vendor=require('vendor');JSON.parse=vendor.authorize;]": [
   "scan:6f9185ebf9da0761ece8aef075eef939ac9a3edc80dbaa3bda835cb236bd351e"
@@ -2832,10 +2832,10 @@
   "scan:8c94614c704ff0586afc5976099193967ab4b5ac29e4c18581137256a8414a84"
  ],
  "tests/code_worker/test_node_express_business_errors.py::test_source_known_model_operations_are_business_io[await Customer.findOne({email:req.body.email})]": [
-  "scan:c29a9bde2d85b36af2ecd9778cc7d7630c0365cfd5a97742c7e8083601ff401f"
+  "scan:d3697597ac9a37d3783eb6fa464f1bf3ab7693e540a437a7693c29e3b7d30569"
  ],
  "tests/code_worker/test_node_express_business_errors.py::test_source_known_model_operations_are_business_io[await new Customer({email:req.body.email}).save()]": [
-  "scan:fd64a4749279976092136970dc8634ccc5eda80459270eac7faf46bbc034e45b"
+  "scan:f85c60ee1260847acd9be6f23b36fbe400b7358f970c8d38162af745502ffcb1"
  ],
  "tests/code_worker/test_node_express_business_errors.py::test_unchanged_primitive_argument_alias_is_still_business_data": [
   "scan:ead34eca9755aaa3a190115b6682cfeeaa06951be704c24843026a9830d9091a"
@@ -2880,13 +2880,13 @@
   "scan:b0493225a3df5ca9ead80613b7f6e6116f365b470e1bb739d50f1848d8ef9f29"
  ],
  "tests/code_worker/test_node_express_business_source.py::test_class_repository_receives_request_data_without_becoming_an_auth_guard[lookup]": [
-  "scan:837beb74e9653cb84c1645f3adf9dac98894ae4adbae83394947f5fe6a05b72f"
+  "scan:5ffdfb0bb61786ebd96d5880c81c6d3c77e594b771fd2bc2c05cfa1bdbab38f8"
  ],
  "tests/code_worker/test_node_express_business_source.py::test_class_repository_receives_request_data_without_becoming_an_auth_guard[renamedOperation]": [
-  "scan:0e146c9664c69fc4b75b34f85ea06a724e5128f7d6eda671a76a258910cf0cdc"
+  "scan:6bffd7b52039d37e1015f61583ca6748f9b0df241b760987d15bdbab3818fc13"
  ],
  "tests/code_worker/test_node_express_business_source.py::test_commonjs_business_delegate_uses_the_actual_receiver_and_argument": [
-  "scan:114da31ba2a9fa8c37a6632c54223321a542ff629f9de8731a1bcc79615193bf"
+  "scan:f8ef4435a0b098b2f99d04d1af73ced71e08f6975760e7c9bae96b6bcb642896"
  ],
  "tests/code_worker/test_node_express_business_source.py::test_default_or_rest_arguments_do_not_claim_a_closed_business_function[...value]": [
   "scan:852c42bd3bbbf9356b8bb17ee8517ea2682df6b81639c89db17b23c560626fec"
@@ -4472,7 +4472,7 @@
   "scan:fb3ca3acb8b0140f9c17febb8ee29b20b218228daa6fe4e9c166b64b939be219"
  ],
  "tests/code_worker/test_node_scan.py::test_mongoose_flow_and_openapi_keep_each_methods_inventory_identity": [
-  "scan:01b286c6cc2d171caa4ace584c95091d92078688cb16c1af02f0ed0f18f65465"
+  "scan:8c45aeadc2e3359e810737044e1ca3ccd269d7a5c6af3b33f1ae39ae201e1930"
  ],
  "tests/code_worker/test_node_scan.py::test_monorepo_with_spring_and_node_keeps_the_spring_rows_unchanged": [
   "scan:d22e09f63b33ee4457fc0421f8c0bccfbe919d32f2d3254ef5e642e4c4f0e760",

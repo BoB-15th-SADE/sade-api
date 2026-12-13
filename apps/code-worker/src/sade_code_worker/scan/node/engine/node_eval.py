@@ -1429,6 +1429,14 @@ class Evaluator:
                     return inner
         return None
 
+    def call_target(self, node, ctx):
+        """Bind a normal source function only at an actual object-member call; arrows keep lexical this."""
+        target = self.deref(self.ev(node, ctx))
+        if isinstance(target, FuncV) and target.node.type != 'arrow_function' and not target.is_bound:
+            receiver = self.ev(node.child_by_field_name('object'), ctx) if node.type in ('member_expression', 'subscript_expression') else None
+            return replace(target, this=receiver)
+        return target
+
     def object_keys(self, v, depth=0):
         """Keys of an object literal value, spreads included; None when a spread is not known."""
         if not isinstance(v, ObjV) or depth > 8:
@@ -1799,7 +1807,7 @@ class Evaluator:
                 return ArrV(items, node, complete)
             if isinstance(base, FuncV) and callee.prop in ('call', 'apply', 'bind'):
                 vals = self.arg_values(args, ctx)
-                if callee.prop == 'bind': return replace(base, is_bound=True)
+                if callee.prop == 'bind': return replace(base, this=vals[0] if vals else None, is_bound=True)
                 rest = vals[1:] if callee.prop == 'call' else (vals[1].items if len(vals) > 1 and isinstance(vals[1], ArrV) else [])
                 return self.call_func(FuncV(base.node, base.file, base.env, vals[0] if vals else None, base.name, base.cls), rest, node, ctx)
         self.side_effect_args(args, ctx, callee)

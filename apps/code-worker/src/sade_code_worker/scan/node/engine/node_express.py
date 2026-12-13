@@ -193,7 +193,7 @@ class ExpressBuilder:
         self.ix = adapter.ix
         self.ev = adapter.ev
         self.sc = adapter.schemas
-        self.ha = HandlerAnalyzer(self.ix, self.ev, self.sc)
+        self.ha = HandlerAnalyzer(self.ix, self.ev, self.sc, response_evidence=True)
         self.unresolved = []
         self.diagnostics = []
         self.mounted = set()

@@ -150,6 +150,8 @@ class NodeSchemas:
         self.prisma_files = {}
         self._parse_prisma()
         self.model_registry = None
+        self.mongoose_registry = None
+        self.mongoose_models = {}
         self.validated = {}         # (rel, class node id) -> {property: decorator names that may register class-validator metadata} | None
 
     # ---------- components ----------
@@ -1017,18 +1019,19 @@ class NodeSchemas:
 
     def library_of(self, v):
         if not isinstance(v, CallV): return None
+        callee = self.ev.deref(v.callee)
+        if isinstance(callee, ExtV) and callee.module == 'mongoose':
+            if callee.path in (('Schema',), ('default', 'Schema')): return 'mongoose-schema'
+            if not v.new and callee.path in (('model',), ('default', 'model')): return 'mongoose-model'
         root_node, root = self.root_ext(v.node, v.ctx)
         if isinstance(root, ExtV):
             mod = root.module
             if mod in VALIDATOR_LIBS: return VALIDATOR_LIBS[mod]
-            if mod == 'mongoose':
-                if v.new or re.search(r'\bSchema\s*\(', text(v.node, v.file.src)[:200]):
-                    if re.match(r'(new\s+)?(mongoose\.)?Schema\b', text(v.node, v.file.src)): return 'mongoose-schema'
-                if re.match(r'(mongoose\.)?model\s*[<(]', text(v.node, v.file.src)): return 'mongoose-model'
             if mod == 'global' and root.path and root.path[0] in ('z', 'Joi', 'yup'):
                 return {'z': 'zod', 'Joi': 'joi', 'yup': 'yup'}[root.path[0]]
         if isinstance(root, CallV) and root is not v:
-            return self.library_of(root)
+            library = self.library_of(root)
+            if library not in ('mongoose-model', 'mongoose-schema'): return library
         # code-worker: a namespace import member (import * as auth … auth.RequestCodeBody.pick({…}))
         if isinstance(root, ModuleV) and root_node is not None and root_node.parent is not None \
                 and root_node.parent.type == 'member_expression':
@@ -1500,7 +1503,7 @@ class NodeSchemas:
                 if d is not None and not isinstance(d, (dict, list)): s['default'] = d
                 if get('select') is False: s['writeOnly'] = True
                 ref = get('ref')
-                if isinstance(ref, str): s['x-sade-ref-model'] = ref
+                if isinstance(ref, str) and 'refPath' not in val.props: s['x-sade-ref-model'] = ref
                 m = get('match')
                 if 'match' in val.props:
                     mn = val.props['match']
@@ -1517,9 +1520,11 @@ class NodeSchemas:
         """mongoose.model('Name', schema) -> component."""
         args = v.args
         name = self.ev.ev(args[0], v.ctx) if args else None
-        cname = name.value if isinstance(name, Const) and isinstance(name.value, str) else 'Model'
+        if not isinstance(name, Const) or not isinstance(name.value, str): return unknown('mongoose-model-name')
+        cname = name.value
         key = ('mongoose', v.file.rel, v.node.id)
         comp = self.component_name(cname, key)
+        self.mongoose_models[comp] = v
         if comp in self.components: return self.ref(comp)
         if len(args) > 1:
             self.components[comp] = {'type': 'object'}
@@ -1538,6 +1543,35 @@ class NodeSchemas:
         reg = self.models().get(cname)
         if reg: return reg()
         return unknown('mongoose-model ' + cname)
+
+    def mongoose_ref_model(self, name, owner):
+        """Resolve populate refs only to a unique, actual Mongoose model declaration."""
+        if owner not in self.ix.files: return unknown('mongoose-populate-model-scope')
+        if self.mongoose_registry is None:
+            reg = {}
+            for f in self.ix.files.values():
+                stack = [f.root]
+                while stack:
+                    n = stack.pop()
+                    stack.extend(n.named_children)
+                    if n.type != 'call_expression': continue
+                    ctx = Ctx(f, {})
+                    callee = self.ev.deref(self.ev.ev(n.child_by_field_name('function'), ctx))
+                    if not isinstance(callee, ExtV) or callee.module != 'mongoose' or \
+                            callee.path not in (('model',), ('default', 'model')): continue
+                    v = self.ev.ev(n, ctx)
+                    if not isinstance(v, CallV) or len(v.args) < 2: continue
+                    model_name = self.ev.ev(v.args[0], v.ctx)
+                    if isinstance(model_name, Const) and isinstance(model_name.value, str):
+                        scope = (self.ix.package_of(f.rel), f.service, model_name.value)
+                        reg.setdefault(scope, []).append(v)
+            self.mongoose_registry = reg
+        scope = (self.ix.package_of(owner), self.ix.files[owner].service, name)
+        models = self.mongoose_registry.get(scope, [])
+        if len(models) != 1: return unknown('mongoose-populate-ref-model')
+        schema = self.mongoose_model_ref(models[0])
+        if self.deref(schema).get('type') != 'object': return unknown('mongoose-populate-ref-schema')
+        return schema
 
     # ---------- sequelize ----------
     def sequelize_attributes(self, obj, ctx, model_name, opts=None, evidence=None):
