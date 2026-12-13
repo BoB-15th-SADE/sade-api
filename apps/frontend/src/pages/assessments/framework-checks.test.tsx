@@ -6,30 +6,24 @@ import { server } from '../../test/setup';
 import type { FrameworkChecks } from '../../api/types';
 import { MOCK_AI_CONFIG, mockChats } from '../../mocks/ai';
 import mock from '../../mocks/backend/framework-checks.json';
-import { checkMessage, groupCheckMessage, renumber, shortNumber } from './check-copy';
+import { checkMessage, groupCheckMessage } from './check-copy';
 
 const data = mock as unknown as Omit<FrameworkChecks, 'run'>;
 const all = data.areas.flatMap(a => a.items.flatMap(i => i.checks));
-const shadow = all.find(c => c.id === '3.2.5-1')!;
-const shadowItem = data.areas.flatMap(a => a.items).find(i => i.id === '3.2.5')!;
-
-it('numbers the six areas 1 to 6 and keeps ISMS-P and legal numbers as they are', () => {
-  expect(shortNumber('3.2.5')).toBe('2.5');
-  expect(shortNumber('3.2.5 ①')).toBe('2.5 ①');
-  expect(renumber('근거: API 보안 관리 프레임워크 3.2.5 미등록 API 처리 ①\n- ISMS-P 3.2.1 개인정보 현황관리'))
-    .toBe('근거: API 보안 관리 프레임워크 2.5 미등록 API 처리 ①\n- ISMS-P 3.2.1 개인정보 현황관리');
-  expect(renumber('API 목록(3.2.3)에 표시하고, 안전성 기준 제6조 제3항')).toBe('API 목록(2.3)에 표시하고, 안전성 기준 제6조 제3항');
-});
+const shadow = all.find(c => c.id === '3.2.2-3')!;
+const shadowItem = data.areas.flatMap(a => a.items).find(i => i.id === '3.2.2')!;
+// The catalog lists the checks SADE decides apart from those that need company records; the shadow check is SADE's.
+const sadeGroup = () => screen.getByRole('region', { name: 'SADE가 점검하는 항목' });
 
 it('fills the framework copy text from one finding and lists every API in the group text', () => {
   const [first, second] = shadow.findings;
   const one = checkMessage(shadow.copy_template!, first!);
   expect(one).toContain(`[API 보안 조치 요청] ${first!.method} ${first!.path} (${first!.service})`);
   expect(one).toContain(first!.evidence);
-  expect(one).toContain('근거: API 보안 관리 프레임워크 2.5');
+  expect(one).toContain('근거: 기업 API 보안 관리 안내서 3.2.2 API 목록 관리 ③');
   expect(one).not.toMatch(/\{(method|path|service|evidence)\}/);
   const group = groupCheckMessage(shadow.copy_template!, shadow, shadow.findings);
-  expect(group.split('\n')[0]).toBe(`[API 보안 조치 요청] 2.5 ① 대상 API ${shadow.findings.length}건`);
+  expect(group.split('\n')[0]).toBe(`[API 보안 조치 요청] 3.2.2 ③ 대상 API ${shadow.findings.length}건`);
   expect(group).toContain(`  - ${second!.method} ${second!.path} (${second!.service}): ${second!.evidence}`);
 });
 
@@ -44,14 +38,14 @@ it('folds areas and items, and opens the failing ones when filtered', async () =
   expect(screen.queryByText(shadow.question)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '전체 점검 항목 접기' }));
   fireEvent.click(screen.getByRole('button', { name: '전체 점검 항목 보기' }));
-  expect(screen.getByRole('button', { name: /^2\. 목록 및 명세 관리/ })).toHaveAttribute('aria-expanded', 'true');
-  const item = screen.getByRole('button', { name: new RegExp('^2\\.5 ' + shadowItem.name.replace(/[()]/g, '\\$&')) });
+  expect(within(sadeGroup()).getByRole('button', { name: /^3\.2 목록 및 명세 관리/ })).toHaveAttribute('aria-expanded', 'true');
+  const item = within(sadeGroup()).getByRole('button', { name: new RegExp('^3\\.2\\.2 ' + shadowItem.name.replace(/[()]/g, '\\$&')) });
   expect(item).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByText(shadow.question)).not.toBeInTheDocument();
   fireEvent.click(within(card).getByRole('button', { name: /취약/ }));
   expect(await screen.findByText(shadow.question)).toBeInTheDocument();
   expect(screen.queryByText(all.find(c => c.status === 'manual')!.question)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /^2\. 목록 및 명세 관리/ }));
+  fireEvent.click(within(sadeGroup()).getByRole('button', { name: /^3\.2 목록 및 명세 관리/ }));
   expect(screen.queryByText(shadow.question)).not.toBeInTheDocument();
 });
 
@@ -101,20 +95,20 @@ it('asks the chat about a check only when the user clicks, and reopens the saved
   fireEvent.click(screen.getByRole('button', { name: '모두 펼치기' }));
   fireEvent.click(await screen.findByText(shadow.question));
   expect(posts).toEqual([]);
-  fireEvent.click(await screen.findByRole('button', { name: '점검 ' + shortNumber(shadow.id) + ' AI에게 묻기' }));
+  fireEvent.click(await screen.findByRole('button', { name: '점검 ' + shadow.id + ' AI에게 묻기' }));
   const dialog = await screen.findByRole('complementary', { name: 'SADE AI' });
-  expect(within(dialog).getByText('점검 ' + shortNumber(shadow.id) + '에 대한 질문')).toBeInTheDocument();
+  expect(within(dialog).getByText('점검 ' + shadow.id + '에 대한 질문')).toBeInTheDocument();
   const question = within(dialog).getByRole('textbox', { name: '이 분석에 관해 질문하기' });
-  expect((question as HTMLTextAreaElement).value).toContain(shortNumber(shadow.id));
+  expect((question as HTMLTextAreaElement).value).toContain(shadow.id);
   expect(posts).toEqual([]);
   await waitFor(() => expect(within(dialog).getByRole('button', { name: '질문 보내기' })).toBeEnabled());
   fireEvent.click(within(dialog).getByRole('button', { name: '질문 보내기' }));
-  expect(await within(dialog).findByText('점검 ' + shortNumber(shadow.id) + '은 대상 API 일부가 기준을 채우지 못했습니다.')).toBeVisible();
-  expect(posts[0]).toMatchObject({ check_id: shortNumber(shadow.id), provider: 'gemini' });
+  expect(await within(dialog).findByText('점검 ' + shadow.id + '은 대상 API 일부가 기준을 채우지 못했습니다.')).toBeVisible();
+  expect(posts[0]).toMatchObject({ check_id: shadow.id, provider: 'gemini' });
   fireEvent.click(within(dialog).getByRole('button', { name: '닫기' }));
   fireEvent.click(await screen.findByRole('button', { name: '이전 대화 (1)' }));
   const reopened = await screen.findByRole('complementary', { name: 'SADE AI' });
-  expect(await within(reopened).findByText('점검 ' + shortNumber(shadow.id) + '은 대상 API 일부가 기준을 채우지 못했습니다.')).toBeVisible();
+  expect(await within(reopened).findByText('점검 ' + shadow.id + '은 대상 API 일부가 기준을 채우지 못했습니다.')).toBeVisible();
 }, 20_000);
 
 it('draws the impact of one API in Flows, with a summary of where each step comes from', async () => {

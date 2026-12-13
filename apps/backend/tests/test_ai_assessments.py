@@ -23,9 +23,9 @@ def test_free_only_blocks_every_other_provider_and_model(monkeypatch):
         with pytest.raises(providers.ProviderError,match='free_only'): providers.enforce_cost(provider,model)
 
 def test_framework_and_document_redaction():
-    assert len(service.FRAMEWORK['controls'])==41
-    assert len({c['id'] for c in service.FRAMEWORK['controls']})==41
-    assert all(c['url'].startswith('https://wikidocs.net/') and c['content'] for c in service.FRAMEWORK['controls'])
+    assert len(service.FRAMEWORK['controls'])==25
+    assert len({c['id'] for c in service.FRAMEWORK['controls']})==25
+    assert all(c['url']=='#'+c['id'] and c['content'] for c in service.FRAMEWORK['controls'])
     assert 'keep-secret' not in service.clean('password=keep-secret\nAPI_KEY=keep-secret\nBearer keep-secret')
 
 def test_serving_schema_stays_small_but_received_output_is_still_bounded():
@@ -65,19 +65,19 @@ def ai_fixture(conn,client,monkeypatch):
 
 def test_chat_is_saved_continued_listed_by_check_and_deleted(conn,client,ai_fixture):
     run,seen=ai_fixture
-    first=client.post('/api/v1/ai/chat',json={'run_id':run,'question':'4.1-1 왜 문제야? password=keep-secret','check_id':'4.1-1'})
+    first=client.post('/api/v1/ai/chat',json={'run_id':run,'question':'3.4.1-1 왜 문제야? password=keep-secret','check_id':'3.4.1-1'})
     assert first.status_code==200,first.text
     chat_id=first.json()['chat_id']
     assert first.json()['provider']=='gemini' and first.json()['api_links']
-    assert seen[0]['asked_about_check']=='4.1-1' and seen[0]['framework']['shown_checks'][0]['id']=='4.1-1'
+    assert seen[0]['asked_about_check']=='3.4.1-1' and seen[0]['framework']['shown_checks'][0]['id']=='3.4.1-1'
     second=client.post('/api/v1/ai/chat',json={'run_id':run,'question':'어떻게 고쳐?','chat_id':chat_id})
     assert second.json()['chat_id']==chat_id
     assert seen[1]['previous_turns'][0]['answer']=='GET /ai-test/public 을 먼저 보세요.'
     detail=client.get(f'/api/v1/ai/chats/{chat_id}').json()
-    assert [t['question'] for t in detail['items']]==['4.1-1 왜 문제야? password=[제거]','어떻게 고쳐?']
+    assert [t['question'] for t in detail['items']]==['3.4.1-1 왜 문제야? password=[제거]','어떻게 고쳐?']
     assert detail['items'][0]['api_links'][0]['start']==4
-    assert [c['id'] for c in client.get('/api/v1/ai/chats',params={'run_id':run,'check_id':'4.1-1'}).json()['items']]==[chat_id]
-    assert client.get('/api/v1/ai/chats',params={'run_id':run,'check_id':'2.1-1'}).json()['items']==[]
+    assert [c['id'] for c in client.get('/api/v1/ai/chats',params={'run_id':run,'check_id':'3.4.1-1'}).json()['items']]==[chat_id]
+    assert client.get('/api/v1/ai/chats',params={'run_id':run,'check_id':'3.2.1-1'}).json()['items']==[]
     assert client.delete(f'/api/v1/ai/chats/{chat_id}').status_code==204
     assert client.get(f'/api/v1/ai/chats/{chat_id}').status_code==404
 

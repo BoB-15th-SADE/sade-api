@@ -83,31 +83,28 @@ def test_chat_rejects_blank_questions():
         m.AssessmentChatInput(run_id="run-1", question="  ")
 
 
-def test_chat_sends_the_whole_framework_outline_in_dashboard_numbers(monkeypatch, no_run_evidence):
+def test_chat_sends_the_whole_framework_outline_in_guide_numbers(monkeypatch, no_run_evidence):
     raw = api("user-service", "GET", "/addresses/{id}", sources="log", status="shadow")
     record = ApiDetail.model_validate({**raw, "api_ref": api_ref.encode(raw["sade.api_key"])})
     monkeypatch.setattr(framework_checks, "load_apis", lambda conn, run_id: [record])
     monkeypatch.setattr(ai_assessments, "context", lambda conn: {"business_context": "주문 서비스", "infrastructure_md": ""})
-    body = m.AssessmentChatInput(run_id="run-1", question="프레임워크 4.3과 4.1.1에 대해 설명해줘")
+    body = m.AssessmentChatInput(run_id="run-1", question="안내서 3.4.3과 3.4.1-1에 대해 설명해줘")
     payload, _ = ai_chat._context_payload(object(), "run-1", body, [])
     assert payload["company"] == {"business_context": "주문 서비스", "infrastructure_md": None}
     framework = payload["framework"]
-    # Every area and item, numbered as on screen (3.4 shows as 4), with the totals stated.
-    assert framework["totals"] == {"areas": 6, "items": 41, "checks": 103}
-    assert [area["area"] for area in framework["outline"]] == ["1", "2", "3", "4", "5", "6"]
-    assert sum(len(area["items"]) for area in framework["outline"]) == 41
-    assert all(not item["item"].startswith("3.") or area["area"] == "3"
-               for area in framework["outline"] for item in area["items"])
-    # The checks the question names come first, in dashboard numbers.
+    # Every area and item, numbered as in the guide, with the totals stated.
+    assert framework["totals"] == {"areas": 6, "items": 25, "checks": 89}
+    assert [area["area"] for area in framework["outline"]] == ["3.1", "3.2", "3.3", "3.4", "3.5", "3.6"]
+    assert sum(len(area["items"]) for area in framework["outline"]) == 25
+    # The checks the question names come first.
     shown = [check["id"] for check in framework["shown_checks"]]
-    assert shown[0] == "4.1-1"
-    assert any(check_id.startswith("4.3-") for check_id in shown)
-    assert all(not check_id.startswith("3.") or check_id.split(".")[0] == "3" for check_id in shown)
+    assert shown[0] == "3.4.1-1"
+    assert any(check_id.startswith("3.4.3-") for check_id in shown)
 
 
 def test_asked_numbers_reads_items_and_checks():
-    assert ai_chat._asked_numbers("4.3 그리고 4.1.1, 2.5-2") == {"4.3", "4.1", "4.1-1", "2.5", "2.5-2"}
-    assert ai_chat._asked_numbers("버전 10.24.3, 확률 0.5") == {"0.5"}
+    assert ai_chat._asked_numbers("3.4.3 그리고 4.1, 3.2.2-3") == {"3.4.3", "3.4.1", "3.2.2", "3.2.2-3"}
+    assert ai_chat._asked_numbers("버전 10.24.3, 확률 0.5") == set()
 
 
 def test_the_api_on_screen_goes_with_its_fields_and_call_relations(monkeypatch, no_run_evidence):

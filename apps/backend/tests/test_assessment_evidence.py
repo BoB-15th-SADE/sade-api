@@ -9,8 +9,8 @@ from sade_backend.services import ai_providers
 ROOT = "/api/v1/assessment-evidence"
 TOKEN = "reviewer-test-token-1234567890-123456"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
-POLICY = "3.1.4-1"
-RECORD = "3.1.4-2"
+POLICY = "3.1.3-1"
+RECORD = "3.1.3-2"
 
 
 @pytest.fixture

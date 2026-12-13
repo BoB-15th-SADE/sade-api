@@ -2669,6 +2669,11 @@ export interface components {
       action_details: string[];
       /** Applies To */
       applies_to: string;
+      /**
+       * Decided By
+       * @enum {string}
+       */
+      decided_by: "sade" | "company";
       /** Copy Template */
       copy_template: string | null;
       counts: components["schemas"]["CheckCounts"] | null;

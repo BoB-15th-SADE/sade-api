@@ -11,7 +11,7 @@ it('lets a reviewer upload a document, approve a page for AI, link it, and save 
     id: 'doc-1', filename: 'example.pdf', kind: 'procedure', scope: 'Company', version: '', period: '',
     uploader: 'reviewer', uploaded_at: '2026-11-25T00:00:00Z',
   };
-  const suggestion = { check_id: '3.1.4-1', page: 1, quote: 'Extracted text', note: 'Relevant excerpt' };
+  const suggestion = { check_id: '3.1.3-1', page: 1, quote: 'Extracted text', note: 'Relevant excerpt' };
   const link = { id: 'link-1', document_id: document.id, ...suggestion, linked_by: 'reviewer', linked_at: document.uploaded_at };
   const state = { documents: [] as unknown[], links: [] as unknown[], reviews: [] as unknown[] };
   let modelCalls = 0;
@@ -46,7 +46,7 @@ it('lets a reviewer upload a document, approve a page for AI, link it, and save 
       state.links.push(link);
       return HttpResponse.json(link, { status: 201 });
     }),
-    http.post(root + '/reviews/3.1.4-1', async ({ request }) => {
+    http.post(root + '/reviews/3.1.3-1', async ({ request }) => {
       const body = await request.json() as Record<string, unknown>;
       expect(body).toEqual({ status: 'satisfied', reason: 'Approved', link_ids: ['link-1'], base_version: 0 });
       const review = { ...body, check_id: suggestion.check_id, reviewer: 'reviewer', reviewed_at: document.uploaded_at, version: 1 };
