@@ -90,8 +90,7 @@ def test_security_switches_read_the_same_in_java_and_kotlin(case, http, build):
 
 
 @STACKS
-def test_issue_116_java_block_lambda_disable_is_not_read_yet(http, build):
-    # Issue #116: a Java block lambda, formLogin((f) -> { f.disable(); }), still counts as form login on (a known
-    # false positive left for that issue). When #116 is fixed this test should expect set() for the form login.
+def test_issue_116_java_block_lambda_disable_is_read(http, build):
+    # Issue #116: a Java block lambda, formLogin((f) -> { f.disable(); }), turns form login off like the other forms.
     java = _security("java", build, http, ".formLogin((f) -> { f.disable(); }).logout(l -> l.disable())")
-    assert java == {("GET", "/login"), ("POST", "/login")}
+    assert java == set()

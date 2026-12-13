@@ -162,6 +162,9 @@
           // requires: {file, line, artifact} 다른 라이브러리가 빌드에 있어야 실행 중에 등록되는 Actuator 엔드포인트
           //   (prometheus -> micrometer-registry-prometheus 등)의 그 빌드 줄. 설정(include)에 이름만 있고 그 라이브러리가
           //   없으면 API로 올리지 않고 ACTUATOR_ENDPOINT_NOT_REGISTERED 이슈로 남긴다(설정의 선언 ≠ 실행 중 등록)
+          // spring-security: csrf "disabled"는 CSRF를 끈 서블릿 체인의 로그아웃 필터가 받는 GET /logout이다.
+          //   uncertain "<string>"은 보안 설정을 읽지 못해 Spring Boot 기본 체인으로 가정했다는 표시다
+          //   (SECURITY_CHAIN_UNREAD 이슈와 함께 남긴다)
         }
         // library-generated API의 code.file·line은 그 라이브러리를 넣은 빌드 파일 줄이다.
         // functional-route: code.file·line은 RouterFunction의 라우트 줄, handler {file, line, name}, conditions(선택).
