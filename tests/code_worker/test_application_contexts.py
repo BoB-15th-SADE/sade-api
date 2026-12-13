@@ -116,6 +116,53 @@ def test_pre_gradle_7_compile_dependency_registers_shared_controller():
         "admin-service", "web-service"}
 
 
+def _nested_settings_files():
+    # The root build includes every module, and each module also has a settings.gradle naming only itself so it
+    # can be built alone. Building from the root ignores those nested files.
+    return {
+        "settings.gradle": "rootProject.name = 'shop'\ninclude 'app'\ninclude 'orders-api', 'orders-core'\n",
+        "app/settings.gradle": "rootProject.name = 'app'\n",
+        "orders-api/settings.gradle": "rootProject.name = 'orders-api'\n",
+        "orders-core/settings.gradle.kts": 'rootProject.name = "orders-core"\n',
+        "app/build.gradle": "dependencies {\n    compile project(':orders-api')\n}\n",
+        "orders-api/build.gradle": "dependencies { implementation project(':orders-core') }\n",
+        "orders-core/build.gradle": "",
+        "app/src/main/java/x/app/Application.java": '''package x.app;
+            @SpringBootApplication(scanBasePackages = "x")
+            class Application { public static void main(String[] args) { SpringApplication.run(Application.class, args); } }''',
+        "orders-api/src/main/java/x/orders/OrdersController.java": '''package x.orders;
+            @RestController @RequestMapping("/orders")
+            class OrdersController { @GetMapping("/{id}") String get(@PathVariable String id) { return id; } }''',
+    }
+
+
+def test_module_settings_naming_only_itself_stays_in_the_including_root_build():
+    files = _nested_settings_files()
+    runtime = gradle_runtime_modules(files)
+    assert runtime["app"] == {"app", "orders-api", "orders-core"}
+    assert runtime["orders-api"] == {"orders-api", "orders-core"}
+    inventory = _scan(files)["code_inventory.json"]
+    assert {(api["method"], api["path"]) for api in inventory["apis"]} == {("GET", "/orders/{id}")}
+    assert not any(issue["code"] == "CONTROLLER_NOT_IN_APPLICATION" for issue in inventory["scan"]["issues"])
+
+
+def test_separate_gradle_builds_keep_their_own_settings():
+    files = {
+        "settings.gradle": "include 'app', 'shared'\nincludeBuild 'plugin'\n",
+        "app/build.gradle": "dependencies { implementation project(':shared') }\n",
+        # composite build: plugin is not a project of the root build, so ':shared' is its own module
+        "plugin/settings.gradle": "include 'core', 'shared'\n",
+        "plugin/core/build.gradle": "dependencies { implementation project(':shared') }\n",
+        # a folder with its own settings that the root build does not include is an independent build
+        "tools/settings.gradle": "rootProject.name = 'tools'\n",
+        "tools/build.gradle": "dependencies { implementation project(':shared') }\n",
+    }
+    runtime = gradle_runtime_modules(files)
+    assert runtime["app"] == {"app", "shared"}
+    assert runtime["plugin/core"] == {"plugin/core", "plugin/shared"}
+    assert runtime["tools"] == {"tools"}
+
+
 def test_controller_outside_every_application_is_reported():
     artifacts = _scan(_files(admin_scan='"x.admin"', web_scan='"x.web"'))
     assert artifacts["code_inventory.json"]["apis"] == []
