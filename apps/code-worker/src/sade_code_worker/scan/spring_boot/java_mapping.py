@@ -80,7 +80,11 @@ class JavaSymbols:
                             self.kotlin_expressions.setdefault(key, {})[clazz.module] = (value, clazz)
                 continue
             body = clazz.node.child_by_field_name("body") if clazz.node else None
-            for field_node in body.named_children if body else []:
+            members = body.named_children if body else []
+            if body is not None and body.type == "enum_body":      # an enum's fields follow its constants
+                members = [item for part in members if part.type == "enum_body_declarations"
+                           for item in part.named_children]
+            for field_node in members:
                 if field_node.type == "field_declaration":
                     modifiers = next(iter(_children(field_node, "modifiers")), None)
                     if not {"static", "final"} <= ({child.type for child in modifiers.children} if modifiers else set()):

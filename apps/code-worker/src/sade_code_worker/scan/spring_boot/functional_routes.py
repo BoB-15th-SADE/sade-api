@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from tree_sitter import Node
 
 from .java_mapping import JavaClass, JavaMethod, JavaSymbols, _join_path, _resolve_class, _text, _walk
+from .route_mounts import apply_mounts, find_mounts
 
 _VERBS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 _CONDITIONS = ("accept", "contentType", "headers", "queryParam", "param", "pathExtension", "all", "attribute")
@@ -37,6 +38,8 @@ class FunctionalRoute:
     handler: tuple[JavaClass, JavaMethod]   # the handler method, or the lambda wrapped as a method
     conditions: list[str] = field(default_factory=list)
     loops: list[dict] = field(default_factory=list)   # Kotlin DSL loops the route is registered in, outermost first
+    via: str = ""                # the method of the owner the route is read from (Java): where a mount finds it
+    mount: dict | None = None    # the prefix project code mounts this method's routes under (route_mounts.py)
 
 
 @dataclass
@@ -332,6 +335,10 @@ class _Reader:
 
 def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[FunctionalRoute], list[tuple[JavaClass, int, str]]]:
     routes, problems = [], []
+    mounts = find_mounts(classes)
+    # a class that mounts the routers of other beans, and the methods that build it, return routes read elsewhere
+    mounting = {mount.owner.name for mount in mounts}
+    mount_sites = {(mount.owner.file, mount.line) for mount in mounts}     # read by route_mounts, not here
     for owner in classes.values():
         if owner.language == "kotlin":
             try:
@@ -364,6 +371,8 @@ def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[Funct
                         reader.router(node, state)
                         if [call[:2] for call in calls] == [("route", [])] and node.parent.type == "variable_declarator":
                             reader.builder_variable(_text(node.parent.child_by_field_name("name"), owner.source), body, state)
+                for route in reader.routes:
+                    route.via = method.name
                 readers.append((method, reader))
         # a helper another router method nests (`nest(path("/a"), helper())`) is read there, under that nest
         followed = {name for _, reader in readers for name in reader.followed}
@@ -371,13 +380,16 @@ def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[Funct
             if method.name in followed and not method.params and not any(name == "Bean" for name, _, _ in method.annotations):
                 continue
             routes.extend(reader.routes)
-            problems.extend((owner, line, reason) for line, reason in reader.problems)
-            if not reader.routes and not reader.problems and _returns_router(method, owner.source):
+            problems.extend((owner, line, reason) for line, reason in reader.problems
+                            if (owner.file, line) not in mount_sites)
+            if not reader.routes and not reader.problems and _returns_router(method, owner.source) and owner.name not in mounting and \
+                    not any(f"new {name}(" in _text(method.node, owner.source) for name in mounting):
                 # a RouterFunction method whose routes the reader does not see: say so, an empty result is not "no API"
                 problems.append((owner, method.node.start_point.row + 1,
                                  f"RouterFunction returned by {owner.name}.{method.name}() has no route call the reader "
                                  "recognises; its routes are not read statically"))
-    return routes, problems
+    routes, unresolved = apply_mounts(routes, classes, constants, mounts)
+    return routes, problems + unresolved
 
 
 def _returns_router(method: JavaMethod, source: bytes) -> bool:
