@@ -36,6 +36,12 @@ def _walk(node: Node):
         yield from _walk(child)
 
 
+def _bound(expression: str, bindings: dict[str, str]) -> str | None:
+    """The bound text for `year`, `year.name` or `year.lowercase()` when `year` is a bound name, else None."""
+    head = re.match(r"\s*([A-Za-z_]\w*)\s*(?:$|[.?!])", expression)
+    return bindings.get(head[1]) if head else None
+
+
 def _literal_strings(raw: str) -> list[str]:
     return re.findall(r'"((?:\\.|[^"\\])*)"', raw)
 
@@ -143,7 +149,10 @@ class JavaSymbols:
         return self.value(initializer, declaring_class.source, declaring_class, active | {matches[0]})
 
     def kotlin_value(self, node: Node, source: bytes, owner: "JavaClass",
-                     active: frozenset[tuple[str, str]] = frozenset()) -> str | None:
+                     active: frozenset[tuple[str, str]] = frozenset(),
+                     bindings: dict[str, str] | None = None) -> str | None:
+        """A Kotlin constant string. `bindings` stands in for local names (a router DSL loop variable -> "{year}"):
+        `$year`, `${year.name}` and `year` written in the expression take the bound text."""
         written = _text(node, source)
         if node.type in {"string_literal", "multiline_string_literal"}:
             multiline = node.type == "multiline_string_literal"
@@ -158,6 +167,8 @@ class JavaSymbols:
                 name = match.group(1) or match.group(2)
                 if name is not None and name.strip() == "'$'":
                     pieces.append("$")           # ${'$'}: a dollar sign in a raw string
+                elif name is not None and bindings and (bound := _bound(name, bindings)) is not None:
+                    pieces.append(bound)
                 elif name is not None:
                     resolved = self._kotlin_constant(name, owner, active)
                     if resolved is None:
@@ -173,11 +184,13 @@ class JavaSymbols:
             except ValueError:
                 return None
         if node.type == "binary_expression" and _text(node.child_by_field_name("operator"), source) == "+":
-            operands = [self.kotlin_value(part, source, owner, active) for part in node.named_children]
+            operands = [self.kotlin_value(part, source, owner, active, bindings) for part in node.named_children]
             return "".join(operands) if len(operands) == 2 and None not in operands else None
         if node.type == "parenthesized_expression" and node.named_children:
-            return self.kotlin_value(node.named_children[0], source, owner, active)
+            return self.kotlin_value(node.named_children[0], source, owner, active, bindings)
         if node.type in {"identifier", "navigation_expression"} and re.fullmatch(r"\w+(?:\.\w+)*", written):
+            if bindings and (bound := _bound(written, bindings)) is not None:
+                return bound
             return self._kotlin_constant(written, owner, active)
         return None
 

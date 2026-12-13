@@ -385,8 +385,9 @@ class Routes {
     assert unresolved(found) == []
 
 
-def test_f_routes_in_a_loop_are_reported_not_dropped():
-    # the path is made from the loop value: Java's for loop over builder.GET("/" + name, ..) is not read either
+def test_f_routes_in_a_loop_are_read_as_a_template():
+    # the path is made from the loop value: read once with the loop variable as a path variable (see L below).
+    # Java's for loop over builder.GET("/" + name, ..) is still reported, not read.
     found = kotlin("""
 class Routes(private val handler: Handler) {
     fun routes() = coRouter {
@@ -395,10 +396,8 @@ class Routes(private val handler: Handler) {
     }
 }
 """)
-    assert routes(found) == set()
-    details = unresolved(found)
-    assert any("forEach" in detail for detail in details)
-    assert not any("info" in detail for detail in details)
+    assert routes(found) == {("GET", "/{name}")}
+    assert unresolved(found) == []
 
 
 # other DSL forms read along the way ---------------------------------------------------------------------------------
@@ -443,3 +442,88 @@ class Routes(private val handler: Handler) {
 }
 """)
     assert routes(found) == {("GET", "/outer/inner")}
+
+
+# L. routes registered in a loop -------------------------------------------------------------------------------------
+# One route per iteration at runtime (/2019, /2020, ..): read once as a template, the loop variable a path variable.
+
+def loops(inventory):
+    return {(api["method"], api["path"]): [(item["variable"], item["over"]) for item in
+                                           api["code"]["registration"].get("loops", [])] for api in inventory["apis"]}
+
+
+def test_l_range_foreach_routes_are_one_template_with_the_loop_variable():
+    found = kotlin("""
+@Configuration
+class Routes(private val handler: Handler) {
+    @Bean fun routes() = coRouter {
+        GET("/events", handler::list)
+        "/api".nest {
+            (2019..LAST_EVENT.toInt()).forEach { year ->
+                GET("/$year", handler::list)
+                GET("/$year/talks/{id}") { handler.read(it) }
+            }
+        }
+    }
+    companion object { const val LAST_EVENT = "2024" }
+}
+""")
+    assert routes(found) == {("GET", "/events"), ("GET", "/api/{year}"), ("GET", "/api/{year}/talks/{id}")}
+    found_loops = loops(found)
+    assert found_loops[("GET", "/events")] == []
+    assert found_loops[("GET", "/api/{year}")] == [("year", "(2019..LAST_EVENT.toInt())")]
+    assert found_loops[("GET", "/api/{year}/talks/{id}")] == [("year", "(2019..LAST_EVENT.toInt())")]
+    api = next(item for item in found["apis"] if item["path"] == "/api/{year}")
+    assert api["code"]["registration"]["loops"][0]["line"] == api["code"]["line"] - 1
+    assert unresolved(found) == []
+
+
+def test_l_for_statements_and_template_calls_on_the_loop_variable():
+    found = kotlin("""
+class Routes(private val handler: Handler) {
+    fun routes() = coRouter {
+        for (edition in 1..3) {
+            GET("/editions/$edition", handler::list)
+        }
+        for (region in listOf("EU", "US")) POST("/shop/${region.lowercase()}/orders", handler::read)
+    }
+}
+""")
+    assert routes(found) == {("GET", "/editions/{edition}"), ("POST", "/shop/{region}/orders")}
+    assert loops(found)[("POST", "/shop/{region}/orders")] == [("region", 'listOf("EU", "US")')]
+    assert unresolved(found) == []
+
+
+def test_l_enum_values_and_implicit_it_and_nested_loops_and_nest_inside_a_loop():
+    found = kotlin("""
+enum class Track { WEB, DATA }
+class Routes(private val handler: Handler) {
+    fun routes() = coRouter {
+        Track.values().forEach { GET("/tracks/${it.name}", handler::list) }
+        (2019..2024).forEach { year ->
+            "/$year".nest {
+                GET("/agenda", handler::list)
+                Track.entries.map { it.name }.onEach { track -> GET("/$track/talks", handler::read) }
+            }
+        }
+    }
+}
+""")
+    assert routes(found) == {("GET", "/tracks/{it}"), ("GET", "/{year}/agenda"), ("GET", "/{year}/{track}/talks")}
+    assert [name for name, _ in loops(found)[("GET", "/{year}/{track}/talks")]] == ["year", "track"]
+    assert unresolved(found) == []
+
+
+def test_l_loop_shapes_that_are_not_read_are_still_reported():
+    found = kotlin("""
+class Routes(private val handler: Handler) {
+    fun routes() = coRouter {
+        listOf("a", "b").forEachIndexed { index, name -> GET("/$name/$index", handler::list) }
+        (1..3).forEach { page -> GET("/pages/${page + 1}", handler::list) }
+    }
+}
+""")
+    assert routes(found) == set()
+    details = unresolved(found)
+    assert any("call forEachIndexed is not read statically" in detail for detail in details)
+    assert any("GET path is not a constant" in detail for detail in details)

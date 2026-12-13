@@ -24,6 +24,7 @@ class FunctionalRoute:
     line: int
     handler: tuple[JavaClass, JavaMethod]   # the handler method, or the lambda wrapped as a method
     conditions: list[str] = field(default_factory=list)
+    loops: list[dict] = field(default_factory=list)   # Kotlin DSL loops the route is registered in, outermost first
 
 
 @dataclass
@@ -34,6 +35,7 @@ class _State:
     conditions: list[str]
     variables: dict[str, str]
     documented: bool = False     # springdoc's SpringdocRouteBuilder: every builder call ends with an operation consumer
+    loops: tuple[dict, ...] = ()  # Kotlin DSL loops around the route: {variable, over, line}; the variable is a path variable
 
 
 def _args(call: Node) -> list[Node]:
@@ -80,7 +82,7 @@ def _nested(state: _State, alternative) -> _State:
     path, methods, conditions = alternative
     allowed = methods if state.methods is None else [item for item in state.methods if methods is None or item in methods]
     return _State(state.owner, _join_path(state.prefix, path) if path else state.prefix, allowed,
-                  state.conditions + conditions, state.variables, state.documented)
+                  state.conditions + conditions, state.variables, state.documented, state.loops)
 
 
 class _Reader:
@@ -373,27 +375,29 @@ def _kotlin_routes(owner: JavaClass, classes: dict,
                     return True
         return False
 
-    def path_value(node):
-        return constants.kotlin_value(node, source, owner)
+    def path_value(node, state=None):
+        # a loop variable in the path ("/$year") stays a path variable ({year}): one route template for the loop
+        bindings = {item["variable"]: "{" + item["variable"] + "}" for item in state.loops} if state else None
+        return constants.kotlin_value(node, source, owner, bindings=bindings or None)
 
-    def predicate(node):
+    def predicate(node, state=None):
         """A DSL RequestPredicate -> [(path or None, methods or None, conditions)]; None when not statically known."""
         if node.type == "parenthesized_expression" and node.named_children:
-            return predicate(node.named_children[0])
+            return predicate(node.named_children[0], state)
         if node.type == "infix_expression" and len(node.named_children) == 3:
             left, operator, right = node.named_children
             if written(operator) not in ("and", "or"):
                 return None
-            first, second = predicate(left), predicate(right)
+            first, second = predicate(left, state), predicate(right, state)
             return None if first is None or second is None else _combine(first, second, written(operator))
         if node.type == "call_expression" and node.named_children and child(node, "annotated_lambda") is None:
             name = written(node.named_children[0])
             args = arguments(node)
             if name in _VERBS and len(args) == 1:
-                path = path_value(args[0])
+                path = path_value(args[0], state)
                 return [(path, [name], [])] if path is not None else None
             if name == "path" and len(args) == 1:
-                path = path_value(args[0])
+                path = path_value(args[0], state)
                 return [(path, None, [])] if path is not None else None
             if name == "method" and args:
                 methods = re.findall(r"HttpMethod\.([A-Z]+)", " ".join(written(item) for item in args))
@@ -401,7 +405,7 @@ def _kotlin_routes(owner: JavaClass, classes: dict,
             if name in _CONDITIONS:
                 return [(None, None, [written(node, 160)])]
             return None
-        path = path_value(node)                 # "/api" and accept(..): a string is a path predicate
+        path = path_value(node, state)          # "/api" and accept(..): a string is a path predicate
         return [(path, None, [])] if path is not None else None
 
     def handler(node, state):
@@ -456,7 +460,8 @@ def _kotlin_routes(owner: JavaClass, classes: dict,
                 if (method, full) in added:     # (GET("") or GET("/")): one route
                     continue
                 added.add((method, full))
-                routes.append(FunctionalRoute(owner, method, full, line, found, [*state.conditions, *conditions]))
+                routes.append(FunctionalRoute(owner, method, full, line, found, [*state.conditions, *conditions],
+                                              list(state.loops)))
 
     def verb_route(name, args, trailing, state, line):
         handler_node = trailing if trailing is not None else (args[-1] if args else None)
@@ -470,12 +475,12 @@ def _kotlin_routes(owner: JavaClass, classes: dict,
         if len(matchers) > 2:
             problems.append((line, f"Kotlin {name} route arguments are not read statically"))
             return
-        alternatives = predicate(matchers[0])
+        alternatives = predicate(matchers[0], state)
         if alternatives is None:
             problems.append((line, f"Kotlin {name} path is not a constant"))
             return
         if len(matchers) == 2:              # GET(path, predicate, handler)
-            extra = predicate(matchers[1])
+            extra = predicate(matchers[1], state)
             alternatives = (_combine(alternatives, extra, "and") if extra is not None else
                             [(path, methods, [*conditions, written(matchers[1], 160)])
                              for path, methods, conditions in alternatives])
@@ -487,6 +492,30 @@ def _kotlin_routes(owner: JavaClass, classes: dict,
     def route_body(lam, state):
         for statement in statements(lam):
             route_statement(statement, state)
+
+    def loop_names(declaration):
+        """`year` / `(id, name)` of a for statement or lambda parameter list -> its names; None for other shapes."""
+        if declaration is None:
+            return ["it"]                       # forEach { GET("/$it") .. }: the implicit parameter
+        if declaration.type == "lambda_parameters":
+            parts = declaration.named_children
+            return loop_names(parts[0]) if len(parts) == 1 else None
+        if declaration.type == "variable_declaration":
+            name = child(declaration, "identifier")
+            return [written(name)] if name is not None else None
+        if declaration.type == "multi_variable_declaration":
+            names = [loop_names(item) for item in declaration.named_children if item.type == "variable_declaration"]
+            return [name for item in names for name in item] if names and None not in names else None
+        return None
+
+    def loop_body(statement, names, over, body, state):
+        """Routes registered in a loop: read once, the loop variable kept as a path variable ("/$year" -> /{year})."""
+        loops = [{"variable": name, "over": written(over, 160), "line": statement.start_point.row + 1} for name in names]
+        loop_state = replace(state, loops=(*state.loops, *loops))
+        if body.type == "annotated_lambda":
+            return route_body(body, loop_state)
+        for item in (statements(body) if body.type in ("block", "control_structure_body") else [body]):
+            route_statement(item, loop_state)
 
     def route_statement(statement, state):
         line = statement.start_point.row + 1
@@ -514,6 +543,12 @@ def _kotlin_routes(owner: JavaClass, classes: dict,
                 for item in (statements(body) if body.type in ("block", "control_structure_body") else [body]):
                     route_statement(item, branch_state)
             return
+        if statement.type == "for_statement":
+            # for (year in 2012..2024) { GET("/$year") { .. } }
+            parts = [item for item in statement.named_children if "comment" not in item.type]
+            names = loop_names(parts[0]) if len(parts) == 3 else None
+            if names is not None:
+                return loop_body(statement, names, parts[1], parts[2], state)
         if statement.type != "call_expression" or not statement.named_children:
             if adds_routes(statement):
                 problems.append((line, f"Kotlin router DSL statement `{written(statement, 80)}` is not read statically"))
@@ -527,9 +562,16 @@ def _kotlin_routes(owner: JavaClass, classes: dict,
                 return
         args = arguments(argument_call)
         name = written(callee).rsplit(".", 1)[-1] if callee.type in ("identifier", "navigation_expression") else None
+        if name in ("forEach", "onEach") and callee.type == "navigation_expression" and trailing is not None and \
+                argument_call is statement and callee.named_children:
+            # (2012..2024).forEach { year -> GET("/$year") { .. } }, Kind.values().forEach { GET("/${it.name}") .. }
+            lam = child(trailing, "lambda_literal")
+            names = loop_names(child(lam, "lambda_parameters") if lam is not None else None)
+            if names is not None:
+                return loop_body(statement, names, callee.named_children[0], trailing, state)
         if name == "nest" and trailing is not None:
             receiver = callee.named_children[0] if callee.type == "navigation_expression" else (args[0] if args else None)
-            alternatives = predicate(receiver) if receiver is not None else None
+            alternatives = predicate(receiver, state) if receiver is not None else None
             if alternatives is None:
                 problems.append((line, f"Kotlin nest path or predicate `{written(receiver, 80) if receiver else ''}` "
                                        "is not known"))
@@ -542,7 +584,7 @@ def _kotlin_routes(owner: JavaClass, classes: dict,
         if name is None or argument_call is not statement and name in (*_CONDITIONS, "path", "method"):
             # (GET("/a") or GET("/b")) { .. }, "/p" { .. }, accept(X) { .. }: a request predicate invoked with a handler
             matcher = callee if argument_call is statement else argument_call
-            alternatives = predicate(matcher)
+            alternatives = predicate(matcher, state)
             handler_node = trailing if trailing is not None else (args[0] if len(args) == 1 else None)
             if alternatives is None:
                 problems.append((line, f"Kotlin route predicate `{written(matcher, 80)}` is not read statically"))

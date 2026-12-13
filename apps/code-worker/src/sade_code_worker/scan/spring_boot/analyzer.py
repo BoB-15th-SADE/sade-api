@@ -1702,7 +1702,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
             (route.handler[0], route.handler[1], route.handler[0], route.handler[1], route.method, route.path,
              None, None, []))
         route_sources[id(route_mappings[(route.owner.file, route.owner.qualified_name)][-1])] = {
-            "file": route.owner.file, "line": route.line, **({"conditions": route.conditions} if route.conditions else {})}
+            "file": route.owner.file, "line": route.line, **({"conditions": route.conditions} if route.conditions else {}),
+            **({"loops": route.loops} if route.loops else {})}
     for owner, line, reason in route_problems:
         inv_issues.append({"code": "FUNCTIONAL_ROUTE_UNRESOLVED", "at": "/apis", "detail": f"{owner.file}:{line}: {reason}"})
     graph = CallGraph()
@@ -1904,7 +1905,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                 api["code"].update(file=route_source["file"], line=route_source["line"])
                 api["code"]["registration"] = {"kind": "functional-route", "handler": {
                     "file": method_owner.file, "line": method.node.start_point.row + 1, "name": method.name},
-                    **({"conditions": route_source["conditions"]} if "conditions" in route_source else {})}
+                    **({"conditions": route_source["conditions"]} if "conditions" in route_source else {}),
+                    **({"loops": route_source["loops"]} if "loops" in route_source else {})}
             if prefix is not None and prefix_known and original_path is not None and route_source is None:
                 api["code"]["path_prefix"] = {"prefix": prefix.prefix, "file": prefix.owner.file, "line": prefix.line}
             apis.append(api)
