@@ -78,7 +78,8 @@ RESOURCE_SERVER = re.compile(r"@(?:[\w.]+\.)?EnableResourceServer\b|\bResourceSe
 # a security configuration is there, but not one read here (the chain is built elsewhere)
 SECURITY_UNREAD = re.compile(r"@(?:[\w.]+\.)?Enable(?:WebSecurity|WebFluxSecurity|OAuth2Sso|AuthorizationServer)\b"
                              r"|\bSecurity(?:Web)?FilterChain\b")
-_COMMENTS = re.compile(r"/\*.*?\*/|(?<![:\"'])//[^\n]*", re.S)
+# string and char literals come first so "/api/**" or "x//y" inside them is never read as a comment
+_COMMENTS = re.compile(r"\"\"\".*?\"\"\"|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|/\*.*?\*/|//[^\n]*", re.S)
 
 
 def plural(word: str) -> str:
@@ -700,7 +701,7 @@ class LibraryEndpoints:
         out = []
         dep = self.dep(application, "spring-boot-starter-security", "spring-security-config")
         if dep:
-            texts = {clazz.file: _COMMENTS.sub(lambda m: "\n" * m.group(0).count("\n"), clazz.source.decode("utf-8", "replace"))
+            texts = {clazz.file: _COMMENTS.sub(lambda m: m.group(0) if m.group(0)[0] in "\"'" else "\n" * m.group(0).count("\n"), clazz.source.decode("utf-8", "replace"))
                      for clazz in self.own_classes(application)}
             configs = [(file, text) for file, text in texts.items() if HTTP_SECURITY.search(text) or RESOURCE_SERVER.search(text)]
             code = "\n".join(text for _, text in configs)
