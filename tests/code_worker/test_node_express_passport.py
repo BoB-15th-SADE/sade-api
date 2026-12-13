@@ -22,6 +22,10 @@ app.listen(3000);
     for path in ("/start", "/callback", "/provider-array"):
         assert rows[path]["auth_evidence"]["mode"] == "anonymous"
         assert not rows[path]["access"]
-    for path in ("/mixed", "/me", "/unregistered", "/strategies"):
+    for path in ("/mixed", "/me"):
         assert rows[path]["access"]
         assert rows[path].get("auth_evidence", {}).get("mode") != "anonymous"
+    for path in ("/unregistered", "/strategies"):
+        assert rows[path]["auth_evidence"]["mode"] == "unknown"
+        assert rows[path]["access_declarations"]["items"]
+        assert not rows[path]["access"]
