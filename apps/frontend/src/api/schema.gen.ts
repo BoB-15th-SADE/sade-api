@@ -2680,14 +2680,14 @@ export interface components {
       action_details: string[];
       /** Applies To */
       applies_to: string;
+      /** Copy Template */
+      copy_template: string | null;
+      counts: components["schemas"]["CheckCounts"] | null;
       /**
        * Decided By
        * @enum {string}
        */
       decided_by: "sade" | "company";
-      /** Copy Template */
-      copy_template: string | null;
-      counts: components["schemas"]["CheckCounts"] | null;
       /** Findings */
       findings: components["schemas"]["CheckFinding"][];
       /** Id */

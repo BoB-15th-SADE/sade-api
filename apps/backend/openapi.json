@@ -6743,14 +6743,6 @@
             "title": "Applies To",
             "type": "string"
           },
-          "decided_by": {
-            "enum": [
-              "sade",
-              "company"
-            ],
-            "title": "Decided By",
-            "type": "string"
-          },
           "copy_template": {
             "anyOf": [
               {
@@ -6771,6 +6763,14 @@
                 "type": "null"
               }
             ]
+          },
+          "decided_by": {
+            "enum": [
+              "sade",
+              "company"
+            ],
+            "title": "Decided By",
+            "type": "string"
           },
           "findings": {
             "items": {
