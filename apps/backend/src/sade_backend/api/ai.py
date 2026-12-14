@@ -42,7 +42,7 @@ ChatId = Annotated[str, Path(pattern=r'^chat-[0-9a-f]{32}$')]
 
 @router.get('/chats', response_model=m.ChatList, responses=problems.responses(404, 422))
 def chats(run_id: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
-          check_id: Annotated[str | None, Query(pattern=r'^\d\.\d{1,2}-\d{1,2}$')] = None) -> m.ChatList:
+          check_id: Annotated[str | None, Query(pattern=r'^3\.\d\.\d{1,2}-\d{1,2}$')] = None) -> m.ChatList:
     """Saved conversations about one completed run, newest first. Optionally only those started from one check."""
     return ai_chat.list_chats(run_id, check_id)
 

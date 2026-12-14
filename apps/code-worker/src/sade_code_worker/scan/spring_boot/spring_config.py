@@ -164,9 +164,13 @@ def resolve_config_expression(value: str, config: ConfigIndex, compose: ComposeI
 
 
 def resolve_property(config: ConfigIndex, compose: ComposeIndex, module: str,
-                     key: str, profiles: Any = None) -> tuple[str | None, list[dict]]:
+                     key: str, profiles: Any = None, *,
+                     default_profile: list[dict] | None = None) -> tuple[str | None, list[dict]]:
     """Resolve one declared Spring key only when its applicable value is unique.
-    profiles: the module's ProfileContext; when its profiles are known, profile values apply in Spring's order."""
+    profiles: the module's ProfileContext; when its profiles are known, profile values apply in Spring's order.
+    default_profile: a list to collect into. Given, a key that profile files also set is read the way Spring reads it
+    with no active profile (see _default_profile_value) when no profile was chosen or found; without it such a key
+    stays unresolved."""
     service = _compose_for_module(module, compose)
     env = service.environment if service else None
     env_key = key.replace("-", "").replace(".", "_").upper()
@@ -181,20 +185,63 @@ def resolve_property(config: ConfigIndex, compose: ComposeIndex, module: str,
         value, known = profiles.select(facts, env)
         evidence = [{"file": fact.file, "line": fact.line} for fact in profiles.winners(facts)] + profiles.sources
         return (value if known else None), evidence
+    if (default_profile is not None and profiles is not None and not profiles.explicit and not profiles.unknown
+            and any(fact.profile for fact in facts) and not _includes_profiles(config, module, service)):
+        return _default_profile_value(key, facts, profiles, env, default_profile)
     if not facts or any(fact.profile for fact in facts) or len({str(fact.value) for fact in facts}) != 1:
         return None, [{"file": fact.file, "line": fact.line} for fact in facts]
     value, okay = _resolve_placeholders(str(facts[0].value), env)
     return (value if okay else None), [{"file": facts[0].file, "line": facts[0].line}]
 
 
+def _includes_profiles(config: ConfigIndex, module: str, service: ComposeService | None) -> bool:
+    """Whether the module turns on more profiles than the default one with spring.profiles.include, which the profile
+    detection does not follow: then the value Spring uses with no active profile is not known either."""
+    return bool(service and "SPRING_PROFILES_INCLUDE" in service.environment) or any(
+        fact.module == module and fact.profile is None
+        and (fact.key == "spring.profiles.include" or fact.key.startswith("spring.profiles.include."))
+        for fact in config.facts)
+
+
+def _default_profile_value(key: str, facts: list[ConfigFact], profiles: Any, env: dict[str, str | None] | None,
+                           collected: list[dict]) -> tuple[str | None, list[dict]]:
+    """The value of a key that profile files also set, as Spring reads it with no active profile: the base
+    application.(yml|properties) value, or an application-default file's, in Spring's order (profiles is the module's
+    ProfileContext for that case, {"default"} plus its groups). The profile values left out are added to `collected`
+    as {key, value, file, line, profiles: [{profile, value, file, line}]} when they differ from it; a key no base or
+    default file sets stays unresolved and is added with value None and every profile value as a candidate."""
+    applied = profiles.winners(facts)
+    others = [fact for fact in facts if fact.profile is not None and not profile_matches(fact.profile, profiles.profiles)]
+    if not applied:
+        collected.append({"key": key, "value": None, "profiles": [
+            {"profile": fact.profile, "value": str(fact.value), "file": fact.file, "line": fact.line}
+            for fact in others]})
+        return None, [{"file": fact.file, "line": fact.line} for fact in facts]
+    evidence = [{"file": fact.file, "line": fact.line} for fact in applied] + profiles.sources
+    value, known = profiles.select(facts, env)
+    if not known or value is None:
+        return None, evidence
+    differing = []
+    for fact in others:
+        other, okay = _resolve_placeholders(str(fact.value), env)
+        if not okay or other != value:
+            differing.append({"profile": fact.profile, "value": str(fact.value), "file": fact.file, "line": fact.line})
+    if differing:
+        collected.append({"key": key, "value": value, "file": applied[-1].file, "line": applied[-1].line,
+                          "profiles": differing})
+    return value, evidence
+
+
 def resolve_config_text(text: str, config: ConfigIndex, compose: ComposeIndex, module: str,
-                        profiles: Any = None) -> tuple[str | None, list[dict]]:
-    """Expand every ${key[:default]} in an annotation value; None when one cannot be decided."""
+                        profiles: Any = None, *,
+                        default_profile: list[dict] | None = None) -> tuple[str | None, list[dict]]:
+    """Expand every ${key[:default]} in an annotation value; None when one cannot be decided.
+    default_profile: as in resolve_property."""
     evidence = []
     resolved = text
     for match in re.finditer(r"\$\{([^{}]+)\}", text):
         key, separator, default = match.group(1).partition(":")
-        value, sources = resolve_property(config, compose, module, key, profiles)
+        value, sources = resolve_property(config, compose, module, key, profiles, default_profile=default_profile)
         evidence.extend(source for source in sources if source not in evidence)
         if value is None:
             if sources or not separator:
@@ -207,11 +254,13 @@ def resolve_config_text(text: str, config: ConfigIndex, compose: ComposeIndex, m
 
 
 def resolve_mapping_path(path: str | None, config: ConfigIndex, compose: ComposeIndex,
-                         module: str, profiles: Any = None) -> tuple[str | None, list[dict]]:
-    """Expand a Java mapping in one application's declared configuration context."""
+                         module: str, profiles: Any = None, *,
+                         default_profile: list[dict] | None = None) -> tuple[str | None, list[dict]]:
+    """Expand a Java mapping in one application's declared configuration context.
+    default_profile: as in resolve_property."""
     if path is None:
         return None, []
-    resolved, evidence = resolve_config_text(path, config, compose, module, profiles)
+    resolved, evidence = resolve_config_text(path, config, compose, module, profiles, default_profile=default_profile)
     if not resolved:
         return None, evidence
     resolved = re.sub(r"/{2,}", "/", resolved)   # "/${base}" with base "/orders"

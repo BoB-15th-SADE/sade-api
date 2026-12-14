@@ -1703,7 +1703,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
              None, None, []))
         route_sources[id(route_mappings[(route.owner.file, route.owner.qualified_name)][-1])] = {
             "file": route.owner.file, "line": route.line, **({"conditions": route.conditions} if route.conditions else {}),
-            **({"loops": route.loops} if route.loops else {})}
+            **({"loops": route.loops} if route.loops else {}), **({"mount": route.mount} if route.mount else {})}
     for owner, line, reason in route_problems:
         inv_issues.append({"code": "FUNCTIONAL_ROUTE_UNRESOLVED", "at": "/apis", "detail": f"{owner.file}:{line}: {reason}"})
     graph = CallGraph()
@@ -1837,14 +1837,32 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
             if prefix is not None and prefix_known and route_source is None:   # addPathPrefix is for annotated controllers
                 api_path = _join_path(prefix.prefix, api_path)
             path_sources = []
+            path_profiles: list[dict] = []    # keys read as with no active profile (spring_config._default_profile_value)
             if application is not None:
-                api_path, path_sources = resolve_mapping_path(api_path, config, compose, module, pctx)
+                api_path, path_sources = resolve_mapping_path(api_path, config, compose, module, pctx,
+                                                              default_profile=path_profiles)
+                path_profiles = list({item["key"]: item for item in path_profiles}.values())
             if application is not None and api_path is None and original_path is not None and "${" in original_path:
                 location = ", ".join(f"{source['file']}:{source['line']}" for source in path_sources)
+                candidates = "; ".join(
+                    f"{item['key']} is set only in profiles: " + ", ".join(
+                        f"{value['profile']}={value['value']} ({value['file']}:{value['line']})"
+                        for value in item["profiles"])
+                    for item in path_profiles if item["value"] is None)
                 inv_issues.append({"code": "MAPPING_CONFIG_UNRESOLVED",
                                    "at": f"/apis/{len(apis)}/path",
                                    "detail": f"Cannot resolve mapping in {module} at {method_owner.file}:{method.node.start_point.row + 1}"
-                                             + (f" using {location}" if location else "")})
+                                             + (f" using {location}" if location else "")
+                                             + (f" (no profile chosen; {candidates})" if candidates else "")})
+            path_profiles = [item for item in path_profiles if api_path is not None and item["value"] is not None]
+            if path_profiles:
+                inv_issues.append({"code": "MAPPING_PROFILE_DEPENDENT",
+                                   "at": f"/apis/{len(apis)}/path",
+                                   "detail": f"{api_path} uses the values Spring reads with no active profile: " + "; ".join(
+                                       f"{item['key']}={item['value']} ({item['file']}:{item['line']}), other profiles: "
+                                       + ", ".join(f"{value['profile']}={value['value']} ({value['file']}:{value['line']})"
+                                                   for value in item["profiles"])
+                                       for item in path_profiles)})
             if route_source is not None:
                 # the handler reads a ServerRequest: its request and response contract is not analysed
                 parameters, body, unannotated, meta = [], {"state": "unresolved"}, False, {"parameters_required": []}
@@ -1906,9 +1924,12 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                 api["code"]["registration"] = {"kind": "functional-route", "handler": {
                     "file": method_owner.file, "line": method.node.start_point.row + 1, "name": method.name},
                     **({"conditions": route_source["conditions"]} if "conditions" in route_source else {}),
-                    **({"loops": route_source["loops"]} if "loops" in route_source else {})}
+                    **({"loops": route_source["loops"]} if "loops" in route_source else {}),
+                    **({"mount": route_source["mount"]} if "mount" in route_source else {})}
             if prefix is not None and prefix_known and original_path is not None and route_source is None:
                 api["code"]["path_prefix"] = {"prefix": prefix.prefix, "file": prefix.owner.file, "line": prefix.line}
+            if path_profiles:
+                api["code"]["path_profile"] = {"profile": "default", "settings": path_profiles}
             apis.append(api)
             api_history_eligible.append(method_owner is api_owner and method is api_method
                                         and original_path is not None and "${" not in original_path)

@@ -170,10 +170,26 @@
         // functional-route: code.file·line은 RouterFunction의 라우트 줄, handler {file, line, name}, conditions(선택).
         //   loops(선택): Kotlin 라우터 DSL의 반복문(forEach, onEach, for) 안에서 등록된 라우트. [{variable, over, line}]
         //   바깥 반복문부터. 반복마다 등록되는 경로를 하나의 템플릿으로 두고 반복 변수는 경로 변수({year})로 둔다.
+        //   mount(선택): 프로젝트 코드가 한 인터페이스의 빈들이 내는 RouterFunction을 모아 접두어 아래에 묶을 때
+        //   (nest(path("/base/" + e.p()), e.r()), 또는 e.p()로 묶은 Map을 forEach로 nest) 이 라우트에 붙은 접두어.
+        //   {prefix, expression, file, line, collected?, value?, unresolved?}. prefix는 path에 이미 들어 있다.
+        //   expression·file·line은 nest/path 호출, collected [{file, line}]는 라우터를 모으는 줄,
+        //   value {method, file, line}은 접두어를 계산한 구현 클래스의 메서드. 그 반환값이 컴파일 시점 값
+        //   (문자열 상수, 상수 인자로 만든 프로젝트 값 객체의 toString)이 아니면 prefix는 null, unresolved에 이유를
+        //   두고 path는 접두어 없이 둔다(FUNCTIONAL_ROUTE_UNRESOLVED 이슈와 함께).
         // openapi-generated: spec {file, line}은 생성기가 읽는 명세의 operationId 줄, code.file은 구현 컨트롤러.
         // 런타임 등록을 소스로 추정한 선언이며 실제 노출 증거가 아니다.
         "path_prefix": {"prefix": "<string>", "file": "<string>", "line": "<integer>"}
         // 선택: addPathPrefix가 붙인 접두어. path에는 이미 포함돼 있다.
+        "path_profile": {"profile": "default",
+                         "settings": [{"key": "<string>", "value": "<string>", "file": "<string>", "line": "<integer>",
+                                       "profiles": [{"profile": "<string>", "value": "<string>",
+                                                     "file": "<string>", "line": "<integer>"}]}]}
+        // 선택 (12-13): 프로필을 고르지 않았고 설정에서도 찾지 못한 스캔에서, path가 읽은 ${key}를 프로필 파일이 다른 값으로
+        //   덮을 때만 둔다. path는 활성 프로필 없이 Spring이 쓰는 값(기본 application 파일, application-default)으로 채운다.
+        //   settings: 그 key마다 쓴 값(value, file, line)과 다른 값을 둔 프로필(profiles)의 값.
+        //   이슈 MAPPING_PROFILE_DEPENDENT(at /apis/N/path)와 함께 남긴다. 배포된 프로필의 증거가 아니다.
+        //   key가 프로필 파일에만 있으면 path는 null, MAPPING_CONFIG_UNRESOLVED의 detail에 프로필별 후보 값을 적는다.
       },
 
       "exposure": {                         // 선택: 게이트웨이 규칙을 거꾸로 따라간 바깥 진입 경로

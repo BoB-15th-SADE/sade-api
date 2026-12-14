@@ -53,13 +53,13 @@ def test_acceptance_requires_an_offer_to_become_a_follow_up(question):
 
 
 @pytest.mark.parametrize(("question", "check_id"), [
-    ("섀도 API는 어떻게 조치해?", "3.2.5-1"),
-    ("How should we handle Shadow APIs?", "3.2.5-1"),
-    ("좀비 API 조치 기준", "3.2.9-2"),
-    ("Zombie API checklist", "3.2.9-2"),
-    ("인증 방식은 어떻게 정해?", "3.4.1-1"),
-    ("접속 기록 보존 기간은?", "3.6.1-2"),
-    ("Log retention", "3.6.1-2"),
+    ("섀도 API는 어떻게 조치해?", "3.2.2-3"),
+    ("How should we handle Shadow APIs?", "3.2.2-3"),
+    ("좀비 API 조치 기준", "3.2.4-3"),
+    ("Zombie API checklist", "3.2.4-3"),
+    ("인증 방식은 어떻게 정해?", "3.4.2-1"),
+    ("접속 기록 보존 기간은?", "3.6.1-3"),
+    ("Log retention", "3.6.1-3"),
 ])
 def test_framework_topic_retrieves_matching_check_from_catalog(question, check_id):
     checks = [check for area in framework_checks.evaluate([])["areas"]

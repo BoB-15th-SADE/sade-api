@@ -20,8 +20,8 @@
  "tests/code_worker/test_application_contexts.py::test_conditional_controller_remains_declared_in_both_applications": [
   "scan:a00700a98729ba36e4a3b8da8d238e563f26b0b4522a9260be431ad6033d6ec2"
  ],
- "tests/code_worker/test_application_contexts.py::test_conflicting_profile_value_keeps_mapping_unresolved": [
-  "scan:67e457d32f95d234b8ebbf99251b584ac6df4551694fcca64539c080e33deb69"
+ "tests/code_worker/test_application_contexts.py::test_conflicting_profile_value_uses_the_default_profile_path_of_its_application_only": [
+  "scan:3e46470dde5cadadd2656894e67c4ddbb6366ee32bf93c63859439aabaac5ec3"
  ],
  "tests/code_worker/test_application_contexts.py::test_controller_outside_every_application_is_reported": [
   "scan:e3b8648d76551496b6b9d157bef9ce79387efa77e5608f4a435fa0c1eb126a71"
@@ -5584,16 +5584,41 @@
   "scan:c3ee6635b68fe80b25d2e7baef14d7095572b85f8355ee7110e015854e65e3d4",
   "scan:93f5e9ba92f26b3dcb3fa1a96d43aeeaa8210bbe9b8db4bc69772deaa33ee66e"
  ],
+ "tests/code_worker/test_profile_paths.py::test_a_chosen_or_declared_profile_is_not_marked": [
+  "scan:d05efc1f5d7dd9908659b3d7a5e184b585204fd81bede93e191ad4d0e113eb66",
+  "scan:14ee6981516fe2129ae54a29f6cc0e26fde5ecd1aea58c795c9a422f9dd83500",
+  "scan:ccad5d0f2bd8234e2837a725490abb14a631e7cae77e62a74d9d7758d53a1a69"
+ ],
+ "tests/code_worker/test_profile_paths.py::test_a_key_only_profile_files_set_stays_unresolved_and_lists_the_candidates": [
+  "scan:ec3f03254f630925a875687612f886fc441693f4a948fd0b7a4b7317380c9e1f",
+  "scan:df00ee042a30a2ec62204943e33e3d46817e24187060e04fe0fcb733ba6e9b12"
+ ],
+ "tests/code_worker/test_profile_paths.py::test_application_default_file_applies_when_no_profile_is_active": [
+  "scan:b7925d8c3fe9d5274fc650f5f4138b727e35a8dc7e033da5c9f7348a6920fb21"
+ ],
+ "tests/code_worker/test_profile_paths.py::test_declared_default_profile_and_compose_environment_keep_their_value": [
+  "scan:79f45459b8c79161366024ef9bafb302a2e278c50c91af790b7bb4fcca1c4a6f",
+  "scan:a11f1f251f4952edc310c890fefe801dadf1967621ac55081c0cabcf678f5d8c"
+ ],
  "tests/code_worker/test_profile_paths.py::test_dev_and_prod_profiles_give_their_own_path_and_parameter": [
   "scan:d05efc1f5d7dd9908659b3d7a5e184b585204fd81bede93e191ad4d0e113eb66",
   "scan:14ee6981516fe2129ae54a29f6cc0e26fde5ecd1aea58c795c9a422f9dd83500"
+ ],
+ "tests/code_worker/test_profile_paths.py::test_every_key_of_the_path_that_a_profile_changes_is_listed": [
+  "scan:7193631dd846d0c6742796f0404a203615c05d5f9b652b146c9dcfa284778d8c"
  ],
  "tests/code_worker/test_profile_paths.py::test_group_does_not_move_an_explicitly_ordered_member": [
   "scan:31a39ffbfc8a5bd7b9107d77ed3cbe078125c8cd6fdcf44d33104f998fe259fa",
   "scan:3ba5cdf3e1584b83e1ad5f314afe43e7171db7ddb4c795ea7f9cbf45133f2279"
  ],
+ "tests/code_worker/test_profile_paths.py::test_included_profiles_leave_the_default_value_unknown": [
+  "scan:f2f4193a0998c80b4c0a93dada222db3ad10860720e4689674a75b83d4ec7537"
+ ],
  "tests/code_worker/test_profile_paths.py::test_profile_declared_in_configuration_is_used": [
   "scan:ccad5d0f2bd8234e2837a725490abb14a631e7cae77e62a74d9d7758d53a1a69"
+ ],
+ "tests/code_worker/test_profile_paths.py::test_profile_documents_in_the_base_file_and_equal_profile_values": [
+  "scan:3e701853a71a3c1a4b0f20147d04766fc54f386648887066d99a488fc7e3a294"
  ],
  "tests/code_worker/test_profile_paths.py::test_profile_group_members_follow_the_group": [
   "scan:65c1173a7facbe9ebf8e0c99855a78b450fda64117f8c5ecd4f5e54dd914bd0c"
@@ -5605,8 +5630,8 @@
   "scan:5700a28bb3f35e620e13f6b94761573445c884511557a2ca5e2892f7c281d90b",
   "scan:ad2b39bd7d5de514c1df9d1ed805064c62fd9d82be616c24e9b6cc55005a4cae"
  ],
- "tests/code_worker/test_profile_paths.py::test_without_known_profiles_a_profile_dependent_path_stays_unresolved": [
-  "scan:027d4495ed3c7bcee159a732008325f60d8ebf838222da08e00a7358fe11b362"
+ "tests/code_worker/test_profile_paths.py::test_without_a_profile_the_path_uses_the_value_spring_reads_with_no_active_profile": [
+  "scan:179fa5c48f4253a1a142f6012470771c6ace154d33377eae9cca12de917de040"
  ],
  "tests/code_worker/test_routing_declaration.py::TestScanRequestDeclaration::test_a_declared_file_connects_the_outside_path_to_the_service": [
   "scan:cf1f0b512ce3f8eefe9528df5d79cb0e7042084cd0a1518998efd70169750fe1"

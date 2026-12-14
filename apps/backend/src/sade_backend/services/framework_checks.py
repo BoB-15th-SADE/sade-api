@@ -1,7 +1,7 @@
 """Framework checks judged from SADE's own facts, with no model call.
 
-data/framework_checks.json holds the 103 checks of the 41 framework controls (unit, sources, applies-to and, for 36,
-a copy-ready remediation text). RULES decides a few of them per API from the mapping result; every other check is
+data/framework_checks.json holds the 89 checks of the 25 items of 기업 API 보안 관리 안내서 (unit, sources, applies-to and,
+for the ruled ones, a copy-ready remediation text). RULES decides a few of them per API from the mapping result; every other check is
 shown with why SADE does not decide it. Evidence text holds names, counts and times only, never a logged value.
 """
 import json
@@ -9,8 +9,6 @@ import re
 from collections.abc import Callable
 from datetime import UTC
 from pathlib import Path
-from typing import Any
-from urllib.error import URLError
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -20,7 +18,6 @@ from sade_common.tables.code_sensitive import digest
 
 from sade_backend import api_ref as api_refs
 from sade_backend.models import ApiDetail
-from sade_backend.services import log_daily
 from sade_backend.services.results import HISTORY_SQL, LISTED_SQL
 
 CATALOG = json.loads((Path(__file__).parent.parent / "data" / "framework_checks.json").read_text(encoding="utf-8"))
@@ -35,7 +32,7 @@ LABELS = {
     "card_no": "카드번호", "phone_no": "전화번호", "account_no": "계좌번호", "resident_no": "주민등록번호",
 }
 CREDENTIALS = {"password", "access_token", "refresh_token", "api_key", "session_cookie", "secret"}
-# Test, debug and documentation paths that should not be open in production (3.3.3). A narrow name heuristic.
+# Test, debug and documentation paths that should not be open in production (3.3.3 ①). A narrow name heuristic.
 DEBUG_PATH = re.compile(r"/(actuator|debug|test|tests|swagger-ui|swagger|api-docs|v3/api-docs|h2-console|\.git|phpinfo)(/|$)",
                         re.IGNORECASE)
 
@@ -74,7 +71,7 @@ def _when(value, *, timespec="minutes") -> str:
     return value.astimezone(UTC).isoformat(sep=" ", timespec=timespec).removesuffix("+00:00") + " UTC"
 
 
-def r_importance(api, ctx):                                            # 3.1.1-1
+def r_importance(api, ctx):                                            # 3.1.1-2
     if api.priority.grade:
         return "pass", f"관리 우선순위 {api.priority.grade}로 평가됨"
     missing = len(api.priority.missing_inputs)
@@ -84,7 +81,7 @@ def r_importance(api, ctx):                                            # 3.1.1-1
     return "fail", "중요도 미산정"
 
 
-def r_owner(api, ctx):                                                 # 3.1.3-1
+def r_owner(api, ctx):                                                 # 3.2.2-2
     if api.owner_assignment.owners:
         return "pass", "지정 담당자: " + ", ".join(api.owner_assignment.owners)
     candidates = [c.handle for c in api.code.owner_candidates] if api.code else []
@@ -150,7 +147,7 @@ def r_spec_metadata(api, ctx):                                        # 3.2.1-3
     return "pass", "명세에 운영 서버, 버전과 담당자 또는 팀이 기록돼 있습니다."
 
 
-def r_spec_matches(api, ctx):                                          # 3.2.2-1
+def r_spec_matches(api, ctx):                                          # 3.2.1-2
     if api.sources.code and not api.sources.spec and not ctx["spec_connected"]:
         return "unknown", "명세 미연동으로 판정 불가"
     if not (api.sources.code and api.sources.spec):
@@ -163,7 +160,7 @@ def r_spec_matches(api, ctx):                                          # 3.2.2-1
     return "fail", _short([f"{m.name}({kinds[m.kind]})" for m in api.mismatch])
 
 
-def r_inventory_reflects_logs(_api, ctx):                              # 3.2.3-1
+def r_inventory_reflects_logs(_api, ctx):                              # 3.2.2-1
     log_keys = ctx.get("log_keys")
     if log_keys is None:
         return "unknown", "선택한 분석의 원본 로그 집계가 없어 API 목록과 대조할 수 없습니다."
@@ -181,70 +178,7 @@ def r_inventory_reflects_logs(_api, ctx):                              # 3.2.3-1
     return "fail", f"{summary}, 미반영 {len(missing)}개"
 
 
-def r_first_found(api, ctx):                                           # 3.2.4-1
-    if api.history.first_found_at is None:
-        return "unknown", "저장된 최초 발견 시각이 없습니다."
-    return "pass", f"최초 발견 시각 {_when(api.history.first_found_at)}"
-
-
-def r_last_called(api, ctx):                                           # 3.2.4-2
-    if api.usage.reason == "no_logs_for_service":
-        return "unknown", "선택한 분석에 이 서비스의 로그가 없습니다."
-    if api.usage.reason == "undetermined":
-        return "unknown", "같은 서비스 이름의 저장소 여러 곳이 이 API를 선언해 로그로는 어느 쪽 호출인지 알 수 없습니다."
-    if api.usage.reason == "not_called" and api.usage.calls == 0:
-        return None
-    observed = api.usage.last_seen
-    if not api.usage.calls or observed is None:
-        return "unknown", "선택한 분석에서 마지막 호출의 관측 시각을 확인할 수 없습니다."
-    # A legacy API without a stored row can show last_seen as its display fallback.
-    # first_found_at is required on persisted rows and absent in that fallback.
-    if api.history.first_found_at is None:
-        return "unknown", f"저장된 API 이력이 없습니다. 선택한 분석의 마지막 호출: {_when(observed)}"
-    recorded = api.history.last_called_at
-    if recorded is None or recorded < observed:
-        return "fail", (f"선택한 분석의 마지막 호출: {_when(observed, timespec='auto')}, "
-                        f"저장된 마지막 호출: {_when(recorded, timespec='auto')}")
-    return "pass", f"저장된 마지막 호출 시각 {_when(recorded)}"
-
-
-AMBIGUOUS = object()
-
-
-def _daily_periods(api, ctx):
-    """Daily records are kept per log writer. A gateway access log names the gateway as its writer and the
-    service it forwarded to as the API's service, so its records are read through the gateway's name."""
-    counts = ctx.get("period_counts", {})
-    if api.api_key in counts:
-        return counts[api.api_key]
-    path = api.api_key.split(":", 2)[2]
-    keys = [f"{writer}:{api.method}:{path}" for writer in sorted(ctx.get("log_writers", {}).get(api.service, ()))]
-    keys = [key for key in keys if key in counts]
-    if any(key in ctx.get("shared_writer_keys", ()) for key in keys) or len(keys) > 1:
-        return AMBIGUOUS
-    return counts[keys[0]] if keys else None
-
-
-def r_period_calls(api, ctx):                                          # 3.2.4-3
-    if api.usage.reason == "not_called" and api.usage.calls == 0:
-        return None
-    if api.usage.reason == "no_logs_for_service":
-        return "unknown", "선택한 분석에 이 서비스의 로그가 없습니다."
-    if not api.usage.calls or ctx.get("source_call_counts", {}).get(api.api_key) != api.usage.calls:
-        return "unknown", "선택한 분석의 호출을 일별 집계 경로와 직접 대조할 수 없습니다."
-    periods = _daily_periods(api, ctx)
-    if periods is AMBIGUOUS:
-        return "unknown", "게이트웨이의 일별 집계를 이 API 하나의 호출로 나눌 수 없습니다."
-    if not periods:
-        return "unknown", "선택한 분석 기간에 대조할 일별 집계가 없습니다."
-    expected = api.usage.calls
-    daily = sum(periods["day"].values())
-    if any(sum(periods[period].values()) != expected for period in ("day", "week", "month")):
-        return "unknown", f"선택한 분석의 호출 {expected}건과 일별 집계 {daily}건의 범위가 일치하지 않습니다."
-    return "pass", f"일 {len(periods['day'])}개, 주 {len(periods['week'])}개, 월 {len(periods['month'])}개 구간에 {expected}건이 반영돼 있습니다."
-
-
-def r_shadow(api, ctx):                                                # 3.2.5-1
+def r_shadow(api, ctx):                                                # 3.2.2-3
     scopes = [s.environment for s in api.deployment_evidence if s.shadow is True and s.environment]
     if scopes:
         return "fail", f"공식 명세에서 누락된 배포 환경: {', '.join(scopes)}"
@@ -255,7 +189,7 @@ def r_shadow(api, ctx):                                                # 3.2.5-1
     return None
 
 
-def r_unused(api, ctx):                                                # 3.2.9-2
+def r_unused(api, ctx):                                                # 3.2.4-3
     unused = [s.environment for s in api.deployment_evidence if s.zombie is True and s.environment]
     if unused:
         return "fail", f"충분한 관측 기간 동안 호출이 없는 배포 환경: {', '.join(unused)}"
@@ -272,7 +206,7 @@ def r_unused(api, ctx):                                                # 3.2.9-2
     return "pass", f"최근 호출 {_when(api.usage.last_seen)}"
 
 
-def r_bypass(api, ctx):                                                # 3.3.2-3
+def r_bypass(api, ctx):                                                # 3.3.2-2
     # Without a logged call there is nothing that went through or around the gateway.
     if api.gateway_bypass is None or not api.usage.calls:
         return None
@@ -291,7 +225,7 @@ def r_debug_path(api, ctx):                                            # 3.3.3-1
     return "unknown", "외부 노출 여부 확인 불가"
 
 
-def r_auth_defined(api, ctx):                                          # 3.4.1-1
+def r_auth_defined(api, ctx):                                          # 3.4.2-1
     if not api.sources.spec:
         return "unknown", "API의 명세를 연결해야 인증 방식을 확인할 수 있습니다."
     # The mapper resolves operation overrides, inherited security, and empty alternatives.
@@ -322,7 +256,7 @@ def r_server_auth(api, ctx):                                           # 3.4.3-1
     return "unknown", "코드 인증 정의 확인 불가"
 
 
-def r_sensitive(api, ctx):                                             # 3.5.1-1
+def r_sensitive(api, ctx):                                             # 3.1.1-1
     declared = {source: label for source, label in (("code", "코드"), ("spec", "명세"))
                 if getattr(api.sources, source)}
     if not declared:
@@ -346,7 +280,7 @@ def r_sensitive(api, ctx):                                             # 3.5.1-1
     return "pass", f"연결된 {', '.join(declared.values())}의 필드 분석이 완료됐습니다.{evidence}"
 
 
-def r_sensitive_records(api, ctx):                                     # 3.5.1-2
+def r_sensitive_records(api, ctx):                                     # 3.1.1-1
     status, evidence = r_sensitive(api, ctx)
     if status != "pass":
         return status, evidence
@@ -359,7 +293,7 @@ def r_sensitive_records(api, ctx):                                     # 3.5.1-2
     return "pass", f"중요 필드 {len(classified)}개가 API의 필드 경로별로 기록돼 있습니다."
 
 
-def r_public_response(api, ctx):                                       # 3.5.2-2
+def r_public_response(api, ctx):                                       # 3.5.1-2
     if api.external != "public":
         return None
     found = _fields(api, direction="response")
@@ -370,7 +304,7 @@ def r_public_response(api, ctx):                                       # 3.5.2-2
     return "unknown", "응답 필드 정보 없음"
 
 
-def r_plain_http(api, ctx):                                            # 3.5.4-1
+def r_plain_http(api, ctx):                                            # 3.5.3-1
     if api.external != "public":
         return None
     if not api.base_urls:
@@ -383,12 +317,12 @@ def r_plain_http(api, ctx):                                            # 3.5.4-1
     return "unknown", "프로토콜 확인 불가"
 
 
-def r_rrn(api, ctx):                                                   # 3.5.7-2
+def r_rrn(api, ctx):                                                   # 3.5.4-2
     found = _fields(api, direction="request", labels={"rrn"})
     return ("fail", _short(found)) if found else None
 
 
-def r_log_credentials(api, ctx):                                       # 3.6.1-3
+def r_log_credentials(api, ctx):                                       # 3.6.1-5
     if not api.sources.log:
         return None
     # Log labels are added to the API, not to a field (mapping_rules.md 6장): a credential label that no field
@@ -403,23 +337,21 @@ def r_log_credentials(api, ctx):                                       # 3.6.1-3
     return "unknown", "필드와 로그 구분 불가 (인증정보 필드 존재)"
 
 
-RULES: dict[str, Rule] = {
-    "3.1.1-1": r_importance, "3.1.3-1": r_owner, "3.2.1-1": r_spec, "3.2.1-3": r_spec_metadata,
-    "3.2.2-1": r_spec_matches, "3.2.3-1": r_inventory_reflects_logs,
-    "3.2.4-1": r_first_found, "3.2.4-2": r_last_called, "3.2.4-3": r_period_calls, "3.2.5-1": r_shadow,
-    "3.2.9-2": r_unused, "3.3.2-3": r_bypass, "3.3.3-1": r_debug_path, "3.4.1-1": r_auth_defined,
-    "3.4.3-1": r_server_auth, "3.5.1-1": r_sensitive, "3.5.1-2": r_sensitive_records,
-    "3.5.2-2": r_public_response, "3.5.4-1": r_plain_http,
-    "3.5.7-2": r_rrn, "3.6.1-3": r_log_credentials,
+# Several rules on one check: each API takes the worst of them (see _check_result).
+RULES: dict[str, tuple[Rule, ...]] = {
+    "3.1.1-1": (r_sensitive, r_sensitive_records), "3.1.1-2": (r_importance,),
+    "3.2.1-1": (r_spec,), "3.2.1-2": (r_spec_matches,), "3.2.1-3": (r_spec_metadata,),
+    "3.2.2-1": (r_inventory_reflects_logs,), "3.2.2-2": (r_owner,), "3.2.2-3": (r_shadow,),
+    "3.2.4-3": (r_unused,),
+    "3.3.2-2": (r_bypass,), "3.3.3-1": (r_debug_path,), "3.4.2-1": (r_auth_defined,), "3.4.3-1": (r_server_auth,),
+    "3.5.1-2": (r_public_response,), "3.5.3-1": (r_plain_http,), "3.5.4-2": (r_rrn,), "3.6.1-5": (r_log_credentials,),
 }
 EVIDENCE_SCOPE = {
+    "3.1.1-1": "연결된 코드, 명세의 필드 분석 범위와 분류 결과가 필드 경로에 연결됐는지 확인합니다. 실제 요청, 응답 전체와 사내 중요정보 분류 기준은 별도로 확인합니다.",
     "3.2.1-3": "선택한 명세의 운영 서버 표시, info.version, info.contact.name을 확인합니다. 실제 배포 버전과의 일치는 별도로 확인합니다.",
-    "3.2.4-1": "SADE가 코드, 명세, 로그에서 API를 처음 발견해 이력에 저장한 시각을 확인합니다. 최초 호출 시각은 별도 기록입니다.",
-    "3.2.4-2": "선택한 분석의 마지막 호출 시각이 누적 이력에 반영됐는지 확인합니다. 수집 기간에 호출이 없는 API는 갱신 대상에서 제외합니다.",
-    "3.2.4-3": "저장된 일별 집계로 주, 월 호출 수를 계산해 선택한 분석과 대조합니다. 경로와 호출 범위를 일치시킬 수 없는 경우는 증적 부족으로 표시합니다.",
-    "3.4.1-1": "연결된 명세의 인증 요구와 확인된 코드 선언의 불일치를 점검합니다. 호출자 범위와 인증 예외 사유는 회사 기준으로 확인합니다.",
-    "3.5.1-1": "연결된 코드, 명세의 필드 분석 범위를 점검합니다. 실제 요청, 응답 전체와 사내 중요정보 분류 기준은 별도로 확인합니다.",
-    "3.5.1-2": "API 목록에서 분류 결과가 필드 경로에 연결됐는지 확인합니다. 명세에 분류를 직접 표기했는지는 별도로 확인합니다.",
+    "3.5.1-2": "외부에 공개된 API의 응답에서 중요 필드를 찾습니다. 그 필드를 실제로 쓰는지는 회사가 화면과 연동 문서로 확인합니다.",
+    "3.5.4-2": "주민등록번호를 받는 API를 찾습니다. 처리할 법령상 근거는 회사 자료로 확인합니다.",
+    "3.4.2-1": "연결된 명세의 인증 요구와 확인된 코드 선언의 불일치를 점검합니다. 호출자 범위와 인증 예외 사유는 회사 기준으로 확인합니다.",
 }
 # Why a check with no rule is not judged by SADE.
 MANUAL_REASON = {
@@ -433,26 +365,28 @@ ORDER = ("fail", "unknown", "pass")
 
 
 def _check_result(check: dict, apis: list[ApiDetail], ctx: dict) -> dict:
-    rule = RULES.get(check["id"])
+    rules = RULES.get(check["id"])
     base = {"id": check["id"], "number": check["번호"], "question": check["점검_항목"], "action": check["조치_사항"],
             "action_details": check.get("조치_세부", []), "unit": check["단위"], "sources": check["확인_자료"],
-            "applies_to": check["적용_조건"], "copy_template": check.get("복사용_조치")}
-    if rule is None:
+            "applies_to": check["적용_조건"], "copy_template": check.get("복사용_조치"),
+            "decided_by": "sade" if check["판정_주체"] == "SADE" else "company"}
+    if rules is None:
         key = "조직" if check["단위"] == "조직" else "저장소" if check["단위"] == "저장소" else \
             "불가" if check["SADE_판단_초안"] == "불가" else "준비"
         return {**base, "status": "manual", "reason": MANUAL_REASON[key], "counts": None, "findings": []}
     if base["unit"] == "조직":
-        outcome = rule(None, ctx) if apis or "log_keys" in ctx else None
+        outcome = rules[0](None, ctx) if apis or "log_keys" in ctx else None
         status, reason = outcome or ("not_applicable", "수집 기간에 관측된 호출이 없어 대조할 경로가 없습니다.")
         # An unmapped log path has no inventory API reference.
         return {**base, "status": status, "reason": reason, "counts": None, "findings": []}
 
     findings, counts = [], {"fail": 0, "unknown": 0, "pass": 0}
     for api in apis:
-        outcome = rule(api, ctx)
-        if outcome is None:
+        outcomes = [o for o in (rule(api, ctx) for rule in rules) if o is not None]
+        if not outcomes:
             continue
-        status, evidence = outcome
+        status = min((s for s, _ in outcomes), key=ORDER.index)
+        evidence = " / ".join(e for s, e in outcomes if s == status)
         counts[status] += 1
         if status != "pass":
             findings.append({"api_ref": api.api_ref, "method": api.method, "path": api.path_template,
@@ -461,11 +395,7 @@ def _check_result(check: dict, apis: list[ApiDetail], ctx: dict) -> dict:
     status = next((s for s in ORDER if counts[s]), "not_applicable") if targets else "not_applicable"
     reason = EVIDENCE_SCOPE.get(check["id"])
     if not targets:
-        empty_reasons = {
-            "3.2.4-2": "수집 기간에 관측된 호출이 없어 갱신할 시각이 없습니다.",
-            "3.2.4-3": "수집 기간에 관측된 호출이 없어 대조할 집계가 없습니다.",
-        }
-        reason = (empty_reasons.get(check["id"]) if apis else None) or "수집 자료에 판정 대상 API가 없습니다."
+        reason = "수집 자료에 판정 대상 API가 없습니다."
     findings.sort(key=lambda f: (f["status"] != "fail", f["service"], f["path"], f["method"]))
     return {**base, "status": status, "reason": reason, "counts": {**counts, "targets": targets}, "findings": findings}
 
@@ -538,7 +468,7 @@ def load_run_evidence(conn, run_id: str) -> dict:
     if row is None:
         return {}
     inputs = row["inputs"] or {}
-    log, flow = _log_input(conn, inputs) or (None, None)
+    log, _flow = _log_input(conn, inputs) or (None, None)
     log_rows = log.get("sade.apis") if isinstance(log, dict) else None
     evidence = {"specs": _spec_documents(conn, inputs), "log_keys": None}
     if not isinstance(log_rows, list) or any(
@@ -555,35 +485,6 @@ def load_run_evidence(conn, run_id: str) -> dict:
                             for key in row["log_keys"] if isinstance(key, str)},
         log_mapping_recorded=all(isinstance(row["log_keys"], list) for row in mapped),
     )
-    window = log.get("sade.window")
-    if isinstance(window, dict) and evidence["log_keys"]:
-        calls: dict[str, int] = {}
-        for item in log_rows:
-            key = item["sade.api_key"]
-            calls[key] = calls.get(key, 0) + item["sade.calls"]
-        evidence["source_call_counts"] = calls
-        services = {r["sade.service"] for r in log_rows
-                    if r["sade.calls"] > 0 and isinstance(r.get("sade.service"), str) and r["sade.service"]}
-        writers: dict[str, set[str]] = {}
-        for call in (flow or {}).get("sade.calls") or []:
-            if (isinstance(call, dict) and call.get("to_type") == "service" and call.get("to") in services
-                    and isinstance(call.get("from"), str) and call["from"]):
-                writers.setdefault(call["to"], set()).add(call["from"])
-        claimed: dict[str, int] = {}
-        for r in log_rows:
-            if r["sade.calls"] > 0 and r.get("sade.service") in writers:
-                path = r["sade.api_key"].split(":", 2)[-1]
-                for writer in writers[r["sade.service"]]:
-                    key = f"{writer}:{r.get('http.request.method')}:{path}"
-                    claimed[key] = claimed.get(key, 0) + 1
-        evidence["log_writers"] = writers
-        evidence["shared_writer_keys"] = {key for key, n in claimed.items() if n > 1}
-        try:
-            evidence["period_counts"] = log_daily.period_counts(
-                window, services | {w for found in writers.values() for w in found})
-        except (KeyError, TypeError, ValueError, OverflowError, OSError, URLError):
-            # Expired buckets or unavailable storage cannot establish a missing record.
-            evidence["period_counts"] = {}
     return evidence
 
 

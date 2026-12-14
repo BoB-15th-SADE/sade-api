@@ -8,7 +8,6 @@ import { useT } from '../../i18n/i18n';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '../../components/states';
 import { ActionCopy } from './ActionCopy';
-import { shortNumber } from './check-copy';
 
 type Schema = components['schemas'];
 type Document = Schema['DocumentView'];
@@ -20,8 +19,8 @@ type EvidenceState = Schema['EvidenceState'];
 
 const ROOT = '/assessment-evidence';
 const CHECKS = {
-  '3.1.4-1': { kind: 'procedure', number: '3.1.4 ①', label: 'API changes are covered by the change procedure' },
-  '3.1.4-2': { kind: 'records', number: '3.1.4 ②', label: 'API change requests, reviews, approvals and deployments are recorded' },
+  '3.1.3-1': { kind: 'procedure', number: '3.1.3 ①', label: 'API changes are covered by the change procedure' },
+  '3.1.3-2': { kind: 'records', number: '3.1.3 ②', label: 'API change requests, reviews, approvals and deployments are recorded' },
 } as const;
 type CheckId = keyof typeof CHECKS;
 const supported = (id: string): id is CheckId => Object.hasOwn(CHECKS, id);
@@ -53,7 +52,7 @@ export function AssessmentEvidenceProvider({ children }: { children: ReactNode }
   const availability = useQuery({ queryKey: ['assessment-evidence-availability'],
     queryFn: ({ signal }) => apiGet<Schema['Availability']>(ROOT + '/availability', {}, signal), retry: false });
   const [visible, setVisible] = useState(false);
-  const [selected, choose] = useState<CheckId>('3.1.4-1');
+  const [selected, choose] = useState<CheckId>('3.1.3-1');
   const [session, setSession] = useState<Session | null>(null);
   const [busy, setBusy] = useState(false);
   const show = (check?: CheckId) => { if (check) choose(check); setVisible(true); };
@@ -176,7 +175,7 @@ function WorkspaceBody({ session }: { session: Session }) {
       setSession({ token, data: { ...data, documents } });
       form.reset();
       setFile(null);
-      if (document.kind !== 'mixed') choose(document.kind === 'records' ? '3.1.4-2' : '3.1.4-1');
+      if (document.kind !== 'mixed') choose(document.kind === 'records' ? '3.1.3-2' : '3.1.3-1');
       await openDocument(document.id);
     });
   }
@@ -222,7 +221,7 @@ function WorkspaceBody({ session }: { session: Session }) {
     });
   }
 
-  const documentCheck = activeDoc?.kind === 'mixed' ? selected : activeDoc?.kind === 'records' ? '3.1.4-2' : '3.1.4-1';
+  const documentCheck = activeDoc?.kind === 'mixed' ? selected : activeDoc?.kind === 'records' ? '3.1.3-2' : '3.1.3-1';
   const isLinked = (check: string, page: number) =>
     data.links.some(link => link.document_id === documentId && link.check_id === check && link.page === page);
 
@@ -264,7 +263,7 @@ function WorkspaceBody({ session }: { session: Session }) {
               <summary className="cursor-pointer">{t('Preview excerpt')}</summary>
               <p className="whitespace-pre-wrap break-words">{page.text || t('No selectable text on this page')}</p>
               <Button type="button" variant="outline" size="sm" disabled={busy || isLinked(documentCheck, page.page)}
-                onClick={() => attach(documentCheck, page.page)}>{t('Link page to {number}', { number: shortNumber(CHECKS[documentCheck].number) })}</Button>
+                onClick={() => attach(documentCheck, page.page)}>{t('Link page to {number}', { number: CHECKS[documentCheck].number })}</Button>
             </details>
           </div>)}
         </div>
@@ -284,7 +283,7 @@ function WorkspaceBody({ session }: { session: Session }) {
     <Field name={t('Check to review')}><select value={selected} disabled={busy} className={inputClass}
       onChange={event => { if (supported(event.target.value)) choose(event.target.value); }}>
       {(Object.entries(CHECKS) as [CheckId, typeof CHECKS[CheckId]][]).map(([id, item]) =>
-        <option key={id} value={id}>{shortNumber(item.number)}, {t(item.label)}</option>)}
+        <option key={id} value={id}>{item.number}, {t(item.label)}</option>)}
     </select></Field>
     <ReviewForm key={selected + ':' + (currentReview?.version ?? 0)} check={selected} review={currentReview}
       links={selectedLinks} documents={data.documents} busy={busy} save={save} />
@@ -297,16 +296,16 @@ function ReviewDraft({ check, status }: { check: CheckId; status: Review['status
   if (status !== 'insufficient' && status !== 'unsatisfied') return null;
   const requestMore = status === 'insufficient';
   const text = requestMore
-    ? (check === '3.1.4-1'
+    ? (check === '3.1.3-1'
       ? t('Ask the change owner for the current approved procedure covering API changes.')
       : t('Ask the change owner for an actual API change request, review, approval and deployment record.'))
-    : (check === '3.1.4-1'
+    : (check === '3.1.3-1'
       ? t('Ask the change owner to update the procedure scope and send the approved revision for review.')
       : t('Ask the change owner to ensure the missing stages are recorded and submit the completed change record for review.'));
   return <div className="space-y-2 rounded-md border border-line p-3">
     <p className="text-sm font-medium">{t(requestMore ? 'Draft evidence request' : 'Draft corrective action')}</p>
-    <p className={muted}>{shortNumber(CHECKS[check].number)}, {text}</p>
-    <ActionCopy message={shortNumber(CHECKS[check].number) + ', ' + text} label={t('Copy request draft')} />
+    <p className={muted}>{CHECKS[check].number}, {text}</p>
+    <ActionCopy message={CHECKS[check].number + ', ' + text} label={t('Copy request draft')} />
   </div>;
 }
 
@@ -321,7 +320,7 @@ function ReviewForm({ check, review, links, documents, busy, save }: {
   return <form aria-label={t('Evidence review')} className="space-y-3"
     onSubmit={event => { event.preventDefault(); save({ status, reason: reason.trim(), link_ids: selected, base_version: review?.version ?? 0 }); }}>
     <p className="text-sm font-medium">{t(CHECKS[check].label)}</p>
-    <p className={muted}>{check === '3.1.4-1' ? t('Required: current approved change procedure covering API changes.')
+    <p className={muted}>{check === '3.1.3-1' ? t('Required: current approved change procedure covering API changes.')
       : t('Required: an actual API change with request, review, approval and deployment records.')}</p>
     <p role="status" className={muted}>{review
       ? <>{t(STATUS[review.status])}, {review.reviewer}, {new Date(review.reviewed_at).toLocaleString()}, <span>{review.reason}</span></>

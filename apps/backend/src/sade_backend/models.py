@@ -1798,6 +1798,9 @@ class FrameworkCheck(Model):
     unit: str
     sources: list[str]
     applies_to: str
+    # sade: SADE's collected evidence answers the check. company: the answer needs the company's documents or records,
+    # even where a rule finds the APIs to look at.
+    decided_by: Literal["sade", "company"]
     status: CheckStatus
     # Why it is manual or has no target. Null when SADE judged it.
     reason: str | None

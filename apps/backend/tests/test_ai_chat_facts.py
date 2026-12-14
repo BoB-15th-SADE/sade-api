@@ -17,12 +17,12 @@ def test_uncertain_checks_name_the_control_and_followup():
         "language": "ko",
         "latest_question": "확인 필요가 가장 많은 점검은 무엇인가요?",
         "framework": {"most_unknown_by_api": [{
-            "id": "4.3-1", "question": "서버가 권한을 확인하는가?",
+            "id": "3.4.3-1", "question": "서버가 권한을 확인하는가?",
             "counts": {"unknown": 3, "fail": 10}, "action": "API 구현 근거를 확인합니다.",
         }]},
     }
     answer = _answer_from_facts(payload)
-    assert "4.3-1" in answer and "3개" in answer and "10개" not in answer
+    assert "3.4.3-1" in answer and "3개" in answer and "10개" not in answer
     assert "API 구현 근거" in answer
 
 

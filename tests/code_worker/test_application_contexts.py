@@ -116,6 +116,53 @@ def test_pre_gradle_7_compile_dependency_registers_shared_controller():
         "admin-service", "web-service"}
 
 
+def _nested_settings_files():
+    # The root build includes every module, and each module also has a settings.gradle naming only itself so it
+    # can be built alone. Building from the root ignores those nested files.
+    return {
+        "settings.gradle": "rootProject.name = 'shop'\ninclude 'app'\ninclude 'orders-api', 'orders-core'\n",
+        "app/settings.gradle": "rootProject.name = 'app'\n",
+        "orders-api/settings.gradle": "rootProject.name = 'orders-api'\n",
+        "orders-core/settings.gradle.kts": 'rootProject.name = "orders-core"\n',
+        "app/build.gradle": "dependencies {\n    compile project(':orders-api')\n}\n",
+        "orders-api/build.gradle": "dependencies { implementation project(':orders-core') }\n",
+        "orders-core/build.gradle": "",
+        "app/src/main/java/x/app/Application.java": '''package x.app;
+            @SpringBootApplication(scanBasePackages = "x")
+            class Application { public static void main(String[] args) { SpringApplication.run(Application.class, args); } }''',
+        "orders-api/src/main/java/x/orders/OrdersController.java": '''package x.orders;
+            @RestController @RequestMapping("/orders")
+            class OrdersController { @GetMapping("/{id}") String get(@PathVariable String id) { return id; } }''',
+    }
+
+
+def test_module_settings_naming_only_itself_stays_in_the_including_root_build():
+    files = _nested_settings_files()
+    runtime = gradle_runtime_modules(files)
+    assert runtime["app"] == {"app", "orders-api", "orders-core"}
+    assert runtime["orders-api"] == {"orders-api", "orders-core"}
+    inventory = _scan(files)["code_inventory.json"]
+    assert {(api["method"], api["path"]) for api in inventory["apis"]} == {("GET", "/orders/{id}")}
+    assert not any(issue["code"] == "CONTROLLER_NOT_IN_APPLICATION" for issue in inventory["scan"]["issues"])
+
+
+def test_separate_gradle_builds_keep_their_own_settings():
+    files = {
+        "settings.gradle": "include 'app', 'shared'\nincludeBuild 'plugin'\n",
+        "app/build.gradle": "dependencies { implementation project(':shared') }\n",
+        # composite build: plugin is not a project of the root build, so ':shared' is its own module
+        "plugin/settings.gradle": "include 'core', 'shared'\n",
+        "plugin/core/build.gradle": "dependencies { implementation project(':shared') }\n",
+        # a folder with its own settings that the root build does not include is an independent build
+        "tools/settings.gradle": "rootProject.name = 'tools'\n",
+        "tools/build.gradle": "dependencies { implementation project(':shared') }\n",
+    }
+    runtime = gradle_runtime_modules(files)
+    assert runtime["app"] == {"app", "shared"}
+    assert runtime["plugin/core"] == {"plugin/core", "plugin/shared"}
+    assert runtime["tools"] == {"tools"}
+
+
 def test_controller_outside_every_application_is_reported():
     artifacts = _scan(_files(admin_scan='"x.admin"', web_scan='"x.web"'))
     assert artifacts["code_inventory.json"]["apis"] == []
@@ -160,18 +207,24 @@ def test_missing_application_value_uses_mapping_placeholder_default():
             }
 
 
-def test_conflicting_profile_value_keeps_mapping_unresolved():
+def test_conflicting_profile_value_uses_the_default_profile_path_of_its_application_only():
     files = _files()
     files["admin/src/main/resources/application-prod.yaml"] = '''feature:
   base-path: /prod/idempotent
 '''
     artifacts = _scan(files)
     by_service = {api["service"]["name"]: api for api in artifacts["code_inventory.json"]["apis"]}
-    assert by_service["admin-service"]["path"] is None
+    assert by_service["admin-service"]["path"] == "/admin/idempotent/token"
+    assert by_service["admin-service"]["code"]["path_profile"]["settings"][0]["profiles"] == [{
+        "profile": "prod", "value": "/prod/idempotent",
+        "file": "admin/src/main/resources/application-prod.yaml", "line": 2}]
     assert by_service["web-service"]["path"] == "/web/idempotent/token"
-    assert any(issue["code"] == "API_MAPPING_UNRESOLVED"
-               for issue in artifacts["code_inventory.json"]["scan"]["issues"])
-    assert not artifacts["OpenAPI/admin-service.json"]["paths"]
+    assert "path_profile" not in by_service["web-service"]["code"]
+    issues = artifacts["code_inventory.json"]["scan"]["issues"]
+    assert not any(issue["code"] in ("API_MAPPING_UNRESOLVED", "MAPPING_CONFIG_UNRESOLVED") for issue in issues)
+    admin = artifacts["code_inventory.json"]["apis"].index(by_service["admin-service"])
+    assert [issue["at"] for issue in issues if issue["code"] == "MAPPING_PROFILE_DEPENDENT"] == [f"/apis/{admin}/path"]
+    assert "/admin/idempotent/token" in artifacts["OpenAPI/admin-service.json"]["paths"]
 
 
 def test_conditional_controller_remains_declared_in_both_applications():

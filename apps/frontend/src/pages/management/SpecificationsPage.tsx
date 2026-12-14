@@ -86,6 +86,30 @@ function SameServiceSuggestion({ service }: { service: string }) {
   </Section>;
 }
 
+// An operationId more than one API carries. Uploads accept it because SADE tells APIs apart by method and path (#254).
+const OPERATION_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
+function repeatedOperationIds(document: Json | undefined): [string, string[]][] {
+  const apis = new Map<string, string[]>();
+  const paths = (document as { paths?: Record<string, Record<string, { operationId?: unknown } | undefined>> } | undefined)?.paths ?? {};
+  for (const [path, item] of Object.entries(paths))
+    for (const method of OPERATION_METHODS) {
+      const id = item?.[method]?.operationId;
+      if (typeof id === 'string') apis.set(id, [...apis.get(id) ?? [], `${method.toUpperCase()} ${path}`]);
+    }
+  return [...apis].filter(([, list]) => list.length > 1);
+}
+
+function RepeatedOperationIds({ document }: { document: Json | undefined }) {
+  const t = useT(), repeated = repeatedOperationIds(document);
+  if (!repeated.length) return null;
+  return <Note>
+    <p>{t('Some APIs share an operationId. SADE tells APIs apart by method and path, so the results are not affected.')}</p>
+    <ul className="m-0 mt-2 list-none p-0 font-mono text-[13px]">
+      {repeated.map(([id, list]) => <li key={id} className="[overflow-wrap:anywhere]">{id}: {list.join(', ')}</li>)}
+    </ul>
+  </Note>;
+}
+
 function SpecificationBody({ item, onClose, onRenamed }: { item: Specification; onClose: () => void; onRenamed: (service: string) => void }) {
   const t = useT(), converted = item.conversion_status === 'converted';
   // Service, Source and Status stay English elsewhere (menu words); here they label a spec's own facts, as the table's headers.
@@ -120,6 +144,7 @@ function SpecificationBody({ item, onClose, onRenamed }: { item: Specification; 
         {item.original_sha256 && <><dt className="text-muted-foreground">SHA-256</dt><dd className="font-mono text-xs [overflow-wrap:anywhere]">{item.original_sha256}</dd></>}
       </dl>
       <div className="flex flex-wrap gap-x-4 gap-y-2"><Download href={`/api/v1/specs/${item.spec_id}`} name={`${item.service}-${item.original_sha256 ? 'original' : 'openapi'}.json`} />{converted && <Download href={`/api/v1/specs/${item.spec_id}/converted`} name={`${item.service}-sade.json`} />}</div>
+      <RepeatedOperationIds document={doc.data} />
       {renamed && <Note>{t('Service name saved. API results are being updated.')}</Note>}
       {item.source === 'upload' && <SameServiceSuggestion service={item.service} />}
     </div>

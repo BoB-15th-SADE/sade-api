@@ -13,7 +13,8 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from urllib.parse import quote, urlparse
 
 import httpx
-from openapi_spec_validator import validate as validate_openapi
+from openapi_spec_validator.shortcuts import get_validator_cls
+from openapi_spec_validator.validation.exceptions import DuplicateOperationIDError
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -808,6 +809,20 @@ def _delete_inventory_rows(conn, rows) -> None:
         conn.execute("UPDATE ops.jobs SET result_ref=NULL WHERE id=ANY(%s)", (job_ids,))
 
 
+def _check_openapi(document: dict, *, allow_duplicate_operation_ids: bool) -> None:
+    """422 naming the first problem the OpenAPI validator finds. SADE tells APIs apart by method and path, so a
+    repeated operationId (FastAPI derives it from function names) does not change any result (#254)."""
+    try:
+        problem = next((error for error in get_validator_cls(document)(document).iter_errors()
+                        if not (allow_duplicate_operation_ids and isinstance(error, DuplicateOperationIDError))), None)
+    except Exception:
+        raise HTTPException(422, "Invalid OpenAPI document") from None
+    if problem is not None:
+        where = getattr(problem, "json_path", "$")
+        detail = problem.message if where == "$" else f"{problem.message} at {where}"
+        raise HTTPException(422, f"Invalid OpenAPI document: {detail[:300]}")
+
+
 @router.post("/specs", status_code=202)
 def upload_spec(body: SpecUpload):
     if len(json.dumps(body.document).encode()) > 2 * 1024 * 1024:
@@ -824,10 +839,7 @@ def upload_spec(body: SpecUpload):
             for child in value:
                 local_refs(child)
     local_refs(body.document)
-    try:
-        validate_openapi(body.document)
-    except Exception:
-        raise HTTPException(422, "Invalid OpenAPI document") from None
+    _check_openapi(body.document, allow_duplicate_operation_ids=False)
     spec_id = str(uuid4())
     with db.connect() as conn, conn.transaction():
         from psycopg.types.json import Jsonb
@@ -924,10 +936,7 @@ def _parse_spec_bytes(raw: bytes) -> dict:
             for child in value:
                 local_refs(child)
     local_refs(document)
-    try:
-        validate_openapi(document)
-    except Exception:
-        raise HTTPException(422, "Invalid OpenAPI document") from None
+    _check_openapi(document, allow_duplicate_operation_ids=True)
     return document
 
 

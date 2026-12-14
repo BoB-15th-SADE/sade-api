@@ -82,10 +82,10 @@ def _for_storage(bundle, report):
 
 
 # Issues that leave every field of an API known: the commit and its history, the service name, who may call it, a
-# media type or status code whose body was still read.
+# media type or status code whose body was still read, a path that another profile sets differently.
 FIELDS_KNOWN = frozenset({"COMMIT_UNKNOWN", "API_HISTORY_UNAVAILABLE", "SERVICE_NAME_FALLBACK",
                           "ACCESS_DECLARATION_UNRESOLVED", "ACCESS_ARGUMENTS_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED",
-                          "RESPONSE_STATUS_UNRESOLVED", "PLAIN_PHP_MAPPING"})
+                          "RESPONSE_STATUS_UNRESOLVED", "PLAIN_PHP_MAPPING", "MAPPING_PROFILE_DEPENDENT"})
 _SHARED = re.compile(r"\(applies to \d+ APIs: ([^)]*)\)")
 
 
