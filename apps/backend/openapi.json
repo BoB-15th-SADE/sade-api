@@ -2216,7 +2216,7 @@
           "check_id": {
             "anyOf": [
               {
-                "pattern": "^\\d\\.\\d{1,2}-\\d{1,2}$",
+                "pattern": "^3\\.\\d\\.\\d{1,2}-\\d{1,2}$",
                 "type": "string"
               },
               {
@@ -6764,6 +6764,14 @@
               }
             ]
           },
+          "decided_by": {
+            "enum": [
+              "sade",
+              "company"
+            ],
+            "title": "Decided By",
+            "type": "string"
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/CheckFinding"
@@ -6826,6 +6834,7 @@
           "unit",
           "sources",
           "applies_to",
+          "decided_by",
           "status",
           "reason",
           "counts",
@@ -16809,7 +16818,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^\\d\\.\\d{1,2}-\\d{1,2}$",
+                  "pattern": "^3\\.\\d\\.\\d{1,2}-\\d{1,2}$",
                   "type": "string"
                 },
                 {

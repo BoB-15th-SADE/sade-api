@@ -79,8 +79,8 @@ class AssessmentChatInput(StrictModel):
     chat_id: str | None = Field(default=None, pattern=r'^chat-[0-9a-f]{32}$')
     # The conversation this browser last used when it opened a different analysis.
     memory_chat_id: str | None = Field(default=None, pattern=r'^chat-[0-9a-f]{32}$')
-    # The framework check the question started from, in dashboard numbers ("4.1-1").
-    check_id: str | None = Field(default=None, pattern=r'^\d\.\d{1,2}-\d{1,2}$')
+    # The framework check the question started from, in guide numbers ("3.4.1-1").
+    check_id: str | None = Field(default=None, pattern=r'^3\.\d\.\d{1,2}-\d{1,2}$')
     # A connected model to answer with; without it the model chosen in AI settings.
     provider: Provider | None = None
     # One of that provider's models; without it the provider's default model.

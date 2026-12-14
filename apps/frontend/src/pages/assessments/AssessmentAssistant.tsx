@@ -17,7 +17,6 @@ import { useLang, useT } from '../../i18n/i18n';
 import { readFlowParams } from '../flows/params';
 import { FILTER_KEYS, readInventoryParams } from '../inventory/params';
 import { PROVIDER_NAMES } from './AISettingsPage';
-import { shortNumber } from './check-copy';
 
 type DisplayTurn = { question: string; answer: string; apiLinks: ChatLink[]; model: string };
 type TimelineTurn = DisplayTurn | { question: string; pending: true } | { fieldId: number; check: FieldCheck };
@@ -380,7 +379,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
           <img src="/logo-white.svg" alt="" width={22} height={28} className="h-7 w-[22px] object-contain invert dark:invert-0" />
           <div className="min-w-0 flex-1">
             <h2 className="m-0 text-base font-semibold">{t('SADE AI')}</h2>
-            {checkId && <p className="m-0 truncate text-xs text-muted-foreground">{t('About check {n}', { n: shortNumber(checkId) })}</p>}
+            {checkId && <p className="m-0 truncate text-xs text-muted-foreground">{t('About check {n}', { n: checkId })}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
             <Button type="button" variant="ghost" size="icon" aria-pressed={view === 'history'} disabled={!runId}
@@ -410,7 +409,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
               <button type="button" onClick={() => openSaved(c.id)} className="min-w-0 flex-1 rounded-md px-2 py-2 text-left hover:bg-muted/50">
                 <span className="block truncate text-sm">{c.title}</span>
                 <span className="mt-0.5 block text-xs text-muted-foreground">
-                  {c.check_id ? t('Check {n}', { n: shortNumber(c.check_id) }) + ', ' : ''}{t('{n} questions', { n: c.turns })}, {new Date(c.updated_at).toLocaleString()}
+                  {c.check_id ? t('Check {n}', { n: c.check_id }) + ', ' : ''}{t('{n} questions', { n: c.turns })}, {new Date(c.updated_at).toLocaleString()}
                 </span>
               </button>
               <Button type="button" variant="ghost" size="icon" disabled={remove.isPending}

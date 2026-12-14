@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { useT } from '../../i18n/i18n';
 import { ActionCopy } from './ActionCopy';
 import { AssessmentEvidenceButton } from './AssessmentEvidence';
-import { checkMessage, groupCheckMessage, renumber, shortNumber } from './check-copy';
+import { checkMessage, groupCheckMessage } from './check-copy';
 
 type T = ReturnType<typeof useT>;
 type Area = FrameworkChecks['areas'][number];
@@ -25,6 +25,12 @@ const STATUS: Record<CheckStatus, { label: string; tone: Tone; hint: string }> =
 };
 const ORDER: CheckStatus[] = ['fail', 'unknown', 'pass', 'manual', 'not_applicable'];
 type Filter = CheckStatus | 'all';
+type DecidedBy = FrameworkCheck['decided_by'];
+// The catalog in two groups: checks SADE answers from its own evidence, and checks that need the company's records.
+const GROUPS: { by: DecidedBy; title: string; note: string }[] = [
+  { by: 'sade', title: 'Checked by SADE', note: 'SADE decides these from the connected code, specifications and logs.' },
+  { by: 'company', title: 'Needs company records', note: 'Procedures, operating records and settings decide these. For some, SADE lists the APIs to look at.' },
+];
 const worst = (statuses: CheckStatus[]) => ORDER.find(s => statuses.includes(s)) ?? 'not_applicable';
 
 function countsText(check: FrameworkCheck, t: T) {
@@ -69,13 +75,13 @@ function Pager({ page, pages, total, onPage }: { page: number; pages: number; to
 
 // Ask the chat about a check that needs action, and reopen what was asked before. Nothing runs until the user asks.
 function AskAI({ check, chats }: { check: FrameworkCheck; chats: ChatSummary[] }) {
-  const t = useT(), id = shortNumber(check.id);
+  const t = useT(), id = check.id;
   return <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 py-2.5 pr-5">
     {chats.length > 0 && <Button variant="ghost" size="sm" onClick={() => askAI({ chatId: chats[0]!.id })}>
       <MessagesSquare className="size-3.5" />{t('Earlier conversation ({n})', { n: chats.length })}
     </Button>}
     <Button variant="outline" size="sm" className="border-primary/40 text-primary-text hover:bg-primary-soft" aria-label={t('Ask AI about check {n}', { n: id })} onClick={() => askAI({ checkId: id,
-      question: t('Check {n} ({question}): why is it a problem here, and which APIs should we fix first and how?', { n: id, question: renumber(check.question) }) })}>
+      question: t('Check {n} ({question}): why is it a problem here, and which APIs should we fix first and how?', { n: id, question: check.question }) })}>
       <Sparkles className="size-3.5" />{t('Ask AI')}
     </Button>
   </div>;
@@ -100,7 +106,7 @@ function CheckRow({ check, runId, chats }: { check: FrameworkCheck; runId: strin
     <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={'flex min-w-0 flex-1 items-start gap-3 py-3 pl-9 text-left hover:text-primary ' + (askable ? 'pr-3' : 'pr-5')}>
       <span className="w-28 shrink-0 pt-0.5"><Tag tone={s.tone} hint={t(s.hint)}>{t(s.label)}</Tag></span>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm leading-relaxed"><span className="mr-2 font-mono text-xs text-muted-foreground">{shortNumber(check.number)}</span>{renumber(check.question)}</span>
+        <span className="block text-sm leading-relaxed"><span className="mr-2 font-mono text-xs text-muted-foreground">{check.number}</span>{check.question}</span>
         {summary && <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">{summary}</span>}
       </span>
       <ChevronDown className={'mt-1 size-4 shrink-0 text-muted-foreground transition-transform ' + (open ? 'rotate-180' : '')} />
@@ -133,25 +139,25 @@ function CheckRow({ check, runId, chats }: { check: FrameworkCheck; runId: strin
         : <p className="m-0 rounded-md border border-dashed border-line px-4 py-3 text-sm text-muted-foreground">{t('Select the vulnerable APIs to put in the remediation request.')}</p>)}
       <div>
         <h5 className="m-0 text-xs font-semibold text-muted-foreground">{t('Action')}</h5>
-        <p className="mt-1 mb-0 text-sm leading-relaxed">{renumber(check.action)}</p>
-        {check.action_details.length > 0 && <ul className="mt-1 mb-0 list-disc space-y-1 pl-5 text-sm leading-relaxed">{check.action_details.map((x, i) => <li key={i}>{renumber(x)}</li>)}</ul>}
+        <p className="mt-1 mb-0 text-sm leading-relaxed">{check.action}</p>
+        {check.action_details.length > 0 && <ul className="mt-1 mb-0 list-disc space-y-1 pl-5 text-sm leading-relaxed">{check.action_details.map((x, i) => <li key={i}>{x}</li>)}</ul>}
       </div>
       <p className="m-0 text-xs text-muted-foreground">{t('Applies to')}: {check.applies_to}<br />{t('Evidence to check')}: {check.sources.join(', ')}</p>
     </div>}
   </li>;
 }
 
-function ItemSection({ item, open, onToggle, runId, chats }: { item: Item; open: boolean; onToggle: () => void; runId: string | null; chats: Map<string, ChatSummary[]> }) {
+function ItemSection({ group, item, open, onToggle, runId, chats }: { group: DecidedBy; item: Item; open: boolean; onToggle: () => void; runId: string | null; chats: Map<string, ChatSummary[]> }) {
   const t = useT(), status = worst(item.checks.map(c => c.status)), s = STATUS[status];
   // How many checks have the shown status, when it is one to act on.
   const count = status === 'fail' || status === 'unknown' ? item.checks.filter(c => c.status === status).length : 0;
-  return <section id={'item-' + item.id} aria-label={shortNumber(item.id) + ' ' + item.name} className="border-t border-line first:border-t-0">
+  return <section id={'item-' + group + '-' + item.id} aria-label={item.id + ' ' + item.name} className="border-t border-line first:border-t-0">
     <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3 bg-muted/30 px-5 py-2.5 text-left hover:bg-muted/50">
       <ChevronDown className={'size-4 shrink-0 text-muted-foreground transition-transform ' + (open ? '' : '-rotate-90')} />
-      <span className="min-w-0 flex-1 text-sm font-semibold">{shortNumber(item.id)} {item.name}</span>
+      <span className="min-w-0 flex-1 text-sm font-semibold">{item.id} {item.name}</span>
       <span className="shrink-0 text-right"><Tag tone={s.tone}>{t(s.label)}{count ? ' ' + count : ''}</Tag></span>
     </button>
-    {open && <ul className="m-0 list-none border-t border-line p-0">{item.checks.map(c => <CheckRow key={c.id} check={c} runId={runId} chats={chats.get(shortNumber(c.id)) ?? []} />)}</ul>}
+    {open && <ul className="m-0 list-none border-t border-line p-0">{item.checks.map(c => <CheckRow key={c.id} check={c} runId={runId} chats={chats.get(c.id) ?? []} />)}</ul>}
   </section>;
 }
 
@@ -168,13 +174,16 @@ function FrameworkChecksResults({ data, runId }: { data: FrameworkChecks; runId:
   }, [saved.data]);
   const areas = useMemo(() => data.areas.map(a => ({ ...a, items: a.items.map(i => ({ ...i, checks: i.checks.filter(c => filter === 'all' || c.status === filter) })).filter(i => i.checks.length) })).filter(a => a.items.length), [data, filter]);
   const total = ORDER.reduce((n, s) => n + data.summary[s], 0);
+  const all = data.areas.flatMap(a => a.items.flatMap(i => i.checks));
+  const decided = { sade: all.filter(c => c.decided_by === 'sade').length, company: all.filter(c => c.decided_by === 'company').length };
   const itemOpen = (id: string) => filter !== 'all' ? !openItems.has('closed:' + id) : openItems.has(id);
   const toggleItem = (id: string) => setOpenItems(prev => {
     const next = new Set(prev), key = filter !== 'all' ? 'closed:' + id : id;
     if (next.has(key)) next.delete(key); else next.add(key);
     return next;
   });
-  const setAll = (open: boolean) => { setClosedAreas(new Set(open ? [] : data.areas.map(a => a.id))); setOpenItems(new Set(open ? data.areas.flatMap(a => a.items.map(i => i.id)) : [])); setFilter('all'); };
+  const keys = (ids: string[]) => GROUPS.flatMap(g => ids.map(id => g.by + ':' + id));
+  const setAll = (open: boolean) => { setClosedAreas(new Set(open ? [] : keys(data.areas.map(a => a.id)))); setOpenItems(new Set(open ? keys(data.areas.flatMap(a => a.items.map(i => i.id))) : [])); setFilter('all'); };
   return <div className="flex min-w-0 flex-col gap-5">
     <Card title={t('Framework checks')} aside={<a href={data.framework.source_url} target="_blank" rel="noreferrer" className="text-xs text-muted-foreground underline">{data.framework.name} ({data.framework.edition})</a>}>
       <div className="grid grid-cols-2 divide-line @min-[700px]:grid-cols-5 @min-[700px]:divide-x" role="group" aria-label={t('Filter checks by result')}>
@@ -184,7 +193,7 @@ function FrameworkChecksResults({ data, runId }: { data: FrameworkChecks; runId:
           <span className={'mt-2 block text-2xl font-semibold tabular-nums ' + (s === 'fail' && data.summary.fail ? 'text-danger' : '')}>{data.summary[s]}</span>
         </button>)}
       </div>
-      <p className="m-0 border-t border-line px-5 py-3 text-xs text-muted-foreground">{t('SADE judges {rules} of {total} checks from collected evidence. Your team reviews the remaining checks.', { rules: data.rule_count, total })}</p>
+      <p className="m-0 border-t border-line px-5 py-3 text-xs text-muted-foreground">{t('SADE decides {sade} of {total} checks from collected evidence. The other {company} need company records.', { sade: decided.sade, company: decided.company, total })}</p>
     </Card>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <Button variant="outline" size="sm" aria-expanded={showChecks} aria-controls="framework-check-catalog"
@@ -199,15 +208,26 @@ function FrameworkChecksResults({ data, runId }: { data: FrameworkChecks; runId:
     </div>
     <div id="framework-check-catalog" hidden={!showChecks} className={showChecks ? 'flex flex-col gap-4' : undefined}>
       {showChecks && (areas.length === 0 ? <p className="m-0 py-8 text-center text-sm text-muted-foreground">{t('No checks match this filter.')}</p> :
-      areas.map(area => { const open = !closedAreas.has(area.id), checks = area.items.flatMap(i => i.checks); return <Card key={area.id}>
-        <button type="button" aria-expanded={open} onClick={() => setClosedAreas(prev => { const next = new Set(prev); if (next.has(area.id)) next.delete(area.id); else next.add(area.id); return next; })}
-          className="flex w-full items-start gap-3 px-5 py-4 text-left hover:bg-muted/30">
-          <ChevronDown className={'mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform ' + (open ? '' : '-rotate-90')} />
-          <span className="min-w-0 flex-1"><span className="block text-base font-semibold">{shortNumber(area.id)}. {area.name}</span><span className="mt-1 block text-sm text-muted-foreground">{area.description}</span></span>
-          <Tally checks={checks} />
-        </button>
-        {open && <div className="border-t border-line">{area.items.map(item => <ItemSection key={item.id} item={item} open={itemOpen(item.id)} onToggle={() => toggleItem(item.id)} runId={runId} chats={chats} />)}</div>}
-      </Card>; }))}
+      GROUPS.map(g => {
+        const groupAreas = areas.map(a => ({ ...a, items: a.items.map(i => ({ ...i, checks: i.checks.filter(c => c.decided_by === g.by) })).filter(i => i.checks.length) })).filter(a => a.items.length);
+        if (!groupAreas.length) return null;
+        const n = groupAreas.reduce((sum, a) => sum + a.items.reduce((m, i) => m + i.checks.length, 0), 0);
+        return <section key={g.by} aria-label={t(g.title)} className="flex flex-col gap-3">
+          <header>
+            <h3 className="m-0 text-base font-semibold">{t(g.title)} <span className="text-muted-foreground tabular-nums">{n}</span></h3>
+            <p className="mt-1 mb-0 text-sm text-muted-foreground">{t(g.note)}</p>
+          </header>
+          {groupAreas.map(area => { const key = g.by + ':' + area.id, open = !closedAreas.has(key), checks = area.items.flatMap(i => i.checks); return <Card key={area.id}>
+            <button type="button" aria-expanded={open} onClick={() => setClosedAreas(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next; })}
+              className="flex w-full items-start gap-3 px-5 py-4 text-left hover:bg-muted/30">
+              <ChevronDown className={'mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform ' + (open ? '' : '-rotate-90')} />
+              <span className="min-w-0 flex-1"><span className="block text-base font-semibold">{area.id} {area.name}</span><span className="mt-1 block text-sm text-muted-foreground">{area.description}</span></span>
+              <Tally checks={checks} />
+            </button>
+            {open && <div className="border-t border-line">{area.items.map(item => <ItemSection key={item.id} group={g.by} item={item} open={itemOpen(g.by + ':' + item.id)} onToggle={() => toggleItem(g.by + ':' + item.id)} runId={runId} chats={chats} />)}</div>}
+          </Card>; })}
+        </section>;
+      }))}
     </div>
   </div>;
 }

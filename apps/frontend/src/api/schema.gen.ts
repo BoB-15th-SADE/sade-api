@@ -2683,6 +2683,11 @@ export interface components {
       /** Copy Template */
       copy_template: string | null;
       counts: components["schemas"]["CheckCounts"] | null;
+      /**
+       * Decided By
+       * @enum {string}
+       */
+      decided_by: "sade" | "company";
       /** Findings */
       findings: components["schemas"]["CheckFinding"][];
       /** Id */

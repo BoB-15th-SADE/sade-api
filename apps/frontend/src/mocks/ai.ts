@@ -5,7 +5,7 @@ import type { AIConfig, ChatDetail, ChatInput } from '../api/ai';
 export const MOCK_AI_CONFIG: AIConfig = {
   context: { version: 1, business_context: '', infrastructure_md: '', infrastructure_filename: '', active_provider: 'gemini' },
   free_only: true,
-  framework: { name: 'SADE', version: 'framework-test', captured_at: '2026-11-17', sha256: 'test-framework-hash', source_url: 'https://wikidocs.net/book/22142', control_count: 41, controls: [{ id: '3.1.1', title: '중요도 평가', url: 'https://wikidocs.net/484650#311' }] },
+  framework: { name: 'SADE', version: 'framework-test', captured_at: '2026-11-17', sha256: 'test-framework-hash', source_url: 'https://wikidocs.net/book/22142', control_count: 25, controls: [{ id: '3.1.1', title: 'API 중요도 평가', url: '#3.1.1' }] },
   providers: [
     { provider: 'gemini', model: 'gemini-3.5-flash-lite', region: 'us-east-1', state: 'connected', has_credentials: true, checked_at: '2026-11-25T00:00:00Z', error_message: null, credential_source: 'environment', sdk: 'google-genai' },
     { provider: 'openai', model: 'gpt-4.1-mini', region: 'us-east-1', state: 'not_connected', has_credentials: false, checked_at: null, error_message: null, credential_source: 'none', sdk: 'openai' },
