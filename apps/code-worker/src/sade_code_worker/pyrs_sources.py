@@ -2,13 +2,12 @@
 a language switched on (languages_enabled), so the Spring, Node.js and PHP selections stay exactly as they were.
 
   Python  manifests inside the scan root (pyproject.toml, requirements*.txt, Pipfile, setup.cfg, setup.py); the *.py
-          files of each folder whose manifest names fastapi, without virtual environments, tests and migrations.
+          sources also without a manifest, excluding virtual environments, tests and migrations.
   Rust    Cargo.toml and Cargo.lock files inside the scan root; the *.rs files of each crate whose manifest names reqwest
           (by name or as a renamed package) or hyper, without build output, tests, benches and examples.
 Settings (.env, *.yaml, Compose, Dockerfile) are already read by the Spring selection.
 """
 
-import fnmatch
 import posixpath
 import re
 import tomllib
@@ -74,6 +73,18 @@ def names_fastapi(path: str, text: str) -> bool:
     return python_manifest(path) and not development_manifest(path) and bool(FASTAPI.search(text))
 
 
+def python_source(path: str, scan_root: str | None) -> bool:
+    name = posixpath.basename(path)
+    return (path.endswith(".py") and _within(path, scan_root) and not _excluded(path, PYTHON_EXCLUDED)
+            and name != "conftest.py" and not name.startswith("test_") and not name.endswith("_test.py"))
+
+
+def fastapi_imports(files: dict[str, str], scan_root: str | None) -> list[str]:
+    """Cheap gate only. The Python reader checks the constructor's actual import binding."""
+    return [p for p, text in files.items() if python_source(p, scan_root)
+            and re.search(r"\b(?:from|import)\s+fastapi\b", text)]
+
+
 def fastapi_sources(files: dict[str, str], scan_root: str | None) -> list[str]:
     """The manifests / Dockerfiles inside the scan root that make a FastAPI project (names_fastapi)."""
     return [path for path, text in sorted(files.items())
@@ -94,41 +105,6 @@ def fastapi_servers(files: dict[str, str], scan_root: str | None) -> list[dict]:
 
 def _under(path: str, folders: list[str]) -> bool:
     return any(folder == "." or path.startswith(folder + "/") for folder in folders)
-
-
-DOCKER_COPY = re.compile(r"(?im)^\s*(?:COPY|ADD)\s+(.+)$")
-DOCKER_ARG = re.compile(r"\$\{[^}]*\}|\$\w+")
-
-
-def _fastapi_copies(manifests: dict[str, str]) -> list[str]:
-    """The sources (glob patterns, an ARG as *) of the COPY / ADD lines of each Dockerfile that installs fastapi or
-    COPYs a manifest naming it, from the build context: the repository root or the Dockerfile's folder, whichever has
-    that manifest. Compose build args (`args: {APP: fleet-api}`) fill the ARG when the scan reads the image."""
-    patterns = []
-    for path, text in sorted(manifests.items()):
-        if not dockerfile(path):
-            continue
-        sources = []
-        for line in _joined(text).splitlines():
-            found = DOCKER_COPY.match(line)
-            words = [word.strip("[],\"'") for word in found.group(1).split()] if found else []
-            if not words or any(word.startswith("--from") for word in words):
-                continue
-            sources += [DOCKER_ARG.sub("*", word) for word in words[:-1] if word and not word.startswith("--")]
-        installs = bool(DOCKER_INSTALL.search(_joined(text)))
-        for context in dict.fromkeys((".", posixpath.dirname(path) or ".")):
-            located = [posixpath.normpath(posixpath.join(context, source)) for source in sources]
-            if installs:                       # no manifest tells the context: both are read
-                patterns += located
-            elif any(names_fastapi(manifest, manifests[manifest]) and _copied(manifest, located)
-                     for manifest in manifests if not dockerfile(manifest)):
-                patterns += located
-                break
-    return patterns
-
-
-def _copied(path: str, patterns: list[str]) -> bool:
-    return any(fnmatch.fnmatchcase(path, pattern) or fnmatch.fnmatchcase(path, pattern + "/*") for pattern in patterns)
 
 
 def _toml(text: str | None) -> dict | None:
@@ -241,14 +217,17 @@ def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bo
                     return []
                 if is_manifest(path) and isinstance(text, str):
                     manifests[path] = text
+        if suffix == ".py":
+            for path in sorted(paths):
+                if python_source(path, scan_root) and read(path) is None:
+                    return []
+            continue
         folders = [folder(path) for path in manifests if wanted(manifests, path)]
-        # what a Dockerfile building a FastAPI service COPYs in (COPY services/${APP}/app ./app): read as the image has it
-        copied = _fastapi_copies(manifests) if suffix == ".py" else []
         # the crates using a wanted one by path: their target roots tell a library from a binary (rust/cargo.py)
-        roots = set(rust_users(manifests, set(folders))) if suffix == ".rs" else set()
+        roots = set(rust_users(manifests, set(folders)))
         for path in sorted(paths):
             if (path.endswith(suffix) and _within(path, scan_root) and not _excluded(path, excluded)
-                    and (_under(path, folders) or _target_root(path, roots) or _copied(path, copied))
+                    and (_under(path, folders) or _target_root(path, roots))
                     and read(path) is None):
                 return []
     return []

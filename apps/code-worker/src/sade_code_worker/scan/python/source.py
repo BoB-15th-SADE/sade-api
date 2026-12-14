@@ -284,6 +284,10 @@ class Values:
         """resolve_name of what `import target` / `from target import attribute` binds."""
         if attribute is None:
             return ("module", self.modules[target]) if target in self.modules else ("external", target, None)
+        # A relative "from . import routes" at an inferred namespace root
+        # can resolve to its sibling even without a package __init__.py.
+        if not target and attribute in self.modules:
+            return "module", self.modules[attribute]
         if f"{target}.{attribute}" in self.modules:
             return "module", self.modules[f"{target}.{attribute}"]
         if target in self.modules:
