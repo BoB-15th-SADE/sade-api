@@ -1950,6 +1950,7 @@
   "OpenAPI 3.0.x or 3.1.x is supported": "OpenAPI 3.0.x, 3.1.x만 지원합니다.",
   "Invalid OpenAPI JSON.": "OpenAPI JSON 형식이 올바르지 않습니다.",
   "Invalid OpenAPI document": "올바른 OpenAPI 문서가 아닙니다.",
+  "Some APIs share an operationId. SADE tells APIs apart by method and path, so the results are not affected.": "operationId가 같은 API가 있습니다. SADE는 메서드와 경로로 API를 구분하므로 분석 결과에는 영향이 없습니다.",
   "OpenAPI document is empty": "OpenAPI 문서가 비어 있습니다.",
   "OpenAPI JSON must be UTF-8 encoded.": "OpenAPI JSON은 UTF-8로 저장해 주세요.",
   "OpenAPI document exceeds 2 MiB": "OpenAPI 문서가 2 MiB를 넘습니다.",
@@ -3381,6 +3382,10 @@
   "The configuration repository could not be read, so only the app settings were analyzed.": "설정 저장소를 읽지 못해 앱 설정만으로 분석함"
  },
  "patterns": [
+  [
+   "^Invalid OpenAPI document: (.+)$",
+   "올바른 OpenAPI 문서가 아닙니다: $1"
+  ],
   [
    "^GitHub returned HTTP (\\d+) while (.+)\\.$",
    "$t2 GitHub가 HTTP $1을 반환했습니다."
