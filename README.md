@@ -86,6 +86,14 @@ https://localhost:8443 에 접속한 뒤 Connect 메뉴에서 자료를 연결�
 
 인터넷이 안 되는 서버에는 `./sade.sh bundle <버전>`으로 설치 파일을 만든 뒤, 서버에서 `./sade.sh load`로 설치합니다.
 
+## 알림 연동 설정
+
+**SADE AI → Configuration(설정) → 알림 연동**에서 Bot Token, 담당자 매핑 JSON, SADE 접속 주소를
+등록하고 자동 알림을 켜면, 새로운 P1의 판정 근거와 기존 점검 항목의 조치 안내를 담당자에게 Slack DM으로
+보냅니다. 현재 전송기는 Slack을 지원하며 다른 메신저 전송기를 추가할 수 있는 공통 구조입니다.
+LLM은 사용하지 않습니다. JSON 예시와 API, 발송 조건은
+[알림 연동 안내](docs/contracts/notification-settings.md)를 참고하세요.
+
 ## 지원 범위
 
 ### 소스 코드 프레임워크

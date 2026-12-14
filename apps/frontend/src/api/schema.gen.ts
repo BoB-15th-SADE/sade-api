@@ -325,6 +325,12 @@ export interface paths {
     /** Get Job */
     get: operations["get_job_api_v1_jobs__job_id__get"];
   };
+  "/api/v1/notifications/settings": {
+    /** Get Settings */
+    get: operations["get_settings_api_v1_notifications_settings_get"];
+    /** Put Settings */
+    put: operations["put_settings_api_v1_notifications_settings_put"];
+  };
   "/api/v1/overview/assets": {
     /**
      * Asset Overview
@@ -512,6 +518,18 @@ export interface paths {
      * @description Which scope one source address falls in under the current internal_networks and partner_ips.
      */
     post: operations["test_scope_api_v1_settings_scope_test_post"];
+  };
+  "/api/v1/slack/settings": {
+    /**
+     * Get Settings
+     * @deprecated
+     */
+    get: operations["get_settings_api_v1_slack_settings_get"];
+    /**
+     * Put Settings
+     * @deprecated
+     */
+    put: operations["put_settings_api_v1_slack_settings_put"];
   };
   "/api/v1/sources/code": {
     /** List Connections */
@@ -3274,6 +3292,64 @@ export interface components {
       /** Path */
       path: string;
     };
+    /** NotificationChannelInput */
+    NotificationChannelInput: {
+      /** Credentials */
+      credentials?: {
+        [key: string]: string;
+      } | null;
+      /** Enabled */
+      enabled: boolean;
+    };
+    /** NotificationChannelView */
+    NotificationChannelView: {
+      /** Enabled */
+      enabled: boolean;
+      /** Has Credentials */
+      has_credentials: boolean;
+      /** Label */
+      label: string;
+    };
+    /** NotificationSettingsInput */
+    NotificationSettingsInput: {
+      /** Base Version */
+      base_version: number;
+      /** Channels */
+      channels?: {
+        [key: string]: components["schemas"]["NotificationChannelInput"];
+      };
+      /** Dashboard Url */
+      dashboard_url?: string | null;
+      /** Enabled */
+      enabled: boolean;
+      /** Members Filename */
+      members_filename?: string | null;
+      /** Members Json */
+      members_json?: string | null;
+    };
+    /** NotificationSettingsView */
+    NotificationSettingsView: {
+      /** Channels */
+      channels: {
+        [key: string]: components["schemas"]["NotificationChannelView"];
+      };
+      /** Dashboard Url */
+      dashboard_url: string;
+      /** Enabled */
+      enabled: boolean;
+      /** Enabled Member Count */
+      enabled_member_count: number;
+      /** Member Count */
+      member_count: number;
+      /** Members Filename */
+      members_filename: string;
+      /** Team Count */
+      team_count: number;
+      /** Updated At */
+      updated_at: string | null;
+      /** Version */
+      version: number;
+    };
     /** ObservationScope */
     ObservationScope: {
       /** Complete */
@@ -5013,6 +5089,42 @@ export interface components {
       reason: string;
       /** Rule */
       rule: string;
+    };
+    /** SlackSettingsInput */
+    SlackSettingsInput: {
+      /** Base Version */
+      base_version: number;
+      /** Bot Token */
+      bot_token?: string | null;
+      /** Dashboard Url */
+      dashboard_url?: string | null;
+      /** Enabled */
+      enabled: boolean;
+      /** Members Filename */
+      members_filename?: string | null;
+      /** Members Json */
+      members_json?: string | null;
+    };
+    /** SlackSettingsView */
+    SlackSettingsView: {
+      /** Dashboard Url */
+      dashboard_url: string;
+      /** Enabled */
+      enabled: boolean;
+      /** Enabled Member Count */
+      enabled_member_count: number;
+      /** Has Token */
+      has_token: boolean;
+      /** Member Count */
+      member_count: number;
+      /** Members Filename */
+      members_filename: string;
+      /** Team Count */
+      team_count: number;
+      /** Updated At */
+      updated_at: string | null;
+      /** Version */
+      version: number;
     };
     /** SourceLocation */
     SourceLocation: {
@@ -7185,6 +7297,47 @@ export interface operations {
       };
     };
   };
+  /** Get Settings */
+  get_settings_api_v1_notifications_settings_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationSettingsView"];
+        };
+      };
+    };
+  };
+  /** Put Settings */
+  put_settings_api_v1_notifications_settings_put: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NotificationSettingsInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationSettingsView"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
   /**
    * Asset Overview
    * @description Stored asset counts of one completed run, independent of current inputs/settings/log connections.
@@ -7931,6 +8084,53 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["ScopeTestOut"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Get Settings
+   * @deprecated
+   */
+  get_settings_api_v1_slack_settings_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["SlackSettingsView"];
+        };
+      };
+    };
+  };
+  /**
+   * Put Settings
+   * @deprecated
+   */
+  put_settings_api_v1_slack_settings_put: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SlackSettingsInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["SlackSettingsView"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
       /** @description Unprocessable Content */

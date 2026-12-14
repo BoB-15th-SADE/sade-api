@@ -8507,6 +8507,191 @@
         "title": "NextRouteAlias",
         "type": "object"
       },
+      "NotificationChannelInput": {
+        "additionalProperties": false,
+        "properties": {
+          "credentials": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                },
+                "maxProperties": 20,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credentials"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "NotificationChannelInput",
+        "type": "object"
+      },
+      "NotificationChannelView": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_credentials": {
+            "title": "Has Credentials",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "enabled",
+          "has_credentials"
+        ],
+        "title": "NotificationChannelView",
+        "type": "object"
+      },
+      "NotificationSettingsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_version": {
+            "minimum": 0.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "channels": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NotificationChannelInput"
+            },
+            "maxProperties": 32,
+            "title": "Channels",
+            "type": "object"
+          },
+          "dashboard_url": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dashboard Url"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "members_filename": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Members Filename"
+          },
+          "members_json": {
+            "anyOf": [
+              {
+                "maxLength": 262144,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Members Json"
+          }
+        },
+        "required": [
+          "base_version",
+          "enabled"
+        ],
+        "title": "NotificationSettingsInput",
+        "type": "object"
+      },
+      "NotificationSettingsView": {
+        "additionalProperties": false,
+        "properties": {
+          "channels": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NotificationChannelView"
+            },
+            "title": "Channels",
+            "type": "object"
+          },
+          "dashboard_url": {
+            "title": "Dashboard Url",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "enabled_member_count": {
+            "title": "Enabled Member Count",
+            "type": "integer"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "members_filename": {
+            "title": "Members Filename",
+            "type": "string"
+          },
+          "team_count": {
+            "title": "Team Count",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "enabled",
+          "channels",
+          "members_filename",
+          "member_count",
+          "enabled_member_count",
+          "team_count",
+          "updated_at",
+          "dashboard_url"
+        ],
+        "title": "NotificationSettingsView",
+        "type": "object"
+      },
       "ObservationScope": {
         "additionalProperties": false,
         "properties": {
@@ -14498,6 +14683,139 @@
         "title": "SkippedRule",
         "type": "object"
       },
+      "SlackSettingsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_version": {
+            "minimum": 0.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "bot_token": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 512,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bot Token"
+          },
+          "dashboard_url": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dashboard Url"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "members_filename": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Members Filename"
+          },
+          "members_json": {
+            "anyOf": [
+              {
+                "maxLength": 262144,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Members Json"
+          }
+        },
+        "required": [
+          "base_version",
+          "enabled"
+        ],
+        "title": "SlackSettingsInput",
+        "type": "object"
+      },
+      "SlackSettingsView": {
+        "additionalProperties": false,
+        "properties": {
+          "dashboard_url": {
+            "title": "Dashboard Url",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "enabled_member_count": {
+            "title": "Enabled Member Count",
+            "type": "integer"
+          },
+          "has_token": {
+            "title": "Has Token",
+            "type": "boolean"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "members_filename": {
+            "title": "Members Filename",
+            "type": "string"
+          },
+          "team_count": {
+            "title": "Team Count",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "enabled",
+          "has_token",
+          "members_filename",
+          "member_count",
+          "enabled_member_count",
+          "team_count",
+          "updated_at",
+          "dashboard_url"
+        ],
+        "title": "SlackSettingsView",
+        "type": "object"
+      },
       "SourceLocation": {
         "properties": {
           "file": {
@@ -20351,6 +20669,78 @@
         "summary": "Get Job"
       }
     },
+    "/api/v1/notifications/settings": {
+      "get": {
+        "operationId": "get_settings_api_v1_notifications_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "put": {
+        "operationId": "put_settings_api_v1_notifications_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationSettingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Put Settings",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
     "/api/v1/overview/assets": {
       "get": {
         "description": "Stored asset counts of one completed run, independent of current inputs/settings/log connections.\n\nSource counts overlap. Analysis counts describe code/spec declaration analysis, not log coverage or safety.\nDate filters (from/to) are rejected.",
@@ -21869,6 +22259,80 @@
         "summary": "Test Scope",
         "tags": [
           "policy"
+        ]
+      }
+    },
+    "/api/v1/slack/settings": {
+      "get": {
+        "deprecated": true,
+        "operationId": "get_settings_api_v1_slack_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackSettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "slack"
+        ]
+      },
+      "put": {
+        "deprecated": true,
+        "operationId": "put_settings_api_v1_slack_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackSettingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackSettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Put Settings",
+        "tags": [
+          "slack"
         ]
       }
     },

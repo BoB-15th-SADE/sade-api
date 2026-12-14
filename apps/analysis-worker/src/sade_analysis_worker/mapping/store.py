@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
 import psycopg
-from sade_common import mapping_jobs
+from sade_common import mapping_jobs, notification_events
 from sade_common.api_owners import automatic_assignment
 
 from .model import Json, OriginAddress
@@ -395,6 +395,7 @@ def save_results(conn: psycopg.Connection, run_id: str, inventory: Json, flow: J
         take_over = newer is None
         if take_over:
             save_owners(conn, inventory)
+            notification_events.enqueue_new_p1(conn, run_id)
             conn.execute("UPDATE result.run SET is_latest = false WHERE is_latest")
         updated = conn.execute(
             "UPDATE result.run SET status = 'done', is_latest = %s, finished_at = now() WHERE run_id = %s AND status = 'running'",
