@@ -174,6 +174,15 @@
         // 런타임 등록을 소스로 추정한 선언이며 실제 노출 증거가 아니다.
         "path_prefix": {"prefix": "<string>", "file": "<string>", "line": "<integer>"}
         // 선택: addPathPrefix가 붙인 접두어. path에는 이미 포함돼 있다.
+        "path_profile": {"profile": "default",
+                         "settings": [{"key": "<string>", "value": "<string>", "file": "<string>", "line": "<integer>",
+                                       "profiles": [{"profile": "<string>", "value": "<string>",
+                                                     "file": "<string>", "line": "<integer>"}]}]}
+        // 선택 (12-13): 프로필을 고르지 않았고 설정에서도 찾지 못한 스캔에서, path가 읽은 ${key}를 프로필 파일이 다른 값으로
+        //   덮을 때만 둔다. path는 활성 프로필 없이 Spring이 쓰는 값(기본 application 파일, application-default)으로 채운다.
+        //   settings: 그 key마다 쓴 값(value, file, line)과 다른 값을 둔 프로필(profiles)의 값.
+        //   이슈 MAPPING_PROFILE_DEPENDENT(at /apis/N/path)와 함께 남긴다. 배포된 프로필의 증거가 아니다.
+        //   key가 프로필 파일에만 있으면 path는 null, MAPPING_CONFIG_UNRESOLVED의 detail에 프로필별 후보 값을 적는다.
       },
 
       "exposure": {                         // 선택: 게이트웨이 규칙을 거꾸로 따라간 바깥 진입 경로

@@ -1259,6 +1259,45 @@
                 "required": ["prefix", "file", "line"],
                 "additionalProperties": false
               },
+              "path_profile": {
+                "description": "Set when no Spring profile was chosen or found and path uses a setting that a profile file sets to another value: path has the value Spring uses with no active profile (the base application file, or application-default). settings lists each such key with that value and the other profiles' values. Not runtime proof of which profile is deployed.",
+                "type": "object",
+                "properties": {
+                  "profile": {"const": "default"},
+                  "settings": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {"type": "string"},
+                        "value": {"type": "string"},
+                        "file": {"type": "string"},
+                        "line": {"type": "integer"},
+                        "profiles": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "profile": {"type": "string"},
+                              "value": {"type": "string"},
+                              "file": {"type": "string"},
+                              "line": {"type": "integer"}
+                            },
+                            "required": ["profile", "value", "file", "line"],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": ["key", "value", "file", "line", "profiles"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": ["profile", "settings"],
+                "additionalProperties": false
+              },
             "access_declarations": {
               "type": "object",
               "properties": {

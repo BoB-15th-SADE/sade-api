@@ -207,18 +207,24 @@ def test_missing_application_value_uses_mapping_placeholder_default():
             }
 
 
-def test_conflicting_profile_value_keeps_mapping_unresolved():
+def test_conflicting_profile_value_uses_the_default_profile_path_of_its_application_only():
     files = _files()
     files["admin/src/main/resources/application-prod.yaml"] = '''feature:
   base-path: /prod/idempotent
 '''
     artifacts = _scan(files)
     by_service = {api["service"]["name"]: api for api in artifacts["code_inventory.json"]["apis"]}
-    assert by_service["admin-service"]["path"] is None
+    assert by_service["admin-service"]["path"] == "/admin/idempotent/token"
+    assert by_service["admin-service"]["code"]["path_profile"]["settings"][0]["profiles"] == [{
+        "profile": "prod", "value": "/prod/idempotent",
+        "file": "admin/src/main/resources/application-prod.yaml", "line": 2}]
     assert by_service["web-service"]["path"] == "/web/idempotent/token"
-    assert any(issue["code"] == "API_MAPPING_UNRESOLVED"
-               for issue in artifacts["code_inventory.json"]["scan"]["issues"])
-    assert not artifacts["OpenAPI/admin-service.json"]["paths"]
+    assert "path_profile" not in by_service["web-service"]["code"]
+    issues = artifacts["code_inventory.json"]["scan"]["issues"]
+    assert not any(issue["code"] in ("API_MAPPING_UNRESOLVED", "MAPPING_CONFIG_UNRESOLVED") for issue in issues)
+    admin = artifacts["code_inventory.json"]["apis"].index(by_service["admin-service"])
+    assert [issue["at"] for issue in issues if issue["code"] == "MAPPING_PROFILE_DEPENDENT"] == [f"/apis/{admin}/path"]
+    assert "/admin/idempotent/token" in artifacts["OpenAPI/admin-service.json"]["paths"]
 
 
 def test_conditional_controller_remains_declared_in_both_applications():

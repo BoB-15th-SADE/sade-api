@@ -92,6 +92,13 @@ def test_a_wrapper_issue_shared_by_several_apis_counts_for_each_of_them():
     assert _apis_with_issues([cut], 10) == {f'/apis/{i}' for i in range(10)}
 
 
+def test_a_path_another_spring_profile_sets_differently_leaves_the_fields_classified():
+    from sade_code_worker.analysis.sensitive.pipeline import _apis_with_issues
+    marked = {'code': 'MAPPING_PROFILE_DEPENDENT', 'at': '/apis/1/path', 'detail': '/api/v1/items uses ...'}
+    assert _apis_with_issues([marked], 3) == set()
+    assert _apis_with_issues([{**marked, 'code': 'MAPPING_CONFIG_UNRESOLVED'}], 3) == {'/apis/1'}
+
+
 def test_an_api_with_a_field_of_unknown_type_is_not_listed_as_classified():
     bundle = database_bundle()
     bundle['inventory']['apis'][0]['fields']['responses'][0]['body']['content'][0]['schema']['properties']['email'] = {'state': 'unresolved'}
