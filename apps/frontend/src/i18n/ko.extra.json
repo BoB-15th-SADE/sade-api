@@ -145,7 +145,7 @@
   "The file is not valid JSON. Check its syntax and try again.": "올바른 JSON 파일이 아닙니다. 문법을 확인한 뒤 다시 선택해 주세요.",
   "Use the example format with GitHub IDs in users and Slack user IDs in slack_user_id.": "예시 형식에 맞춰 users에 GitHub ID, slack_user_id에 Slack 사용자 ID를 입력해 주세요.",
   "Could not read the file. Choose it again.": "파일을 읽지 못했습니다. 다시 선택해 주세요.",
-  "{users} users, {enabled} enabled, {teams} teams": "담당자 {users}명 · 알림 사용 {enabled}명 · 팀 {teams}개",
+  "{users} users, {enabled} enabled, {teams} teams": "담당자 {users}명, 알림 사용 {enabled}명, 팀 {teams}개",
   "Cancel file selection": "파일 선택 취소",
   "JSON example": "JSON 작성 예시",
   "Use the GitHub IDs assigned in SADE. Each team lists users defined in users. Replace the example Slack IDs with member IDs from your workspace.": "SADE에 지정된 GitHub ID를 사용하세요. 팀에는 users에 등록한 구성원을 나열합니다. 예시의 Slack ID는 해당 워크스페이스의 멤버 ID로 바꿔 주세요.",
