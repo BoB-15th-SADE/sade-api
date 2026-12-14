@@ -96,7 +96,13 @@ def gradle_runtime_modules(files: dict[str, str]) -> dict[str, set[str]]:
             projects[project] = at(directory)
 
     def settings_of(module: str) -> dict[str, str]:
+        # Like Gradle, a module belongs to the outermost build whose settings include its folder: app/settings.gradle
+        # holding only rootProject.name (to build app alone) does not cut app off from the root build including it.
+        # A folder no enclosing settings includes is its own build (includeBuild, independent sub-builds): the nearest.
         owners = [base for base in builds if base == "." or module == base or module.startswith(base + "/")]
+        including = [base for base in owners if module in builds[base].values()]
+        if including:
+            return builds[min(including, key=len)]
         return builds[max(owners, key=len)] if owners else {}
 
     direct: dict[str, set[str]] = {}
