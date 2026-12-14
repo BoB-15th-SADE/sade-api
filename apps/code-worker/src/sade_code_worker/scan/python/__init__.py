@@ -1296,6 +1296,28 @@ def _endpoint(values: Values, module: Module, node) -> tuple | None:
     return (found[1], found[2]) if found and found[0] == "function" else None
 
 
+def _made_endpoint(values: Values, module: Module, node) -> tuple | None:
+    """The handler a factory call registers (add_api_route(path, make(name))): the def make defines in its own body
+    and returns by name as its only return, read as if it were registered directly. functools.partial is left
+    unread: its bound arguments are not request parameters, and the field reader would list them as such."""
+    if node is None or node.type != "call":
+        return None
+    callee = node.child_by_field_name("function")
+    found = values.resolve(module, callee) if callee is not None and callee.type in ("identifier", "attribute") else None
+    if not found or found[0] != "function":
+        return None
+    owner, factory = found[1], found[2]
+    returns = [item for item in walk(factory.child_by_field_name("body") or factory)
+               if item.type == "return_statement" and _enclosing_def(item) == factory]
+    value = returns[0].named_children[0] if len(returns) == 1 and returns[0].named_children else None
+    if value is None or value.type != "identifier":
+        return None
+    name = owner.text(value)
+    defined = [item for item in (factory.child_by_field_name("body") or factory).named_children
+               if item.type == "function_definition" and owner.text(item.child_by_field_name("name")) == name]
+    return (owner, defined[0]) if len(defined) == 1 else None
+
+
 def _registration(project, values, objects, module, node, service, ledger, pending, includes, mounted,
                   issues, scope) -> None:
     """include_router, add_api_route, add_route, mount, routes.append(Route / Mount), add_middleware, websocket."""
@@ -1317,7 +1339,7 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
         target = positional[1] if len(positional) > 1 else keywords.get("endpoint")
         bound = project.expansion.value(module, target, scope)
         endpoint = ((bound.module, bound.node) if isinstance(bound, Ref)
-                    and bound.node.type == "function_definition" else None)
+                    and bound.node.type == "function_definition" else _made_endpoint(values, module, target))
         for owner in _bound_objects(project, values, objects, module, receiver, scope):
             if endpoint is None:
                 issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
