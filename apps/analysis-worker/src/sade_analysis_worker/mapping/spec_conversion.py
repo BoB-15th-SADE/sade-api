@@ -4,7 +4,8 @@ import copy
 import re
 from uuid import UUID
 
-from openapi_spec_validator import validate as validate_openapi
+from openapi_spec_validator.shortcuts import get_validator_cls
+from openapi_spec_validator.validation.exceptions import DuplicateOperationIDError
 
 
 _SCHEMA_MAPS = {"properties", "patternProperties", "$defs", "dependentSchemas"}
@@ -60,6 +61,13 @@ def _document(value):
                 continue
             else:
                 _document(child)
+
+
+def validate_openapi(document: dict) -> None:
+    """Raise the first OpenAPI problem except a repeated operationId: APIs are told apart by method and path (#254)."""
+    for error in get_validator_cls(document)(document).iter_errors():
+        if not isinstance(error, DuplicateOperationIDError):
+            raise error
 
 
 def convert_uploaded_spec(document: dict, logical_id: str, raw_sha256: str) -> dict:
