@@ -63,13 +63,22 @@ def test_a_dockerfile_installing_fastapi_makes_the_project(on):
 
 def test_a_server_without_a_manifest_naming_fastapi_says_why(on):
     files = {"api/Dockerfile": 'FROM base-image\nCOPY . .\nCMD ["fastapi", "run", "main.py"]\n',
-             "api/requirements-dev.txt": "fastapi\n", "api/main.py": APP}
+             "api/requirements-dev.txt": "fastapi\n"}
     apis, issues = _scan(files)
     assert apis == set()
     assert [issue["detail"] for issue in issues] == [
         "api/Dockerfile:3 starts a FastAPI server, but no run-time manifest of api names fastapi (pyproject.toml, "
         "requirements*.txt, requirements/*.txt, Pipfile, setup.cfg, setup.py) and its Dockerfile does not install it; "
         "api/requirements-dev.txt names it only for development; its APIs are not listed"]
+
+
+def test_a_server_with_only_development_dependencies_reads_the_app(on):
+    files = {"api/Dockerfile": 'FROM base-image\nCOPY . .\nCMD ["fastapi", "run", "main.py"]\n',
+             "api/requirements-dev.txt": "fastapi\n", "api/main.py": APP}
+    assert "api/main.py" in _read(files)
+    apis, issues = _scan(files)
+    assert apis == {("api", "GET", "/ping")}
+    assert any("detected from source" in issue["detail"] for issue in issues)
 
 
 def test_a_server_of_a_found_project_leaves_no_issue(on):

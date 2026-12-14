@@ -539,7 +539,7 @@ def signup(settings: Settings = Depends(get_settings)):
                                          ("POST", "/signup"))] == ["required", "required", "optional", "optional"]
 
 
-def test_a_router_subclass_is_a_router_and_a_factory_router_is_reported():
+def test_a_router_subclass_and_inline_factory_keep_their_prefixes():
     rows, issues = _scan('''class VersionedRouter(APIRouter):
     pass
 
@@ -561,9 +561,8 @@ def users2():
 app.include_router(v1)
 app.include_router(v2)
 ''')
-    assert set(rows) == {("GET", "/v1/users")}
-    assert any(detail.startswith("main.py:") and "the router v2 of this route" in detail for detail in
-               _codes(issues, "API_MAPPING_UNRESOLVED"))
+    assert set(rows) == {("GET", "/v1/users"), ("GET", "/v2/users")}
+    assert not _codes(issues, "API_MAPPING_UNRESOLVED")
 
 
 def test_source_text_in_reasons_is_cleaned():
