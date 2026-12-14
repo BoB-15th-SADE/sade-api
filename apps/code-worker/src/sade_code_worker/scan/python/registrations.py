@@ -190,6 +190,7 @@ class Registrations:
             for parent in self._contexts(caller, call, depth + 1):
                 frame = dict(local)
                 frame["!iteration"] = parent.get("!iteration", ())
+                frame["!conditions"] = parent.get("!conditions", ())
                 for name, ref in local.items():
                     if ref and ref.node.type == "call":
                         site = (module, ref.node.start_byte, caller, call.start_byte, frame["!iteration"])
@@ -201,6 +202,28 @@ class Registrations:
                 frame["!order"] = self.position(caller, call, parent)
                 yield frame
 
+    def _branch(self, module, control, node, row):
+        """For elif/else, every preceding branch must have been false.
+
+        Carry the decision site, not the expression (which may contain secrets).
+        """
+        conditions = row.get("!conditions", ())
+        for branch in [control, *(n for n in control.named_children if n.type == "elif_clause")]:
+            body = branch.child_by_field_name("consequence")
+            if body is None:
+                return None
+            taken = body.start_byte <= node.start_byte < body.end_byte
+            flag = self.value(module, branch.child_by_field_name("condition"), row)
+            if isinstance(flag, bool):
+                if flag != taken:
+                    return None
+            else:
+                label = "if" if branch == control else "elif"
+                conditions += ({**module.site(branch), "condition": f"{label} condition must be {taken}"},)
+            if taken:
+                break
+        return {**row, "!conditions": conditions}
+
     def _contexts(self, module, node, depth):
         self.remaining -= 1
         if depth > MAX_DEPTH or self.remaining < 0:
@@ -209,9 +232,8 @@ class Registrations:
         current, controls = node.parent, []
         while current and current.type != "function_definition":
             if current.type in ("for_statement", "if_statement", "while_statement"):
-                controls.append((current, current.child_by_field_name("consequence")))
-            if current.type in ("elif_clause", "conditional_expression", "match_statement") or (
-                    current.type == "if_statement" and any(n.type == "elif_clause" for n in current.named_children)):
+                controls.append(current)
+            if current.type in ("conditional_expression", "match_statement"):
                 self.unknown(module, node, "conditional registration requires runtime branch selection")
                 return
             if current.type == "lambda":
@@ -220,7 +242,7 @@ class Registrations:
         frames = self._frames(module, current, depth) if current else [{}]
         for frame in frames:
             rows = [frame]
-            for control, then in reversed(controls):
+            for control in reversed(controls):
                 if control.type == "for_statement" and any(n.type in (
                         "break_statement", "continue_statement") for n in walk(control)):
                     self.unknown(module, node, "registration loop has conditional control flow")
@@ -228,11 +250,9 @@ class Registrations:
                 next_rows = []
                 for row in rows:
                     if control.type == "if_statement":
-                        flag = self.value(module, control.child_by_field_name("condition"), row)
-                        if not isinstance(flag, bool):
-                            self.unknown(module, node, "registration depends on an unresolved condition")
-                        elif then and flag == (then.start_byte <= node.start_byte < then.end_byte):
-                            next_rows.append(row)
+                        selected = self._branch(module, control, node, row)
+                        if selected is not None:
+                            next_rows.append(selected)
                         continue
                     seq = self.value(module, control.child_by_field_name("right"), row)
                     if isinstance(seq, dict):
@@ -249,6 +269,10 @@ class Registrations:
                             self.unknown(module, node, "registration row cannot be unpacked")
                 rows = next_rows
             yield from rows
+
+    @staticmethod
+    def conditions(scope, kind):
+        return [{"kind": kind, **site} for site in (scope or {}).get("!conditions", ())]
 
     def contexts(self, module, node):
         for index, frame in enumerate(self._contexts(module, node, 0)):

@@ -71,6 +71,12 @@ class Project:
     dependency_changes: list | None = None                      # _dependency_changes, read once
 
 
+def _auxiliary_source(path, root):
+    # Explicit scan roots and projects with a manifest keep their existing source selection.
+    relative = posixpath.relpath(path, root or ".")
+    return bool({"examples", "scripts", "docs_src"}.intersection(relative.split("/")[:-1]))
+
+
 def _source_apps(sources, scan_root, config):
     """Infer import roots from ASGI module names or packages, not entry file naming."""
     entry_roots = {}
@@ -85,6 +91,8 @@ def _source_apps(sources, scan_root, config):
                     entry_roots[candidate] = base or "."
     groups = {}
     for path, text in sources.items():
+        if _auxiliary_source(path, scan_root) and path not in entry_roots:
+            continue
         directory = posixpath.dirname(path)
         while directory and directory != scan_root and (
                 directory + "/__init__.py" in sources or posixpath.basename(directory) == "src"):
@@ -571,6 +579,9 @@ def _objects(project: Project, values: Values) -> dict[str, _Obj]:
             kind, overridden = _app_class(values, module, right.child_by_field_name("function"))
             if kind is None:
                 continue
+            if (kind == "app" and project.manifest.endswith(".py") and not python_manifest(project.manifest)
+                    and module.path != project.manifest and _auxiliary_source(module.path, project.directory)):
+                continue
             key = f"{module.path}:{module.text(left)}"
             fn = _enclosing_def(node)
             if fn:
@@ -913,6 +924,36 @@ def _bound_methods(project, values, module, listed, scope):
     return _methods(values, module, listed, ["GET"])
 
 
+def _uvicorn_factories(project, values):
+    """Resolve an imported uvicorn.run call, including aliases and a module:factory string."""
+    expansion = project.expansion
+    for module in sorted(set(project.modules.values()), key=lambda m: m.path):
+        if b"factory" not in module.source:
+            continue
+        for call in walk(module.root):
+            if call.type != "call":
+                continue
+            callee = call.child_by_field_name("function")
+            if callee is None or values.external(module, callee) not in ("uvicorn.run", "uvicorn.main.run"):
+                continue
+            args, kwargs = arguments(call)
+            target = args[0] if args else kwargs.get("app")
+            if target is None or "factory" not in kwargs:
+                continue
+            for scope in expansion.contexts(module, call):
+                if expansion.value(module, kwargs["factory"], scope) is not True:
+                    continue
+                app = expansion.value(module, target, scope)
+                if isinstance(app, str):
+                    path, _, name = app.partition(":")
+                    owner = project.modules.get(path)
+                    found = values.resolve_name(owner, name) if owner and name else None
+                    if found and found[0] == "function":
+                        yield found[1], found[2].start_byte
+                elif isinstance(app, Ref) and app.node.type == "function_definition":
+                    yield app.module, app.node.start_byte
+
+
 def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
             files: dict[str, str] | None = None) -> list[tuple]:
     """Mount and Route facts of one project; returns (route id, project, module, handler function)."""
@@ -928,6 +969,7 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
                 if mod and name in mod.functions:
                     factories.add((mod, mod.functions[name].start_byte))
     project.expansion = Registrations(values, lambda m, fn: _callers(project, values, m, fn), issues, factories)
+    factories.update(_uvicorn_factories(project, values))
     _factory_objects(project, values, objects, project.expansion)
     _inline_factories(project, values, objects, project.expansion)
     ledger.frameworks.add("fastapi")
@@ -968,9 +1010,18 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
                 verb = module.text(fn.child_by_field_name("attribute"))
                 if verb in ("include_router", VERSIONED_INCLUDE, "add_route", "add_api_route", "mount"):
                     start = len(issues)
+                    visited = False
                     for scope in project.expansion.contexts(module, node):
+                        visited = True
                         _registration(project, values, objects, module, node, service, ledger, pending, includes,
                                       mounted, issues, scope)
+                    if not visited and verb == "mount" and _enclosing_def(node) is None:
+                        # A disabled mount must not turn its sub-application into a new root at "/".
+                        args, kwargs = arguments(node)
+                        child = args[1] if len(args) > 1 else kwargs.get("app")
+                        receiver = fn.child_by_field_name("object")
+                        if _bound_objects(project, values, objects, module, receiver, {}):
+                            mounted.update(obj.key for obj in _bound_objects(project, values, objects, module, child, {}))
                     if verb == "include_router" and any("registration iterable" in i["detail"] for i in issues[start:]):
                         args, kwargs = arguments(node)
                         child = args[0] if args else kwargs.get("router")
@@ -1161,7 +1212,7 @@ def _record(project, values, module, call, owner: _Obj, methods, raw, function, 
         [Unknown(f"route path {safe_text(module.text(raw))[:80]} is not static")]
     for method in methods:
         route = Route(f"{module.path}:{call.start_byte}:{method}:{len(pending)}@{owner.key}", "fastapi", owner.key, method,
-                      path, location, syntax="fastapi")
+                      path, location, syntax="fastapi", conditions=Registrations.conditions(scope, "declaration"))
         project.route_calls[route.id] = (module, call)
         project.expansion.order[route.id] = project.expansion.position(module, call, scope or {})
         pending.append((route, function[0], function[1], owner.key))
@@ -1297,7 +1348,7 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
             for child in _bound_objects(project, values, objects, module, child_node, scope):
                 raw = positional[0] if positional else keywords.get("path")
                 _sub(module, node, parent, child, raw, service, ledger, mounted, values,
-                     project.expansion.value(module, raw, scope))
+                     project.expansion.value(module, raw, scope), scope)
     elif verb == "append" and receiver is not None and module.text(receiver).endswith("routes"):
         # app.router.routes.append(Route(...)) / app.routes.append(...): the list FastAPI matches
         owner_node = receiver.child_by_field_name("object")
@@ -1416,16 +1467,18 @@ def _include(project, values, module, node, parent, child, keywords, service, in
         path = [*parent.prefix, *path]  # constructor prefix too (APIRouter(prefix="/v1") including a router)
     includes.append((*project.expansion.position(module, node, scope), parent.key, Mount(
         f"{parent.key}>{child.key}@{module.path}:{node.start_byte}:{len(includes)}", service, parent.key, child.key, path,
-        Location(module.path, module.line(node), node.start_byte), syntax="fastapi")))
+        Location(module.path, module.line(node), node.start_byte), syntax="fastapi",
+        conditions=Registrations.conditions(scope, "mount"))))
 
 
-def _sub(module, node, parent, child, raw, service, ledger, mounted, values, text=None) -> None:
+def _sub(module, node, parent, child, raw, service, ledger, mounted, values, text=None, scope=None) -> None:
     """app.mount("/sub", subapp): the sub-application's routes under the mount path (F-API-13)."""
     text = text if isinstance(text, str) else string_value(module, raw)
     path = [Literal(text)] if text is not None else values.fragments(module, raw)
     mounted.add(child.key)
     ledger.mount(Mount(f"{parent.key}>{child.key}@mount:{module.path}:{node.start_byte}:{len(ledger.mounts)}", service, parent.key,
-                       child.key, path, Location(module.path, module.line(node), node.start_byte), syntax="fastapi"))
+                       child.key, path, Location(module.path, module.line(node), node.start_byte), syntax="fastapi",
+                       conditions=Registrations.conditions(scope, "mount")))
 
 
 def _starlette(project, values, objects, module, node, owner, service, ledger, pending, mounted, issues,
@@ -1634,6 +1687,11 @@ def applied_middleware(project, computed) -> tuple[list, list]:
 def _registration_notes(project, route, computed, api, index, issues) -> None:
     """What the registration itself says about a row: a Starlette route (no FastAPI field reading), a route whose
     serving depends on the FastAPI version (F-API-07 / 08, version not pinned)."""
+    if computed.conditions:
+        api["code"]["registration_chain"] = computed.conditions
+        sites = ", ".join(f"{s['file']}:{s['line']}" for s in computed.conditions)
+        issues.append({"code": "API_CONDITIONAL", "at": f"/apis/{index}",
+                       "detail": f"Registration depends on unresolved branch conditions at {sites}"})
     if route.id in project.starlette:
         api["fields"]["request"] = {"parameters": None, "body": {"state": "unresolved"}}
         issues.append({"code": "REQUEST_BODY_UNRESOLVED", "at": f"/apis/{index}/fields/request",

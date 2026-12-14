@@ -11,7 +11,7 @@ from sade_code_worker.upload_source_reader import UploadSourceReader
 from .pyrs_fixtures import FLOWS
 
 
-def scan(tmp_path, files):
+def artifacts_for(tmp_path, files):
     archive = tmp_path / "project.zip"
     with zipfile.ZipFile(archive, "w") as z:
         for name, text in files.items():
@@ -19,6 +19,11 @@ def scan(tmp_path, files):
     snapshot = UploadSourceReader(archive).read("upload/project")
     artifacts = scan_snapshot(snapshot, "scan-1")
     validate_artifacts(artifacts)
+    return artifacts
+
+
+def scan(tmp_path, files):
+    artifacts = artifacts_for(tmp_path, files)
     return artifacts["code_inventory.json"], artifacts["code_flow.json"]
 
 
@@ -90,8 +95,10 @@ table = [""" + ",".join(f'{{"path":"/get/{i}","fn":fetch,"verb":"GET"}}' for i i
     if manifest:
         files["requirements.txt"] = "fastapi==0.137.0"
     inv, _ = scan(tmp_path, files)
-    assert len(inv["apis"]) == 24
-    assert {(m, p, h["file"], h["handler"]) for (_, m, p), h in rows(inv).items()} == {
+    assert len(inv["apis"]) == 25
+    assert next(a["code"] for a in inv["apis"] if a["path"] == "/maybe")["registration_chain"][0]["condition"]
+    assert {(m, p, h["file"], h["handler"]) for (_, m, p), h in rows(inv).items()
+            if not h.get("registration_chain")} == {
         *(("GET", f"/get/{i}", "routes.py", "fetch") for i in range(16)),
         *(("PUT", f"/put/{i}", "main.py", "save") for i in range(8))}
     assert any("condition" in i["detail"] for i in inv["scan"]["issues"])
@@ -189,7 +196,8 @@ if False:
 elif enabled():
     app.add_api_route("/unknown", handle)
 """})
-    assert inv["apis"] == []
+    assert [row["path"] for row in inv["apis"]] == ["/unknown"]
+    assert inv["apis"][0]["code"]["registration_chain"][0]["condition"] == "elif condition must be True"
     assert any(i["code"] == "API_MAPPING_UNRESOLVED" and "main.py:" in i["detail"] for i in inv["scan"]["issues"])
 
 
@@ -215,3 +223,96 @@ app.include_router(r, prefix="/second")
             expected.add("/first/later")
         assert {a["path"] for a in inv["apis"]} == expected
         assert len(inv["apis"]) == len(expected)
+
+
+def test_conditional_registrations_survive_mapping_with_branch_evidence(tmp_path):
+    artifacts = artifacts_for(tmp_path, {"main.py": """import os
+from fastapi import FastAPI, APIRouter
+app = FastAPI()
+child = FastAPI()
+r = APIRouter()
+def run(): pass
+child.add_api_route("/ping", run)
+r.add_api_route("/users", run, methods=["POST"])
+def install(router):
+    app.include_router(router, prefix="/private")
+if os.getenv("MODE") == "private-value":
+    install(r)
+elif os.getenv("DEBUG"):
+    @app.get("/debug")
+    def debug(): pass
+else:
+    app.mount("/v2", child)
+if False:
+    app.add_api_route("/never", run)
+elif True:
+    app.add_api_route("/health", run)
+else:
+    app.add_api_route("/dead", run)
+disabled = FastAPI()
+disabled.add_api_route("/hidden", run)
+if False:
+    app.mount("/disabled", disabled)
+"""})
+    inv = artifacts["code_inventory.json"]
+    apis = {a["path"]: a for a in inv["apis"]}
+    assert len(inv["apis"]) == 4
+    assert set(apis) == {"/private/users", "/debug", "/v2/ping", "/health"}
+    assert "registration_chain" not in apis["/health"]["code"]
+    conditional = [i for i in inv["scan"]["issues"] if i["code"] == "API_CONDITIONAL"]
+    assert len(conditional) == 3
+    inventory, _ = build_results(MappingInputs(run_id="scan-1", code_inventory=inv,
+                                              code_flow=artifacts["code_flow.json"]))
+    mapped = {i["sade.path_template"]: i["sade.code"] for i in inventory["sade.apis"]}
+    spec = next(v for k, v in artifacts.items() if k.startswith("OpenAPI/"))
+    for path, decisions in {"/private/users": [(11, True)], "/debug": [(11, False), (13, True)],
+                            "/v2/ping": [(11, False), (13, False)]}.items():
+        chain = apis[path]["code"]["registration_chain"]
+        assert [(i["line"], i["condition"].endswith("True")) for i in chain] == decisions
+        assert "private-value" not in str(chain)
+        assert mapped[path]["registration_chains"][0]["sites"] == chain
+        operation = spec["paths"][path][apis[path]["method"].lower()]
+        assert operation["x-sade-registration-conditions"] == chain
+
+
+@pytest.mark.parametrize("entry", [
+    'import uvicorn\nif __name__ == "__main__":\n    uvicorn.run("main:create_app", factory=True)',
+    'from uvicorn import run as launch\nlaunch(app=create_app, factory=True)',
+])
+def test_python_factory_entry_point(tmp_path, entry):
+    src = """from fastapi import FastAPI
+def create_app():
+    app = FastAPI()
+    @app.get("/ping")
+    def ping(): pass
+    return app
+"""
+    inv, _ = scan(tmp_path, {"main.py": src + entry})
+    assert [a["path"] for a in inv["apis"]] == ["/ping"]
+    inv, _ = scan(tmp_path, {"main.py": src + entry.replace("factory=True", "factory=False")})
+    assert not inv["apis"]
+
+
+def test_unused_and_unrelated_runners_do_not_activate_a_factory(tmp_path):
+    inv, _ = scan(tmp_path, {"main.py": """from fastapi import FastAPI
+import uvicorn
+def make():
+    result = FastAPI()
+    @result.get("/unused")
+    def unused(): pass
+    return result
+def launch():
+    uvicorn.run("main:make", factory=True)
+def run(*args, **kwargs): pass
+run("main:make", factory=True)
+"""})
+    assert not inv["apis"]
+
+
+def test_auxiliary_apps_do_not_create_manifestless_services(tmp_path):
+    src = 'from fastapi import FastAPI\napp = FastAPI()\n@app.get("/demo")\ndef sample(): pass'
+    files = {f"{folder}/example.py": src for folder in ("examples", "scripts", "docs_src")}
+    assert not scan(tmp_path, files)[0]["apis"]
+    files["main.py"] = src.replace("/demo", "/live")
+    inv, _ = scan(tmp_path, files)
+    assert [a["path"] for a in inv["apis"]] == ["/live"]
