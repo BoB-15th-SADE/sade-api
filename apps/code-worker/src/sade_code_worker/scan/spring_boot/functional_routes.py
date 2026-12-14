@@ -8,12 +8,25 @@ from dataclasses import dataclass, field, replace
 from tree_sitter import Node
 
 from .java_mapping import JavaClass, JavaMethod, JavaSymbols, _join_path, _resolve_class, _text, _walk
+from .route_mounts import apply_mounts, find_mounts
 
 _VERBS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 _CONDITIONS = ("accept", "contentType", "headers", "queryParam", "param", "pathExtension", "all", "attribute")
 _IGNORED = ("build", "before", "after", "filter", "onError", "withAttribute", "withAttributes", "resources")
 _PACKAGE = re.compile(rb"org\.springframework\.web\.(?:reactive|servlet)\.function|org\.springdoc\.(?:webflux|webmvc)\.core\.fn")
-_DOCUMENTED ="SpringdocRouteBuilder"   # springdoc-openapi's builder: RouterFunctions.route() with an operation consumer
+_DOCUMENTED = "SpringdocRouteBuilder"   # springdoc-openapi's builder: RouterFunctions.route() with an operation consumer
+
+
+def _documented_args(name: str, args: list[Node]) -> list[Node]:
+    """The arguments of a SpringdocRouteBuilder call without its trailing operation consumer (Consumer<Builder>).
+
+    springdoc-openapi 1.x to 3.x: GET..OPTIONS(handler | pattern, handler | predicate, handler | pattern, predicate,
+    handler; ops), path(pattern, supplier | builder consumer, ops), add(router, ops), and nest(predicate, supplier |
+    builder consumer, ops) in 1.x but nest(predicate, supplier | builder consumer) without one from 2.x on."""
+    if name in _VERBS and 2 <= len(args) <= 4 or name in ("path", "nest") and len(args) == 3 or \
+            name == "add" and len(args) == 2:
+        return args[:-1]
+    return args
 
 
 @dataclass
@@ -25,6 +38,8 @@ class FunctionalRoute:
     handler: tuple[JavaClass, JavaMethod]   # the handler method, or the lambda wrapped as a method
     conditions: list[str] = field(default_factory=list)
     loops: list[dict] = field(default_factory=list)   # Kotlin DSL loops the route is registered in, outermost first
+    via: str = ""                # the method of the owner the route is read from (Java): where a mount finds it
+    mount: dict | None = None    # the prefix project code mounts this method's routes under (route_mounts.py)
 
 
 @dataclass
@@ -91,16 +106,47 @@ class _Reader:
         self.source = owner.source
         self.routes: list[FunctionalRoute] = []
         self.problems: list[tuple[int, str]] = []
+        self.followed: set[str] = set()       # helper methods of the owner read through this method
+        self.following: list[str] = []
+
+    def origin(self, bottom: Node | None, name: str) -> str | None:
+        """Which class a route()/nest() call comes from: RouterFunctions, SpringdocRouteBuilder, or None."""
+        return _origin(self.owner, bottom, name, self.source)
 
     def starts(self, bottom: Node | None, first: tuple[str, list[Node], Node]) -> bool:
         name, args, _ = first
-        if bottom is not None:
-            if _text(bottom, self.source).rsplit(".", 1)[-1] not in ("RouterFunctions", _DOCUMENTED):
-                return False
-        elif not any(item.endswith("RouterFunctions." + name) for item in self.owner.static_imports.get(name, [])) and \
-                not any(item.endswith("RouterFunctions.*") for item in self.owner.static_imports.get("*", [])):
+        if self.origin(bottom, name) is None:
             return False
         return name in ("route", "nest") and (len(args) in (0, 2) if name == "route" else len(args) == 2)
+
+    def helper(self, node: Node) -> list[Node] | None:
+        """`helper()` / `this.helper()`: a no-argument method of the owner. Its returned expressions, read in the
+        caller's nest; None when the call is not one."""
+        if node.type != "method_invocation" or _args(node):
+            return None
+        receiver = node.child_by_field_name("object")
+        if receiver is not None and receiver.type != "this":
+            return None
+        name = _text(node.child_by_field_name("name"), self.source)
+        candidates = [item for item in self.owner.methods.get(name, []) if not item.params]
+        body = candidates[0].node.child_by_field_name("body") if len(candidates) == 1 else None
+        if body is None or name in self.following:
+            return None
+        self.followed.add(name)
+        return [item.named_children[0] for item in _walk(body) if item.type == "return_statement" and item.named_children
+                and _return_scope(item) == candidates[0].node]
+
+    def follow(self, node: Node, state: _State, read) -> bool:
+        expressions = self.helper(node)
+        if expressions is None:
+            return False
+        self.following.append(_text(node.child_by_field_name("name"), self.source))
+        try:
+            for expression in expressions:
+                read(expression, state)
+        finally:
+            self.following.pop()
+        return True
 
     def text(self, node: Node, limit: int = 80) -> str:
         return _text(node, self.source)[:limit]
@@ -122,6 +168,8 @@ class _Reader:
         candidates = target.methods.get(name, []) if target else []
         if len(candidates) > 1:
             candidates = [item for item in candidates if len(item.params) == 1]
+        if len(candidates) > 1:     # handle(ServerRequest) next to an overload handle(String)
+            candidates = [item for item in candidates if re.search(r"\bServerRequest$", item.params[0][1])]
         return (target, candidates[0]) if len(candidates) == 1 else None
 
     def add(self, state: _State, alternative, handler_node: Node, line: int) -> None:
@@ -173,12 +221,13 @@ class _Reader:
             return self.router(node.named_children[0], state)
         bottom, calls = _chain(node, self.source) if node.type == "method_invocation" else (None, [])
         if not calls or not self.starts(bottom, calls[0]):
+            if self.follow(node, state, self.router):     # return route()...build() in a helper of the class
+                return
             self.problems.append((line, f"RouterFunction from `{self.text(node)}` is not read statically"))
             return
         name, args, first = calls[0]
         if name == "route" and not args:
-            documented = bottom is not None and _text(bottom, self.source).rsplit(".", 1)[-1] == _DOCUMENTED
-            return self.builder(calls[1:], replace(state, documented=True) if documented else state)
+            return self.builder(calls[1:], replace(state, documented=self.origin(bottom, name) == _DOCUMENTED))
         for call_name, call_args, call in [("andRoute" if name == "route" else "andNest", args, first), *calls[1:]]:
             call_line = call.start_point.row + 1
             if call_name in ("andRoute", "andNest") and len(call_args) == 2:
@@ -199,8 +248,8 @@ class _Reader:
     def builder(self, calls, state: _State) -> None:
         for name, args, call in calls:
             line = call.start_point.row + 1
-            if state.documented and name in (*_VERBS, "route", "path", "nest") and len(args) >= 2:
-                args = args[:-1]                 # .GET(path, handler, ops -> ops.operationId(..)): the doc consumer
+            if state.documented:
+                args = _documented_args(name, args)   # .GET(path, handler, ops -> ops.operationId(..))
             if name in _VERBS and 1 <= len(args) <= 3:
                 if len(args) == 1:
                     self.add(state, ("", [name], []), args[0], line)
@@ -257,11 +306,16 @@ class _Reader:
     def nested_builder(self, node: Node, state: _State) -> None:
         """The builder consumer `b -> b.GET(..)..` (expression or block body) or a supplier `() -> route()...build()`."""
         if node.type != "lambda_expression":
+            if self.follow(node, state, self.nested_builder):    # a helper of the class that returns the supplier
+                return
             self.problems.append((node.start_point.row + 1, f"nested routes from `{self.text(node)}` are not read statically"))
             return
         params = node.child_by_field_name("parameters")
         names = re.findall(r"\w+", _text(params, self.source)) if params else []
         body = node.child_by_field_name("body")
+        if names:
+            # the builder a nest or path consumer gets is RouterFunctions.Builder, also under SpringdocRouteBuilder
+            state = replace(state, documented=False)
         if not names:
             expressions = [body] if body.type != "block" else [
                 item.named_children[0] for item in body.named_children if item.type == "return_statement" and item.named_children]
@@ -281,6 +335,10 @@ class _Reader:
 
 def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[FunctionalRoute], list[tuple[JavaClass, int, str]]]:
     routes, problems = [], []
+    mounts = find_mounts(classes)
+    # a class that mounts the routers of other beans, and the methods that build it, return routes read elsewhere
+    mounting = {mount.owner.name for mount in mounts}
+    mount_sites = {(mount.owner.file, mount.line) for mount in mounts}     # read by route_mounts, not here
     for owner in classes.values():
         if owner.language == "kotlin":
             try:
@@ -293,6 +351,7 @@ def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[Funct
             continue
         if not _PACKAGE.search(owner.source):
             continue
+        readers: list[tuple[JavaMethod, _Reader]] = []
         for methods in owner.methods.values():
             for method in methods:
                 body = method.node.child_by_field_name("body")
@@ -312,9 +371,58 @@ def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[Funct
                         reader.router(node, state)
                         if [call[:2] for call in calls] == [("route", [])] and node.parent.type == "variable_declarator":
                             reader.builder_variable(_text(node.parent.child_by_field_name("name"), owner.source), body, state)
-                routes.extend(reader.routes)
-                problems.extend((owner, line, reason) for line, reason in reader.problems)
-    return routes, problems
+                for route in reader.routes:
+                    route.via = method.name
+                readers.append((method, reader))
+        # a helper another router method nests (`nest(path("/a"), helper())`) is read there, under that nest
+        followed = {name for _, reader in readers for name in reader.followed}
+        for method, reader in readers:
+            if method.name in followed and not method.params and not any(name == "Bean" for name, _, _ in method.annotations):
+                continue
+            routes.extend(reader.routes)
+            problems.extend((owner, line, reason) for line, reason in reader.problems
+                            if (owner.file, line) not in mount_sites)
+            if not reader.routes and not reader.problems and _returns_router(method, owner.source) and owner.name not in mounting and \
+                    not any(f"new {name}(" in _text(method.node, owner.source) for name in mounting):
+                # a RouterFunction method whose routes the reader does not see: say so, an empty result is not "no API"
+                problems.append((owner, method.node.start_point.row + 1,
+                                 f"RouterFunction returned by {owner.name}.{method.name}() has no route call the reader "
+                                 "recognises; its routes are not read statically"))
+    routes, unresolved = apply_mounts(routes, classes, constants, mounts)
+    return routes, problems + unresolved
+
+
+def _returns_router(method: JavaMethod, source: bytes) -> bool:
+    """A method that returns a RouterFunction and registers routes in its body: route(), nest() or a verb call."""
+    if not re.match(r"(?:[\w.]+\.)?RouterFunction\b", method.returns or ""):
+        return False
+    body = method.node.child_by_field_name("body")
+    return body is not None and any(
+        item.type == "method_invocation" and
+        _text(item.child_by_field_name("name"), source) in ("route", "nest", "andRoute", "andNest", *_VERBS)
+        for item in _walk(body))
+
+
+def _return_scope(node: Node) -> Node | None:
+    """The method, constructor or lambda a return statement returns from."""
+    parent = node.parent
+    while parent is not None and parent.type not in ("method_declaration", "constructor_declaration", "lambda_expression"):
+        parent = parent.parent
+    return parent
+
+
+def _origin(owner: JavaClass, bottom: Node | None, name: str, source: bytes) -> str | None:
+    """RouterFunctions.route()/nest(), SpringdocRouteBuilder.route(), or the same names imported statically."""
+    if bottom is not None:
+        written = _text(bottom, source).rsplit(".", 1)[-1]
+        return written if written in ("RouterFunctions", _DOCUMENTED) else None
+    for holder in ("RouterFunctions", _DOCUMENTED):
+        if holder == _DOCUMENTED and name != "route":     # SpringdocRouteBuilder has one static method: route()
+            continue
+        if any(item.endswith(f"{holder}.{name}") for item in owner.static_imports.get(name, [])) or \
+                any(item.endswith(f"{holder}.*") for item in owner.static_imports.get("*", [])):
+            return holder
+    return None
 
 
 def _kotlin_routes(owner: JavaClass, classes: dict,
@@ -665,7 +773,7 @@ def _inside_router(node: Node, owner: JavaClass) -> bool:
         if parent.type == "method_invocation":
             bottom, calls = _chain(parent, owner.source)
             if calls and calls[0][0] in ("route", "nest") and (
-                    bottom is None or _text(bottom, owner.source).rsplit(".", 1)[-1] in ("RouterFunctions", _DOCUMENTED)):
+                    bottom is None or _origin(owner, bottom, calls[0][0], owner.source) is not None):
                 return True
         parent = parent.parent
     return False
