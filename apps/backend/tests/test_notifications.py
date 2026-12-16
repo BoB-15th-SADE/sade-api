@@ -86,8 +86,7 @@ def test_http_message_matches_requested_template_and_formats_labels_and_endpoint
         '점검 근거\n'
         '- 민감정보가 포함된 평문 HTTP 전송이 관측됐습니다.\n\n\n'
         '조치 안내\n'
-        '- 해당 호출 구간의 HTTPS 적용 여부를 확인해 주세요.\n'
-        '- 요청 및 응답에 불필요한 민감정보가 포함되는지 점검해 주세요.\n\n\n'
+        '- 외부 API는 HTTPS로만 제공하고 TLS 1.1 이하는 막는다.\n\n\n'
         '상세 보기: ' + url)
     elements = [element for block in message['blocks'] if block['type'] == 'rich_text'
                 for element in block['elements'][0]['elements']]
@@ -333,4 +332,4 @@ def test_collected_http_evidence_flows_through_real_mapper_publication_and_dm(no
     posts = [data for path, data in slack.calls if path.endswith('chat.postMessage')]
     assert len(posts) == 2
     assert all('민감정보가 포함된 평문 HTTP 전송이 관측됐습니다.' in post['text'] for post in posts)
-    assert all('해당 호출 구간의 HTTPS 적용 여부를 확인해 주세요.' in post['text'] for post in posts)
+    assert all('외부 API는 HTTPS로만 제공하고 TLS 1.1 이하는 막는다.' in post['text'] for post in posts)
