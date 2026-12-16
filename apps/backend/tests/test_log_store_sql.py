@@ -82,7 +82,8 @@ def test_large_file_counts_match_original_for_cross_source_and_repeated_rows(hou
 
 
 def test_a_file_with_times_sent_again_adds_nothing(house):
-    timed = {**LINE, "@timestamp": "2026-11-09 01:00:00.000"}
+    # Reuse a single timestamp inside the table's 30-day retention window.
+    timed = {**LINE, "@timestamp": _now()}
     since = _now()
     _insert([timed])
     assert _new(since) == 1
@@ -103,12 +104,12 @@ def test_a_file_without_times_sent_again_is_stored_again_and_counted_so(house):
 
 
 def test_cancelling_an_upload_deletes_only_its_csv_rows(house):
-    _insert([{**LINE, "content_hash": "before", "@timestamp": "2026-11-09 00:00:00.000"}])
+    _insert([{**LINE, "content_hash": "before", "@timestamp": _now()}])
     since = _now()
-    _insert([{**LINE, "content_hash": "mine", "@timestamp": "2026-11-09 00:00:01.000"},
+    _insert([{**LINE, "content_hash": "mine", "@timestamp": _now()},
              {"log.source": "kafka", "service.name": "order", "url.path": "/k", "content_hash": "k1"}])
     until = _now()
-    _insert([{**LINE, "content_hash": "after", "@timestamp": "2026-11-09 00:00:02.000"}])
+    _insert([{**LINE, "content_hash": "after", "@timestamp": _now()}])
     params = {"since": since, "until": until}
     clickhouse.execute(log_store.DELETE.format(where=log_store.UPLOAD_WHERE), params, timeout=60)
     left = {r["content_hash"] for r in clickhouse.query("SELECT content_hash FROM logs FINAL")}
