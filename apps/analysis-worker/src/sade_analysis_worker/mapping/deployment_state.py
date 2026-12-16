@@ -85,6 +85,10 @@ def annotate_state(row, service_window=None):
         if not contradicted:
             row["sade.state_value"] = baseline
             status = "service_logs"
+    # Marked deprecated in the spec or the code and still called (12-16): replaced but not removed, its callers
+    # not moved yet. Zombie whatever the call-based judgement said; Shadow gives way as Zombie does in one environment.
+    if row.get("sade.deprecated") and (row.get("sade.usage") or {}).get("calls", 0) > 0:
+        row["sade.state_value"] = "zombie"
     if row.get("sade.row_kind", "api") != "api" or (row.get("sade.usage") or {}).get("reason") == "route_not_found":
         row["sade.state_value"] = None
     if row["sade.state_value"] == "zombie" and service_window:

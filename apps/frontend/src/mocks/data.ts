@@ -162,8 +162,8 @@ const ROWS: Row[] = [
   {
     service: 'order-service', method: 'DELETE', path: '/api/cart/items/{itemId}', summary: null,
     sources: 'csl', status: 'documented', auth: ['declared', 'declared'], state: 'analyzed',
-    calls: 2210, lastSeen: ago(650), reason: 'ok', statusCounts: { '204': 2210 },
-    // Replaced by PATCH /api/cart but still called (12-16): the callers have not moved yet.
+    calls: 2210, lastSeen: ago(650), reason: 'ok', statusCounts: { '204': 2210 }, deploymentState: 'zombie',
+    // Replaced by PATCH /api/cart but still called (12-16): the callers have not moved yet, so Zombie.
     deprecated: [{ source: 'code', annotation: 'Deprecated', file: 'order-service/src/main/java/shop/order/CartController.java', line: 58 }],
   },
   {

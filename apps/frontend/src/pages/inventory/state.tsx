@@ -25,8 +25,12 @@ export interface StateNote {
 const MISSING: Record<'spec' | 'code', string> = { spec: 'Not in the spec', code: 'Not in the code' };
 
 // The two lines of the hover note, or null when a dash has nothing to say (found everywhere it should be).
-export function stateNote(a: Pick<ApiListItem, 'state' | 'sources'> & Partial<Pick<ApiListItem, 'usage'>>): StateNote | null {
+export function stateNote(a: Pick<ApiListItem, 'state' | 'sources'> & Partial<Pick<ApiListItem, 'usage' | 'deprecated'>>): StateNote | null {
   const { value, missing, days, basis } = a.state;
+  // Zombie because it is marked deprecated and still called (12-16): its callers have not moved yet.
+  if (value === 'zombie' && a.deprecated?.length && (a.usage?.calls ?? 0) > 0) {
+    return { what: [['Marked deprecated, still called']], todo: 'Move its callers to the replacement, then remove it' };
+  }
   if (!value && a.state.scope_status === 'mixed') {
     return { what: [['State varies by environment']], todo: 'Review the deployment evidence' };
   }
@@ -97,7 +101,7 @@ export function StateCell({ a }: { a: ApiListItem }) {
 }
 
 // API details: the same state and note, written out instead of on hover.
-export function StateDetail({ api }: { api: Pick<ApiListItem, 'state' | 'sources'> & Partial<Pick<ApiListItem, 'usage'>> }) {
+export function StateDetail({ api }: { api: Pick<ApiListItem, 'state' | 'sources'> & Partial<Pick<ApiListItem, 'usage' | 'deprecated'>> }) {
   const t = useInventoryT();
   const note = stateNote(api);
   const value = api.state.value;
