@@ -1288,6 +1288,8 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
     if fact.query:
         detail["query"] = fact.query
     targets = db_targets
+    if fact.technology != "mongodb" and any(nodes[key].get("system") == "mongodb" for key, _ in targets):
+        targets, db_evidence = [], []
     resolved = db_resolved
     if fact.driver_manager:
         direct_node = _direct_jdbc_database(fact.address) if fact.address else None
@@ -1307,6 +1309,7 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
             targets = [(db_id, direct_evidence)]
     for db_id, target_evidence in (targets or [(None, db_evidence if not fact.driver_manager else [])]):
         evidence = [fact.evidence]
+        evidence.extend(source for source in fact.table_sources or [] if source not in evidence)
         if fact.connection_evidence and fact.connection_evidence not in evidence:
             evidence.append(fact.connection_evidence)
         evidence.extend(source for source in target_evidence if source not in evidence)
@@ -2353,7 +2356,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         continue
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
                             or raw_jdbc_call(call, owner, current, constants)
-                            or mongo_call(call, owner, current))
+                            or mongo_call(call, owner, current, constants, classes))
                     if jdbc and (bound := placeholder_bindings(call, owner, current, constants, jdbc)):
                         db_bindings.setdefault((owner.file, call.start_byte), bound)
                     if jdbc:
@@ -2492,9 +2495,15 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         if query:
                             database_detail["query"] = query
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
-                        for db_id, target_evidence in (db_targets or [(None, db_evidence)]):
+                        targets, evidence, resolved = db_targets, db_evidence, db_resolved
+                        if technology == "mongodb":
+                            targets, evidence, resolved = _mongo_targets(
+                                module, config, compose, gradle_reachable.get(module, {module}), nodes, pctx)
+                        elif technology and any(nodes[key].get("system") == "mongodb" for key, _ in targets):
+                            targets, evidence = [], []
+                        for db_id, target_evidence in (targets or [(None, evidence)]):
                             edge = {"from": service_id, "to": db_id, "kind": "database_access",
-                                    "resolution": ("resolved" if db_resolved else "candidate") if db_id else "unresolved",
+                                    "resolution": ("resolved" if resolved else "candidate") if db_id else "unresolved",
                                     "evidence": [call_ref, *table_sources, *([query_source] if query_source else []), *target_evidence],
                                     "via": next_via, "database": database_detail}
                             if db_id:
@@ -2637,7 +2646,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     jpa = jpa_index.call(call, clazz, method, constants) if mybatis is None else None
                     jdbc = (spring_jdbc_call(call, clazz, method, constants)
                             or raw_jdbc_call(call, clazz, method, constants)
-                            or mongo_call(call, clazz, method)) if mybatis is None and jpa is None else None
+                            or mongo_call(call, clazz, method, constants, classes)) if mybatis is None and jpa is None else None
                     if jdbc is not None and (bound := placeholder_bindings(call, clazz, method, constants, jdbc)):
                         db_bindings.setdefault((clazz.file, call.start_byte), bound)
                     if jdbc is not None or mybatis is not None or jpa is not None:

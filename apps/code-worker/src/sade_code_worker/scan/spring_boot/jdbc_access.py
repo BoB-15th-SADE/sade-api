@@ -44,6 +44,7 @@ class JdbcCallFact:
     driver_manager: bool = False
     datasource_name: str | None = None
     statements: list[dict] | None = None
+    table_sources: list[dict] | None = None
 
 
 def _qualified_type(owner: JavaClass, type_name: str | None) -> str | None:

@@ -7,7 +7,7 @@ from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.contract_validation import validate_artifacts
 
 
-def _scan(body, client="MongoTemplate", package="org.springframework.data.mongodb.core", mongo=True):
+def _scan(body, client="MongoTemplate", package="org.springframework.data.mongodb.core", mongo=True, jdbc=True):
     files = {
         "app/src/main/java/x/Orders.java": f'''package x;
             import {package}.{client};
@@ -17,7 +17,7 @@ def _scan(body, client="MongoTemplate", package="org.springframework.data.mongod
               private {client} db;
               @PostMapping("/orders") void orders(Order order, String name) {{ {body} }}
             }}''',
-        "app/src/main/resources/application.properties": "spring.datasource.url=jdbc:postgresql://db:5432/shop\n"
+        "app/src/main/resources/application.properties": ("spring.datasource.url=jdbc:postgresql://db:5432/shop\n" if jdbc else "")
             + ("spring.data.mongodb.uri=mongodb://mongo:27017/store" if mongo else ""),
     }
     artifacts = scan_snapshot(SourceSnapshot(
@@ -60,3 +60,42 @@ def test_mongo_operations_does_not_fall_back_to_jdbc():
 def test_other_template_and_builders_ignored():
     assert not _edges(_scan("db.save(order);", package="example"))
     assert not _edges(_scan("db.query(Order.class);"))
+
+
+@pytest.mark.parametrize("call,collection", [
+    ("findById(\"id\", Order.class)", "order_data"),
+    ("save(order)", "order_data"),
+    ("insert(new Order())", "order_data"),
+    ('find(q, Order.class, "archived")', "archived"),
+    ('save(order, "snapshot")', "snapshot"),
+    ('updateMulti(q, u, "history")', "history"),
+    ("find(q, Order.class, name)", None),
+    ("save(order, name)", None),
+])
+def test_collection_overloads(call, collection):
+    edge, = _edges(_scan("db." + call + ";"))
+    tables = [{"name": collection}] if collection else None
+    assert edge["database"]["tables"] == tables
+
+
+def test_mapped_mongo_write():
+    from sade_analysis_worker.mapping import MappingInputs, build_results
+    from sade_backend.models import DbAccess
+
+    artifacts = _scan("db.save(order);")
+    inventory, flow = build_results(MappingInputs(
+        "run", code_inventory=artifacts["code_inventory.json"], code_flow=artifacts["code_flow.json"]))
+    api, = inventory["sade.apis"]
+    access, = api["sade.code"]["db_access"]
+    assert DbAccess.model_validate(access).tables[0].name == "order_data"
+    edge, = [edge for edge in flow["edges"] if edge["kind"] == "database"]
+    assert edge["tables"][0]["name"] == "order_data"
+    assert edge["tables"][0]["operation"] == "write"
+
+
+def test_sql_client_cannot_use_mongo_uri():
+    artifacts = _scan('db.sql("delete from orders").update();', "JdbcClient",
+                      "org.springframework.jdbc.core.simple", jdbc=False)
+    edge, = _edges(artifacts)
+    assert edge["to"] is None
+    assert edge["resolution"] == "unresolved"
