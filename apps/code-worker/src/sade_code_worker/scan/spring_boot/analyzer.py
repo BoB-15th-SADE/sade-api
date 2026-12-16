@@ -41,7 +41,7 @@ from sade_code_worker.scan.spring_boot.jooq_access import jooq_call
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
 from sade_code_worker.scan.spring_boot.querydsl_access import querydsl_call
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
-from sade_code_worker.scan.spring_boot.r2dbc_access import r2dbc_call, r2dbc_database, r2dbc_databases
+from sade_code_worker.scan.spring_boot.r2dbc_access import R2dbcIndex, r2dbc_database, r2dbc_databases
 from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, operation_of_statements, physical_tables
 from sade_code_worker.scan.spring_boot.spring_config import (
     ConfigFact, ConfigIndex, _compose_for_module, _resolve_placeholders, profile_matches, profile_rank,
@@ -1733,6 +1733,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     security_rules = SecurityRules(classes, constants, config, unread_auth)
     mybatis_index = MyBatisIndex(snapshot.files, classes)
     jpa_index = JpaIndex(classes)
+    r2dbc_index = R2dbcIndex(project_classes, constants)
     composed = _composed_annotations(
         snapshot.files, (lambda fraction: on_progress(0.25 + 0.15 * fraction)) if on_progress else None)
     if on_progress:
@@ -2372,7 +2373,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             or jooq_call(call, owner, current, constants, classes)
                             or raw_jdbc_call(call, owner, current, constants)
                             or mongo_call(call, owner, current, constants, classes)
-                            or r2dbc_call(call, owner, current, constants))
+                            or r2dbc_index.call(call, owner, current, module))
                     if jdbc and (bound := placeholder_bindings(call, owner, current, constants, jdbc)):
                         db_bindings.setdefault((owner.file, call.start_byte), bound)
                     if jdbc:
@@ -2668,7 +2669,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             or jooq_call(call, clazz, method, constants, classes)
                             or raw_jdbc_call(call, clazz, method, constants)
                             or mongo_call(call, clazz, method, constants, classes)
-                            or r2dbc_call(call, clazz, method, constants)) if mybatis is None and jpa is None else None
+                            or r2dbc_index.call(call, clazz, method, clazz.module)) if mybatis is None and jpa is None else None
                     if jdbc is not None and (bound := placeholder_bindings(call, clazz, method, constants, jdbc)):
                         db_bindings.setdefault((clazz.file, call.start_byte), bound)
                     if jdbc is not None or mybatis is not None or jpa is not None:
