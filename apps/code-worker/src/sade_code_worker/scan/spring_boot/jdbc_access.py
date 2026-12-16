@@ -246,17 +246,33 @@ _CLIENT_READS = {"single", "optional", "list", "set", "stream", "singleRow", "si
 
 
 def _client_sql(receiver: Node, name: str, owner: JavaClass, method: JavaMethod) -> Node | None:
-    if name in _CLIENT_READS:
-        if receiver.type != "method_invocation" or _text(receiver.child_by_field_name("name"), owner.source) != "query":
+    needs_query = name in _CLIENT_READS
+    if not needs_query and name != "update":
+        return None
+    # Follow only the receiver, never callbacks or parameters. Local values must precede their use.
+    while receiver:
+        if receiver.type == "identifier":
+            declaration = _declaration(_text(receiver, owner.source), receiver, owner, method)
+            value = declaration[1] if declaration else None
+            if not value or value.start_byte >= receiver.start_byte:
+                return None
+            receiver = value
+            continue
+        if receiver.type != "method_invocation":
             return None
-        receiver = receiver.child_by_field_name("object")
-    elif name != "update":
-        return None
-    if not receiver or receiver.type != "method_invocation" or _text(receiver.child_by_field_name("name"), owner.source) != "sql":
-        return None
-    client = receiver.child_by_field_name("object")
-    if client and _qualified_type(owner, _receiver_type(owner, method, client, owner.source)) == _CLIENT:
-        return receiver
+        step = _text(receiver.child_by_field_name("name"), owner.source)
+        parent = receiver.child_by_field_name("object")
+        if needs_query:
+            if step != "query":
+                return None
+            needs_query = False
+        elif step == "sql":
+            if parent and _qualified_type(owner, _receiver_type(owner, method, parent, owner.source)) == _CLIENT:
+                return receiver
+            return None
+        elif step not in {"param", "params", "paramSource"}:
+            return None
+        receiver = parent
     return None
 
 

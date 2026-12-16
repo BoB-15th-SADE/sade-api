@@ -48,3 +48,37 @@ def test_update_and_unused_builders():
 
 def test_unrelated_type():
     assert not _accesses('client.sql("delete from ignored").update();', "com.example")
+
+
+def test_follows_local_spec_and_parameter_binding_without_collecting_values():
+    access, = _accesses('''
+        String sql = "select * from orders where id = :id";
+        JdbcClient.StatementSpec statement = client.sql(sql);
+        var rows = statement.param("id", "private").query();
+        rows.listOfRows();
+    ''')
+    assert access["tables"] == [{"name": "orders"}]
+    assert "private" not in str(access)
+
+
+def test_only_latest_assignment_executes():
+    access, = _accesses('''
+        var stmt = client.sql("delete from skipped");
+        stmt = client.sql("delete from orders where id = ?");
+        stmt.params(1).update();
+    ''')
+    assert access["tables"] == [{"name": "orders"}]
+
+
+def test_dynamic_table_retains_only_known_command():
+    access, = _accesses('client.sql("update " + table + " set active=true").paramSource(bean).update();')
+    assert access["operation"] == "write"
+    assert access["statements"] == [{"command": "UPDATE", "tables_complete": False, "tables": None}]
+
+
+def test_unrelated_chain_or_unexecuted_spec():
+    access, = _accesses('''
+        var pending = client.sql("delete from orders").param(1);
+        client.sql("select * from orders").query(String.class).list().stream();
+    ''')
+    assert access["execution"]["method_name"] == "list"
