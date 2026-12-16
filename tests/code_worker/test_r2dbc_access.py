@@ -2,6 +2,8 @@
 
 import pytest
 
+from sade_analysis_worker.mapping import MappingInputs, build_results
+from sade_backend.models import DbAccess
 from sade_code_worker.analysis.sensitive.validation import validate_flow as validate_sensitive_flow
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
@@ -19,7 +21,7 @@ _FACTORY = """
 """
 
 
-def _scan(source, config=_URL):
+def _artifacts(source, config=_URL):
     files = {"app/src/main/java/x/Items.java": "package x; " + source}
     files.update(config if isinstance(config, dict) else {_PROPERTIES: config})
     snapshot = SourceSnapshot("example/repo", "https://github.com/example/repo", "a" * 40, None, files)
@@ -27,6 +29,11 @@ def _scan(source, config=_URL):
     validate_artifacts(artifacts)
     flow = artifacts["code_flow.json"]
     validate_sensitive_flow(flow, [])
+    return artifacts
+
+
+def _scan(source, config=_URL):
+    flow = _artifacts(source, config)["code_flow.json"]
     return flow, [edge for edge in flow["edges"] if edge["kind"] == "database_access"]
 
 
@@ -228,3 +235,181 @@ def test_unique_connection_factory_bean_replaces_boot_url_for_injected_client():
     edge, = edges
     assert flow["nodes"][edge["to"]]["host"] == "custom-db"
     assert edge["basis"] == "code_reference"
+
+
+_REPOSITORY = """
+    import org.springframework.data.r2dbc.repository.R2dbcRepository;
+    import org.springframework.data.r2dbc.repository.Query;
+    import org.springframework.data.repository.reactive.ReactiveCrudRepository;
+    import org.springframework.data.relational.core.mapping.Table;
+    import reactor.core.publisher.Mono;
+    import reactor.core.publisher.Flux;
+    @Table(value = "products", schema = "shop") record Item(Long id, String name) {}
+    interface Items extends R2dbcRepository<Item, Long> {
+      @Query("SELECT p.id FROM catalog p WHERE p.id = :id")
+      Mono<Item> lookup(Long id);
+      @Query("DELETE FROM audit_events WHERE item_id = :id")
+      Mono<Integer> clearEvents(Long id);
+    }
+"""
+
+
+@pytest.mark.parametrize("base", ["ReactiveCrudRepository", "R2dbcRepository"])
+def test_reactive_repository_crud_is_linked_to_api_and_relational_mapping(base):
+    source = _REPOSITORY.replace("extends R2dbcRepository", "extends " + base) + """
+        @RestController class Catalog {
+          Items items;
+          @GetMapping("/items") Flux<Item> list() { return items.findAll(); }
+          @PostMapping("/items") Mono<Item> add(@RequestBody Mono<Item> item) {
+            return item.flatMap(i -> items.save(i));
+          }
+          @DeleteMapping("/items") Mono<Void> remove() { return items.deleteById(1L); }
+        }
+    """
+    artifacts = _artifacts(source)
+    flow = artifacts["code_flow.json"]
+    edges = [edge for edge in flow["edges"] if edge["kind"] == "database_access"]
+    assert len(edges) == 3
+    for edge in edges:
+        assert edge["resolution"] == "resolved"
+        db = edge["database"]
+        method = edge["entry_api"]["method"]
+        assert db["technology"] == "r2dbc"
+        assert db["operation"] == ("read" if method == "GET" else "write")
+        assert db["entity_type"] == "Item"
+        assert db["repository_call"] == {"type_name": "Items", "method_name": {
+            "GET": "findAll", "POST": "save", "DELETE": "deleteById"}[method]}
+        assert db["tables"] == [{"name": "products", "schema": "shop"}]
+    inventory, result = build_results(MappingInputs(
+        "run", code_inventory=artifacts["code_inventory.json"], code_flow=flow))
+    assert len(inventory["sade.apis"]) == 3
+    for api in inventory["sade.apis"]:
+        access, = api["sade.code"]["db_access"]
+        assert DbAccess.model_validate(access).tables[0].name == "products"
+    assert {table["operation"] for edge in result["edges"] if edge["kind"] == "database"
+            for table in edge["tables"] if table["name"] == "products"} == {"read", "write"}
+
+
+def test_repository_query_is_sql_in_service_and_unlinked_job():
+    flow, edges = _scan(_REPOSITORY + """
+        @RestController class Catalog {
+          ItemService service;
+          @GetMapping("/items") Mono<Item> list() { return service.lookup(); }
+        }
+        class ItemService {
+          Items items;
+          Mono<Item> lookup() { return items.lookup(2L); }
+          void purge() { items.clearEvents(2L).subscribe(); }
+        }
+    """)
+    assert len(edges) == 2
+    read, write = sorted(edges, key=lambda edge: edge["database"]["operation"])
+    assert read["entry_api"]["path"] == "/items"
+    assert read["database"]["tables"] == [{"name": "catalog"}]
+    assert read["database"]["query"]["language"] == "sql"
+    assert write["database"]["tables"] == [{"name": "audit_events"}]
+    assert write["database"]["statements"][0]["command"] == "DELETE"
+    assert "entry_api" not in write
+    assert all(flow["nodes"][edge["to"]]["host"] == "reactive" for edge in edges)
+
+
+def test_mixed_jdbc_and_r2dbc_do_not_share_targets_or_execute_discarded_calls():
+    flow, edges = _scan("import org.springframework.jdbc.core.JdbcTemplate;" + _REPOSITORY + """
+        @RestController class Catalog {
+          Items items;
+          JdbcTemplate jdbc;
+          @GetMapping("/items") Mono<Item> list() {
+            items.deleteAll();
+            jdbc.queryForList("SELECT * FROM archive");
+            return items.findById(1L);
+          }
+        }
+    """, _URL + "\nspring.datasource.url=jdbc:mysql://blocking/legacy")
+    assert len(edges) == 2
+    assert {edge["database"]["technology"]: flow["nodes"][edge["to"]]["host"] for edge in edges} == {
+        "r2dbc": "reactive", "jdbc_template": "blocking"}
+
+
+def test_reactive_crud_without_relational_evidence_is_not_jdbc_or_r2dbc():
+    _, edges = _scan("""
+        import org.springframework.data.repository.reactive.ReactiveCrudRepository;
+        record Item(long id) {}
+        interface Items extends ReactiveCrudRepository<Item, Long> {}
+        @RestController class Catalog {
+          Items items;
+          @GetMapping("/items") Flux<Item> list() { return items.findAll(); }
+        }
+    """, "spring.datasource.url=jdbc:mysql://blocking/legacy")
+    assert not edges
+
+
+def test_reactive_method_reference_and_unknown_table():
+    _, edges = _scan(_REPOSITORY.replace('@Table(value = "products", schema = "shop") ', '') + """
+        @RestController class Catalog {
+          Items items;
+          @PostMapping("/items") Mono<Item> add(@RequestBody Mono<Item> value) {
+             return value.flatMap(items::save);
+          }
+        }
+    """)
+    edge, = edges
+    assert edge["database"]["operation"] == "write"
+    assert edge["database"]["tables"] is None
+
+
+def test_dropped_service_result_is_not_an_api_access_but_explicit_subscription_is():
+    _, edges = _scan(_REPOSITORY + """
+        @RestController class Catalog {
+          ItemService service;
+          @GetMapping("/ignored") Mono<Void> ignore() { service.read(); return Mono.empty(); }
+          @GetMapping("/read") Mono<Item> read() { return service.read(); }
+        }
+        class ItemService {
+          Items items;
+          Mono<Item> read() {
+            items.clearEvents(1L).subscribe();
+            return items.findById(1L);
+          }
+        }
+    """)
+    assert sorted((edge["entry_api"]["path"], edge["database"]["operation"]) for edge in edges) == [
+        ("/ignored", "write"), ("/read", "read"), ("/read", "write")]
+
+
+def test_competing_factories_never_assume_a_default_destination():
+    _, edges = _scan(_REPOSITORY + """
+        @Configuration class Config {
+          @Bean io.r2dbc.spi.ConnectionFactory first() {
+            return io.r2dbc.spi.ConnectionFactories.get("r2dbc:mysql://first/products");
+          }
+          @Bean io.r2dbc.spi.ConnectionFactory second() {
+            return io.r2dbc.spi.ConnectionFactories.get("r2dbc:mysql://second/products");
+          }
+        }
+        @RestController class Catalog {
+          Items items;
+          @GetMapping("/items") Flux<Item> list() { return items.findAll(); }
+        }
+    """)
+    edge, = edges
+    assert edge["resolution"] == "unresolved" and edge["to"] is None
+
+
+def test_client_factory_field_initializer_and_non_subscribing_object_method():
+    flow, edges = _scan("""
+        import io.r2dbc.spi.ConnectionFactories;
+        import org.springframework.r2dbc.core.DatabaseClient;
+        @RestController class Job {
+          final DatabaseClient client = DatabaseClient.create(
+              ConnectionFactories.get("r2dbc:postgresql://warehouse/db"));
+          @GetMapping("/orders") Mono<?> orders() {
+            return this.client.sql("SELECT * FROM orders").fetch().one();
+          }
+          @GetMapping("/string") String description() {
+            return this.client.sql("DELETE FROM orders").then().toString();
+          }
+        }
+    """)
+    edge, = edges
+    assert flow["nodes"][edge["to"]]["host"] == "warehouse"
+    assert edge["database"]["operation"] == "read"

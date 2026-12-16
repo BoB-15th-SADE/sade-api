@@ -41,7 +41,9 @@ from sade_code_worker.scan.spring_boot.jooq_access import jooq_call
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
 from sade_code_worker.scan.spring_boot.querydsl_access import querydsl_call
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
-from sade_code_worker.scan.spring_boot.r2dbc_access import R2dbcIndex, r2dbc_database, r2dbc_databases
+from sade_code_worker.scan.spring_boot.r2dbc_access import (
+    R2dbcIndex, R2dbcRepositoryFact, is_publisher, publisher_used, r2dbc_database, r2dbc_databases,
+)
 from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, operation_of_statements, physical_tables
 from sade_code_worker.scan.spring_boot.spring_config import (
     ConfigFact, ConfigIndex, _compose_for_module, _resolve_placeholders, profile_matches, profile_rank,
@@ -614,6 +616,8 @@ def _database_targets(module: str, nodes: dict[str, dict], configured: list[dict
 
 
 def _repository_entity(clazz: JavaClass) -> str | None:
+    if clazz.language == "java" and re.search(r"\b(?:R2dbcRepository|ReactiveCrudRepository)\s*<", clazz.extends):
+        return None  # Reactive repositories have their own execution and destination checks.
     match = re.search(r"(?:JpaRepositoryImplementation|JpaRepository|MongoRepository|CrudRepository|Repository)<\s*([A-Za-z_][A-Za-z0-9_]*)", clazz.extends)
     return match.group(1) if match else None
 
@@ -1292,6 +1296,8 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
                        nodes: dict[str, dict], edges: list[dict]) -> None:
     detail = {"technology": fact.technology, "execution": fact.execution,
               "operation": fact.operation, "tables": fact.tables}
+    if isinstance(fact, R2dbcRepositoryFact):
+        detail.update(repository_call=fact.execution, entity_type=fact.entity_name)
     if fact.statements is not None:
         detail["statements"] = fact.statements
     if fact.query:
@@ -1733,7 +1739,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     security_rules = SecurityRules(classes, constants, config, unread_auth)
     mybatis_index = MyBatisIndex(snapshot.files, classes)
     jpa_index = JpaIndex(classes)
-    r2dbc_index = R2dbcIndex(project_classes, constants)
+    r2dbc_index = R2dbcIndex(project_classes, constants, config, compose, _operation)
     composed = _composed_annotations(
         snapshot.files, (lambda fraction: on_progress(0.25 + 0.15 * fraction)) if on_progress else None)
     if on_progress:
@@ -2056,6 +2062,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
             if entry:
                 flow_entries.append((len(apis) - 1, {"service": service_name, **entry}, method_owner, method, api_method,
                                      clazz, module))
+            # A helper returning a cold publisher may be invoked without consuming its result.
+            used_results: dict[Node, bool] = {method.node: True}
             queue: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = [
                 (method_owner, method, [], frozenset())]
             # Kotlin top-level functions reached from source (auditEmail(r.email), r.email.normalized()) wait until the
@@ -2333,8 +2341,15 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             elif len(references) > 1:
                                 flow_issues.append({"code": "CALL_AMBIGUOUS", "at": "/edges",
                                     "detail": f"Method reference ambiguous at {owner.file}:{call.start_point.row + 1}"})
+                            continue
+                    if call.type not in ("method_invocation", "method_reference"):
                         continue
-                    if call.type != "method_invocation":
+                    reactive = r2dbc_index.call(call, owner, current, module)
+                    if call.type == "method_reference" and reactive is None:
+                        continue
+                    if (reactive and not used_results.get(current.node, True)
+                            and not publisher_used(call, owner, returned=False)):
+                        covered_sites.add((owner.file, call.start_byte))
                         continue
                     site_line, site_text = call.start_point.row + 1, _text(call, owner.source)[:120]
                     chained_mapper = mybatis_index.chained_mapper_call(call, owner, current)
@@ -2373,7 +2388,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             or jooq_call(call, owner, current, constants, classes)
                             or raw_jdbc_call(call, owner, current, constants)
                             or mongo_call(call, owner, current, constants, classes)
-                            or r2dbc_index.call(call, owner, current, module))
+                            or reactive)
                     if jdbc and (bound := placeholder_bindings(call, owner, current, constants, jdbc)):
                         db_bindings.setdefault((owner.file, call.start_byte), bound)
                     if jdbc:
@@ -2602,6 +2617,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                        compiler_resolved=binding is not None)
                             call_via = [*next_via, *([call_ref] if binding else []), *bean_evidence,
                                         *_bean_conditions(bean, target)]
+                            if is_publisher(callee_class, callee.returns):
+                                used_results[callee.node] = used_results.get(callee.node, False) or publisher_used(
+                                    call, owner, returned=used_results.get(current.node, True))
                             queue.append((callee_class, callee, call_via,
                                           caught_context | frozenset(catches)))
                         if not followed:
@@ -2642,7 +2660,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     marked = _mark_sink_call(sink_calls, marked, edges, clazz, call)
                     if call is None:
                         break
-                    if call.type != "method_invocation":
+                    if call.type not in ("method_invocation", "method_reference"):
+                        continue
+                    reactive = r2dbc_index.call(call, clazz, method, http_module)
+                    if call.type == "method_reference" and reactive is None:
                         continue
                     chained_mapper = mybatis_index.chained_mapper_call(call, clazz, method)
                     mybatis_datasource = (_datasource_name(chained_mapper[1], chained_mapper[2]) if chained_mapper
@@ -2669,7 +2690,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             or jooq_call(call, clazz, method, constants, classes)
                             or raw_jdbc_call(call, clazz, method, constants)
                             or mongo_call(call, clazz, method, constants, classes)
-                            or r2dbc_index.call(call, clazz, method, clazz.module)) if mybatis is None and jpa is None else None
+                            or reactive) if mybatis is None and jpa is None else None
                     if jdbc is not None and (bound := placeholder_bindings(call, clazz, method, constants, jdbc)):
                         db_bindings.setdefault((clazz.file, call.start_byte), bound)
                     if jdbc is not None or mybatis is not None or jpa is not None:

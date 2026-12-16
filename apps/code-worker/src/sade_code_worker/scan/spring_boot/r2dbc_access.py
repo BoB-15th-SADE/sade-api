@@ -1,15 +1,19 @@
 """Java R2DBC publishers and database targets, kept separate from JDBC configuration."""
 
 import re
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from tree_sitter import Node
 
 from sade_code_worker.scan.compose_config import ComposeIndex
+from sade_code_worker.scan.spring_boot import jdk_models
+from sade_code_worker.scan.spring_boot.call_resolution import overload_candidates
+from sade_code_worker.scan.spring_boot.code_declarations import _annotations, _attributes
 from sade_code_worker.scan.spring_boot.java_mapping import (
-    JavaClass, JavaMethod, JavaSymbols, _receiver_type, _text, _walk,
+    JavaClass, JavaMethod, JavaSymbols, _children, _receiver_binding, _receiver_type, _resolve_class, _text, _walk,
 )
 from sade_code_worker.scan.spring_boot.jdbc_access import (
     JdbcCallFact, _declaration, _qualified_type, _sql_command, _sql_details, _sql_expression,
@@ -106,11 +110,18 @@ def _factory(receiver: Node, owner: JavaClass, method: JavaMethod,
 _SUBSCRIPTIONS = {"subscribe", "subscribeWith", "block", "blockFirst", "blockLast", "blockOptional", "toFuture"}
 _COMPOSE = {"from", "fromDirect", "when", "whenDelayError", "zip", "zipWith", "merge", "mergeWith", "concat",
             "concatWith", "then", "thenMany", "switchIfEmpty", "and", "firstWithSignal", "firstWithValue"}
+_OPERATORS = (jdk_models.REACTIVE_MAP | jdk_models.REACTIVE_SAME | jdk_models.REACTIVE_KEEP
+              | jdk_models.REACTIVE_TEST | {"as", "transform", "transformDeferred", "flatMapDelayError"})
 _DEFERRED = {"defer", "deferContextual", "flatMap", "flatMapMany", "flatMapSequential", "concatMap",
              "switchMap", "onErrorResume", "delayUntil", "usingWhen"}
 
 
-def _used(call: Node, owner: JavaClass) -> bool:
+def is_publisher(owner: JavaClass, written: str) -> bool:
+    return (_matches(owner, written, "reactor.core.publisher.Mono")
+            or _matches(owner, written, "reactor.core.publisher.Flux"))
+
+
+def publisher_used(call: Node, owner: JavaClass, *, returned: bool = True) -> bool:
     """Follow a publisher to a return or subscription, including local aliases and composition."""
     pending = [call]
     seen = set()
@@ -124,15 +135,20 @@ def _used(call: Node, owner: JavaClass) -> bool:
                 while scope and scope.type not in {"lambda_expression", "method_declaration"}:
                     scope = scope.parent
                 if not scope or scope.type != "lambda_expression":
-                    return True
+                    if returned:
+                        return True
+                    break
                 node = scope
                 continue
             if parent.type == "method_invocation" and parent.child_by_field_name("object") == node:
-                if _text(parent.child_by_field_name("name"), owner.source) in _SUBSCRIPTIONS:
+                operator = _text(parent.child_by_field_name("name"), owner.source)
+                if operator in _SUBSCRIPTIONS:
                     return True
+                if operator not in _OPERATORS:
+                    break
             elif parent.type == "argument_list" and parent.parent and parent.parent.type == "method_invocation":
                 operator = _text(parent.parent.child_by_field_name("name"), owner.source)
-                if operator not in (_DEFERRED if node.type == "lambda_expression" else _COMPOSE):
+                if operator not in (_DEFERRED if node.type in {"lambda_expression", "method_reference"} else _COMPOSE):
                     break
                 parent = parent.parent
             elif parent.type in {"variable_declarator", "assignment_expression"}:
@@ -168,6 +184,14 @@ def _initializer(node: Node, owner: JavaClass, method: JavaMethod) -> Node:
         if not declaration or not declaration[1] or declaration[1].start_byte >= node.start_byte:
             break
         node = declaration[1]
+    if node.type in {"identifier", "field_access"} and owner.node:
+        written, field = _receiver_binding(owner, method, node, owner.source)
+        body = owner.node.child_by_field_name("body")
+        if field and body and (_matches(owner, written, _CLIENT) or _matches(owner, written, _FACTORY)):
+            for declaration in _children(body, "field_declaration"):
+                for item in _children(declaration, "variable_declarator"):
+                    if _text(item.child_by_field_name("name"), owner.source) == field:
+                        return item.child_by_field_name("value") or node
     return node
 
 
@@ -215,7 +239,7 @@ def _client_call(call: Node, owner: JavaClass, method: JavaMethod,
         return None
     if name == "create":
         factory = _factory(receiver, owner, method, constants)
-        if factory is None or not _used(call, owner):
+        if factory is None or not publisher_used(call, owner):
             return None
         address, source = factory
         return JdbcCallFact(None, None, None, owner.source_ref(call.start_point.row + 1, "ConnectionFactory.create"),
@@ -224,11 +248,13 @@ def _client_call(call: Node, owner: JavaClass, method: JavaMethod,
     if name not in _TERMINALS:
         return None
     client = _client_sql(receiver, name, owner, method, constants)
-    if not client or not _used(call, owner):
+    if not client or not publisher_used(call, owner):
         return None
     sql_call, address, source = client
     sql = _sql_expression(sql_call, owner, constants, method)
     operation, tables, query = _sql_details(sql)
+    if query and not query["statement"]:
+        query = None
     statements = analyze_sql(sql)
     if sql is None:
         command = _sql_command(sql_call, owner, method, constants)
@@ -239,13 +265,68 @@ def _client_call(call: Node, owner: JavaClass, method: JavaMethod,
                         connection_evidence=source, direct_connection=source is not None, statements=statements)
 
 
+_REPOSITORIES = {"R2dbcRepository": "org.springframework.data.r2dbc.repository.R2dbcRepository",
+                 "ReactiveCrudRepository": "org.springframework.data.repository.reactive.ReactiveCrudRepository"}
+_QUERY = "org.springframework.data.r2dbc.repository.Query"
+_TABLE = "org.springframework.data.relational.core.mapping.Table"
+_BASE = re.compile(r"\b((?:[\w.]+\.)?(R2dbcRepository|ReactiveCrudRepository))\s*<\s*([\w.]+)\s*,")
+
+
+@dataclass(frozen=True)
+class R2dbcRepositoryFact(JdbcCallFact):
+    entity_name: str = ""
+
+
+def _annotation(owner: JavaClass, declaration: Node, name: str) -> Node | None:
+    for _, annotation in _annotations(declaration, owner, {name.rsplit(".", 1)[1]}):
+        if _matches(owner, _text(annotation.child_by_field_name("name"), owner.source), name):
+            return annotation
+    return None
+
+
+def _table(entity: JavaClass, annotation: Node, constants: JavaSymbols) -> list[dict] | None:
+    attributes = _attributes(annotation, entity)
+    name = attributes.get("value") or attributes.get("name")
+    table = constants.value(name, entity.source, entity) if name else None
+    if not table or "#{" in table or "${" in table:
+        return None
+    result = {"name": table}
+    if "schema" in attributes:
+        schema = constants.value(attributes["schema"], entity.source, entity)
+        if not schema or "#{" in schema or "${" in schema:
+            return None
+        result["schema"] = schema
+    return [result]
+
+
+def _query_sql(annotation: Node, repository: JavaClass, constants: JavaSymbols) -> str | None:
+    value = _attributes(annotation, repository).get("value")
+    if not value:
+        return None
+    raw = _text(value, repository.source)
+    sql = raw[3:-3].strip() if raw.startswith('"""') else constants.value(value, repository.source, repository)
+    return sql if sql and sql.strip() and "#{" not in sql and "${" not in sql else None
+
+
 class R2dbcIndex:
-    def __init__(self, classes: dict[tuple[str, str], JavaClass], constants: JavaSymbols):
+    def __init__(self, classes: dict[tuple[str, str], JavaClass], constants: JavaSymbols,
+                 config: ConfigIndex, compose: ComposeIndex, operation: Callable[[str], str | None]):
         self.constants = constants
+        self.classes = classes
+        self.operation = operation
+        self.modules = {fact.module for fact in config.facts if fact.key == "spring.r2dbc.url"}
+        self.modules.update(module for module in {owner.module for owner in classes.values()}
+                            if (service := _compose_for_module(module, compose))
+                            and "SPRING_R2DBC_URL" in service.environment)
+        self.repositories = {}
         self.factories: dict[str, list[tuple[str | None, dict]]] = {}
         for owner in classes.values():
-            if owner.language != "java" or not any(
-                    name in {"Configuration", "SpringBootApplication"} for name, _, _ in owner.annotations):
+            if owner.language != "java":
+                continue
+            if owner.kind == "interface_declaration" and (base := _BASE.search(owner.extends)):
+                if _matches(owner, base[1], _REPOSITORIES[base[2]]):
+                    self.repositories[id(owner)] = (base[2], base[3])
+            if not any(name in {"Configuration", "SpringBootApplication"} for name, _, _ in owner.annotations):
                 continue
             for methods in owner.methods.values():
                 for method in methods:
@@ -267,8 +348,59 @@ class R2dbcIndex:
 
     def call(self, call: Node, owner: JavaClass, method: JavaMethod, module: str) -> JdbcCallFact | None:
         fact = _client_call(call, owner, method, self.constants)
+        if not fact and self.repositories:
+            fact = self._repository_call(call, owner, method, module)
         factories = self.factories.get(module, [])
         if not fact or fact.direct_connection or not factories:
             return fact
         address, source = factories[0] if len(factories) == 1 else (None, None)
         return replace(fact, direct_connection=True, address=address, connection_evidence=source)
+
+    def _repository_call(self, call: Node, owner: JavaClass, method: JavaMethod,
+                         module: str) -> R2dbcRepositoryFact | None:
+        if call.type == "method_reference" and len(call.named_children) == 2:
+            receiver, name_node = call.named_children
+        else:
+            receiver, name_node = call.child_by_field_name("object"), call.child_by_field_name("name")
+        if not receiver or not name_node:
+            return None
+        written = _receiver_type(owner, method, receiver, owner.source)
+        repository = _resolve_class(self.classes, owner, written) if written else None
+        if not repository or id(repository) not in self.repositories or not publisher_used(call, owner):
+            return None
+        base, entity_name = self.repositories[id(repository)]
+        entity = _resolve_class(self.classes, repository, entity_name)
+        mapping = _annotation(entity, entity.node, _TABLE) if entity and entity.node else None
+        name = _text(name_node, owner.source)
+        matches = (repository.methods.get(name, []) if call.type == "method_reference" else
+                   overload_candidates(call, owner, method, repository, name, self.classes))
+        if len(matches) > 1 or (matches and matches[0].node.child_by_field_name("body")):
+            return None
+        annotation = _annotation(repository, matches[0].node, _QUERY) if matches else None
+        if base == "ReactiveCrudRepository" and not annotation:
+            # ReactiveCrudRepository is shared by Spring Data stores, including MongoDB.
+            if entity and any(key == "Document" for key, _, _ in entity.annotations):
+                return None
+            if not mapping and module not in self.modules and module not in self.factories:
+                return None
+        if annotation:
+            sql = _query_sql(annotation, repository, self.constants)
+            operation, tables, query = _sql_details(sql)
+            statements = analyze_sql(sql)
+            source = repository.source_ref(annotation.start_point.row + 1, "@Query")
+        else:
+            operation = self.operation(name)
+            if not operation:
+                return None
+            query = None
+            tables = _table(entity, mapping, self.constants) if mapping else None
+            source = entity.source_ref(mapping.start_point.row + 1, "@Table") if mapping else repository.source_ref()
+            statements = [{"command": None, "tables_complete": False, "tables": None}]
+            if tables:
+                statements[0].update(tables=[{**table, "access": operation} for table in tables],
+                                     tables_incomplete_reason="unresolved_query")
+        execution = {"type_name": repository.name, "method_name": name}
+        return R2dbcRepositoryFact(operation, tables, query,
+                                   owner.source_ref(call.start_point.row + 1, f"{repository.name}.{name}"),
+                                   "r2dbc", execution, statements=statements, entity_name=entity_name,
+                                   table_sources=[source] if source else [])
