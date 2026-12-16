@@ -30,6 +30,7 @@ from sade_code_worker.scan.spring_boot.http_client import (
     HttpCallFact, SpringHttpClients, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call,
     _webclient_call, rest_template_verb,
 )
+from sade_code_worker.scan.spring_boot.data_jdbc_access import data_stores, is_data_jdbc, relational_table
 from sade_code_worker.scan.spring_boot.jdbc_access import (
     JdbcCallFact, _datasource_name, placeholder_bindings, raw_jdbc_call, spring_jdbc_call,
 )
@@ -654,6 +655,9 @@ def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
         return None, []
     table = next((raw for name, raw, _ in entity.annotations if name == "Table"), None)
     name = _table_attribute(table, "name") if table else None
+    if not name and relational_table(entity):
+        shorthand = re.fullmatch(r'@[^()]+\(\s*"([^"\\]+)"\s*\)', table)
+        name = _table_attribute(table, "value") or (shorthand.group(1) if shorthand else None)
     schema = _table_attribute(table, "schema") if table else None
     sources = [entity.source_ref()]
     if not name:
@@ -1660,6 +1664,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     classes, parse_issues = _parse_classes(
         snapshot, (lambda fraction: on_progress(0.25 * fraction)) if on_progress else None, extra)
     project_classes = classes
+    stores = data_stores(snapshot.files)
     applications, gradle_reachable = discover_applications(project_classes, snapshot.files)
     json_modules = mvc_json_modules(snapshot.files, project_classes, gradle_reachable) if applications else set()
     from sade_code_worker.scan.spring_boot.ci_enrichment import pinned_library_classes
@@ -2441,7 +2446,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             tables = [{key: table[key] for key in ("name", "schema") if key in table}
                                       for table in mapped] if complete else None
                         execution = {"type_name": target.name, "method_name": target_method}
-                        database_detail = {"technology": _repository_technology(target),
+                        technology = _repository_technology(target)
+                        if is_data_jdbc(target, entity, stores.get(target.module, set())):
+                            technology = "spring_data_jdbc"
+                        database_detail = {"technology": technology,
                                            "execution": execution,
                                            "operation": query_operation if query_source else _operation(target_method),
                                            "tables": tables,

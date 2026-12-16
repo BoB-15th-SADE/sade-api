@@ -767,6 +767,7 @@
           "enum": [
             "jdbc",
             "jdbc_template",
+            "spring_data_jdbc",
             "jdbc_client",
             "mybatis",
             "jpa",
