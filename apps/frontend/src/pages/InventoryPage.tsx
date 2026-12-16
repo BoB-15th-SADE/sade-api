@@ -507,7 +507,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
                   sortKey="status"
                   sort={sort}
                   onSort={onSort}
-                  hint={[t('Shadow: called, but not in the spec or the code'), t('Zombie: in the spec or the code, but no call in the logs'), t('Hover a state for what is missing and what to do')].join('\n')}
+                  hint={[t('Shadow: called, but not in the spec or the code'), t('Zombie: in the spec or the code, but no call in the logs'), t('Or marked deprecated, but still called'), t('Hover a state for what is missing and what to do')].join('\n')}
                 />
                 <ColumnHead label="Calls" sortKey="calls" sort={sort} onSort={onSort} align="right" />
                 <TableHead>

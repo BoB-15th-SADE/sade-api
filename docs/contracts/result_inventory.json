@@ -184,7 +184,8 @@
       // 12-16 선택: 폐기 예정(deprecated) 표시가 있는 곳. 하나라도 있을 때만 둔다.
       // source 'spec' = 업로드한 명세의 operation에 deprecated: true
       // source 'code' = 코드의 @Deprecated 또는 @Operation(deprecated = true). annotation, file, line을 함께 둔다
-      // 상태(Shadow, Zombie) 판정에는 쓰지 않는다. 호출 수(sade.usage)와 함께 읽으면 '폐기 예정인데 아직 호출됨'을 알 수 있다
+      // 12-16: 표시가 있고 호출(sade.usage.calls)이 있으면 대표 상태는 Zombie다(대체됐지만 아직 제거되지 않고 호출됨).
+      //   호출이 0건이면 표시는 상태를 바꾸지 않는다
       "sade.deprecated": [{"source": "<spec | code>", "annotation": "<string>", "file": "<string>", "line": "<integer>"}],
       // 매퍼가 결정한 행 종류. 제품 총계는 api만 포함한다. 기존 run은 저장된 예전 표시 필드를 읽는다.
       "sade.row_kind": "<api | observation | gateway_probe | external_target>",
