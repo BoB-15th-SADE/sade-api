@@ -105,3 +105,18 @@ def test_client_wildcard_import_requires_matching_package():
     call = 'client.sql("SELECT id FROM orders").query(Long.class).single();'
     assert _accesses(call, imported="*")[0]["tables"] == [{"name": "orders"}]
     assert not _accesses(call, "example", "*")
+
+
+def test_dynamic_local_sql_keeps_its_known_prefix():
+    access, = _accesses('String sql = "DELETE FROM " + table; client.sql(sql).update();')
+    assert access["operation"] == "write" and access["tables"] is None
+
+
+def test_unknown_conditional_builder_prevents_confirming_the_other_branch():
+    access, = _accesses('''
+        var stmt = client.sql("DELETE FROM orders");
+        if (table != null) stmt = externalBuilder(table);
+        stmt.update();
+    ''')
+    assert not access["statements"][0]["tables_complete"]
+    assert access["tables"] is None
