@@ -11,8 +11,11 @@ auth:
   password: "${CLICKHOUSE_PASSWORD}"
 date_time_best_effort: true
 skip_unknown_fields: true
+# Slow syslog/Kafka input still waits up to 1s and lands as one insert. A bulk upload fills 2000 rows at once and
+# goes out without that wait: backend sends a few batches at a time and each waits for this acknowledgement.
 batch:
   timeout_secs: 1
+  max_events: 2000
 # Sources wait for ClickHouse to store the rows: the CSV upload answers backend only then (backend counts the new
 # lines right after), and Kafka offsets are committed only for stored messages.
 acknowledgements:
