@@ -360,9 +360,12 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
     images = image_projects(files, compose, scan_root)
     if images:                         # a manifest folder whose files only a shared Dockerfile's images use
         used = {project.manifest for project in images}
+        imaged = {item for image in images for item in image.image}
+        # an app found from source alone whose file an image already copies is that image's service, named by Compose
         projects = [project for project in projects if not (project.manifest in used and not any(
             path.endswith(".py") and (project.directory == "." or path.startswith(project.directory + "/")) and
-            path not in {item for image in images for item in image.image} for path in files))] + images
+            path not in imaged for path in files)) and not (
+            project.manifest in imaged and not python_manifest(project.manifest))] + images
     inventory_issues: list[dict] = [
         {"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
          "detail": f"{found['name']} is a dependency of {found['manifest']} ({found['manifest']}:{found['line']}); "
