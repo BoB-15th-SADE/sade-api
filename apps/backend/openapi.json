@@ -9984,11 +9984,11 @@
             "anyOf": [
               {
                 "enum": [
-                  "path",
-                  "query",
+                  "body",
                   "header",
-                  "cookie",
-                  "body"
+                  "query",
+                  "path",
+                  "cookie"
                 ],
                 "type": "string"
               },

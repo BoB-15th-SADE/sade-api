@@ -653,7 +653,7 @@ class PriorityEvidence(PriorityModel):
     point: PriorityPoint | None
     request: PriorityRequest | None
     type_id: str | None
-    location: Literal["path", "query", "header", "cookie", "body"] | None
+    location: FieldPart | None
     code: PriorityCode
     credential_kind: Literal["password", "long_lived", "short_lived", "unknown", "not_credential"] | None
     value_present: bool | None

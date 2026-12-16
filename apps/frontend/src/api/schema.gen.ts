@@ -3747,7 +3747,7 @@ export interface components {
        */
       kind: "declaration" | "observation" | "inference";
       /** Location */
-      location: ("path" | "query" | "header" | "cookie" | "body") | null;
+      location: ("body" | "header" | "query" | "path" | "cookie") | null;
       point: components["schemas"]["PriorityPoint"] | null;
       /** Pointer */
       pointer: string | null;
