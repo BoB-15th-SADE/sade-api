@@ -37,6 +37,7 @@ from sade_code_worker.scan.spring_boot.mongo_access import mongo_call
 from sade_code_worker.scan.spring_boot.jdbc_access import (
     JdbcCallFact, _datasource_name, placeholder_bindings, raw_jdbc_call, spring_jdbc_call,
 )
+from sade_code_worker.scan.spring_boot.jooq_access import jooq_call
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
 from sade_code_worker.scan.spring_boot.querydsl_access import querydsl_call
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
@@ -2360,6 +2361,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                           nodes, edges, config, compose, profile_cache.get(module))
                         continue
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
+                            or jooq_call(call, owner, current, constants)
                             or raw_jdbc_call(call, owner, current, constants)
                             or mongo_call(call, owner, current, constants, classes))
                     if jdbc and (bound := placeholder_bindings(call, owner, current, constants, jdbc)):
@@ -2651,6 +2653,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     jpa = (jpa_index.call(call, clazz, method, constants)
                            or querydsl_call(call, clazz, method, classes)) if mybatis is None else None
                     jdbc = (spring_jdbc_call(call, clazz, method, constants)
+                            or jooq_call(call, clazz, method, constants)
                             or raw_jdbc_call(call, clazz, method, constants)
                             or mongo_call(call, clazz, method, constants, classes)) if mybatis is None and jpa is None else None
                     if jdbc is not None and (bound := placeholder_bindings(call, clazz, method, constants, jdbc)):
