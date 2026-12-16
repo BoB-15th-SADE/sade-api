@@ -108,6 +108,13 @@ const CSV_EXTENSIONS = '.csv,.tsv,.txt';
 const EXTENSIONS = `${CSV_EXTENSIONS},${LINE_EXTENSIONS}`;
 const NO_LINES: LinesChoice = { choice: {}, cleared: new Set(), highlight: [], service: null, gateway: false, upstream: '', environment: '' };
 
+function uploadSizeLabel(bytes: number): string {
+  for (const [scale, unit] of [[2 ** 30, 'GiB'], [1e9, 'GB'], [2 ** 20, 'MiB'], [1e6, 'MB']] as const) {
+    if (bytes % scale === 0) return `${bytes / scale} ${unit}`;
+  }
+  return `${bytes.toLocaleString()} B`;
+}
+
 export function CsvPage() {
   const t = useT();
   // Polling for stored rows stops when the page goes away: no state updates after unmount.
@@ -117,6 +124,9 @@ export function CsvPage() {
     return () => { mounted.current = false; };
   }, []);
   const fieldsQ = useQuery({ queryKey: ['logs', 'fields'], queryFn: logsApi.fields, staleTime: Infinity });
+  const limitQ = useQuery({ queryKey: ['logs', 'upload-limit'], queryFn: logsApi.uploadLimit, retry: false });
+  const maxBytes = limitQ.data?.max_bytes ?? CSV_MAX_BYTES;
+  const sizeLimit = uploadSizeLabel(maxBytes);
   const mappingQ = useQuery({ queryKey: ['logs', 'mapping'], queryFn: logsApi.mapping });
   const linesQ = useQuery({ queryKey: ['logs', 'lines-mapping'], queryFn: logsApi.linesMapping });
   const [step, setStep] = useState(1);
@@ -151,7 +161,7 @@ export function CsvPage() {
           onRetry={() => void (fieldsQ.refetch(), mappingQ.refetch(), linesQ.refetch())} />
       </>
     );
-  if (!fieldsQ.data || !mappingQ.data || !linesQ.data)
+  if (!fieldsQ.data || !mappingQ.data || !linesQ.data || limitQ.isPending)
     return (
       <>
         {head}
@@ -179,8 +189,8 @@ export function CsvPage() {
         problems.push(t('{name}: allowed extensions are {extensions}.', { name: file.name, extensions: EXTENSIONS.split(',').join(', ') }));
         continue;
       }
-      if (file.size > CSV_MAX_BYTES) {
-        problems.push(t('{name}: the file is larger than 200 MB.', { name: file.name }));
+      if (file.size > maxBytes) {
+        problems.push(t('{name} exceeds the {size} upload limit.', { name: file.name, size: sizeLimit }));
         continue;
       }
       const { text, encoding } = decodeHead(await file.slice(0, CSV_HEAD_BYTES).arrayBuffer());
@@ -400,7 +410,7 @@ export function CsvPage() {
         <div className="flex flex-col gap-3 px-5 py-4">
           <UploadZone layout="panel" icon={FileSpreadsheet} id="csv-file" label={t('Choose CSV or log files')} accept={EXTENSIONS} multiple validateBatchInHandler
             onChange={e => void pick(e.target.files)} />
-          <p className="m-0 text-center text-xs text-muted-foreground">{t('Up to {n} files, 200 MB each. The first line must be the column names.', { n: CSV_MAX_FILES })}</p>
+          <p className="m-0 text-center text-xs text-muted-foreground">{t('Up to {n} files, {size} each. CSV files need a header row.', { n: CSV_MAX_FILES, size: sizeLimit })}</p>
           <p className="m-0 text-center text-xs text-muted-foreground">{t('Log files: one JSON object per line (Caddy, Traefik) or nginx and Apache access log lines.')}</p>
           <p className="m-0 text-center text-xs text-muted-foreground">{t('Upload the access logs of the production environment.')}</p>
           {notice && <Help>{notice}</Help>}

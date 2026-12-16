@@ -57,6 +57,7 @@ services:
     <<: *python-app
     environment:
       <<: *python-env
+      SADE_MAX_UPLOAD_BYTES: ${SADE_MAX_UPLOAD_BYTES:-209715200}
       # Shown on the syslog connection screen: the name the certificate is issued for and the published port.
       SADE_SYSLOG_HOST: ${SADE_SYSLOG_HOST:-localhost}
       SADE_SYSLOG_PORT: ${SADE_SYSLOG_PORT:-6514}
@@ -119,6 +120,8 @@ services:
     <<: *python-app
     environment:
       <<: *python-env
+      SADE_LOG_INCREMENTAL: ${SADE_LOG_INCREMENTAL:-0}
+      SADE_LOG_ANALYSIS_TIMEOUT: ${SADE_LOG_ANALYSIS_TIMEOUT:-600}
       # A path segment with more different values than this under the same service, method and leading path is an
       # ID ({id}) even when it does not look like one (cus_NffrFeUfNV2Hib). log_analysis/aggregate.py.
       SADE_LOG_ID_MIN_VALUES: ${SADE_LOG_ID_MIN_VALUES:-20}

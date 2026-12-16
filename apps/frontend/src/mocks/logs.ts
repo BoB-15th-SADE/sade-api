@@ -76,6 +76,7 @@ const LIVE_COUNTS = { received: 12, stored: 9, dropped: { unparsed: 2, not_http:
 
 export const logHandlers = [
   http.get('/api/logs/fields', () => HttpResponse.json({ fields: FIELDS as LogField[] })),
+  http.get('/api/logs/upload-limit', () => HttpResponse.json({ max_bytes: 200 * 1024 * 1024 })),
 
   http.get('/api/logs/status', async () => {
     await delay(LATENCY_MS);

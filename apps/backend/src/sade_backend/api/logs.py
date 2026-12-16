@@ -1,9 +1,11 @@
 """Log sources: CSV upload, syslog and Kafka connections, mapping, preview, analysis request and results."""
 import asyncio
 import datetime as dt
+import errno
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -18,8 +20,8 @@ from starlette.concurrency import run_in_threadpool
 from sade_common import clickhouse, db
 from sade_common import settings as settings_module
 from sade_backend.services import kafka_check, kafka_security, log_detection, log_mapping, stream_source, vector_client
-from sade_backend.services import line_upload, log_store, service_name_rules
-from sade_backend.models import ServiceNameRules, UnnamedServiceSummary
+from sade_backend.services import line_upload, log_store, service_name_rules, upload_stream
+from sade_backend.models import LogUploadLimit, ServiceNameRules, UnnamedServiceSummary
 
 router = APIRouter(prefix="/api/logs")
 # Temporary log-only view until the Mapper results exist (api.md: /inputs/log/*). Mounted under /api/v1.
@@ -27,6 +29,8 @@ inputs = APIRouter(prefix="/inputs/log", tags=["inputs"])
 internal = APIRouter(prefix="/internal")
 SOURCE = "csv"
 MAX_UPLOAD = int(os.environ.get("SADE_MAX_UPLOAD_BYTES", str(200 * 1024 * 1024)))
+if not 0 < MAX_UPLOAD <= 100 * 1024**3:
+    raise ValueError("SADE_MAX_UPLOAD_BYTES must be positive and at most 100 GiB.")
 SINCE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,3})?$")
 PREVIEW_ROWS = 3
 NOTIFY_CHANNEL = "sade_log_analysis"
@@ -681,18 +685,48 @@ async def receive_dropped(source: str, request: Request):
     return {"kept": stream_source.add_dropped(source, events)}
 
 
-async def read_upload(request: Request) -> bytes:
-    """The uploaded file, read in memory. 413 past MAX_UPLOAD."""
-    too_large = HTTPException(413, f"The file is larger than {MAX_UPLOAD // (1024 * 1024)} MB.")
+@router.get("/upload-limit", response_model=LogUploadLimit)
+def upload_limit():
+    """Maximum bytes allowed per CSV or line-delimited log file."""
+    return {"max_bytes": MAX_UPLOAD}
+
+
+async def _staged_upload(request: Request, handler, *, csv_file: bool):
     size = request.headers.get("content-length")
+    too_large = f"The file is larger than {MAX_UPLOAD // (1024 * 1024)} MB."
     if size and size.isdigit() and int(size) > MAX_UPLOAD:
-        raise too_large
-    payload = bytearray()
-    async for chunk in request.stream():
-        payload += chunk
-        if len(payload) > MAX_UPLOAD:
-            raise too_large
-    return bytes(payload)
+        return error(413, too_large)
+    # Count actual bytes even when Content-Length was absent. No partial writes to
+    # Vector on a size/encoding failure. Closing the temporary file removes it.
+    async with _CSV_SEND:
+        try:
+            source = upload_stream.Upload()
+            with source.file:
+                total = 0
+                # TLS and HTTP framing commonly deliver a few KiB per chunk. Group
+                # small chunks before dispatching compression/encryption to a thread.
+                pending = bytearray()
+                async for chunk in request.stream():
+                    total += len(chunk)
+                    if total > MAX_UPLOAD:
+                        return error(413, too_large)
+                    pending.extend(chunk)
+                    if len(pending) >= upload_stream.BLOCK:
+                        await run_in_threadpool(source.write, bytes(pending))
+                        pending.clear()
+                if pending:
+                    await run_in_threadpool(source.write, bytes(pending))
+                try:
+                    await run_in_threadpool(source.prepare, csv_file)
+                except ValueError as exc:
+                    return error(400, str(exc))
+                return await handler(request, source)
+        except sqlite3.OperationalError:
+            return error(507, "Could not index the upload. Check temporary disk space.")
+        except OSError as exc:
+            if exc.errno != errno.ENOSPC:
+                raise
+            return error(507, "Not enough temporary disk space for this file.")
 
 
 @router.post("/csv")
@@ -700,17 +734,12 @@ async def upload_csv(request: Request):
     name = request.query_params.get("name")
     if name and not name.lower().endswith((".csv", ".tsv", ".txt")):
         return error(400, "Choose a .csv, .tsv or .txt file.")
-    try:
-        payload = await read_upload(request)
-    except HTTPException as exc:
-        return error(exc.status_code, exc.detail)
-    try:
-        columns, rows, read = vector_client.read_csv(payload)
-    except ValueError as exc:
-        return error(400, str(exc))
-    del payload
-    if not rows:
-        return error(400, "The file has a header but no rows.")
+    return await _staged_upload(request, _send_csv, csv_file=True)
+
+
+async def _send_csv(request: Request, source: upload_stream.Upload):
+    columns = source.columns
+    read = {"encoding": source.encoding.replace("-sig", ""), "delimiter": source.delimiter}
     access, access_error = log_mapping.csv_access_context(request.query_params, columns)
     if access_error:
         return error(400, access_error)
@@ -749,8 +778,6 @@ async def upload_csv(request: Request):
     # Any file can be sent at any time, and every row is sent. ClickHouse keeps one row per log line (content_hash,
     # 202611091200_logs_dedupe.sql), so the same file again, an export that overlaps an earlier one, or lines that
     # also came from Kafka or syslog are stored once. Sending again after a failure is safe for the same reason.
-    older = log_mapping.count_older(saved[0].get("@timestamp"), rows, days)
-    empty = log_mapping.count_empty(saved[0], rows)
     # Body columns of this file's mapping are checked for sensitive types just before sending; only the type codes go
     # along (sade.detections).
     body_columns = log_detection.body_columns(saved[0], log_detection.saved_rules())
@@ -759,21 +786,19 @@ async def upload_csv(request: Request):
     file_name = str(request.query_params.get("name") or "")[:256]
     # One upload at a time: an upload is the CSV rows stored between `since` and `until`, which is what cancelling it
     # deletes (services/log_store.py).
-    async with _CSV_SEND:
-        try:
-            since = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
-            # vector answers once the rows are in ClickHouse (acknowledgements in sinks/clickhouse.yaml), so they can be
-            # counted right after.
-            await run_in_threadpool(vector_client.send, cfg.vector_csv_url, rows, profile, body_columns, access)
-            # Read first: a background merge can fold a repeated line into the earlier row soon after.
-            arrived = int((await run_in_threadpool(clickhouse.query, ARRIVED_LINES, {"since": since}, cfg=cfg))[0]["n"])
-            new = int((await run_in_threadpool(clickhouse.query, NEW_LINES, {"since": since}, cfg=cfg))[0]["n"])
-            until = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
-        except vector_client.VectorUnavailable:
-            return error(502, "vector did not store the rows. Check the vector and ClickHouse containers and send the file "
-                              "again; rows already stored are not stored twice.")
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
-            return error(502, "ClickHouse is not reachable.")
+    try:
+        since = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
+        # vector answers once the rows are in ClickHouse (acknowledgements in sinks/clickhouse.yaml), so they can be
+        # counted right after.
+        await run_in_threadpool(source.send, cfg.vector_csv_url, saved[0], days, profile, body_columns, access)
+        # Read first: a background merge can fold a repeated line into the earlier row soon after.
+        arrived, new = await _upload_counts(since, source.counts.distinct, cfg)
+        until = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
+    except vector_client.VectorUnavailable:
+        return error(502, "vector did not store the rows. Check the vector and ClickHouse containers and send the file "
+                          "again; rows already stored are not stored twice.")
+    except (urllib.error.URLError, TimeoutError, ConnectionError):
+        return error(502, "ClickHouse is not reachable.")
     # Every row of the file is one of:
     #   rows_stored          new log lines now in ClickHouse
     #   rows_already_sent    equal to a log line already stored (sent before from any input, or repeated in this file)
@@ -785,20 +810,22 @@ async def upload_csv(request: Request):
     #                        before. Which one cannot be told, so they are neither "stored" nor "already stored".
     # rows_sent (= the file minus rows_already_sent) is kept for older screens.
     # time_mapped false: no @timestamp, so sending this file again stores its rows again (the screen says so).
-    unconfirmed = max(0, log_mapping.count_distinct_kept(saved[0], rows, days) - arrived)
-    already = max(0, len(rows) - older - empty - new - unconfirmed)
+    stats = source.counts
+    older, empty = stats.older, stats.empty
+    unconfirmed = max(0, stats.distinct - arrived)
+    already = max(0, stats.rows - older - empty - new - unconfirmed)
     upload_id = None
     try:
         with db.connect() as conn:
             upload_id = log_store.record_upload(conn, file_name=file_name, profile=profile, since=since, until=until,
-                                                rows_in_file=len(rows), rows_stored=new, time_mapped=time_mapped,
+                                                rows_in_file=stats.rows, rows_stored=new, time_mapped=time_mapped,
                                                 rows_already_sent=already, rows_empty=empty,
                                                 older_than_retention=older, rows_unconfirmed=unconfirmed)
     except psycopg.Error:
         pass  # the rows are stored; only "cancel this upload" is missing for them
     log_store.forget_cache()
-    return {"rows_in_file": len(rows), "rows_stored": new, "rows_already_sent": already, "rows_empty": empty,
-            "rows_unconfirmed": unconfirmed, "rows_sent": len(rows) - already, "columns": columns, "since": since, "profile": profile,
+    return {"rows_in_file": stats.rows, "rows_stored": new, "rows_already_sent": already, "rows_empty": empty,
+            "rows_unconfirmed": unconfirmed, "rows_sent": stats.rows - already, "columns": columns, "since": since, "profile": profile,
             "older_than_retention": older, "retention_days": days, "time_mapped": time_mapped, "upload_id": upload_id,
             **read}
 
@@ -838,17 +865,11 @@ async def upload_lines(request: Request):
     name = request.query_params.get("name")
     if name and not name.lower().endswith(line_upload.EXTENSIONS):
         return error(400, "Choose a .json, .jsonl, .ndjson, .log or .txt file.")
-    try:
-        payload = await read_upload(request)
-    except HTTPException as exc:
-        return error(exc.status_code, exc.detail)
-    try:
-        lines, read = line_upload.read(payload)
-    except ValueError as exc:
-        return error(400, str(exc))
-    del payload
-    if not lines:
-        return error(400, "The file has no lines.")
+    return await _staged_upload(request, _send_lines, csv_file=False)
+
+
+async def _send_lines(request: Request, source: upload_stream.Upload):
+    name = request.query_params.get("name")
     cfg = settings_module.load()
     days = int(cfg.log_retention_days)
     with db.connect() as conn:
@@ -867,42 +888,42 @@ async def upload_lines(request: Request):
         return error(503, f"vector has not loaded the saved mapping yet, so no line was sent. If the vector container log "
                           f"shows a configuration error for {component}, vector rejected the transform built from this "
                           "mapping and waiting will not help; otherwise send again in a few seconds.")
-    split = line_upload.split(lines, mapping, days)
     time_mapped = bool(mapping.get("@timestamp"))
     file_name = str(name or "")[:256]
-    async with _CSV_SEND:
-        try:
-            since = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
-            await run_in_threadpool(line_upload.send, cfg.vector_lines_url, split.send)
-            # Read first: a background merge can fold a repeated line into the earlier row soon after.
-            arrived = int((await run_in_threadpool(clickhouse.query, ARRIVED_LINES, {"since": since}, cfg=cfg))[0]["n"])
-            new = int((await run_in_threadpool(clickhouse.query, NEW_LINES, {"since": since}, cfg=cfg))[0]["n"])
-            until = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
-        except vector_client.VectorUnavailable:
-            return error(502, "vector did not store the lines. Check the vector and ClickHouse containers and send the "
-                              "file again; lines already stored are not stored twice.")
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
-            return error(502, "ClickHouse is not reachable.")
+    try:
+        since = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
+        await run_in_threadpool(source.send, cfg.vector_lines_url, mapping, days)
+        # Read first: a background merge can fold a repeated line into the earlier row soon after.
+        arrived, new = await _upload_counts(since, source.counts.distinct, cfg)
+        until = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
+    except vector_client.VectorUnavailable:
+        return error(502, "vector did not store the lines. Check the vector and ClickHouse containers and send the "
+                          "file again; lines already stored are not stored twice.")
+    except (urllib.error.URLError, TimeoutError, ConnectionError):
+        return error(502, "ClickHouse is not reachable.")
     # Every line of the file is one of: stored now, equal to a line already stored, older than the retention, not a
     # JSON object or access log line (rows_unparsed), or no request in it (rows_not_request). The last two are the
     # upload's rows_empty in its history. Different lines sent but not among the lines that reached ClickHouse are
     # rows_unconfirmed (see the CSV upload).
-    unconfirmed = max(0, len(set(split.send)) - arrived)
-    already = max(0, len(split.send) - new - unconfirmed)
-    empty = split.unparsed + split.not_request
+    stats = source.counts
+    read = {"encoding": source.encoding.replace("-sig", ""), "console_lines": stats.console}
+    empty = stats.unparsed + stats.not_request
+    sent = stats.rows - empty - stats.older
+    unconfirmed = max(0, stats.distinct - arrived)
+    already = max(0, sent - new - unconfirmed)
     upload_id = None
     try:
         with db.connect() as conn:
             upload_id = log_store.record_upload(conn, file_name=file_name, profile=log_mapping.LINES, since=since,
-                                                until=until, rows_in_file=len(lines), rows_stored=new,
+                                                until=until, rows_in_file=stats.rows, rows_stored=new,
                                                 time_mapped=time_mapped, rows_already_sent=already, rows_empty=empty,
-                                                older_than_retention=split.older, rows_unconfirmed=unconfirmed)
+                                                older_than_retention=stats.older, rows_unconfirmed=unconfirmed)
     except psycopg.Error:
         pass  # the lines are stored; only "cancel this upload" is missing for them
     log_store.forget_cache()
-    return {"rows_in_file": len(lines), "rows_stored": new, "rows_already_sent": already, "rows_empty": empty,
-            "rows_unconfirmed": unconfirmed, "rows_unparsed": split.unparsed, "rows_not_request": split.not_request, "rows_sent": len(split.send),
-            "since": since, "profile": log_mapping.LINES, "older_than_retention": split.older, "retention_days": days,
+    return {"rows_in_file": stats.rows, "rows_stored": new, "rows_already_sent": already, "rows_empty": empty,
+            "rows_unconfirmed": unconfirmed, "rows_unparsed": stats.unparsed, "rows_not_request": stats.not_request, "rows_sent": sent,
+            "since": since, "profile": log_mapping.LINES, "older_than_retention": stats.older, "retention_days": days,
             "time_mapped": time_mapped, "upload_id": upload_id, **read}
 
 
@@ -921,6 +942,25 @@ NEW_LINES = ("SELECT uniqExact(`service.name`, `@timestamp`, content_hash) AS n 
 # into the earlier row). Fewer than the different lines sent: some could not be confirmed (rows_unconfirmed).
 ARRIVED_LINES = ("SELECT uniqExact(`service.name`, `@timestamp`, content_hash) AS n FROM logs"
                  " WHERE ingested_at >= {since:DateTime64(3)} AND `log.source` = 'csv'")
+
+# Avoid holding millions of distinct keys in RAM for very large uploads.
+# Group in table sorting-key order and allow ClickHouse to spill to disk.
+_GROUP_SETTINGS = (" SETTINGS optimize_aggregation_in_order = 1, max_threads = 4,"
+                   " max_bytes_before_external_group_by = 268435456")
+_LARGE_ARRIVED = ("SELECT count() AS n FROM (SELECT `service.name`, `@timestamp`, content_hash FROM logs"
+                  " WHERE ingested_at >= {since:DateTime64(3)} AND `log.source` = 'csv'"
+                  " GROUP BY `service.name`, `@timestamp`, content_hash)" + _GROUP_SETTINGS)
+_LARGE_NEW = ("SELECT count() AS n FROM (SELECT `service.name`, `@timestamp`, content_hash FROM logs"
+              " GROUP BY `service.name`, `@timestamp`, content_hash"
+              " HAVING min(ingested_at) >= {since:DateTime64(3)} AND countIf(`log.source` = 'csv') > 0)"
+              + _GROUP_SETTINGS)
+
+
+async def _upload_counts(since, distinct: int, cfg) -> tuple[int, int]:
+    queries = (_LARGE_ARRIVED, _LARGE_NEW) if distinct > 10_000_000 else (ARRIVED_LINES, NEW_LINES)
+    arrived, new = [int((await run_in_threadpool(clickhouse.query, sql, {"since": since}, timeout=1800, cfg=cfg))[0]["n"])
+                    for sql in queries]
+    return arrived, new
 
 
 # ── Deleting stored rows (services/log_store.py): one CSV upload, or everything one input stored ──

@@ -4,14 +4,14 @@ JSON or access log, flattened, then the saved keys of each field).
 
 Before sending, backend sorts out the lines vector would not store, so the screen can say why: a line that is
 neither JSON nor an access log, a line with no request in it, a line older than the log retention. These checks
-follow the VRL; a line they let through that vector still drops is counted as already stored.
-Only the lines leave backend; nothing is written to disk."""
+follow the VRL. The upload reader stages the file in encrypted blocks before sending.
+Distinct lines sent but missing from ClickHouse are counted as unconfirmed."""
 import json
 import re
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from sade_backend.services import log_mapping, vector_client
@@ -163,9 +163,6 @@ def post(url: str, lines: list[str], *, timeout: int = 120) -> None:
         raise vector_client.VectorUnavailable("vector did not accept the lines") from error
 
 
-def send(url: str, lines: list[str]) -> int:
-    """Each post returns once vector has stored its lines (acknowledgements), so a few go at once."""
-    batches = [lines[start:start + BATCH_LINES] for start in range(0, len(lines), BATCH_LINES)]
-    with ThreadPoolExecutor(max_workers=SENDERS) as pool:
-        list(pool.map(lambda batch: post(url, batch), batches))
-    return len(lines)
+def send(url: str, lines: Iterable[str]) -> int:
+    """Bound pending requests while waiting for acknowledgements from Vector."""
+    return vector_client.dispatch(url, lines, post, batch_size=BATCH_LINES, workers=SENDERS)

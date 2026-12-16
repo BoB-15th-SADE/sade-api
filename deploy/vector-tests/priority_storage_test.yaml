@@ -28,41 +28,49 @@ transforms:
       \ = source }\n\n# Placeholders for \"none\" in IDs and addresses (nginx and\
       \ Envoy write \"-\", some tracers all zeros): the field is\n# dropped. Kept,\
       \ every \"-\" span would be the parent of every other and one request id would\
-      \ be all requests.\nfor_each([\"trace.id\", \"span.id\", \"parent.id\", \"http.request.id\"\
-      , \"destination.address\", \"client.ip\",\n          \"network.forwarded_ip\"\
-      , \"service.name\", \"host.name\"]) -> |_i, name| {\n  v = get(., [name]) ??\
-      \ null\n  if is_string(v) && match(downcase(strip_whitespace(string!(v))), r'^(-+|0+|null|nil|none|undefined|n/?a)?$')\
-      \ {\n    . = remove!(., [name])\n  }\n}\n\n# @timestamp: epoch seconds, milliseconds,\
-      \ microseconds or nanoseconds (OpenTelemetry timeUnixNano), ISO 8601 and\n#\
-      \ common log formats (logback/log4j \"2026-11-09 10:00:00,123\" too) → ISO 8601\
-      \ UTC.\n# Times without a zone are read in SADE_LOG_TIMEZONE (timezone in vector.yaml,\
-      \ Asia/Seoul by default).\n# Without a usable time the field is dropped and\
-      \ ClickHouse keeps the storage time.\nif exists(.\"@timestamp\") {\n  s = strip_whitespace(to_string(.\"\
-      @timestamp\") ?? \"\")\n  s = replace(s, r'^(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\\
-      d{2}:\\d{2}),(\\d+)', \"$$1.$$2\")\n  t = null\n  if match(s, r'^\\d{19}$')\
-      \ {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"nanoseconds\") ?? null\n\
-      \  } else if match(s, r'^\\d{16}$') {\n    t = from_unix_timestamp((to_int(s)\
-      \ ?? 0) * 1000, unit: \"nanoseconds\") ?? null\n  } else if match(s, r'^\\d{13}$')\
-      \ {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"milliseconds\") ??\
-      \ null\n  } else if match(s, r'^\\d{10}(\\.\\d+)?$') {\n    t = from_unix_timestamp(to_int((to_float(s)\
-      \ ?? 0.0) * 1000.0), unit: \"milliseconds\") ?? null\n  } else {\n    t = parse_timestamp(s,\
-      \ \"%+\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f%:z\") ??\n   \
-      \   parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f%:z\") ??\n      parse_timestamp(s,\
-      \ \"%Y-%m-%dT%H:%M:%S%.fZ\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f\"\
-      ) ??\n      parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f\") ??\n      parse_timestamp(s,\
-      \ \"%Y/%m/%d %H:%M:%S%.f\") ??\n      parse_timestamp(s, \"%d/%b/%Y:%H:%M:%S\
-      \ %z\") ??\n      null\n  }\n  # Times the table cannot keep. Older than the\
-      \ log retention: the table TTL deletes the row anyway, so it is not\n  # stored\
-      \ (backend tells the person how many). More than a day ahead: not a real log\
-      \ time (an ID in the time\n  # column), read as no time. Without this, rows\
-      \ spread over many months in one insert make ClickHouse refuse the\n  # whole\
-      \ batch (Too many partitions) and every input stops while vector retries it.\n\
-      \  if t != null {\n    ms = to_unix_timestamp(timestamp!(t), unit: \"milliseconds\"\
-      )\n    now_ms = to_unix_timestamp(now(), unit: \"milliseconds\")\n    days =\
-      \ to_int(get_env_var(\"SADE_LOG_RETENTION_DAYS\") ?? \"30\") ?? 30\n    if ms\
-      \ < now_ms - days * 86400000 { abort \"too_old\" }\n    if ms > now_ms + 86400000\
-      \ { t = null }\n  }\n  if t == null {\n    del(.\"@timestamp\")\n  } else {\n\
-      \    .\"@timestamp\" = format_timestamp!(timestamp!(t), \"%Y-%m-%dT%H:%M:%S%.3fZ\"\
+      \ be all requests.\n# Read these fields directly. A dynamic get(., [name]) repeatedly\
+      \ materializes the entire event,\n# including bodies and the priority evidence,\
+      \ even for an absent identifier.\nfor_each({\n  \"trace.id\": .\"trace.id\"\
+      , \"span.id\": .\"span.id\", \"parent.id\": .\"parent.id\",\n  \"http.request.id\"\
+      : .\"http.request.id\", \"destination.address\": .\"destination.address\",\n\
+      \  \"client.ip\": .\"client.ip\", \"network.forwarded_ip\": .\"network.forwarded_ip\"\
+      ,\n  \"service.name\": .\"service.name\", \"host.name\": .\"host.name\"\n})\
+      \ -> |name, v| {\n  if is_string(v) && match(downcase(strip_whitespace(string!(v))),\
+      \ r'^(-+|0+|null|nil|none|undefined|n/?a)?$') {\n    . = remove!(., [name])\n\
+      \  }\n}\n\n# @timestamp: epoch seconds, milliseconds, microseconds or nanoseconds\
+      \ (OpenTelemetry timeUnixNano), ISO 8601 and\n# common log formats (logback/log4j\
+      \ \"2026-11-09 10:00:00,123\" too) → ISO 8601 UTC.\n# Times without a zone are\
+      \ read in SADE_LOG_TIMEZONE (timezone in vector.yaml, Asia/Seoul by default).\n\
+      # Without a usable time the field is dropped and ClickHouse keeps the storage\
+      \ time.\nif exists(.\"@timestamp\") {\n  # Syslog/Kafka/JSONL mappings already\
+      \ resolved the timezone. Keep the typed instant and\n  # apply the same retention,\
+      \ future-time and millisecond formatting rules below.\n  t = null\n  if is_timestamp(.\"\
+      @timestamp\") {\n    t = .\"@timestamp\"\n  } else {\n    s = strip_whitespace(to_string(.\"\
+      @timestamp\") ?? \"\")\n    s = replace(s, r'^(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\\
+      d{2}:\\d{2}),(\\d+)', \"$$1.$$2\")\n    if match(s, r'^\\d{19}$') {\n      t\
+      \ = from_unix_timestamp(to_int(s) ?? 0, unit: \"nanoseconds\") ?? null\n   \
+      \ } else if match(s, r'^\\d{16}$') {\n      t = from_unix_timestamp((to_int(s)\
+      \ ?? 0) * 1000, unit: \"nanoseconds\") ?? null\n    } else if match(s, r'^\\\
+      d{13}$') {\n      t = from_unix_timestamp(to_int(s) ?? 0, unit: \"milliseconds\"\
+      ) ?? null\n    } else if match(s, r'^\\d{10}(\\.\\d+)?$') {\n      t = from_unix_timestamp(to_int((to_float(s)\
+      \ ?? 0.0) * 1000.0), unit: \"milliseconds\") ?? null\n    } else {\n      t\
+      \ = parse_timestamp(s, \"%+\") ??\n        parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f%:z\"\
+      ) ??\n        parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f%:z\") ??\n        parse_timestamp(s,\
+      \ \"%Y-%m-%dT%H:%M:%S%.fZ\") ??\n        parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f\"\
+      ) ??\n        parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f\") ??\n        parse_timestamp(s,\
+      \ \"%Y/%m/%d %H:%M:%S%.f\") ??\n        parse_timestamp(s, \"%d/%b/%Y:%H:%M:%S\
+      \ %z\") ??\n        null\n    }\n  }\n  # Times the table cannot keep. Older\
+      \ than the log retention: the table TTL deletes the row anyway, so it is not\n\
+      \  # stored (backend tells the person how many). More than a day ahead: not\
+      \ a real log time (an ID in the time\n  # column), read as no time. Without\
+      \ this, rows spread over many months in one insert make ClickHouse refuse the\n\
+      \  # whole batch (Too many partitions) and every input stops while vector retries\
+      \ it.\n  if t != null {\n    ms = to_unix_timestamp(timestamp!(t), unit: \"\
+      milliseconds\")\n    now_ms = to_unix_timestamp(now(), unit: \"milliseconds\"\
+      )\n    days = to_int(get_env_var(\"SADE_LOG_RETENTION_DAYS\") ?? \"30\") ??\
+      \ 30\n    if ms < now_ms - days * 86400000 { abort \"too_old\" }\n    if ms\
+      \ > now_ms + 86400000 { t = null }\n  }\n  if t == null {\n    del(.\"@timestamp\"\
+      )\n  } else {\n    .\"@timestamp\" = format_timestamp!(timestamp!(t), \"%Y-%m-%dT%H:%M:%S%.3fZ\"\
       )\n  }\n}\n\n# network.direction: INBOUND/OUTBOUND and similar → ingress/egress.\
       \ Unknown values are dropped.\nif exists(.\"network.direction\") {\n  d = upcase(strip_whitespace(to_string(.\"\
       network.direction\") ?? \"\"))\n  if includes([\"INBOUND\", \"IN\", \"INGRESS\"\
@@ -101,27 +109,28 @@ transforms:
       ??', \"/{$$1}\")\n  route = replace(route, r'/\\*([A-Za-z_][A-Za-z0-9_]*)$',\
       \ \"/{$$1}\")\n  route = replace(route, r'/\\*$', \"/{wildcard}\")\n}\nif length(route)\
       \ <= 512 && match(route, r'^/(?:[A-Za-z0-9._~/-]|\\{[A-Za-z_][A-Za-z0-9_.-]*\\\
-      })*$') {\n  .\"http.route\" = route\n} else {\n  del(.\"http.route\")\n}\nfor_each([\"\
-      service.version\", \"deployment.environment.name\"]) -> |_i, name| {\n  label\
-      \ = strip_whitespace(to_string(get(., [name]) ?? \"\") ?? \"\")\n  if match(label,\
-      \ r'^[A-Za-z0-9][A-Za-z0-9_.+~-]{0,199}$') {\n    . = set!(., [name], label)\n\
-      \  } else {\n    . = remove!(., [name])\n  }\n}\n\n# Keep query parameter *names*\
-      \ before removing the query string. Values never enter the output event.\n#\
-      \ Restrict names to ordinary identifier characters so an arbitrary value used\
-      \ as a key cannot be retained.\nif exists(.\"url.path\") {\n  p = strip_whitespace(to_string(.\"\
-      url.path\") ?? \"\")\n  p = to_string(split(p, \"#\")[0])\n  query_parts = split(p,\
-      \ \"?\")\n  if length(query_parts) > 1 {\n    query_text = split(to_string(query_parts[1]),\
-      \ \"#\")[0]\n    names = []\n    for_each(split(to_string(query_text), \"&\"\
-      )) -> |_i, pair| {\n      # A bare query token has no trustworthy name/value\
-      \ boundary. Never persist it.\n      if contains(pair, \"=\") {\n        name\
-      \ = split(pair, \"=\")[0]\n        if match(to_string(name), r'^[A-Za-z_][A-Za-z0-9_.\\\
-      [\\]-]{0,127}$') && !includes(names, name) && length(names) < 50 {\n       \
-      \   names = push(names, name)\n        }\n      }\n    }\n    if length(names)\
-      \ > 0 { .\"url.query.names\" = names }\n  }\n  if match(p, r'^[A-Za-z][A-Za-z0-9+.-]*://')\
-      \ {\n    u, err = parse_url(p)\n    if err == null { p = to_string(u.path) }\n\
-      \  }\n  parts = split(p, \"?\")\n  p = to_string(parts[0])\n  parts = split(p,\
-      \ \"#\")\n  p = to_string(parts[0])\n  # Matrix parameters (/cart;jsessionid=1A2B…)\
-      \ are values, not part of the API: each session made a new API.\n  p = replace(p,\
+      })*$') {\n  .\"http.route\" = route\n} else {\n  del(.\"http.route\")\n}\nfor_each({\"\
+      service.version\": .\"service.version\", \"deployment.environment.name\": .\"\
+      deployment.environment.name\"}) -> |name, raw| {\n  if raw != null {\n    label\
+      \ = strip_whitespace(to_string(raw) ?? \"\")\n    if match(label, r'^[A-Za-z0-9][A-Za-z0-9_.+~-]{0,199}$')\
+      \ {\n      . = set!(., [name], label)\n    } else {\n      . = remove!(., [name])\n\
+      \    }\n  }\n}\n\n# Keep query parameter *names* before removing the query string.\
+      \ Values never enter the output event.\n# Restrict names to ordinary identifier\
+      \ characters so an arbitrary value used as a key cannot be retained.\nif exists(.\"\
+      url.path\") {\n  p = strip_whitespace(to_string(.\"url.path\") ?? \"\")\n  p\
+      \ = to_string(split(p, \"#\")[0])\n  query_parts = split(p, \"?\")\n  if length(query_parts)\
+      \ > 1 {\n    query_text = split(to_string(query_parts[1]), \"#\")[0]\n    names\
+      \ = []\n    for_each(split(to_string(query_text), \"&\")) -> |_i, pair| {\n\
+      \      # A bare query token has no trustworthy name/value boundary. Never persist\
+      \ it.\n      if contains(pair, \"=\") {\n        name = split(pair, \"=\")[0]\n\
+      \        if match(to_string(name), r'^[A-Za-z_][A-Za-z0-9_.\\[\\]-]{0,127}$')\
+      \ && !includes(names, name) && length(names) < 50 {\n          names = push(names,\
+      \ name)\n        }\n      }\n    }\n    if length(names) > 0 { .\"url.query.names\"\
+      \ = names }\n  }\n  if match(p, r'^[A-Za-z][A-Za-z0-9+.-]*://') {\n    u, err\
+      \ = parse_url(p)\n    if err == null { p = to_string(u.path) }\n  }\n  parts\
+      \ = split(p, \"?\")\n  p = to_string(parts[0])\n  parts = split(p, \"#\")\n\
+      \  p = to_string(parts[0])\n  # Matrix parameters (/cart;jsessionid=1A2B…) are\
+      \ values, not part of the API: each session made a new API.\n  p = replace(p,\
       \ r';[^/]*', \"\")\n  if p == \"\" { del(.\"url.path\") } else { .\"url.path\"\
       \ = p }\n}\n\nif exists(.\"http.response.status_code\") {\n  code = to_int(.\"\
       http.response.status_code\") ?? to_int(to_float(.\"http.response.status_code\"\

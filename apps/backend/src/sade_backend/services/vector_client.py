@@ -1,16 +1,28 @@
-"""Send uploaded CSV rows to vector. Rows are read in memory and posted in batches; nothing is written to disk."""
+"""Send validated CSV rows and log lines to Vector in bounded, acknowledged batches.
+
+This sender holds only in-flight batches and writes no plaintext files. The
+upload reader handles validation and any encrypted staging before dispatch.
+"""
 import csv
 import io
 import json
+import os
+import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from typing import TypeVar
 
 from sade_backend.services import log_detection
 
 BATCH_ROWS = 2000
+BATCH_BYTES = 2 * 1024 * 1024
 SENDERS = 4
+Row = TypeVar("Row", str, dict)
 # Files exported on Korean Windows (Excel "CSV") are CP949; UTF-8 is tried first because it fails loudly on other bytes.
 ENCODINGS = ("utf-8-sig", "cp949")
 DELIMITERS = (",", "\t", ";", "|")
@@ -80,12 +92,73 @@ def post(url: str, rows: list[dict], profile: str, body_columns: list[str], acce
         raise VectorUnavailable("vector did not accept the rows") from error
 
 
-def send(url: str, rows: list[dict], profile: str, body_columns: list[str], access_context: dict | None = None) -> int:
-    """Each post returns once vector has stored its rows (acknowledgements), so a few go at once."""
-    batches = [rows[start:start + BATCH_ROWS] for start in range(0, len(rows), BATCH_ROWS)]
-    with ThreadPoolExecutor(max_workers=SENDERS) as pool:
-        list(pool.map(lambda batch: post(url, batch, profile, body_columns, access_context), batches))
-    return len(rows)
+def upload_urls(url: str) -> list[str]:
+    """The primary plus opt-in hostnames, keeping the service's API, CSV or lines port."""
+    replicas = os.getenv("SADE_VECTOR_UPLOAD_REPLICAS", "").strip()
+    if not replicas:
+        return [url]
+    parts = urllib.parse.urlsplit(url)
+    if not parts.hostname or parts.username is not None:
+        raise VectorUnavailable("invalid primary Vector URL for replicated uploads")
+    hosts = {parts.hostname.lower()}
+    urls = [url]
+    for value in replicas.split(","):
+        host = value.strip().lower()
+        if not re.fullmatch(r"[\w-]+(?:\.[\w-]+)*", host, flags=re.ASCII):
+            raise VectorUnavailable("expected comma-separated Vector upload hostnames")
+        if host not in hosts:
+            hosts.add(host)
+            authority = host if parts.port is None else f"{host}:{parts.port}"
+            urls.append(parts._replace(netloc=authority).geturl())
+    return urls
+
+
+def _batches(rows: Iterable[Row], batch_size: int) -> Iterator[list[Row]]:
+    """Bound the raw UTF-8 data as well as the row count. A large record stays intact."""
+    batch = []
+    size = 0
+    for row in rows:
+        if isinstance(row, str):
+            cost = len(row.encode()) + 1
+        else:
+            # Include repeated CSV keys and some per-cell overhead for short columns.
+            cost = sum(len(key.encode()) + len(value.encode()) + 32 for key, value in row.items())
+        if batch and size + cost > BATCH_BYTES:
+            yield batch
+            batch, size = [], 0
+        batch.append(row)
+        size += cost
+        if len(batch) >= batch_size or size >= BATCH_BYTES:
+            yield batch
+            batch, size = [], 0
+    if batch:
+        yield batch
+
+
+def dispatch(url: str, rows: Iterable[Row], publish: Callable[[str, list[Row]], None], *,
+             batch_size: int, workers: int) -> int:
+    """Round robin without replaying failed batches. Acknowledgements throttle the reader."""
+    urls = upload_urls(url)
+    window = workers * len(urls)
+    pending = deque()
+    total = 0
+    with ThreadPoolExecutor(max_workers=window) as pool:
+        for index, batch in enumerate(_batches(rows, batch_size)):
+            # Executor.map eagerly consumes the iterable on Python 3.12/3.13.
+            if len(pending) == window:
+                pending.popleft().result()
+            pending.append(pool.submit(publish, urls[index % len(urls)], batch))
+            total += len(batch)
+        for future in pending:
+            future.result()
+    return total
+
+
+def send(url: str, rows: Iterable[dict], profile: str, body_columns: list[str], access_context: dict | None = None) -> int:
+    def publish(target: str, batch: list[dict]) -> None:
+        post(target, batch, profile, body_columns, access_context)
+
+    return dispatch(url, rows, publish, batch_size=BATCH_ROWS, workers=SENDERS)
 
 
 COMPONENTS = '{ components(first: 500) { edges { node { componentId } } } }'
@@ -136,11 +209,15 @@ def wait_for_transform(api_url: str, component: str, timeout: float = 30, step: 
     """True once vector runs `component` and no other transform of its kind (<prefix><hash>_mapping: csv_ for CSV
     rows, lines_ for uploaded lines), so every row sent from now on goes through the rules saved for it. vector
     reloads a changed transform within a second or two."""
+    urls = upload_urls(api_url)
     deadline = time.monotonic() + timeout
     while True:
-        running = components(api_url)
-        others = {c for c in running if c != component and c.startswith(prefix) and c.endswith("_mapping")}
-        if component in running and not others:
+        for url in urls:
+            running = components(url)
+            if component not in running or any(c != component and c.startswith(prefix) and c.endswith("_mapping")
+                                               for c in running):
+                break
+        else:
             return True
         if time.monotonic() >= deadline:
             return False
