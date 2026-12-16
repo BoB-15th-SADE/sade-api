@@ -674,10 +674,20 @@ def _jdk_http_call(call: Node, owner: JavaClass, method: JavaMethod,
                         hint=state["hint"])
 
 
+_REST_TEMPLATE_VERBS = {"getForObject": "GET", "getForEntity": "GET", "postForObject": "POST",
+                        "postForEntity": "POST", "put": "PUT", "delete": "DELETE"}
+
+
+def rest_template_verb(target_type: str, method_name: str) -> str | None:
+    """The HTTP method of a RestTemplate request call (postForObject -> POST), whatever its URL argument is."""
+    if target_type.split("<", 1)[0] != "RestTemplate":
+        return None
+    return _REST_TEMPLATE_VERBS.get(method_name)
+
+
 def _http_call(target_type: str, method_name: str, call: Node, owner: JavaClass) -> HttpCallFact | None:
-    methods = {"getForObject": "GET", "getForEntity": "GET", "postForObject": "POST",
-               "postForEntity": "POST", "put": "PUT", "delete": "DELETE"}
-    if target_type.split("<", 1)[0] != "RestTemplate" or method_name not in methods:
+    methods = _REST_TEMPLATE_VERBS
+    if rest_template_verb(target_type, method_name) is None:
         return None
     args = call.child_by_field_name("arguments")
     first = args.named_children[0] if args and args.named_children else None

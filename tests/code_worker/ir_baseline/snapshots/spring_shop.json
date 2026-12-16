@@ -468,7 +468,7 @@
       "checks": []
      },
      "privacy_taint": {
-      "status": "partial",
+      "status": "complete",
       "findings": [
        {
         "source": {
@@ -506,11 +506,41 @@
           "handler": "create"
          }
         ]
+       },
+       {
+        "source": {
+         "field": "cardNumber",
+         "file": "order-service/src/main/java/shop/order/OrderController.java",
+         "line": 22,
+         "types": [
+          "card_number"
+         ]
+        },
+        "sink": {
+         "kind": "http",
+         "method": "POST",
+         "target": "pay.example.com",
+         "path": "/v1/charges",
+         "call": "postForObject",
+         "file": "order-service/src/main/java/shop/order/OrderController.java",
+         "line": 25,
+         "function": "OrderController.create"
+        },
+        "via": [
+         {
+          "file": "order-service/src/main/java/shop/order/OrderController.java",
+          "line": 25,
+          "handler": "create"
+         },
+         {
+          "file": "order-service/src/main/java/shop/order/CreateOrder.java",
+          "line": 9,
+          "handler": "getCardNumber"
+         }
+        ]
        }
       ],
-      "unresolved": [
-       "call_target_unresolved"
-      ]
+      "unresolved": []
      },
      "owner_candidates": [],
      "first_change": null,
@@ -1446,6 +1476,43 @@
        "file": "order-service/src/main/java/shop/order/OrderController.java",
        "line": 24,
        "handler": "create"
+      }
+     ]
+    },
+    {
+     "entry_api": {
+      "service": "order-service",
+      "method": "POST",
+      "path": "/api/orders"
+     },
+     "source": {
+      "field": "cardNumber",
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 22,
+      "types": [
+       "card_number"
+      ]
+     },
+     "sink": {
+      "kind": "http",
+      "method": "POST",
+      "target": "pay.example.com",
+      "path": "/v1/charges",
+      "call": "postForObject",
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 25,
+      "function": "OrderController.create"
+     },
+     "via": [
+      {
+       "file": "order-service/src/main/java/shop/order/OrderController.java",
+       "line": 25,
+       "handler": "create"
+      },
+      {
+       "file": "order-service/src/main/java/shop/order/CreateOrder.java",
+       "line": 9,
+       "handler": "getCardNumber"
       }
      ]
     }
