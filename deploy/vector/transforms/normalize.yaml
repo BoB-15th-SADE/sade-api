@@ -30,9 +30,14 @@ source: |
 
   # Placeholders for "none" in IDs and addresses (nginx and Envoy write "-", some tracers all zeros): the field is
   # dropped. Kept, every "-" span would be the parent of every other and one request id would be all requests.
-  for_each(["trace.id", "span.id", "parent.id", "http.request.id", "destination.address", "client.ip",
-            "network.forwarded_ip", "service.name", "host.name"]) -> |_i, name| {
-    v = get(., [name]) ?? null
+  # Read these fields directly. A dynamic get(., [name]) repeatedly materializes the entire event,
+  # including bodies and the priority evidence, even for an absent identifier.
+  for_each({
+    "trace.id": ."trace.id", "span.id": ."span.id", "parent.id": ."parent.id",
+    "http.request.id": ."http.request.id", "destination.address": ."destination.address",
+    "client.ip": ."client.ip", "network.forwarded_ip": ."network.forwarded_ip",
+    "service.name": ."service.name", "host.name": ."host.name"
+  }) -> |name, v| {
     if is_string(v) && match(downcase(strip_whitespace(string!(v))), r'^(-+|0+|null|nil|none|undefined|n/?a)?$') {
       . = remove!(., [name])
     }
@@ -43,27 +48,33 @@ source: |
   # Times without a zone are read in SADE_LOG_TIMEZONE (timezone in vector.yaml, Asia/Seoul by default).
   # Without a usable time the field is dropped and ClickHouse keeps the storage time.
   if exists(."@timestamp") {
-    s = strip_whitespace(to_string(."@timestamp") ?? "")
-    s = replace(s, r'^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}),(\d+)', "$$1.$$2")
+    # Syslog/Kafka/JSONL mappings already resolved the timezone. Keep the typed instant and
+    # apply the same retention, future-time and millisecond formatting rules below.
     t = null
-    if match(s, r'^\d{19}$') {
-      t = from_unix_timestamp(to_int(s) ?? 0, unit: "nanoseconds") ?? null
-    } else if match(s, r'^\d{16}$') {
-      t = from_unix_timestamp((to_int(s) ?? 0) * 1000, unit: "nanoseconds") ?? null
-    } else if match(s, r'^\d{13}$') {
-      t = from_unix_timestamp(to_int(s) ?? 0, unit: "milliseconds") ?? null
-    } else if match(s, r'^\d{10}(\.\d+)?$') {
-      t = from_unix_timestamp(to_int((to_float(s) ?? 0.0) * 1000.0), unit: "milliseconds") ?? null
+    if is_timestamp(."@timestamp") {
+      t = ."@timestamp"
     } else {
-      t = parse_timestamp(s, "%+") ??
-        parse_timestamp(s, "%Y-%m-%dT%H:%M:%S%.f%:z") ??
-        parse_timestamp(s, "%Y-%m-%d %H:%M:%S%.f%:z") ??
-        parse_timestamp(s, "%Y-%m-%dT%H:%M:%S%.fZ") ??
-        parse_timestamp(s, "%Y-%m-%dT%H:%M:%S%.f") ??
-        parse_timestamp(s, "%Y-%m-%d %H:%M:%S%.f") ??
-        parse_timestamp(s, "%Y/%m/%d %H:%M:%S%.f") ??
-        parse_timestamp(s, "%d/%b/%Y:%H:%M:%S %z") ??
-        null
+      s = strip_whitespace(to_string(."@timestamp") ?? "")
+      s = replace(s, r'^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}),(\d+)', "$$1.$$2")
+      if match(s, r'^\d{19}$') {
+        t = from_unix_timestamp(to_int(s) ?? 0, unit: "nanoseconds") ?? null
+      } else if match(s, r'^\d{16}$') {
+        t = from_unix_timestamp((to_int(s) ?? 0) * 1000, unit: "nanoseconds") ?? null
+      } else if match(s, r'^\d{13}$') {
+        t = from_unix_timestamp(to_int(s) ?? 0, unit: "milliseconds") ?? null
+      } else if match(s, r'^\d{10}(\.\d+)?$') {
+        t = from_unix_timestamp(to_int((to_float(s) ?? 0.0) * 1000.0), unit: "milliseconds") ?? null
+      } else {
+        t = parse_timestamp(s, "%+") ??
+          parse_timestamp(s, "%Y-%m-%dT%H:%M:%S%.f%:z") ??
+          parse_timestamp(s, "%Y-%m-%d %H:%M:%S%.f%:z") ??
+          parse_timestamp(s, "%Y-%m-%dT%H:%M:%S%.fZ") ??
+          parse_timestamp(s, "%Y-%m-%dT%H:%M:%S%.f") ??
+          parse_timestamp(s, "%Y-%m-%d %H:%M:%S%.f") ??
+          parse_timestamp(s, "%Y/%m/%d %H:%M:%S%.f") ??
+          parse_timestamp(s, "%d/%b/%Y:%H:%M:%S %z") ??
+          null
+      }
     }
     # Times the table cannot keep. Older than the log retention: the table TTL deletes the row anyway, so it is not
     # stored (backend tells the person how many). More than a day ahead: not a real log time (an ID in the time
@@ -139,12 +150,14 @@ source: |
   } else {
     del(."http.route")
   }
-  for_each(["service.version", "deployment.environment.name"]) -> |_i, name| {
-    label = strip_whitespace(to_string(get(., [name]) ?? "") ?? "")
-    if match(label, r'^[A-Za-z0-9][A-Za-z0-9_.+~-]{0,199}$') {
-      . = set!(., [name], label)
-    } else {
-      . = remove!(., [name])
+  for_each({"service.version": ."service.version", "deployment.environment.name": ."deployment.environment.name"}) -> |name, raw| {
+    if raw != null {
+      label = strip_whitespace(to_string(raw) ?? "")
+      if match(label, r'^[A-Za-z0-9][A-Za-z0-9_.+~-]{0,199}$') {
+        . = set!(., [name], label)
+      } else {
+        . = remove!(., [name])
+      }
     }
   }
 

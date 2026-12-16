@@ -116,6 +116,13 @@ export interface paths {
      */
     get: operations["unknown_services_api_logs_unknown_services_get"];
   };
+  "/api/logs/upload-limit": {
+    /**
+     * Upload Limit
+     * @description Maximum bytes allowed per CSV or line-delimited log file.
+     */
+    get: operations["upload_limit_api_logs_upload_limit_get"];
+  };
   "/api/v1/ai/chat": {
     /**
      * Chat
@@ -3110,6 +3117,11 @@ export interface components {
       /** Unknown Service Rows */
       unknown_service_rows: number | null;
     };
+    /** LogUploadLimit */
+    LogUploadLimit: {
+      /** Max Bytes */
+      max_bytes: number;
+    };
     /**
      * LogVia
      * @description A gateway or BFF whose log rows were passed to this API (mapping_rules.md 4장, #155).
@@ -5960,6 +5972,20 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["UnnamedServiceSummary"];
+        };
+      };
+    };
+  };
+  /**
+   * Upload Limit
+   * @description Maximum bytes allowed per CSV or line-delimited log file.
+   */
+  upload_limit_api_logs_upload_limit_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["LogUploadLimit"];
         };
       };
     };

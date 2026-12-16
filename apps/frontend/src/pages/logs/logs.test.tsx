@@ -71,6 +71,15 @@ describe('Log Sources', () => {
 });
 
 describe('CSV upload', { timeout: 20_000 }, () => {
+  it('honors the configured server limit when selecting a file', async () => {
+    server.use(http.get('/api/logs/upload-limit', () => HttpResponse.json({ max_bytes: 1024 * 1024 })));
+    const { container } = renderApp('/csv');
+    expect(await screen.findByText(/1 MiB each/)).toBeInTheDocument();
+    const big = await csv('oversized.csv', 'x'.repeat(1024 * 1024 + 1));
+    fireEvent.change(await fileInput(container), { target: { files: [big] } });
+    expect(await screen.findByText(/oversized.csv exceeds the 1 MiB upload limit/)).toBeInTheDocument();
+  });
+
   it('maps two header shapes, sends each file, checks the stored rows and applies', async () => {
     const requests = recordRequests();
     const { container } = renderApp('/csv');

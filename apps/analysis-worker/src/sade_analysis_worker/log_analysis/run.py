@@ -1,16 +1,17 @@
 """One analysis run: aggregate every masked log in ClickHouse and store both documents in PostgreSQL."""
 import logging
+import os
 
 from psycopg.types.json import Jsonb
 
 from sade_common import clickhouse, log_services
-from sade_analysis_worker.log_analysis import access_observations, aggregate, priority_evidence
+from sade_analysis_worker.log_analysis import access_observations, aggregate, incremental, priority_evidence
 
 log = logging.getLogger("sade_analysis_worker.log_analysis")
 KEEP = 10
 # Every analysis query reads all stored logs (FINAL, joins): the 30 s default of clickhouse.query is too short for
 # millions of rows, so they get the helper INSERTs' 600 s.
-TIMEOUT = 600
+TIMEOUT = int(os.getenv("SADE_LOG_ANALYSIS_TIMEOUT", "600"))
 
 
 def query(sql: str, params: dict | None = None) -> list[dict]:
@@ -141,7 +142,7 @@ def resolved_service_sql(rules: list[tuple[str, str, str]]) -> str:
             f"if(service != '', service, if(direction = 'egress', host, {expr}))")
 
 
-def refresh(conn=None) -> None:
+def refresh(conn=None, *, ingress_only=False) -> None:
     """Rebuild the helper tables from sade.logs. Run before the queries below (run() does)."""
     rules = []
     if conn is not None:
@@ -151,7 +152,10 @@ def refresh(conn=None) -> None:
     for name, (columns, query) in HELPER_TABLES.items():
         clickhouse.execute(f"CREATE TABLE IF NOT EXISTS {name} ({columns}) ENGINE = MergeTree ORDER BY tuple()")
         clickhouse.execute(f"TRUNCATE TABLE {name}")
-        clickhouse.execute(f"INSERT INTO {name} {query}", timeout=TIMEOUT)
+        # A validated ingress snapshot has no spans or destinations to join.
+        # Still clear any old helper rows for independent path_counts readers.
+        if not ingress_only:
+            clickhouse.execute(f"INSERT INTO {name} {query}", timeout=TIMEOUT)
 
 
 ROW_SOURCE = (f"logs AS l FINAL"
@@ -226,6 +230,10 @@ LIMIT {UNASSIGNED_LIMIT + 1}
 WINDOW = "SELECT count() AS n, toString(min(`@timestamp`)) AS first, toString(max(`@timestamp`)) AS last FROM logs FINAL"
 MAX_BODY_SHAPES = 10
 MAX_WRITERS = 20
+_INGRESS_GUARD = incremental.guard_sql(HTTP_METHODS, GATEWAY_TYPES, GATEWAY_NAME_RE, MAX_WRITERS)
+_INGRESS_LARGE_GUARD = incremental.guard_sql(HTTP_METHODS, GATEWAY_TYPES, GATEWAY_NAME_RE, MAX_WRITERS,
+                                             spill_ids=True)
+_INGRESS = incremental.Checkpoint()
 ACCESS_COLUMN_READY = """
 SELECT count() = 1 AS ready FROM system.columns
 WHERE database = currentDatabase() AND table = 'logs' AND name = 'sade.access_event'
@@ -364,11 +372,7 @@ SELECT reported_service AS service, method, route_template AS path, deployment_v
        toString(min(ts)) AS first_seen, toString(max(ts)) AS last_seen
 FROM ({_ROUTE_BASE})
 WHERE observer = 1 AND reported_service != '' AND method IN ({HTTP_METHODS}, 'TRACE')
-  AND length(route_template) BETWEEN 1 AND 512
-  AND match(route_template, '^/[A-Za-z0-9._~/{{}}-]*$')
-  AND match(deployment_version, '^[A-Za-z0-9][A-Za-z0-9_.+~-]{{0,199}}$')
-  AND match(deployment_environment, '^[A-Za-z0-9][A-Za-z0-9_.+~-]{{0,199}}$')
-  AND status NOT IN ('404', '405')
+  AND {incremental.ROUTE_FILTER}
 GROUP BY reported_service, method, route_template, deployment_version, deployment_environment
 ORDER BY last_seen DESC, reported_service, method, route_template, deployment_version, deployment_environment
 LIMIT {ROUTE_OBSERVATIONS_MAX + 1}
@@ -485,6 +489,7 @@ def run(conn) -> str | None:
     window_row = query(WINDOW)[0]
     has_logs = int(window_row["n"]) > 0
     if not has_logs:
+        _INGRESS.snapshot = None
         previous = conn.execute("SELECT EXISTS (SELECT 1 FROM staging.log_inventory WHERE status = 'done')").fetchone()[0]
         if not previous:
             log.info("no logs in ClickHouse, nothing to analyze")
@@ -494,29 +499,49 @@ def run(conn) -> str | None:
         window = {"from": now, "to": now}
     else:
         window = {"from": aggregate.iso_utc(window_row["first"]), "to": aggregate.iso_utc(window_row["last"])}
-    refresh(conn)
     routes = routes_ready()
     access = bool(has_logs and int(query(ACCESS_COLUMN_READY)[0]["ready"]))
     auth = bool(has_logs and int(query(AUTH_COLUMN_READY)[0]["ready"]))
-    raw_rows, answered = aggregate.split_gateway_answered(query(inventory_sql(include_priority=True, routes=routes, access=access,
-                                                                              auth=auth)))
-    route_observations = query(ROUTE_OBSERVATIONS) if routes else []
+    snapshot = None
+    if routes and access and auth and os.getenv("SADE_LOG_INCREMENTAL") == "1":
+        n = int(window_row["n"])
+        guard = _INGRESS_LARGE_GUARD if n > incremental.IN_MEMORY_ROWS else _INGRESS_GUARD
+        snapshot = _INGRESS.collect(query, guard, n)
+    else:
+        _INGRESS.snapshot = None
+    if snapshot:
+        refresh(conn, ingress_only=True)
+        raw_rows, answered = snapshot.inventory_rows(), []
+        # A replacement between WINDOW and the guard can preserve the row count.
+        # Both bounds and deployment observations must describe the validated rows.
+        window = {"from": aggregate.iso_utc(min(r["first_seen"] for r in raw_rows)),
+                  "to": aggregate.iso_utc(max(r["last_seen"] for r in raw_rows))}
+        route_observations = snapshot.route_observations()
+    else:
+        refresh(conn)
+        raw_rows, answered = aggregate.split_gateway_answered(query(inventory_sql(
+            include_priority=True, routes=routes, access=access, auth=auth)))
+        route_observations = query(ROUTE_OBSERVATIONS) if routes else []
     observations_truncated = len(route_observations) > ROUTE_OBSERVATIONS_MAX
     if observations_truncated:
         log.warning("more than %d route observations; the oldest are left out", ROUTE_OBSERVATIONS_MAX)
         route_observations = route_observations[:ROUTE_OBSERVATIONS_MAX]
-    access_events = query(ACCESS_EVENTS) if access else []
-    unassigned = query(UNASSIGNED_ROUTES) if has_logs else []
-    prefixes = aggregate.gateway_prefixes(query(PAIRS))
+    access_events = query(ACCESS_EVENTS) if access and not snapshot else []
+    unassigned = query(UNASSIGNED_ROUTES) if has_logs and not snapshot else []
+    prefixes = {} if snapshot else aggregate.gateway_prefixes(query(PAIRS))
     inv_rows = aggregate.choose_rows(raw_rows, prefixes)
     # ID positions counted over the rows the Inventory counts (path_counts learns them from the same rows).
     rules = aggregate.learn_id_rules((r["service"], r["method"], aggregate.path_template(r["path"])) for r in inv_rows)
     ips = aggregate.client_ips(raw_rows, prefixes, rules)
-    entries = query(ENTRIES)
-    for row in entries:
-        row["has_parent"], row["has_trace"] = bool(int(row["has_parent"])), bool(int(row["has_trace"]))
-    flow_parts = [query(q) for q in (HOSTS, EGRESS, SPANS)]
-    proxies, service_types = query(GATEWAY_LINES), query(SERVICE_TYPES)
+    if snapshot:
+        hosts, service_types, entries = snapshot.flow_rows()
+        flow_parts, proxies = [hosts, [], []], []
+    else:
+        entries = query(ENTRIES)
+        for row in entries:
+            row["has_parent"], row["has_trace"] = bool(int(row["has_parent"])), bool(int(row["has_trace"]))
+        flow_parts = [query(q) for q in (HOSTS, EGRESS, SPANS)]
+        proxies, service_types = query(GATEWAY_LINES), query(SERVICE_TYPES)
     with conn.transaction():
         job_id = next_job_id(conn)
         inventory = aggregate.inventory(job_id, window, inv_rows, aggregate.label_rows(inv_rows), ips, rules)

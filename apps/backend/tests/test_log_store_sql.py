@@ -34,7 +34,8 @@ def house():
     try:
         for path in sorted(MIGRATIONS.glob("*.sql")):
             text = "\n".join(line for line in path.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("--"))
-            for statement in re.sub(r"\bsade\.(logs\w*)", rf"{DB}.\1", text).split(";"):
+            # Include the log_api_daily views so the fixture never touches the application database.
+            for statement in re.sub(r"\bsade\.(log\w*)", rf"{DB}.\1", text).split(";"):
                 if statement.strip():
                     clickhouse.execute(statement)
         yield settings.load()
@@ -62,6 +63,22 @@ def _new(since: str) -> int:
 
 
 LINE = {"log.source": "csv", "service.name": "order", "url.path": "/orders", "content_hash": "h1"}
+
+
+def test_large_file_counts_match_original_for_cross_source_and_repeated_rows(house):
+    stamp = _now()
+    old = {**LINE, "@timestamp": stamp}
+    repeated = {**old, "content_hash": "new"}
+    _insert([{**old, "log.source": "syslog"}])
+    since = _now()
+    _insert([old, repeated, repeated, {**old, "log.source": "kafka", "content_hash": "other"}])
+    assert _new(since) == 1
+    assert int(clickhouse.query(logs._LARGE_NEW, {"since": since})[0]["n"]) == 1
+    # A background merge can fold the cross-source duplicate into its original.
+    # Compare both arrived queries on the same snapshot.
+    standard, large = (sql.split(" SETTINGS ")[0] for sql in (logs.ARRIVED_LINES, logs._LARGE_ARRIVED))
+    counts = clickhouse.query(f"SELECT ({standard}) AS orig, ({large}) AS grouped", {"since": since})[0]
+    assert counts["orig"] == counts["grouped"]
 
 
 def test_a_file_with_times_sent_again_adds_nothing(house):

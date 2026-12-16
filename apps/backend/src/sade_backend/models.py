@@ -1189,6 +1189,10 @@ class ServiceNameRules(Model):
     rules: list[ServiceNameRule]
 
 
+class LogUploadLimit(Model):
+    max_bytes: int
+
+
 class AnalysisFailure(Model):
     failed_at: datetime
     # service_in_two_scans: two selected code scans both have `service`; scan_order: two newest scans of one

@@ -212,14 +212,20 @@ def priority_row(row: dict, columns: list[str]) -> dict:
     return priority_evidence(event, getattr(columns, "rules", None))
 
 
-def priority_vrl_lines(rules: sensitive.Ruleset | None = None) -> list[str]:
-    """Same supported metadata as priority_evidence, on mapped `out`; never trusts forwarding headers."""
+def vrl_lines(rules: sensitive.Ruleset | None = None) -> list[str]:
+    """Scan each mapped body once for both detections and priority evidence.
+
+    Only nonempty body strings contribute detection labels, as before. Marks for query and
+    path values, or a non-string scalar used as a body, belong to priority evidence only.
+    """
     rules = rules or BUILTIN
     names = json.dumps({k: sorted(v) for k, v in rules.names.items()}, sort_keys=True, ensure_ascii=False).replace("$", "$$")
     credentials = json.dumps(sorted(t["id"] for t in rules.types if t["category"] == "credential"))
     lines = [
         'pcov = {"request_body": "not_available", "response_body": "not_available", "path": "not_available", "query": "not_available"}',
-        'pmarks = {"request": [], "response": []}', f"pnames = {names}", f"pcredentials = {credentials}",
+        f"# sade.detections: sensitive rules {rules.version} (sade_common.sensitive; log_detection.vrl_lines, as CSV uploads)",
+        'pmarks = {"request": [], "response": []}', f"pcredentials = {credentials}",
+        'dactive = {}', 'dtypes = {}',
         'pscheme = "unknown"', 'purl = to_string(out."url.path") ?? ""',
         'pbase = to_string(split(purl, "?")[0])', 'ppath = to_string(split(pbase, "#")[0])', 'pquery = ""',
         'if contains(purl, "?") { pq = to_string(split(purl, "?")[1]); pquery = to_string(split(pq, "#")[0]) }',
@@ -231,10 +237,15 @@ def priority_vrl_lines(rules: sensitive.Ruleset | None = None) -> list[str]:
         'pexplicit = string(get(out, ["url.scheme"]) ?? null) ?? ""',
         'if includes(["http", "https"], pexplicit) {',
         '  pscheme = if pscheme == "unknown" || pscheme == pexplicit { pexplicit } else { "unknown" }', '}',
+        'pnames = if pquery != "" || out."http.request.body.content" != null || out."http.response.body.content" != null {',
+        f'  {names}', '} else { {} }',
         'punits = []',
         'for_each(["request", "response"]) -> |_i, pd| {',
         '  pb = get(out, ["http." + pd + ".body.content"]) ?? null',
-        '  if pb != null {', '    pt = if is_string(pb) { string!(pb) } else { encode_json(pb) }',
+        '  if pb != null {',
+        '    dtext = if is_string(pb) { string!(pb) } else { "" }',
+        '    if strip_whitespace(dtext) != "" { dactive = set!(dactive, [pd], true) }',
+        '    pt = if is_string(pb) { dtext } else { encode_json(pb) }',
         '    pj, perr = parse_json(pt)',
         '    structured = perr == null && (is_object(pj) || is_array(pj))',
         f'    pstate = if structured {{ "{"partial" if rules.skipped else "complete"}" }} else {{ "partial" }}',
@@ -278,6 +289,7 @@ def priority_vrl_lines(rules: sensitive.Ruleset | None = None) -> list[str]:
         '      present = if mode == "name" { unit.present } else { v != "" }',
         '      pm = {"type_id": id, "location": unit.location, "detection": mode, "value_present": present, "credential_kind": kind, "context_confirmed": null}',
         '      pd = string!(unit.direction)', '      old = array!(get!(pmarks, [pd]))',
+        '      if unit.location == "body" && (get(dactive, [pd]) ?? null) == true { dtypes = set!(dtypes, [id], true) }',
         '      if !includes(old, pm) { pmarks = set!(pmarks, [pd], push(old, pm)) }',
         '    }', '  }', '}', 'pobs = []',
         'pbasis = if pscheme != "unknown" { "observed" } else { "unknown" }',
@@ -285,6 +297,12 @@ def priority_vrl_lines(rules: sensitive.Ruleset | None = None) -> list[str]:
         '  pobs = push(pobs, {"point_id": null, "point_kind": "unknown", "direction": pd, "scheme": pscheme, "scheme_basis": pbasis, "external": null, "sensitive": get!(pmarks, [pd])})',
         '}',
         'out."sade.priority_evidence" = {"schema_version": "priority-evidence-v1", "coverage": pcov, "observations": pobs}',
+        'if length(dtypes) > 0 {',
+        '  det = []',
+        *[f'  if (get(dtypes, [{json.dumps(t)}]) ?? null) == true {{ det = push(det, {json.dumps(t)}) }}'
+          for t in sorted(rules.enabled)],
+        '  if length(det) > 0 { out."sade.detections" = det }',
+        '}',
     ]
     return lines
 
@@ -353,56 +371,6 @@ def _vrl_rule(rule: sensitive.ValueRule) -> list[str]:
     lines = [loop, *body, "}"]
     if rule.contains:
         return [f"if contains(v, {json.dumps(rule.contains)}) {{", *["  " + x for x in lines], "}"]
-    return lines
-
-
-def vrl_lines(rules: sensitive.Ruleset | None = None) -> list[str]:
-    """VRL that sets out."sade.detections" (sorted type ids, as detect_row) from the two body fields of `out`."""
-    rules = rules or BUILTIN
-    names = json.dumps({k: sorted(v) for k, v in rules.names.items()}, sort_keys=True, ensure_ascii=False)
-    search = [r for r in rules.value_rules if r.match == "search"]
-    full = [r for r in rules.value_rules if r.match == "full"]
-    leaf = [x for r in search for x in _vrl_rule(r)]
-    whole = [x for r in full for x in _vrl_rule(r)]
-    lines = [
-        f"# sade.detections: sensitive rules {rules.version} (sade_common.sensitive; log_detection.vrl_lines, as CSV uploads)",
-        "found = {}",
-        f"dnames = {names}".replace("$", "$$"),
-        'for_each([out."http.request.body.content", out."http.response.body.content"]) -> |_b, dbody| {',
-        '  dtext = if is_string(dbody) { string!(dbody) } else { "" }',
-        '  if strip_whitespace(dtext) != "" {',
-        "    leaves = []",
-        "    djson, derr = parse_json(dtext)",
-        "    if derr == null && (is_object(djson) || is_array(djson)) {",
-        f"      for_each(parse_regex_all!(encode_json(djson), {vrl_regex(_TOKENS)})) -> |_i, t| {{",
-        "        if t.s != null {",
-        r'''          dv = string(parse_json("\"" + string!(t.s) + "\"") ?? "") ?? string!(t.s)''',
-        '          if t.k != null && t.k != "" {',
-        r"""            for_each(array(get(dnames, [replace(downcase(dv), r'[\W_]+', "")]) ?? []) ?? []) -> |_j, dl| {""",
-        "              found = set!(found, [string!(dl)], true)",
-        "            }",
-        "          } else {",
-        '            leaves = push(leaves, {"v": dv, "all": true})',
-        "          }",
-        "        } else if t.n != null {",
-        "          leaves = push(leaves, {\"v\": string!(t.n), \"all\": match(string!(t.n), r'^-?[0-9]+$$')})",
-        "        }",
-        "      }",
-        "    } else {",
-        '      leaves = [{"v": dtext, "all": true}]',
-        "    }",
-        "    for_each(leaves) -> |_l, leaf| {",
-        "      v = string!(leaf.v)",
-        *(["      if leaf.all == true {", *["        " + x for x in leaf], "      }"] if leaf else []),
-        *["      " + x for x in whole],
-        "    }",
-        "  }",
-        "}",
-        "det = []",
-        *[f'if (get(found, [{json.dumps(t)}]) ?? null) == true {{ det = push(det, {json.dumps(t)}) }}'
-          for t in sorted(rules.enabled)],
-        'if length(det) > 0 { out."sade.detections" = det }',
-    ]
     return lines
 
 

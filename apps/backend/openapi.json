@@ -8005,6 +8005,19 @@
         "title": "LogFreshness",
         "type": "object"
       },
+      "LogUploadLimit": {
+        "properties": {
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_bytes"
+        ],
+        "title": "LogUploadLimit",
+        "type": "object"
+      },
       "LogVia": {
         "description": "A gateway or BFF whose log rows were passed to this API (mapping_rules.md 4장, #155).",
         "properties": {
@@ -17017,6 +17030,25 @@
           }
         },
         "summary": "Unknown Services"
+      }
+    },
+    "/api/logs/upload-limit": {
+      "get": {
+        "description": "Maximum bytes allowed per CSV or line-delimited log file.",
+        "operationId": "upload_limit_api_logs_upload_limit_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogUploadLimit"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Upload Limit"
       }
     },
     "/api/v1/ai/chat": {

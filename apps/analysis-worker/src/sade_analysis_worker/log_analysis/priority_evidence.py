@@ -153,6 +153,9 @@ def attach(inventory, rows, prefixes, rules, ips):
             "scope": {"window": dict(window), "input_refs": [], "observation_points": []}})
         for record in raw_row.get("priority_events", []):
             metadata, event_id, source, timestamp, ip, *labels = record
+            # Only the ingress checkpoint compresses identical, unique events.
+            # Its real samples and most recent timestamp are preserved separately.
+            weight = raw_row.get("priority_weights", {}).get(event_id, 1)
             environment = labels[0] if len(labels) == 1 and isinstance(labels[0], str) and ENVIRONMENT.fullmatch(labels[0]) else None
             if not isinstance(event_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", event_id):
                 raise ValueError("Invalid priority event reference")
@@ -171,7 +174,7 @@ def attach(inventory, rows, prefixes, rules, ips):
                 if getattr(address, "scope_id", None) is not None:
                     raise ValueError
             except ValueError:
-                missing_ips[key] = missing_ips.get(key, 0) + 1
+                missing_ips[key] = missing_ips.get(key, 0) + weight
             facts, observations, coverage = event(metadata)
             if any(coverage[part] in ("partial", "unsupported")
                    for obs in observations for part in SENSITIVE_INPUTS.get(obs["direction"], ())):
@@ -183,12 +186,12 @@ def attach(inventory, rows, prefixes, rules, ips):
             if qualifies is None:
                 repeats.update(count=None, last_seen_at=None)
             elif qualifies and repeats["count"] is not None:
-                repeats["count"] += 1
+                repeats["count"] += weight
                 if repeats["last_seen_at"] is None or instant > _utc(repeats["last_seen_at"]):
                     repeats["last_seen_at"] = instant.isoformat().replace("+00:00", "Z")
-            summary["event_count"] += 1
+            summary["event_count"] += weight
             for name, value in facts.items():
-                summary["facts"][name]["unknown_count" if value is None else "true_count" if value else "false_count"] += 1
+                summary["facts"][name]["unknown_count" if value is None else "true_count" if value else "false_count"] += weight
             ref = "clickhouse:logs" + (":" + source if source else "")
             if ref not in summary["scope"]["input_refs"]:
                 summary["scope"]["input_refs"].append(ref)

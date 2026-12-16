@@ -91,7 +91,7 @@ def test_plaintext_syslog_needs_an_allow_list():
 
 def test_plaintext_listeners_check_the_sender():
     conf = stream_source.validate("syslog", {"plain": {"tcp": True, "udp": True, "allow": "10.0.0.0/8"}})
-    files = {str(k): v for k, v in stream_source.plain_files(conf).items()}
+    files = {k.as_posix(): v for k, v in stream_source.plain_files(conf).items()}
     assert "address: 0.0.0.0:1514" in files["sources/syslog_plain_tcp.yaml"]
     assert 'permit_origin:\n  - "10.0.0.0/8"' in files["sources/syslog_plain_tcp.yaml"]
     # vector 0.43 does not apply permit_origin to UDP: the check transform drops other senders for both
@@ -122,7 +122,7 @@ def test_turning_plaintext_off_removes_its_files_after_their_readers(tmp_path):
 # ── messages that were not stored ──
 
 def test_dropped_messages_are_routed_by_reason():
-    kafka = {str(k): v for k, v in stream_source.dropped_files("kafka", {}).items()}
+    kafka = {k.as_posix(): v for k, v in stream_source.dropped_files("kafka", {}).items()}
     route = kafka["transforms/kafka_dropped.yaml"]
     assert "  - kafka_mapping.dropped\n" in route
     for reason in ("unparsed", "not_http", "period", "already_read"):
@@ -130,7 +130,7 @@ def test_dropped_messages_are_routed_by_reason():
     assert "condition: '.\"log.source\" == \"kafka\"'" in kafka["transforms/kafka_too_old.yaml"]
     assert "  - kafka_too_old\n" in kafka["transforms/kafka_dropped_rate.yaml"]
     assert "/internal/vector/kafka/dropped" in kafka["sinks/kafka_dropped_out.yaml"]
-    syslog = {str(k): v for k, v in stream_source.dropped_files(
+    syslog = {k.as_posix(): v for k, v in stream_source.dropped_files(
         "syslog", {"plain": {"tcp": True, "udp": False, "allow": ["10.0.0.0/8"]}}).items()}
     assert "period" not in syslog["transforms/syslog_dropped.yaml"]
     assert "not_allowed" in syslog["transforms/syslog_dropped.yaml"]

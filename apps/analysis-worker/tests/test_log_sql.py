@@ -162,6 +162,62 @@ def test_inventory_owners(stack):
     assert apis["orders:GET:/orders/list"]["sade.calls"] == 2
 
 
+def test_ingress_checkpoint_matches_full_inventory_and_flow(stack):
+    from sade_analysis_worker.log_analysis import incremental, priority_evidence
+
+    clickhouse.execute("CREATE TABLE checkpoint_logs AS logs")
+
+    def query(sql, params=None):
+        return clickhouse.query(sql.replace("FROM logs ", "FROM checkpoint_logs "), params)
+
+    def insert(i, **overrides):
+        event = {"@timestamp": f"{NOW[:19]}.{i:03}", "content_hash": f"hash-{i}",
+                 "service.name": "store", "service.type": "fastapi", "host.name": "host1",
+                 "http.request.id": f"r{i}", "network.direction": "ingress", "http.request.method": "GET",
+                 "url.path": f"/orders/{i}", "http.route": "/orders/{id}", "http.response.status_code": 200,
+                 "client.ip": "192.0.2.5", "sade.detections": ["email"], "sade.auth": "credential",
+                 "deployment.environment.name": "test", "service.version": "v2.3.0", "log.source": "csv", **overrides}
+        clickhouse.execute("INSERT INTO checkpoint_logs FORMAT JSONEachRow\n" + json.dumps(event))
+
+    def inventory(rows):
+        ips = aggregate.client_ips(rows)
+        doc = aggregate.inventory("job", window, rows, aggregate.label_rows(rows), ips)
+        priority_evidence.attach(doc, rows, {}, set(), ips)
+        return doc
+
+    checkpoint = incremental.Checkpoint()
+    insert(1)
+    assert checkpoint.collect(query, run._INGRESS_GUARD, 1)
+    insert(3)
+    insert(4, **{"client.ip": "", "host.name": "host2", "http.response.status_code": 404})
+    for count in (3, 4, 11):
+        snapshot = checkpoint.collect(query, run._INGRESS_LARGE_GUARD, count)
+        assert snapshot and snapshot.n == count
+        bounds = query(run.WINDOW)[0]
+        window = {"from": aggregate.iso_utc(bounds["first"]), "to": aggregate.iso_utc(bounds["last"])}
+        full = query(run.inventory_sql(include_priority=True, routes=True, access=True, auth=True))
+        assert inventory(snapshot.inventory_rows()) == inventory(full)
+        assert snapshot.route_observations() == [
+            {**r, "log_entries": int(r["log_entries"])} for r in query(run.ROUTE_OBSERVATIONS)]
+        hosts, types, entries = snapshot.flow_rows()
+        assert aggregate.flow("job", window, hosts, [], [], entries, [], types) == aggregate.flow(
+            "job", window, query(run.HOSTS), [], [], query(run.ENTRIES), [], query(run.SERVICE_TYPES))
+        if count == 3:
+            insert(2)  # late arrival must invalidate the prefix
+        elif count == 4:
+            insert(5, **{"service.version": "v2.4.0"})
+            insert(6, **{"service.name": "store-7d9f8b6c4-x2kqp"})
+            insert(7, **{"service.version": "invalid version"})
+            insert(8, **{"deployment.environment.name": "invalid environment"})
+            insert(9, **{"http.route": "/orders/invalid!"})
+            insert(10, **{"http.route": "", "url.path": "/orders/{id}"})
+            insert(11, **{"http.response.status_code": 405})
+    insert(12, **{"http.request.id": "r3"})
+    assert checkpoint.collect(query, run._INGRESS_LARGE_GUARD, 12) is None
+    assert checkpoint.collect(query, run._INGRESS_GUARD, 12) is None
+    assert checkpoint.collect(clickhouse.query, run._INGRESS_GUARD, int(clickhouse.query(run.WINDOW)[0]["n"])) is None
+
+
 def test_inventory_source_ips_include_what_the_proxy_saw(stack):
     apis = _inventory()
     assert apis["frontend:GET:/product/{}"]["sade.client_ips"]["ips"] == ["10.0.0.1", "203.0.113.7"]

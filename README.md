@@ -80,7 +80,7 @@ https://localhost:8443 에 접속한 뒤 Connect 메뉴에서 자료를 연결�
 |---|---|
 | 소스 코드 | GitHub 저장소, zip 파일 또는 폴더 업로드 |
 | API 명세 | OpenAPI 3.0, 3.1 JSON 업로드 또는 내부 주소에서 가져오기 |
-| 로그 | CSV 업로드, syslog(TLS), Kafka, 로그 파일 업로드 |
+| 로그 | CSV 업로드, syslog(TLS), Kafka, [로그 파일 업로드 및 대용량 설정](docs/log-pipeline-performance.md) |
 
 지원하는 프레임워크와 형식은 [지원 범위](#지원-범위)를 참고하세요.
 

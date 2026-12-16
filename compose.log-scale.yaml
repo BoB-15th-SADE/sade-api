@@ -1,0 +1,46 @@
+# Optional second Vector instance for CSV and log file uploads:
+# docker compose -f compose.yaml -f compose.log-scale.yaml up -d --build
+# The primary vector still owns Kafka and syslog. This instance receives only
+# upload traffic on the Compose network, with its own data directory.
+services:
+  # Both collectors otherwise start a worker for every CPU on the same host.
+  vector:
+    environment:
+      VECTOR_THREADS: ${SADE_VECTOR_THREADS_PER_INSTANCE:-4}
+
+  backend:
+    environment:
+      SADE_VECTOR_UPLOAD_REPLICAS: vector-upload-2
+      SADE_VECTOR_UPLOAD_MAPPING_DIR: /var/lib/sade/vector-upload-mapping
+    volumes:
+      - vector-upload-mapping:/var/lib/sade/vector-upload-mapping
+
+  vector-upload-2:
+    image: timberio/vector:0.43.1-alpine
+    entrypoint: ["/usr/local/bin/vector"]
+    command: ["--config-dir", "/etc/vector", "--config-dir", "/etc/vector-mapping", "--watch-config"]
+    environment:
+      VECTOR_THREADS: ${SADE_VECTOR_THREADS_PER_INSTANCE:-4}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-sade}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-sade}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-sade-dev}
+      SADE_LOG_TIMEZONE: ${SADE_LOG_TIMEZONE:-Asia/Seoul}
+      SADE_LOG_RETENTION_DAYS: ${SADE_LOG_RETENTION_DAYS:-30}
+    volumes:
+      - ./deploy/vector:/etc/vector:ro
+      - vector-upload-mapping:/etc/vector-mapping:ro
+      - vector-upload-data-2:/var/lib/vector
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8686/health || exit 1"]
+      interval: 5s
+      retries: 12
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  vector-upload-mapping:
+  vector-upload-data-2:

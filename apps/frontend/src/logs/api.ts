@@ -1,5 +1,6 @@
 // Calls of the Log Sources screens. Collection lives under /api/logs (not /api/v1), and its errors are {"error": "..."}.
 import { apiGet } from '../api/client';
+import type { components } from '../api/schema.gen';
 import { kafkaBody, type KafkaForm, type LinesMapping, type LogField, type Mapping, type Rule, type SavedProfile, type StreamMapping, type StreamSample, type StreamSource } from './model';
 
 export const LOGS_BASE = '/api/logs';
@@ -230,6 +231,7 @@ export interface InputsLatest<T> {
 }
 
 export const logsApi = {
+  uploadLimit: () => logsFetch<components['schemas']['LogUploadLimit']>('/upload-limit'),
   status: () => logsFetch<LogStatus>('/status'),
   unnamedServices: () => logsFetch<UnnamedServiceSummary>('/unknown-services'),
   serviceNameRules: () => logsFetch<{ rules: ServiceNameRule[] }>('/service-name-rules'),
@@ -281,27 +283,21 @@ export const logsApi = {
 export const pace = { scale: 1 };
 export const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms * pace.scale));
 
-// Run the log analysis again and wait until it has finished (up to 2 minutes). For the "Analyze again" buttons.
+// Full analysis of a large import can take minutes. Slow down the polling after the first minute.
 export async function reanalyze(): Promise<void> {
   const { requested_at } = await logsApi.analyze();
-  for (let k = 0; k < 120; k++) {
-    await sleep(1000);
+  for (let waited = 0; waited < 600;) {
+    const delay = waited < 60 ? 1 : 5;
+    await sleep(delay * 1000);
+    waited += delay;
     const st = await logsApi.status();
     if (st.analysis && new Date(st.analysis.created_at) >= new Date(requested_at)) return;
   }
-  throw new LogsError('Analysis did not finish in 2 minutes. Check the analysis-worker container.');
+  throw new LogsError('Analysis may still be running. Check Log Sources for the latest result.');
 }
 
-// Run the log analysis and wait for its result (up to 2 minutes).
 export async function applyAnalysis(): Promise<{ inventory: InputsLatest<LogInventory>; flow: InputsLatest<LogFlow> }> {
-  const { requested_at } = await logsApi.analyze();
-  for (let k = 0; k < 120; k++) {
-    await sleep(1000);
-    const st = await logsApi.status();
-    if (st.analysis && new Date(st.analysis.created_at) >= new Date(requested_at)) {
-      const [inventory, flow] = await Promise.all([logsApi.inventory(), logsApi.flow()]);
-      return { inventory, flow };
-    }
-  }
-  throw new LogsError('Analysis did not finish in 2 minutes. Check the analysis-worker container.');
+  await reanalyze();
+  const [inventory, flow] = await Promise.all([logsApi.inventory(), logsApi.flow()]);
+  return { inventory, flow };
 }

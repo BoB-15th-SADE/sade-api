@@ -471,6 +471,15 @@ def transform_id(mapping_or_profiles: dict) -> str:
 
 
 def _write_named(directory: str, name: str, text: str, earlier: re.Pattern) -> Path:
+    # Startup and mapping updates both pass through here. Upload replicas share
+    # only these two transforms; they must never run Kafka consumers or syslog.
+    replica_dir = os.environ.get("SADE_VECTOR_UPLOAD_MAPPING_DIR")
+    if replica_dir and Path(replica_dir) != Path(directory):
+        _replace_transform(replica_dir, name, text, earlier)
+    return _replace_transform(directory, name, text, earlier)
+
+
+def _replace_transform(directory: str, name: str, text: str, earlier: re.Pattern) -> Path:
     """Write transforms/<name> and remove the transforms of earlier rules (file names matching `earlier`). The file
     is replaced atomically so vector never reads half of it; the temp file sits outside transforms/."""
     path = Path(directory) / "transforms" / name
@@ -658,14 +667,23 @@ def lines_default_mapping() -> dict:
 
 
 def _stream_aliases_block(mapping: dict) -> list[str]:
+    """Compile ordered alias lookups once instead of looping over every key for every event.
+
+    The quoted references address *flat* keys, including literal dots. Keep dynamic lookup for
+    arbitrary customer key names. compact has the same empty-value semantics as the old array
+    of candidates; false, zero, and the first nonempty alias still win.
+    """
     lines = ["f = flatten(b)", "aliases = {"]
     for field in FIELD_NAMES:
         rule = mapping.get(field)
         if not rule or rule.get("kind") == "fixed":
             continue
-        keys_str = ", ".join(vrl_string(k) for k in rule["keys"])
-        lines.append(f"  {vrl_string(field)}: [{keys_str}],")
-    lines.append("}")
+        if not rule["keys"]:
+            continue  # Kafka service name supplied solely by topic.
+        values = ", ".join(f"f.{vrl_string(k)}" if re.fullmatch(r"[A-Za-z0-9_.@-]+", k)
+                           else f"get(f, [{vrl_string(k)}]) ?? null" for k in rule["keys"])
+        lines.append(f"  {vrl_string(field)}: compact([{values}])[0],")
+    lines += ["}", "out = filter(aliases) -> |_key, value| { value != null }"]
     return lines
 
 
@@ -790,20 +808,6 @@ _BODY_EXTRACT = [
     'if res == null { res = get(b, ["http", "response", "body", "content"]) ?? null }',
     "if res == null { res = b.response_body }",
     "if res == null { res = b.resp_body }",
-]
-
-_ALIAS_RESOLVE = [
-    "out = {}",
-    "for_each(aliases) -> |field, keys| {",
-    "  vals = []",
-    "  for_each(keys) -> |_i, k| {",
-    "    vals = push(vals, get(f, [k]) ?? null)",
-    "  }",
-    "  vals = compact(vals)",
-    "  if length(vals) > 0 {",
-    "    out = set!(out, [field], vals[0])",
-    "  }",
-    "}",
 ]
 
 _POST_PROCESS = [
@@ -1211,7 +1215,6 @@ def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None]
     lines.extend(_BODY_EXTRACT)
     lines.append("")
     lines.extend(_stream_aliases_block(mapping))
-    lines.extend(_ALIAS_RESOLVE)
     profile_key = GATEWAY_PROFILE if GATEWAY_PROFILE in mapping else POC_PROFILE
     profile = mapping.get(profile_key)
     if source == "kafka" and profile is not None:
@@ -1233,9 +1236,8 @@ def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None]
         lines.extend(_fixed_lines(mapping))
         lines.extend(_lines_gateway_lines(mapping.get(LINES_GATEWAY)))
     lines.append("")
-    lines.extend(log_detection.vrl_lines(rules))
     lines.append('out."url.scheme" = get(f, ["url.scheme"]) ?? null')
-    lines.extend(log_detection.priority_vrl_lines(rules))
+    lines.extend(log_detection.vrl_lines(rules))
     lines.append('out = remove!(out, ["url.scheme"])')
     lines.append("")
     lines.append(_MERGE)

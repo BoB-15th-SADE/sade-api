@@ -135,28 +135,18 @@ transforms:
       
       f = flatten(b)
       aliases = {
-        "@timestamp": ["time", "@timestamp"],
-        "service.name": ["service", "kubernetes.labels.app"],
-        "http.request.method": ["method", "http.request.method"],
-        "url.path": ["path", "url.path"],
-        "host.name": ["host.name"],
-        "client.ip": ["client.ip"],
-        "network.forwarded_ip": ["http_x_forwarded_for"],
-        "destination.address": ["dest", "upstream_addr"],
-        "trace.id": ["trace"],
-        "destination.port": ["port"],
+        "@timestamp": compact([f."time", f."@timestamp"])[0],
+        "service.name": compact([f."service", f."kubernetes.labels.app"])[0],
+        "http.request.method": compact([f."method", f."http.request.method"])[0],
+        "url.path": compact([f."path", f."url.path"])[0],
+        "host.name": compact([f."host.name"])[0],
+        "client.ip": compact([f."client.ip"])[0],
+        "network.forwarded_ip": compact([f."http_x_forwarded_for"])[0],
+        "destination.address": compact([f."dest", f."upstream_addr"])[0],
+        "trace.id": compact([f."trace"])[0],
+        "destination.port": compact([f."port"])[0],
       }
-      out = {}
-      for_each(aliases) -> |field, keys| {
-        vals = []
-        for_each(keys) -> |_i, k| {
-          vals = push(vals, get(f, [k]) ?? null)
-        }
-        vals = compact(vals)
-        if length(vals) > 0 {
-          out = set!(out, [field], vals[0])
-        }
-      }
+      out = filter(aliases) -> |_key, value| { value != null }
       tp_value = null
       for_each(f) -> |tp_key, tp_v| {
         tp_name = downcase(tp_key)
@@ -228,95 +218,13 @@ transforms:
       
       if out."http.request.method" == null && out."url.path" == null && out."destination.address" == null && out."trace.id" == null && out."span.id" == null && out."sade.traceparent" == null { abort "not_http" }
       
-      # sade.detections: sensitive rules sha256:ab4a58dbcbe3e933 (sade_common.sensitive; log_detection.vrl_lines, as CSV uploads)
-      found = {}
-      dnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "authtoken": ["access_token"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passport": ["passport"], "passportno": ["passport"], "passportnumber": ["passport"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "sessiontoken": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"]}
-      for_each([out."http.request.body.content", out."http.response.body.content"]) -> |_b, dbody| {
-        dtext = if is_string(dbody) { string!(dbody) } else { "" }
-        if strip_whitespace(dtext) != "" {
-          leaves = []
-          djson, derr = parse_json(dtext)
-          if derr == null && (is_object(djson) || is_array(djson)) {
-            for_each(parse_regex_all!(encode_json(djson), r'"(?P<s>(?:[^"\\]|\\.)*)"(?P<k>\s*:)?|(?P<n>-?[0-9][0-9.eE+-]*)')) -> |_i, t| {
-              if t.s != null {
-                dv = string(parse_json("\"" + string!(t.s) + "\"") ?? "") ?? string!(t.s)
-                if t.k != null && t.k != "" {
-                  for_each(array(get(dnames, [replace(downcase(dv), r'[\W_]+', "")]) ?? []) ?? []) -> |_j, dl| {
-                    found = set!(found, [string!(dl)], true)
-                  }
-                } else {
-                  leaves = push(leaves, {"v": dv, "all": true})
-                }
-              } else if t.n != null {
-                leaves = push(leaves, {"v": string!(t.n), "all": match(string!(t.n), r'^-?[0-9]+$$')})
-              }
-            }
-          } else {
-            leaves = [{"v": dtext, "all": true}]
-          }
-          for_each(leaves) -> |_l, leaf| {
-            v = string!(leaf.v)
-            if leaf.all == true {
-              if contains(v, "@") && match(v, r'(?:^|[^\w.+-])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,})(?:[^\w-]|$$)') { found = set!(found, ["email"], true) }
-              if match(v, r'(?:^|[^\d+])(?:(?:(?:\+82[-.\s]?|0)1[016789][-.\s]?\d{3,4}[-.\s]?\d{4}|(?:\+82[-.\s]?|0)(?:2|[3-6][1-5]|70|50\d|80\d?)[-.\s]\d{3,4}[-.\s]\d{4}|1[5-9]\d{2}-\d{4}))(?:[^\d]|$$)') { found = set!(found, ["phone"], true) }
-              for_each(parse_regex_all!(v, r'(?:^|[^\d])(?:(?P<y>\d{2})(?P<m>\d{2})(?P<d>\d{2})-?(?P<g>[1-4])\d{6})(?:[^\d]|$$)')) -> |_i, m| {
-                century = if includes(["1", "2", "5", "6"], m.g) { "19" } else { "20" }
-                born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d) + "000000", "%Y%m%d%H%M%S") ?? null
-                if born != null { found = set!(found, ["rrn"], true) }
-              }
-              for_each(parse_regex_all!(v, r'(?:^|[^\d])(?:(?P<y>\d{2})(?P<m>\d{2})(?P<d>\d{2})-?(?P<g>[5-8])\d{6})(?:[^\d]|$$)')) -> |_i, m| {
-                century = if includes(["1", "2", "5", "6"], m.g) { "19" } else { "20" }
-                born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d) + "000000", "%Y%m%d%H%M%S") ?? null
-                if born != null { found = set!(found, ["foreign_id"], true) }
-              }
-              for_each(parse_regex_all!(v, r'(?:^|[^\d-])(?:(?P<c>\d(?:[ -]?\d){12,18}))(?:[^\d-]|$$)')) -> |_i, m| {
-                c = string!(m.c)
-                digits = replace(c, r'\D', "")
-                if !match(c, r'^\d{6}-?[1-8]\d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {
-                  total = 0
-                  n = length(digits)
-                  for_each(chunks(digits, 1)) -> |i, ch| {
-                    d = to_int(ch) ?? 0
-                    if mod(n - 1 - i, 2) == 1 {
-                      d = d * 2
-                      if d > 9 { d = d - 9 }
-                    }
-                    total = total + d
-                  }
-                  if mod(total, 10) == 0 { found = set!(found, ["card_number"], true) }
-                }
-              }
-              if contains(v, "eyJ") && match(v, r'(?:^|[^\w-])(?:eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)(?:[^\w-]|$$)') { found = set!(found, ["access_token"], true) }
-            }
-          }
-        }
-      }
-      det = []
-      if (get(found, ["access_token"]) ?? null) == true { det = push(det, "access_token") }
-      if (get(found, ["account_number"]) ?? null) == true { det = push(det, "account_number") }
-      if (get(found, ["address"]) ?? null) == true { det = push(det, "address") }
-      if (get(found, ["api_key"]) ?? null) == true { det = push(det, "api_key") }
-      if (get(found, ["birth_date"]) ?? null) == true { det = push(det, "birth_date") }
-      if (get(found, ["card_number"]) ?? null) == true { det = push(det, "card_number") }
-      if (get(found, ["ci"]) ?? null) == true { det = push(det, "ci") }
-      if (get(found, ["di"]) ?? null) == true { det = push(det, "di") }
-      if (get(found, ["driver_license"]) ?? null) == true { det = push(det, "driver_license") }
-      if (get(found, ["email"]) ?? null) == true { det = push(det, "email") }
-      if (get(found, ["foreign_id"]) ?? null) == true { det = push(det, "foreign_id") }
-      if (get(found, ["name"]) ?? null) == true { det = push(det, "name") }
-      if (get(found, ["passport"]) ?? null) == true { det = push(det, "passport") }
-      if (get(found, ["password"]) ?? null) == true { det = push(det, "password") }
-      if (get(found, ["phone"]) ?? null) == true { det = push(det, "phone") }
-      if (get(found, ["refresh_token"]) ?? null) == true { det = push(det, "refresh_token") }
-      if (get(found, ["rrn"]) ?? null) == true { det = push(det, "rrn") }
-      if (get(found, ["secret"]) ?? null) == true { det = push(det, "secret") }
-      if (get(found, ["session_cookie"]) ?? null) == true { det = push(det, "session_cookie") }
-      if length(det) > 0 { out."sade.detections" = det }
       out."url.scheme" = get(f, ["url.scheme"]) ?? null
       pcov = {"request_body": "not_available", "response_body": "not_available", "path": "not_available", "query": "not_available"}
+      # sade.detections: sensitive rules sha256:ab4a58dbcbe3e933 (sade_common.sensitive; log_detection.vrl_lines, as CSV uploads)
       pmarks = {"request": [], "response": []}
-      pnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "authtoken": ["access_token"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passport": ["passport"], "passportno": ["passport"], "passportnumber": ["passport"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "sessiontoken": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"]}
       pcredentials = ["access_token", "api_key", "password", "refresh_token", "secret", "session_cookie"]
+      dactive = {}
+      dtypes = {}
       pscheme = "unknown"
       purl = to_string(out."url.path") ?? ""
       pbase = to_string(split(purl, "?")[0])
@@ -335,11 +243,16 @@ transforms:
       if includes(["http", "https"], pexplicit) {
         pscheme = if pscheme == "unknown" || pscheme == pexplicit { pexplicit } else { "unknown" }
       }
+      pnames = if pquery != "" || out."http.request.body.content" != null || out."http.response.body.content" != null {
+        {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "authtoken": ["access_token"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passport": ["passport"], "passportno": ["passport"], "passportnumber": ["passport"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "sessiontoken": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"]}
+      } else { {} }
       punits = []
       for_each(["request", "response"]) -> |_i, pd| {
         pb = get(out, ["http." + pd + ".body.content"]) ?? null
         if pb != null {
-          pt = if is_string(pb) { string!(pb) } else { encode_json(pb) }
+          dtext = if is_string(pb) { string!(pb) } else { "" }
+          if strip_whitespace(dtext) != "" { dactive = set!(dactive, [pd], true) }
+          pt = if is_string(pb) { dtext } else { encode_json(pb) }
           pj, perr = parse_json(pt)
           structured = perr == null && (is_object(pj) || is_array(pj))
           pstate = if structured { "complete" } else { "partial" }
@@ -419,6 +332,7 @@ transforms:
             pm = {"type_id": id, "location": unit.location, "detection": mode, "value_present": present, "credential_kind": kind, "context_confirmed": null}
             pd = string!(unit.direction)
             old = array!(get!(pmarks, [pd]))
+            if unit.location == "body" && (get(dactive, [pd]) ?? null) == true { dtypes = set!(dtypes, [id], true) }
             if !includes(old, pm) { pmarks = set!(pmarks, [pd], push(old, pm)) }
           }
         }
@@ -429,6 +343,29 @@ transforms:
         pobs = push(pobs, {"point_id": null, "point_kind": "unknown", "direction": pd, "scheme": pscheme, "scheme_basis": pbasis, "external": null, "sensitive": get!(pmarks, [pd])})
       }
       out."sade.priority_evidence" = {"schema_version": "priority-evidence-v1", "coverage": pcov, "observations": pobs}
+      if length(dtypes) > 0 {
+        det = []
+        if (get(dtypes, ["access_token"]) ?? null) == true { det = push(det, "access_token") }
+        if (get(dtypes, ["account_number"]) ?? null) == true { det = push(det, "account_number") }
+        if (get(dtypes, ["address"]) ?? null) == true { det = push(det, "address") }
+        if (get(dtypes, ["api_key"]) ?? null) == true { det = push(det, "api_key") }
+        if (get(dtypes, ["birth_date"]) ?? null) == true { det = push(det, "birth_date") }
+        if (get(dtypes, ["card_number"]) ?? null) == true { det = push(det, "card_number") }
+        if (get(dtypes, ["ci"]) ?? null) == true { det = push(det, "ci") }
+        if (get(dtypes, ["di"]) ?? null) == true { det = push(det, "di") }
+        if (get(dtypes, ["driver_license"]) ?? null) == true { det = push(det, "driver_license") }
+        if (get(dtypes, ["email"]) ?? null) == true { det = push(det, "email") }
+        if (get(dtypes, ["foreign_id"]) ?? null) == true { det = push(det, "foreign_id") }
+        if (get(dtypes, ["name"]) ?? null) == true { det = push(det, "name") }
+        if (get(dtypes, ["passport"]) ?? null) == true { det = push(det, "passport") }
+        if (get(dtypes, ["password"]) ?? null) == true { det = push(det, "password") }
+        if (get(dtypes, ["phone"]) ?? null) == true { det = push(det, "phone") }
+        if (get(dtypes, ["refresh_token"]) ?? null) == true { det = push(det, "refresh_token") }
+        if (get(dtypes, ["rrn"]) ?? null) == true { det = push(det, "rrn") }
+        if (get(dtypes, ["secret"]) ?? null) == true { det = push(det, "secret") }
+        if (get(dtypes, ["session_cookie"]) ?? null) == true { det = push(det, "session_cookie") }
+        if length(det) > 0 { out."sade.detections" = det }
+      }
       out = remove!(out, ["url.scheme"])
       
       . = merge(compact(_d), out)
@@ -569,28 +506,18 @@ transforms:
       
       f = flatten(b)
       aliases = {
-        "@timestamp": ["time", "@timestamp"],
-        "service.name": ["service", "kubernetes.labels.app"],
-        "http.request.method": ["method", "http.request.method"],
-        "url.path": ["path", "url.path"],
-        "host.name": ["host.name"],
-        "client.ip": ["client.ip"],
-        "network.forwarded_ip": ["http_x_forwarded_for"],
-        "destination.address": ["dest", "upstream_addr"],
-        "trace.id": ["trace"],
-        "destination.port": ["port"],
+        "@timestamp": compact([f."time", f."@timestamp"])[0],
+        "service.name": compact([f."service", f."kubernetes.labels.app"])[0],
+        "http.request.method": compact([f."method", f."http.request.method"])[0],
+        "url.path": compact([f."path", f."url.path"])[0],
+        "host.name": compact([f."host.name"])[0],
+        "client.ip": compact([f."client.ip"])[0],
+        "network.forwarded_ip": compact([f."http_x_forwarded_for"])[0],
+        "destination.address": compact([f."dest", f."upstream_addr"])[0],
+        "trace.id": compact([f."trace"])[0],
+        "destination.port": compact([f."port"])[0],
       }
-      out = {}
-      for_each(aliases) -> |field, keys| {
-        vals = []
-        for_each(keys) -> |_i, k| {
-          vals = push(vals, get(f, [k]) ?? null)
-        }
-        vals = compact(vals)
-        if length(vals) > 0 {
-          out = set!(out, [field], vals[0])
-        }
-      }
+      out = filter(aliases) -> |_key, value| { value != null }
       tp_value = null
       for_each(f) -> |tp_key, tp_v| {
         tp_name = downcase(tp_key)
@@ -678,95 +605,13 @@ transforms:
       
       if out."http.request.method" == null && out."url.path" == null && out."destination.address" == null && out."trace.id" == null && out."span.id" == null && out."sade.traceparent" == null { abort "not_http" }
       
-      # sade.detections: sensitive rules sha256:ab4a58dbcbe3e933 (sade_common.sensitive; log_detection.vrl_lines, as CSV uploads)
-      found = {}
-      dnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "authtoken": ["access_token"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passport": ["passport"], "passportno": ["passport"], "passportnumber": ["passport"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "sessiontoken": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"]}
-      for_each([out."http.request.body.content", out."http.response.body.content"]) -> |_b, dbody| {
-        dtext = if is_string(dbody) { string!(dbody) } else { "" }
-        if strip_whitespace(dtext) != "" {
-          leaves = []
-          djson, derr = parse_json(dtext)
-          if derr == null && (is_object(djson) || is_array(djson)) {
-            for_each(parse_regex_all!(encode_json(djson), r'"(?P<s>(?:[^"\\]|\\.)*)"(?P<k>\s*:)?|(?P<n>-?[0-9][0-9.eE+-]*)')) -> |_i, t| {
-              if t.s != null {
-                dv = string(parse_json("\"" + string!(t.s) + "\"") ?? "") ?? string!(t.s)
-                if t.k != null && t.k != "" {
-                  for_each(array(get(dnames, [replace(downcase(dv), r'[\W_]+', "")]) ?? []) ?? []) -> |_j, dl| {
-                    found = set!(found, [string!(dl)], true)
-                  }
-                } else {
-                  leaves = push(leaves, {"v": dv, "all": true})
-                }
-              } else if t.n != null {
-                leaves = push(leaves, {"v": string!(t.n), "all": match(string!(t.n), r'^-?[0-9]+$$')})
-              }
-            }
-          } else {
-            leaves = [{"v": dtext, "all": true}]
-          }
-          for_each(leaves) -> |_l, leaf| {
-            v = string!(leaf.v)
-            if leaf.all == true {
-              if contains(v, "@") && match(v, r'(?:^|[^\w.+-])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,})(?:[^\w-]|$$)') { found = set!(found, ["email"], true) }
-              if match(v, r'(?:^|[^\d+])(?:(?:(?:\+82[-.\s]?|0)1[016789][-.\s]?\d{3,4}[-.\s]?\d{4}|(?:\+82[-.\s]?|0)(?:2|[3-6][1-5]|70|50\d|80\d?)[-.\s]\d{3,4}[-.\s]\d{4}|1[5-9]\d{2}-\d{4}))(?:[^\d]|$$)') { found = set!(found, ["phone"], true) }
-              for_each(parse_regex_all!(v, r'(?:^|[^\d])(?:(?P<y>\d{2})(?P<m>\d{2})(?P<d>\d{2})-?(?P<g>[1-4])\d{6})(?:[^\d]|$$)')) -> |_i, m| {
-                century = if includes(["1", "2", "5", "6"], m.g) { "19" } else { "20" }
-                born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d) + "000000", "%Y%m%d%H%M%S") ?? null
-                if born != null { found = set!(found, ["rrn"], true) }
-              }
-              for_each(parse_regex_all!(v, r'(?:^|[^\d])(?:(?P<y>\d{2})(?P<m>\d{2})(?P<d>\d{2})-?(?P<g>[5-8])\d{6})(?:[^\d]|$$)')) -> |_i, m| {
-                century = if includes(["1", "2", "5", "6"], m.g) { "19" } else { "20" }
-                born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d) + "000000", "%Y%m%d%H%M%S") ?? null
-                if born != null { found = set!(found, ["foreign_id"], true) }
-              }
-              for_each(parse_regex_all!(v, r'(?:^|[^\d-])(?:(?P<c>\d(?:[ -]?\d){12,18}))(?:[^\d-]|$$)')) -> |_i, m| {
-                c = string!(m.c)
-                digits = replace(c, r'\D', "")
-                if !match(c, r'^\d{6}-?[1-8]\d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {
-                  total = 0
-                  n = length(digits)
-                  for_each(chunks(digits, 1)) -> |i, ch| {
-                    d = to_int(ch) ?? 0
-                    if mod(n - 1 - i, 2) == 1 {
-                      d = d * 2
-                      if d > 9 { d = d - 9 }
-                    }
-                    total = total + d
-                  }
-                  if mod(total, 10) == 0 { found = set!(found, ["card_number"], true) }
-                }
-              }
-              if contains(v, "eyJ") && match(v, r'(?:^|[^\w-])(?:eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)(?:[^\w-]|$$)') { found = set!(found, ["access_token"], true) }
-            }
-          }
-        }
-      }
-      det = []
-      if (get(found, ["access_token"]) ?? null) == true { det = push(det, "access_token") }
-      if (get(found, ["account_number"]) ?? null) == true { det = push(det, "account_number") }
-      if (get(found, ["address"]) ?? null) == true { det = push(det, "address") }
-      if (get(found, ["api_key"]) ?? null) == true { det = push(det, "api_key") }
-      if (get(found, ["birth_date"]) ?? null) == true { det = push(det, "birth_date") }
-      if (get(found, ["card_number"]) ?? null) == true { det = push(det, "card_number") }
-      if (get(found, ["ci"]) ?? null) == true { det = push(det, "ci") }
-      if (get(found, ["di"]) ?? null) == true { det = push(det, "di") }
-      if (get(found, ["driver_license"]) ?? null) == true { det = push(det, "driver_license") }
-      if (get(found, ["email"]) ?? null) == true { det = push(det, "email") }
-      if (get(found, ["foreign_id"]) ?? null) == true { det = push(det, "foreign_id") }
-      if (get(found, ["name"]) ?? null) == true { det = push(det, "name") }
-      if (get(found, ["passport"]) ?? null) == true { det = push(det, "passport") }
-      if (get(found, ["password"]) ?? null) == true { det = push(det, "password") }
-      if (get(found, ["phone"]) ?? null) == true { det = push(det, "phone") }
-      if (get(found, ["refresh_token"]) ?? null) == true { det = push(det, "refresh_token") }
-      if (get(found, ["rrn"]) ?? null) == true { det = push(det, "rrn") }
-      if (get(found, ["secret"]) ?? null) == true { det = push(det, "secret") }
-      if (get(found, ["session_cookie"]) ?? null) == true { det = push(det, "session_cookie") }
-      if length(det) > 0 { out."sade.detections" = det }
       out."url.scheme" = get(f, ["url.scheme"]) ?? null
       pcov = {"request_body": "not_available", "response_body": "not_available", "path": "not_available", "query": "not_available"}
+      # sade.detections: sensitive rules sha256:ab4a58dbcbe3e933 (sade_common.sensitive; log_detection.vrl_lines, as CSV uploads)
       pmarks = {"request": [], "response": []}
-      pnames = {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "authtoken": ["access_token"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passport": ["passport"], "passportno": ["passport"], "passportnumber": ["passport"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "sessiontoken": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"]}
       pcredentials = ["access_token", "api_key", "password", "refresh_token", "secret", "session_cookie"]
+      dactive = {}
+      dtypes = {}
       pscheme = "unknown"
       purl = to_string(out."url.path") ?? ""
       pbase = to_string(split(purl, "?")[0])
@@ -785,11 +630,16 @@ transforms:
       if includes(["http", "https"], pexplicit) {
         pscheme = if pscheme == "unknown" || pscheme == pexplicit { pexplicit } else { "unknown" }
       }
+      pnames = if pquery != "" || out."http.request.body.content" != null || out."http.response.body.content" != null {
+        {"accesstoken": ["access_token"], "accountno": ["account_number"], "accountnumber": ["account_number"], "acctno": ["account_number"], "acctnumber": ["account_number"], "addr": ["address"], "address": ["address"], "alienregistrationnumber": ["foreign_id"], "alienregno": ["foreign_id"], "apikey": ["api_key"], "aspnetsessionid": ["session_cookie"], "authtoken": ["access_token"], "bankaccount": ["account_number"], "bankaccountnumber": ["account_number"], "bearertoken": ["access_token"], "birthdate": ["birth_date"], "birthday": ["birth_date"], "brthymd": ["birth_date"], "cardno": ["card_number"], "cardnumber": ["card_number"], "ci": ["ci"], "cival": ["ci"], "clientapikey": ["api_key"], "clientsecret": ["secret"], "connectinginfo": ["ci"], "connectioninfo": ["ci"], "connectioninformation": ["ci"], "connectsid": ["session_cookie"], "conninfo": ["ci"], "contactemail": ["email"], "contactno": ["phone"], "contactnumber": ["phone"], "creditcardno": ["card_number"], "creditcardnumber": ["card_number"], "custnm": ["name"], "customeremail": ["email"], "customername": ["name"], "dateofbirth": ["birth_date"], "deliveryaddress": ["address"], "depositaccount": ["account_number"], "detailaddr": ["address"], "detailaddress": ["address"], "di": ["di"], "dival": ["di"], "dob": ["birth_date"], "driverlicense": ["driver_license"], "driverlicenseno": ["driver_license"], "driverlicensenumber": ["driver_license"], "drivinglicensenumber": ["driver_license"], "dupinfo": ["di"], "duplicationinfo": ["di"], "duplicationinformation": ["di"], "email": ["email"], "emailaddress": ["email"], "emladdr": ["email"], "familyname": ["name"], "fgnregno": ["foreign_id"], "firstname": ["name"], "foreignerno": ["foreign_id"], "foreignerregistrationnumber": ["foreign_id"], "foreignid": ["foreign_id"], "foreignregistrationnumber": ["foreign_id"], "frn": ["foreign_id"], "fromaccount": ["account_number"], "fullname": ["name"], "givenname": ["name"], "homeaddr": ["address"], "homeaddress": ["address"], "hpno": ["phone"], "ihidnum": ["rrn"], "jsessionid": ["session_cookie"], "jumin": ["rrn"], "juminno": ["rrn"], "lastname": ["name"], "mobile": ["phone"], "mobileno": ["phone"], "mobilenumber": ["phone"], "name": ["name"], "pan": ["card_number"], "passport": ["passport"], "passportno": ["passport"], "passportnumber": ["passport"], "passwd": ["password"], "password": ["password"], "personname": ["name"], "phone": ["phone"], "phonenumber": ["phone"], "phpsessid": ["session_cookie"], "postaladdress": ["address"], "primaryaccountnumber": ["card_number"], "privatekey": ["secret"], "pwd": ["password"], "rcvrnm": ["name"], "receiverdetailaddress": ["address"], "receivername": ["name"], "receiverphone": ["phone"], "refreshtoken": ["refresh_token"], "renewaltoken": ["refresh_token"], "residentno": ["rrn"], "residentregistrationnumber": ["rrn"], "roadaddr": ["address"], "rrn": ["rrn"], "secret": ["secret"], "secretkey": ["secret"], "sessioncookie": ["session_cookie"], "sessionid": ["session_cookie"], "sessiontoken": ["session_cookie"], "shippingaddress": ["address"], "signingkey": ["secret"], "signingsecret": ["secret"], "tel": ["phone"], "telephone": ["phone"], "telephonenumber": ["phone"], "telno": ["phone"], "toaccount": ["account_number"], "userci": ["ci"], "userdi": ["di"], "useremail": ["email"], "userpassword": ["password"], "withdrawalaccount": ["account_number"], "xapikey": ["api_key"]}
+      } else { {} }
       punits = []
       for_each(["request", "response"]) -> |_i, pd| {
         pb = get(out, ["http." + pd + ".body.content"]) ?? null
         if pb != null {
-          pt = if is_string(pb) { string!(pb) } else { encode_json(pb) }
+          dtext = if is_string(pb) { string!(pb) } else { "" }
+          if strip_whitespace(dtext) != "" { dactive = set!(dactive, [pd], true) }
+          pt = if is_string(pb) { dtext } else { encode_json(pb) }
           pj, perr = parse_json(pt)
           structured = perr == null && (is_object(pj) || is_array(pj))
           pstate = if structured { "complete" } else { "partial" }
@@ -869,6 +719,7 @@ transforms:
             pm = {"type_id": id, "location": unit.location, "detection": mode, "value_present": present, "credential_kind": kind, "context_confirmed": null}
             pd = string!(unit.direction)
             old = array!(get!(pmarks, [pd]))
+            if unit.location == "body" && (get(dactive, [pd]) ?? null) == true { dtypes = set!(dtypes, [id], true) }
             if !includes(old, pm) { pmarks = set!(pmarks, [pd], push(old, pm)) }
           }
         }
@@ -879,6 +730,29 @@ transforms:
         pobs = push(pobs, {"point_id": null, "point_kind": "unknown", "direction": pd, "scheme": pscheme, "scheme_basis": pbasis, "external": null, "sensitive": get!(pmarks, [pd])})
       }
       out."sade.priority_evidence" = {"schema_version": "priority-evidence-v1", "coverage": pcov, "observations": pobs}
+      if length(dtypes) > 0 {
+        det = []
+        if (get(dtypes, ["access_token"]) ?? null) == true { det = push(det, "access_token") }
+        if (get(dtypes, ["account_number"]) ?? null) == true { det = push(det, "account_number") }
+        if (get(dtypes, ["address"]) ?? null) == true { det = push(det, "address") }
+        if (get(dtypes, ["api_key"]) ?? null) == true { det = push(det, "api_key") }
+        if (get(dtypes, ["birth_date"]) ?? null) == true { det = push(det, "birth_date") }
+        if (get(dtypes, ["card_number"]) ?? null) == true { det = push(det, "card_number") }
+        if (get(dtypes, ["ci"]) ?? null) == true { det = push(det, "ci") }
+        if (get(dtypes, ["di"]) ?? null) == true { det = push(det, "di") }
+        if (get(dtypes, ["driver_license"]) ?? null) == true { det = push(det, "driver_license") }
+        if (get(dtypes, ["email"]) ?? null) == true { det = push(det, "email") }
+        if (get(dtypes, ["foreign_id"]) ?? null) == true { det = push(det, "foreign_id") }
+        if (get(dtypes, ["name"]) ?? null) == true { det = push(det, "name") }
+        if (get(dtypes, ["passport"]) ?? null) == true { det = push(det, "passport") }
+        if (get(dtypes, ["password"]) ?? null) == true { det = push(det, "password") }
+        if (get(dtypes, ["phone"]) ?? null) == true { det = push(det, "phone") }
+        if (get(dtypes, ["refresh_token"]) ?? null) == true { det = push(det, "refresh_token") }
+        if (get(dtypes, ["rrn"]) ?? null) == true { det = push(det, "rrn") }
+        if (get(dtypes, ["secret"]) ?? null) == true { det = push(det, "secret") }
+        if (get(dtypes, ["session_cookie"]) ?? null) == true { det = push(det, "session_cookie") }
+        if length(det) > 0 { out."sade.detections" = det }
+      }
       out = remove!(out, ["url.scheme"])
       
       . = merge(compact(_d), out)
