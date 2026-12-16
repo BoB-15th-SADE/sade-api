@@ -90,9 +90,9 @@ def _sql_expression(call: Node, owner: JavaClass, constants: JavaSymbols,
 
 
 def _sql_command(call: Node, owner: JavaClass, method: JavaMethod,
-                 constants: JavaSymbols) -> str | None:
+                 constants: JavaSymbols, expression: Node | None = None) -> str | None:
     args = call.child_by_field_name("arguments")
-    node = args.named_children[0] if args and args.named_children else None
+    node = expression or (args.named_children[0] if args and args.named_children else None)
     if node is None:
         return None
 
@@ -252,15 +252,14 @@ def _matches_import(owner: JavaClass, written: str | None, expected: str) -> boo
     return actual == expected or (actual == name and package in owner.wildcard_imports)
 
 
-def _local_values(ref: Node, owner: JavaClass, method: JavaMethod) -> list[Node]:
-    """Possible initializers at a use. Only unconditional assignments replace earlier values."""
+def _local_writes(ref: Node, owner: JavaClass, method: JavaMethod) -> Iterator[tuple[str, Node, bool]]:
+    """Yield the operator, RHS and whether the write dominates this local use."""
     name = _text(ref, owner.source)
     scopes = set()
     parent = ref.parent
     while parent and parent != method.node:
         scopes.add(parent)
         parent = parent.parent
-    values = []
     declared = False
     for node in _walk(method.node):
         if node.end_byte > ref.start_byte:
@@ -269,17 +268,26 @@ def _local_values(ref: Node, owner: JavaClass, method: JavaMethod) -> list[Node]
             if _text(node.child_by_field_name("name"), owner.source) == name:
                 declared = True
                 value = node.child_by_field_name("value")
-                values = [value] if value else []
+                if value:
+                    yield "=", value, True
         elif declared and node.type == "assignment_expression":
             if _text(node.child_by_field_name("left"), owner.source) != name:
                 continue
             value = node.child_by_field_name("right")
             if not value:
                 continue
-            if (node.parent.type == "expression_statement" and node.parent.parent in scopes
-                    and node.parent.parent.type == "block"):
-                values = []
-            values.append(value)
+            unconditional = (node.parent.type == "expression_statement" and node.parent.parent in scopes
+                             and node.parent.parent.type == "block")
+            yield _text(node.child_by_field_name("operator"), owner.source), value, unconditional
+
+
+def _local_values(ref: Node, owner: JavaClass, method: JavaMethod) -> list[Node]:
+    """Possible initializers at a use. Only unconditional assignments replace earlier values."""
+    values = []
+    for operator, value, unconditional in _local_writes(ref, owner, method):
+        if operator == "=" and unconditional:
+            values.clear()
+        values.append(value)
     return values
 
 
@@ -321,21 +329,40 @@ def _client_sql(receiver: Node, name: str, owner: JavaClass, method: JavaMethod)
     return calls, complete
 
 
-def _client_variants(calls: list[Node], owner: JavaClass, method: JavaMethod,
-                     constants: JavaSymbols) -> Iterator[tuple[str | None, str | None]]:
+def _client_statement(calls: list[Node], complete: bool, owner: JavaClass, method: JavaMethod,
+                      constants: JavaSymbols) -> tuple[str | None, str | None]:
+    """Keep the SQL or command shared by every reachable client statement."""
+    variants = set()
     for site in calls:
         args = _values(site.child_by_field_name("arguments"))
-        values = _local_values(args[0], owner, method) if args and args[0].type == "identifier" else []
-        if values:
-            for value in values:
-                sql = constants.value(value, owner.source, owner)
-                command = command_prefix(sql) if sql else None
-                if not sql and len(values) == 1:
-                    command = _sql_command(site, owner, method, constants)
-                yield sql, command
+        writes = _local_writes(args[0], owner, method) if args and args[0].type == "identifier" else ()
+        local = set()
+        for operator, value, unconditional in writes:
+            text = constants.value(value, owner.source, owner)
+            if operator == "+=":
+                # An unknown or conditional suffix may introduce a JOIN or another statement.
+                # Preserve the leading command without treating the suffix as standalone SQL.
+                if unconditional and text is not None:
+                    local = {(sql + text, command_prefix(sql + text)) if sql is not None else (None, command)
+                             for sql, command in local}
+                else:
+                    local = {(None, command) for _, command in local}
+            else:
+                if unconditional:
+                    local.clear()
+                command = command_prefix(text) if text else _sql_command(site, owner, method, constants, value)
+                local.add((text, command))
+        if local:
+            variants.update(local)
         else:
             sql = _sql_expression(site, owner, constants, method)
-            yield sql, command_prefix(sql) if sql else _sql_command(site, owner, method, constants)
+            variants.add((sql, command_prefix(sql) if sql else _sql_command(site, owner, method, constants)))
+    if not complete:
+        variants.add((None, None))
+    commands = {command for _, command in variants}
+    sql = next(iter(variants))[0] if len(variants) == 1 else None
+    command = next(iter(commands)) if len(commands) == 1 else None
+    return sql, command
 
 
 def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
@@ -348,12 +375,7 @@ def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
     if calls:
         template_type, technology = _CLIENT, "jdbc_client"
         receiver = calls[0].child_by_field_name("object")
-        variants = set(_client_variants(calls, owner, method, constants))
-        if not complete:
-            variants.add((None, None))
-        commands = {command for _, command in variants}
-        sql = next(iter(variants))[0] if len(variants) == 1 else None
-        command = next(iter(commands)) if len(commands) == 1 else None
+        sql, command = _client_statement(calls, complete, owner, method, constants)
     elif name in _EXECUTIONS and (template_type := _template_type(receiver, owner, method)):
         technology = "jdbc_template"
         sql = _sql_expression(call, owner, constants, method)
