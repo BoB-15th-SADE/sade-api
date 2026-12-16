@@ -143,3 +143,54 @@ def test_jdbc_query_removes_numeric_literals_and_comments():
     ''', "repo.one()")
     assert access["tables"] == [{"name": "orders"}]
     assert "1234567890" not in str(access) and "private" not in str(access)
+
+
+def test_single_child_and_its_nested_members_are_writes():
+    access = _access('''
+        import org.springframework.data.annotation.Id;
+        import org.springframework.data.relational.core.mapping.Table;
+        @Table("orders") class Order { @Id Long id; Line item = new Line(); }
+        @Table(name="order_line", schema="shop") class Line { String name; java.util.Set<Tag> tags; }
+        @Table("line_tags") class Tag { String code; }
+        interface OrderRepo extends CrudRepository<Order, Long> {}
+    ''', "repo.save(new Order())")
+    assert access["tables"] == [{"name": "orders"}, {"name": "order_line", "schema": "shop"},
+                                {"name": "line_tags"}]
+    statement, = access["statements"]
+    assert statement["tables_complete"]
+    assert all(t["access"] == "write" for t in statement["tables"])
+
+
+@pytest.mark.parametrize("child", ["Line item;", "java.util.Set<Line> items;", "Missing external;"])
+def test_unknown_child_mapping_is_incomplete(child):
+    access = _access(f'''
+        import org.springframework.data.relational.core.mapping.Table;
+        @Table("orders") class Order {{ {child} }}
+        class Line {{ String name; }}
+        interface OrderRepo extends CrudRepository<Order, Long> {{}}
+    ''', "repo.save(new Order())")
+    assert access["tables"] == [{"name": "orders"}]
+    statement, = access["statements"]
+    assert not statement["tables_complete"]
+    assert statement["tables_incomplete_reason"] == "unresolved_mapping"
+
+
+def test_embedded_transient_read_only_and_id_references_are_not_child_tables():
+    access = _access('''
+        import org.springframework.data.relational.core.mapping.*;
+        import org.springframework.data.jdbc.core.mapping.AggregateReference;
+        import org.springframework.data.annotation.*;
+        @Table("orders") class Order {
+            @Id Long id;
+            @Embedded.Nullable Address address;
+            @Transient Address scratch;
+            @ReadOnlyProperty Address readOnly;
+            static Address shared;
+            AggregateReference<Address, Long> addressId;
+            java.util.Set<String> flags;
+        }
+        @Table("addresses") class Address { String street; }
+        interface OrderRepo extends CrudRepository<Order, Long> {}
+    ''', "repo.save(new Order())")
+    assert access["tables"] == [{"name": "orders"}]
+    assert access["statements"][0]["tables_complete"]
