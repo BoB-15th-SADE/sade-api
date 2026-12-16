@@ -294,3 +294,25 @@ def test_cyclic_table_references_stay_unknown():
         }"""}
     edge, = _edges(_scan("ctx.selectFrom(Tables.ORDERS).fetch();", imports="import gen.Tables;", extra=extra))
     assert edge["database"]["tables"] is None
+
+
+@pytest.mark.parametrize("expr", ["ids", "alias"])
+def test_local_subquery_in_predicate_marks_statement_incomplete(expr):
+    edge, = _edges(_scan(f'''
+        var ids = ctx.select(DSL.field("id", Long.class)).from(DSL.table("invoices"));
+        var alias = ids;
+        ctx.selectFrom(DSL.table("orders")).where(DSL.field("id", Long.class).in({expr})).fetch();
+    '''))
+    statement, = edge["database"]["statements"]
+    assert statement["tables"] == [{"name": "orders", "access": "read"}]
+    assert not statement["tables_complete"]
+    assert statement["tables_incomplete_reason"] == "unresolved_query"
+
+
+def test_unrelated_local_builder_does_not_affect_scalar_filters():
+    edge, = _edges(_scan('''
+        var ignored = ctx.selectFrom(DSL.table("other"));
+        Long id = 1L;
+        ctx.selectFrom(DSL.table("orders")).where(DSL.field("id", Long.class).eq(id)).fetch();
+    '''))
+    assert edge["database"]["statements"][0]["tables_complete"]

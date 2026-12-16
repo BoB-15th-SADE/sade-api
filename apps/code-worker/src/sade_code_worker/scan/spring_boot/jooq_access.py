@@ -9,7 +9,7 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, JavaSymbols, _children, _receiver_binding, _receiver_type, _resolve_class, _text, _walk,
 )
 from sade_code_worker.scan.spring_boot.jdbc_access import (
-    JdbcCallFact, _datasource_name, _qualified_type, _values,
+    JdbcCallFact, _datasource_name, _expression_nodes, _qualified_type, _values,
 )
 from sade_code_worker.scan.spring_boot.sql_statements import operation_for, physical_tables
 
@@ -231,7 +231,7 @@ def _statement(chain: list[Node], command: str, owner: JavaClass, method: JavaMe
             reason = "unresolved_query"  # Plain SQL may contain its own FROM.
         if any(nested.type == "method_invocation" and (
                 _name(nested, owner) in _COMMANDS or _dsl_call(nested, owner, "condition")
-                or _dsl_call(nested, owner, "sql")) for arg in args for nested in _walk(arg)):
+                or _dsl_call(nested, owner, "sql")) for nested in _expression_nodes(args, owner, method)):
             reason = "unresolved_query"
         target = not i and (command != "SELECT" or name == "selectFrom")
         if not target and name not in _SOURCES and not (command == "DELETE" and name == "using"):
