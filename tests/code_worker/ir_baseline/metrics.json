@@ -202,9 +202,10 @@
    "none_declared": 2,
    "required": 4
   },
-  "privacy_flows": 2,
+  "privacy_flows": 3,
   "privacy_sinks": [
    "http order-service/src/main/java/shop/order/OrderController.java:24 -> {\"method\": \"POST\", \"path\": \"/api/members\", \"target\": \"member-service\"}",
+   "http order-service/src/main/java/shop/order/OrderController.java:25 -> {\"method\": \"POST\", \"path\": \"/v1/charges\", \"target\": \"pay.example.com\"}",
    "log member-service/src/main/java/shop/member/MemberController.java:19 -> null"
   ],
   "issues": {

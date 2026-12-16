@@ -28,7 +28,7 @@ from sade_code_worker.scan.spring_boot.call_resolution import (
 )
 from sade_code_worker.scan.spring_boot.http_client import (
     HttpCallFact, SpringHttpClients, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call,
-    _webclient_call,
+    _webclient_call, rest_template_verb,
 )
 from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _datasource_name, raw_jdbc_call, spring_jdbc_call
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
@@ -1595,8 +1595,13 @@ def _mark_sink_call(sink_calls: dict, marked, edges: list[dict], owner: JavaClas
     return ((owner.file, call.start_byte), len(edges)) if call is not None else None
 
 
-def _sinks(edges: list[dict], nodes: dict[str, dict], sink_calls: dict[tuple[str, int], int]) -> dict[tuple[str, int], dict]:
-    """Call sites the analyzer already linked to a database or an outbound HTTP target, by (file, call start byte)."""
+def _sinks(edges: list[dict], nodes: dict[str, dict], sink_calls: dict[tuple[str, int], int],
+           http_sends: dict[tuple[str, int], dict] | None = None) -> dict[tuple[str, int], dict]:
+    """Call sites the analyzer already linked to a database or an outbound HTTP target, by (file, call start byte).
+    http_sends: outbound HTTP calls this analyzer makes no edge for (a RestTemplate URL that is no string literal: in
+    Java the shared IR adds the edge after the privacy trace; in Kotlin no edge is made). Data handed to them leaves
+    the service wherever it goes, so they are HTTP sinks too, with the method only; the IR output fills target and path
+    where it links the call (ir/output.py _sinks). A site with an edge keeps the edge's sink."""
     out: dict[tuple[str, int], dict] = {}
     for call_site, index in sink_calls.items():
         edge = edges[index]
@@ -1617,6 +1622,8 @@ def _sinks(edges: list[dict], nodes: dict[str, dict], sink_calls: dict[tuple[str
             out.setdefault(call_site, {
                 "kind": "http", "method": detail.get("method"), "path": detail.get("path"),
                 **({"target": target.get("name") or target.get("host")} if target else {})})
+    for call_site, sink in (http_sends or {}).items():
+        out.setdefault(call_site, sink)
     return {key: {k: v for k, v in value.items() if v is not None} for key, value in out.items()}
 
 
@@ -1708,6 +1715,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         inv_issues.append({"code": "FUNCTIONAL_ROUTE_UNRESOLVED", "at": "/apis", "detail": f"{owner.file}:{line}: {reason}"})
     graph = CallGraph()
     sink_calls: dict[tuple[str, int], int] = {}     # (file, call start byte) -> the first edge that call made
+    http_sends: dict[tuple[str, int], dict] = {}    # (file, call start byte) -> HTTP sink of a call made no edge here
     expression_types = ExpressionTypes(classes)
     flow_entries: list[tuple[int, dict, JavaClass, JavaMethod, JavaMethod, JavaClass, str]] = []
     code_declarations: list[tuple] = []
@@ -2094,6 +2102,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             http_methods = {"getForObject": "GET", "getForEntity": "GET",
                                             "postForObject": "POST", "postForEntity": "POST",
                                             "put": "PUT", "delete": "DELETE"}
+                            if receiver_type == "RestTemplate" and (verb := rest_template_verb(receiver_type, method_name)):
+                                # sent whatever form its URL has: a privacy HTTP sink even with no edge (as in Java)
+                                http_sends.setdefault((owner.file, native_call.site_byte), {"kind": "http", "method": verb})
                             if (receiver_type == "RestTemplate" and method_name in http_methods
                                     and native_call.arguments and native_call.arguments[0].type == "string_literal"):
                                 address = _literal_strings(_text(native_call.arguments[0], owner.source))
@@ -2356,6 +2367,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         matches = [method for method in matches if binary_method_available(target, method, classes)]
                         if not matches:
                             continue
+                    if verb := rest_template_verb(target_name, target_method):
+                        # the request is sent whatever form its URL has (literal, @Value field, constant, variable):
+                        # a privacy HTTP sink even when no edge is made here (_sinks)
+                        http_sends.setdefault((owner.file, call.start_byte), {"kind": "http", "method": verb})
                     mybatis_mapper = mybatis_index.mapper_call(target, target_method, matches) if target else None
                     if mybatis_mapper:
                         covered_sites.add((owner.file, call.start_byte))
@@ -2710,7 +2725,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     apply_gateway_auth(apis, service_modules, security_rules, unread_auth)
     privacy = PrivacyFlows(classes, lambda owner, current, call, module: _call_targets(
         classes, gradle_reachable.get(module, {module}), owner, current, call, compiler_calls),
-        _sinks(edges, nodes, sink_calls), sensitive_rules, lambda module: gradle_reachable.get(module, {module}),
+        _sinks(edges, nodes, sink_calls, http_sends), sensitive_rules, lambda module: gradle_reachable.get(module, {module}),
         kotlin_beans=lambda target, owner, current, receiver, module: _implementations(
             target, owner, current, receiver, classes, gradle_reachable.get(module, {module}),
             None, profile_cache.get(module), config, module)[0])

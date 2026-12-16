@@ -3,8 +3,9 @@
 Bug candidate 1: a Spring RestTemplate call whose URL is an @Value field joined with a string
 (`paymentUrl + "/v1/charges"`) is dropped without any edge or issue. Stage 4 requirement: a call whose URL cannot be
 resolved still becomes a Call fact (partial + reason) instead of disappearing. The day these pass, remove the marker.
-Stage 7: the shared IR output writes the call's edge (EXPECTED_CHANGES S1/S2), so the two call tests pass; the
-card-number privacy flow stays a miss because privacy tracking is not changed.
+Stage 7: the shared IR output writes the call's edge (EXPECTED_CHANGES S1/S2), so the two call tests pass. The
+card-number privacy flow passes too since every RestTemplate request call is a privacy HTTP sink whatever its URL is
+(spring_boot/analyzer.py _sinks, http_sends); the marker is removed.
 """
 
 import pytest
@@ -13,7 +14,6 @@ from .ir_baseline_harness import NAMES, scan, snapshot, view
 
 ORDER = "order-service/src/main/java/shop/order/OrderController.java"
 POLY_MEMBER = "member-service/src/main/java/poly/member/MemberController.java"
-REASON = "RestTemplate URL built from an @Value field plus a string is dropped (bug candidate 1, stage 4)"
 
 
 def _call_sources(name: str) -> set:
@@ -24,7 +24,6 @@ def test_spring_resttemplate_call_with_a_value_field_url_is_kept():
     assert (ORDER, 25) in _call_sources("spring_shop")
 
 
-@pytest.mark.xfail(strict=True, reason=REASON)
 def test_spring_resttemplate_card_number_flow_is_kept():
     sinks = view(scan("spring_shop"))["privacy_sinks"]
     assert any((sink["kind"], sink["file"], sink["line"]) == ("http", ORDER, 25) for sink in sinks)
