@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from tree_sitter import Node
@@ -283,45 +284,56 @@ def _local_values(ref: Node, owner: JavaClass, method: JavaMethod) -> list[Node]
     return values
 
 
-def _client_sql(receiver: Node, name: str, owner: JavaClass, method: JavaMethod) -> list[Node]:
+def _client_sql(receiver: Node, name: str, owner: JavaClass, method: JavaMethod) -> tuple[list[Node], bool]:
     if name not in _CLIENT_READS and name != "update":
-        return []
+        return [], False
     pending = [(receiver, name in _CLIENT_READS)]
     seen = set()
     calls = []
+    complete = True
     while pending:
         step, needs_query = pending.pop()
         if (step, needs_query) in seen:
             continue
         seen.add((step, needs_query))
         if step.type == "identifier":
-            pending.extend((value, needs_query) for value in _local_values(step, owner, method))
+            values = _local_values(step, owner, method)
+            if not values:
+                complete = False
+            pending.extend((value, needs_query) for value in values)
         elif step.type == "ternary_expression":
             pending.extend((step.child_by_field_name(key), needs_query)
                            for key in ("consequence", "alternative") if step.child_by_field_name(key))
-        elif step.type == "method_invocation":
+        elif step.type == "parenthesized_expression" and len(step.named_children) == 1:
+            pending.append((step.named_children[0], needs_query))
+        elif step.type == "method_invocation" and (parent := step.child_by_field_name("object")):
             action = _text(step.child_by_field_name("name"), owner.source)
-            parent = step.child_by_field_name("object")
-            if not parent:
-                continue
             if needs_query and action == "query":
                 pending.append((parent, False))
             elif not needs_query and action in {"param", "params", "paramSource"}:
                 pending.append((parent, False))
-            elif not needs_query and action == "sql":
-                if _matches_import(owner, _receiver_type(owner, method, parent, owner.source), _CLIENT):
-                    calls.append(step)
-    return calls
+            elif (not needs_query and action == "sql"
+                  and _matches_import(owner, _receiver_type(owner, method, parent, owner.source), _CLIENT)):
+                calls.append(step)
+            else:
+                complete = False
+        else:
+            complete = False
+    return calls, complete
 
 
-def _client_variants(calls: list[Node], owner: JavaClass, method: JavaMethod, constants: JavaSymbols):
+def _client_variants(calls: list[Node], owner: JavaClass, method: JavaMethod,
+                     constants: JavaSymbols) -> Iterator[tuple[str | None, str | None]]:
     for site in calls:
         args = _values(site.child_by_field_name("arguments"))
         values = _local_values(args[0], owner, method) if args and args[0].type == "identifier" else []
         if values:
             for value in values:
                 sql = constants.value(value, owner.source, owner)
-                yield sql, command_prefix(sql) if sql else None
+                command = command_prefix(sql) if sql else None
+                if not sql and len(values) == 1:
+                    command = _sql_command(site, owner, method, constants)
+                yield sql, command
         else:
             sql = _sql_expression(site, owner, constants, method)
             yield sql, command_prefix(sql) if sql else _sql_command(site, owner, method, constants)
@@ -333,10 +345,13 @@ def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
     name = _text(call.child_by_field_name("name"), owner.source)
     if receiver is None:
         return None
-    if calls := _client_sql(receiver, name, owner, method):
+    calls, complete = _client_sql(receiver, name, owner, method)
+    if calls:
         template_type, technology = _CLIENT, "jdbc_client"
         receiver = calls[0].child_by_field_name("object")
         variants = set(_client_variants(calls, owner, method, constants))
+        if not complete:
+            variants.add((None, None))
         commands = {command for _, command in variants}
         sql = next(iter(variants))[0] if len(variants) == 1 else None
         command = next(iter(commands)) if len(commands) == 1 else None
