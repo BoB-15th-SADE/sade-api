@@ -34,7 +34,7 @@ from sade_code_worker.scan.spring_boot.data_jdbc_access import (
     aggregate_members, data_stores, is_data_jdbc, jdbc_query, relational_table,
 )
 from sade_code_worker.scan.spring_boot.jdbc_access import (
-    JdbcCallFact, _datasource_name, placeholder_bindings, raw_jdbc_call, spring_jdbc_call,
+    JdbcCallFact, _datasource_name, _sql_details, placeholder_bindings, raw_jdbc_call, spring_jdbc_call,
 )
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
@@ -657,7 +657,10 @@ def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
         return None, []
     table = next((raw for name, raw, _ in entity.annotations if name == "Table"), None)
     name = _table_attribute(table, "name") if table else None
-    if not name and relational_table(entity):
+    relational = relational_table(entity)
+    if relational and re.search(r"[#$]\{", relational):
+        return None, []
+    if not name and relational:
         shorthand = re.fullmatch(r'@[^()]+\(\s*"([^"\\]+)"\s*\)', table)
         name = _table_attribute(table, "value") or (shorthand.group(1) if shorthand else None)
     schema = _table_attribute(table, "schema") if table else None
@@ -749,7 +752,10 @@ def _repository_query(clazz: JavaClass, candidates: list[JavaMethod]) -> tuple[d
             literal = _text(value, clazz.source)
             # Include the closing delimiter when removing the text block's incidental indentation.
             query = dedent(literal[3:]).removesuffix('"""').strip() if literal.startswith('"""') else literal[1:-1]
-            native = jdbc_query(clazz, raw) or _text(attributes.get("nativeQuery"), clazz.source) == "true"
+            if jdbc_query(clazz, raw) and query.strip():
+                operation, _, sql = _sql_details(query)
+                return (sql if sql and sql["statement"] else None), operation, source
+            native = _text(attributes.get("nativeQuery"), clazz.source) == "true"
         else:
             named = bool(re.search(r"\bvalue\s*=", raw))
             values = _annotation_attribute(raw, "value") if named else _literal_strings(raw)
