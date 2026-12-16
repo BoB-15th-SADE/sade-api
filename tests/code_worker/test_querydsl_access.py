@@ -2,6 +2,8 @@
 
 import pytest
 
+from sade_analysis_worker.mapping import MappingInputs, build_results
+from sade_backend.models import DbAccess
 from sade_code_worker.analysis.sensitive.validation import validate_flow as validate_sensitive_flow
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
@@ -138,3 +140,150 @@ def test_query_variable_reassignment_does_not_reuse_stale_table():
         }'''))
     assert len(edges) == 1
     assert edges[0]["database"]["tables"] is None
+
+
+def test_association_alias_and_entity_join_reach_api_details_and_result_flow():
+    artifacts = _scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        import static x.QUser.user;
+        @Entity @Table(name="users") class User { @ManyToOne Team team; }
+        @Entity @Table(name="teams") class Team {
+          @ManyToMany @JoinTable(name="team_roles", schema="acl") java.util.Set<Role> roles;
+        }
+        @Entity @Table(name="roles") class Role { }
+        @Entity @Table(name="tags") class Tag { }
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/users") Object users() {
+            QTeam team = new QTeam("t");
+            return factory.select(user.id).from(user)
+                .leftJoin(user.team, team).fetchJoin()
+                .innerJoin(team.roles, QRole.role)
+                .join(QTag.tag).on(QTag.tag.userId.eq(user.id)).fetch();
+          }
+        }''')
+    mapped, flow = build_results(MappingInputs(
+        "run", code_inventory=artifacts["code_inventory.json"], code_flow=artifacts["code_flow.json"]))
+    api = next(item for item in mapped["sade.apis"] if item["sade.path_template"] == "/users")
+    access = DbAccess.model_validate(api["sade.code"]["db_access"][0])
+    assert access.statements[0].tables_complete
+    assert [(table.name, table.access) for table in access.statements[0].tables] == [
+        ("users", "read"), ("teams", "read"), ("roles", "read"), ("tags", "read"), ("team_roles", "read")]
+    assert access.statements[0].tables[-1].schema_ == "acl"
+    db_edge = next(edge for edge in flow["edges"] if edge["kind"] == "database")
+    assert {(table["name"], table["operation"]) for table in db_edge["tables"]} == {
+        ("users", "read"), ("teams", "read"), ("roles", "read"), ("tags", "read"), ("team_roles", "read")}
+
+
+@pytest.mark.parametrize(("join", "known"), [
+    (".leftJoin(user.unknown, QRole.role)", ["users"]),
+    (".join(user.roles)", ["users", "roles"]),
+    (".where(JPAExpressions.selectOne().from(QRole.role).exists())", ["users"]),
+    (".where(user.team.name.eq(name))", ["users"]),
+])
+def test_unresolved_paths_and_nested_queries_keep_known_tables_without_claiming_completeness(join, known):
+    edges = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        import com.querydsl.jpa.JPAExpressions;
+        @Entity @Table(name="users") class User {
+          @ManyToMany java.util.List<Role> roles;
+          @ManyToOne Team team;
+        }
+        @Entity @Table(name="roles") class Role { }
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/users") Object users(String name) {
+            var user = QUser.user;
+            return factory.selectFrom(user)%s.fetch();
+          }
+        }''' % join))
+    assert len(edges) == 1
+    detail = edges[0]["database"]
+    assert detail["tables"] is None
+    assert detail["statements"] == [{
+        "command": "SELECT", "tables_complete": False, "tables_incomplete_reason": "unresolved_mapping",
+        "tables": [{"name": name, "access": "read"} for name in known]}]
+
+
+@pytest.mark.parametrize(("action", "clause"), [
+    ('update(user).set(user.name, "redacted")', "JPAUpdateClause"),
+    ("delete(user)", "JPADeleteClause"),
+])
+def test_querydsl_dml_records_only_execute_and_maps_write_to_api_and_flow(action, clause):
+    artifacts = _scan('''
+        import com.querydsl.jpa.impl.*;
+        @Entity @Table(name="users") class User { }
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @PostMapping("/users") void write() {
+            QUser user = QUser.user;
+            factory.update(user).set(user.name, "unused");
+            factory.delete(user);
+            var command = factory.%s.where(user.id.eq(1L));
+            command.execute();
+          }
+        }''' % action)
+    edges = _edges(artifacts)
+    assert len(edges) == 1
+    detail = edges[0]["database"]
+    assert detail["execution"] == {"type_name": "com.querydsl.jpa.impl." + clause, "method_name": "execute"}
+    assert detail["technology"] == "jpa"
+    assert "query" not in detail and "redacted" not in str(detail)
+    assert detail["operation"] == "write"
+    assert detail["statements"] == [{
+        "command": action.split("(")[0].upper(), "tables_complete": True,
+        "tables": [{"name": "users", "access": "write"}]}]
+    mapped, flow = build_results(MappingInputs(
+        "run", code_inventory=artifacts["code_inventory.json"], code_flow=artifacts["code_flow.json"]))
+    access = DbAccess.model_validate(mapped["sade.apis"][0]["sade.code"]["db_access"][0])
+    assert access.statements[0].tables[0].access == "write"
+    db_edge = next(edge for edge in flow["edges"] if edge["kind"] == "database")
+    assert [(table["name"], table["operation"]) for table in db_edge["tables"]] == [("users", "write")]
+
+
+def test_only_matching_querydsl_types_and_terminals_produce_edges():
+    edges = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        @RestController class Users {
+          JPAQueryFactory factory;
+          unrelated.JPAQueryFactory fake;
+          @PostMapping("/users") void write() {
+            fake.update(QUser.user).execute();
+            factory.selectFrom(QUser.user).execute();
+            factory.delete(QUser.user).fetch();
+            factory.delete(dynamic()).execute();
+          }
+        }'''))
+    assert len(edges) == 1
+    assert edges[0]["database"]["statements"] == [
+        {"command": "DELETE", "tables_complete": False, "tables": None}]
+
+
+def test_intervening_query_mutation_prevents_complete_table_claim():
+    edges = _edges(_scan('''
+        import com.querydsl.jpa.impl.*;
+        @Entity @Table(name="users") class User { }
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/users") void users() {
+            var query = factory.selectFrom(QUser.user);
+            query.leftJoin(dynamic());
+            query.fetch();
+          }
+        }'''))
+    statement = edges[0]["database"]["statements"][0]
+    assert statement["tables_complete"] is False
+    assert statement["tables"] == [{"name": "users", "access": "read"}]
+
+
+def test_local_factory_class_shadows_wildcard_import():
+    edges = _edges(_scan('''
+        import com.querydsl.jpa.impl.*;
+        class JPAQueryFactory { }
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/users") void users() {
+            factory.selectFrom(QUser.user).fetch();
+          }
+        }'''))
+    assert edges == []

@@ -5,25 +5,30 @@ import re
 from tree_sitter import Node
 
 from sade_code_worker.scan.spring_boot.java_mapping import (
-    JavaClass, JavaMethod, _receiver_type, _resolve_class, _text,
+    JavaClass, JavaMethod, _receiver_type, _resolve_class, _text, _walk,
 )
 from sade_code_worker.scan.spring_boot.jdbc_access import _declaration, _qualified_type, _values
-from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, _entity
+from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, _association_target, _entity
 
 
 _FACTORY = "com.querydsl.jpa.impl.JPAQueryFactory"
 _QUERY = "com.querydsl.jpa.impl.JPAQuery"
+_DML = {"update": "com.querydsl.jpa.impl.JPAUpdateClause", "delete": "com.querydsl.jpa.impl.JPADeleteClause"}
+_BUILDERS = {_QUERY, *_DML.values()}
+_JOINS = {"join", "innerJoin", "leftJoin", "rightJoin", "fullJoin"}
 _PATH_BASE = "com.querydsl.core.types.dsl.EntityPathBase"
 _SELECT = {"select", "selectDistinct", "selectFrom", "selectOne", "selectZero", "from", "query"}
 _MODIFIERS = {"where", "groupBy", "having", "orderBy", "distinct", "limit", "offset", "restrict",
-              "setHint", "setLockMode", "setFlushMode"}
+              "setHint", "setLockMode", "setFlushMode", "fetchJoin", "fetchAll", "on"}
+_READ_STEPS = _SELECT | _MODIFIERS | _JOINS
+_WRITE_STEPS = {"set", "setNull", "where", *_DML}
 
 
 def _qualified(owner: JavaClass, declared: str | None) -> str | None:
     name = _qualified_type(owner, declared)
     if name and "." not in name:
         for package in owner.wildcard_imports:
-            if (candidate := f"{package}.{name}") in {_QUERY, _FACTORY, _PATH_BASE}:
+            if (candidate := f"{package}.{name}") in {*_BUILDERS, _FACTORY, _PATH_BASE}:
                 return candidate
     return name
 
@@ -33,7 +38,11 @@ def _path_type(path: Node, owner: JavaClass, method: JavaMethod) -> str | None:
     if declared:
         return declared
     if path.type == "identifier":
-        imports = owner.static_imports.get(_text(path, owner.source), [])
+        name = _text(path, owner.source)
+        local = _declaration(name, path, owner, method)
+        if local and local[0] == "var" and local[1] and local[1].type == "field_access":
+            return _text(local[1].child_by_field_name("object"), owner.source)
+        imports = owner.static_imports.get(name, [])
         if len(imports) == 1:
             return imports[0].rsplit(".", 1)[0]
     if path.type == "field_access":
@@ -61,47 +70,107 @@ def _path_entity(classes: dict[tuple[str, str], JavaClass], owner: JavaClass,
     return _entity(classes, owner, entity_name)
 
 
-def querydsl_call(call: Node, owner: JavaClass, method: JavaMethod,
-                  classes: dict[tuple[str, str], JavaClass]) -> JpaCallFact | None:
-    terminal = _text(call.child_by_field_name("name"), owner.source)
-    if terminal not in {"fetch", "fetchOne", "fetchFirst"} or _values(call.child_by_field_name("arguments")):
-        return None
+def _chain(call: Node, owner: JavaClass, method: JavaMethod, write: bool,
+           classes: dict[tuple[str, str], JavaClass]) -> tuple[Node, str, list[tuple[str, Node]], bool] | None:
+    """Follow only Querydsl fluent steps and local declarations back to their typed origin."""
     receiver = call.child_by_field_name("object")
-    chain = []
+    steps = []
+    complete = True
     while receiver:
         if receiver.type == "method_invocation":
             name = _text(receiver.child_by_field_name("name"), owner.source)
-            if name not in _SELECT and name not in _MODIFIERS:
+            if name not in (_WRITE_STEPS if write else _READ_STEPS):
                 return None
-            chain.append((name, receiver))
+            steps.append((name, receiver))
             receiver = receiver.child_by_field_name("object")
             continue
-        root = _qualified(owner, _receiver_type(owner, method, receiver, owner.source))
-        if receiver.type == "identifier" and root in {None, _QUERY}:
-            local = _declaration(_text(receiver, owner.source), receiver, owner, method)
+        declared = _qualified_type(owner, _receiver_type(owner, method, receiver, owner.source))
+        root = _qualified(owner, declared)
+        if root != declared and _resolve_class(classes, owner, declared):
+            return None  # A source type shadows the Querydsl wildcard import.
+        if receiver.type == "identifier" and (root is None or root in _BUILDERS):
+            variable = _text(receiver, owner.source)
+            local = _declaration(variable, receiver, owner, method)
             # A self-assignment (query = query.where(...)) cannot be its own origin.
             if (local and local[1] and local[1].end_byte <= receiver.start_byte
-                    and _qualified(owner, local[0]) in {"var", _QUERY}):
+                    and _qualified(owner, local[0]) in {"var", *_BUILDERS}):
+                # A mutable builder used between creation and execution may have acquired more sources.
+                if any(node.type == "identifier" and local[1].end_byte <= node.start_byte < receiver.start_byte
+                       and _text(node, owner.source) == variable for node in _walk(method.node)):
+                    complete = False
                 receiver = local[1]
                 continue
-        if root not in {_FACTORY, _QUERY} or (root == _FACTORY and (not chain or chain[-1][0] not in _SELECT)):
+        steps.reverse()
+        if root == _FACTORY and steps:
+            first = steps[0][0]
+            root = _QUERY if first in _SELECT else _DML.get(first)
+        if root not in (_DML.values() if write else {_QUERY}):
             return None
-        break
-    if receiver is None:
+        return receiver, root, steps, complete
+    return None
+
+
+def _additional_sources(args: list[Node], aliases: dict[str, JavaClass], owner: JavaClass) -> bool:
+    """Nested queries and implicit association paths can add tables not listed in from/join."""
+    for arg in args:
+        for node in _walk(arg):
+            if node.type == "method_invocation" and _text(
+                    node.child_by_field_name("name"), owner.source) in {"from", "selectFrom"}:
+                return True
+            if node.type != "field_access":
+                continue
+            base = _text(node.child_by_field_name("object"), owner.source)
+            field = _text(node.child_by_field_name("field"), owner.source)
+            if base in aliases and any(name in {"ManyToOne", "OneToOne", "OneToMany", "ManyToMany"}
+                                       for name, _, _ in aliases[base].field_annotations.get(field, [])):
+                return True
+    return False
+
+
+def querydsl_call(call: Node, owner: JavaClass, method: JavaMethod,
+                  classes: dict[tuple[str, str], JavaClass]) -> JpaCallFact | None:
+    terminal = _text(call.child_by_field_name("name"), owner.source)
+    if terminal not in {"fetch", "fetchOne", "fetchFirst", "execute"} or _values(call.child_by_field_name("arguments")):
         return None
+    chain = _chain(call, owner, method, terminal == "execute", classes)
+    if not chain:
+        return None
+    receiver, builder, steps, complete = chain
+    command = next((action.upper() for action, clause in _DML.items() if clause == builder), "SELECT")
+    operation = "read" if command == "SELECT" else "write"
     refs = []
-    complete = True
-    for name, step in reversed(chain):
-        if name not in {"selectFrom", "from"}:
+    aliases = {}
+    join_tables = []
+    expressions = []
+    for name, step in steps:
+        args = _values(step.child_by_field_name("arguments"))
+        if name not in {"selectFrom", "from", *_JOINS, *_DML}:
+            expressions.extend(args)
             continue
-        for path in _values(step.child_by_field_name("arguments")):
-            entity = _path_entity(classes, owner, _path_type(path, owner, method))
+        # An association join's optional second argument binds a name, never another table.
+        paths = args[:1] if name in _JOINS else args
+        for path in paths:
+            base = _text(path.child_by_field_name("object"), owner.source)
+            if name in _JOINS and base in aliases:
+                field = _text(path.child_by_field_name("field"), owner.source)
+                entity, join_table, resolved = _association_target(classes, aliases[base], field)
+                complete &= resolved
+                if join_table and join_table not in join_tables:
+                    join_tables.append(join_table)
+            else:
+                entity = _path_entity(classes, owner, _path_type(path, owner, method))
             if entity is None:
                 complete = False
-            elif not any(ref is entity for ref, _ in refs):
-                refs.append((entity, "read"))
-    return JpaCallFact("jpa", "read", None, None,
-                       {"type_name": _QUERY, "method_name": terminal},
+                continue
+            if not any(ref is entity for ref, _ in refs):
+                refs.append((entity, operation))
+            aliases[_text(path, owner.source)] = entity
+            if name in _JOINS and len(args) == 2:
+                aliases[_text(args[1], owner.source)] = entity
+    complete = bool(refs) and complete and not _additional_sources(expressions, aliases, owner)
+    return JpaCallFact("jpa", operation, None, None,
+                       {"type_name": builder, "method_name": terminal},
                        refs[0][0] if len(refs) == 1 and complete else None,
                        [owner.source_ref(receiver.start_point.row + 1)],
-                       jpql_refs=tuple(refs), jpql_complete=bool(refs) and complete, command="SELECT")
+                       jpql_refs=tuple(refs), jpql_join_tables=tuple(join_tables),
+                       jpql_complete=complete, command=command)
