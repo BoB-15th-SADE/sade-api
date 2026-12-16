@@ -120,3 +120,38 @@ def test_unknown_conditional_builder_prevents_confirming_the_other_branch():
     ''')
     assert not access["statements"][0]["tables_complete"]
     assert access["tables"] is None
+
+
+def test_compound_assignment_keeps_sql_prefix_and_parameters():
+    access, = _accesses('''
+        String sql = "DELETE FROM orders";
+        sql += " WHERE id = ?";
+        client.sql(sql).param(1L).update();
+    ''')
+    assert access["operation"] == "write"
+    assert access["tables"] == [{"name": "orders"}]
+    assert access["query"]["statement"] == "DELETE FROM orders WHERE id = ?"
+
+
+def test_multiple_appends_after_reset_include_all_read_tables():
+    access, = _accesses('''
+        String sql = "SELECT * FROM ignored";
+        sql += " WHERE active = true";
+        sql = "SELECT a.id FROM accounts a";
+        sql += " JOIN orders o ON a.id = o.owner";
+        sql += " WHERE a.active = true";
+        client.sql(sql).query(Long.class).list();
+    ''')
+    assert access["operation"] == "read"
+    assert {t["name"] for t in access["tables"]} == {"accounts", "orders"}
+
+
+@pytest.mark.parametrize("append", [
+    'sql += table;',
+    'if (table != null) sql += " WHERE id IN (SELECT id FROM history)";',
+])
+def test_uncertain_append_never_records_a_fragment_as_the_entire_statement(append):
+    access, = _accesses('String sql = "DELETE FROM orders"; ' + append + ' client.sql(sql).update();')
+    assert access["operation"] == "write"
+    assert access["tables"] is None and not access.get("query")
+    assert not access["statements"][0]["tables_complete"]
