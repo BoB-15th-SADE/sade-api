@@ -417,7 +417,7 @@ export function ApplyResult({ result }: { result: { inventory: InputsLatest<LogI
 // Why a live source needs a look (backend logs.stream_health reason codes).
 export function healthReason(h: StreamHealth | undefined, t: T): string | null {
   if (!h || h.status !== 'check') return null;
-  if (h.reason === 'vector_down') return t('Vector is not running, so nothing is collected.');
+  if (h.reason === 'vector_down') return t('A Vector collector is not responding.');
   if (h.reason === 'kafka_error') return `${t('Kafka did not answer the collection check.')}${h.error ? ` ${t(h.error)}` : ''}`;
   if (h.reason === 'kafka_stuck') return t('{n} messages are waiting, but nothing was stored for {m} minutes.', { n: (h.lag ?? 0).toLocaleString('en-US'), m: h.quiet_minutes ?? 0 });
   if (h.reason === 'syslog_quiet') return t('Nothing was stored for {m} minutes. Check that the senders still send.', { m: h.quiet_minutes ?? 0 });

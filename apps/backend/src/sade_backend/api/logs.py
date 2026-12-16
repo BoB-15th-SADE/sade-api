@@ -410,9 +410,25 @@ def _event_counts(vector_ok: bool) -> dict:
     if not vector_ok:
         return {}
     try:
-        return vector_client.event_counts(settings_module.load().vector_api_url)
+        urls = vector_client.stream_urls(settings_module.load().vector_api_url)
+        members = [vector_client.event_counts(url) for url in urls]
     except vector_client.VectorUnavailable:
         return {}
+    if len(members) == 1:
+        return members[0]
+    # A reload may reach one collector first. Never show a partial total for that source.
+    totals = {}
+    for source in stream_source.SOURCES:
+        if any(f"{source}_mapping" not in member for member in members):
+            continue
+        for name in (f"{source}_mapping", f"{source}_dropped", f"{source}_too_old"):
+            total = totals[name] = {"received": 0, "outputs": {}}
+            for member in members:
+                counters = member.get(name, {})
+                total["received"] += counters.get("received", 0)
+                for output, count in counters.get("outputs", {}).items():
+                    total["outputs"][output] = total["outputs"].get(output, 0) + count
+    return totals
 
 
 def stream_states(sources: dict | None = None, vector_ok: bool = True) -> dict:
@@ -484,16 +500,22 @@ def apply_saved_sources() -> None:
                 mapping, _ = saved_mapping(conn, source)
                 before = read_before(conn, saved["config"]) if source == "kafka" and saved["state"] == "live" else None
                 stream_source.write_files(source, saved["config"], saved["state"], mapping, directory, before, rules)
+            else:
+                # A replica's volume can predate a disconnect made in single-collector mode.
+                stream_source.remove_files(source, directory)
 
 
 def stream_rules_versions() -> dict[str, str | None]:
-    """The Data Types ruleset version each written syslog/Kafka mapping transform applies (None: none written)."""
-    directory = Path(settings_module.load().vector_mapping_dir)
+    """Report a ruleset version only if it is present on every configured collector."""
+    directories = stream_source.mapping_directories(settings_module.load().vector_mapping_dir)
     out: dict[str, str | None] = {}
     for source in stream_source.SOURCES:
-        path = directory / log_mapping.STREAM_TRANSFORMS[source]
         try:
-            out[source] = log_detection.applied_version(path.read_text(encoding="utf-8"))
+            versions = {
+                log_detection.applied_version((directory / log_mapping.STREAM_TRANSFORMS[source]).read_text(encoding="utf-8"))
+                for directory in directories
+            }
+            out[source] = versions.pop() if len(versions) == 1 else None
         except OSError:
             out[source] = None
     return out
@@ -521,7 +543,7 @@ def get_stream(source: str):
         mapping, mapping_updated = saved_mapping(conn, source)
     items, last = stream_source.samples(source)
     live = bool(saved) and saved["state"] == "live"
-    counts = stream_counts(source, saved["config"], _event_counts(vector_client.healthy(
+    counts = stream_counts(source, saved["config"], _event_counts(vector_client.streams_healthy(
         settings_module.load().vector_api_url))) if live else None
     return {"source": source, "connection": saved, "samples": items, "last_sample_at": last,
             "mapping": mapping, "mapping_updated_at": mapping_updated,
@@ -1050,7 +1072,7 @@ def preview(since: str, source: str | None = None):
 @router.get("/status")
 def status():
     cfg = settings_module.load()
-    out = {"vector": vector_client.healthy(cfg.vector_api_url), "clickhouse": None, "mapping_updated_at": None, "analysis": None}
+    out = {"vector": vector_client.streams_healthy(cfg.vector_api_url), "clickhouse": None, "mapping_updated_at": None, "analysis": None}
     try:
         row = clickhouse.query(
             "SELECT count() AS rows, toString(max(ingested_at)) AS last_ingested, "

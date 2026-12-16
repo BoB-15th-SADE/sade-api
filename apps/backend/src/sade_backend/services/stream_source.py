@@ -15,8 +15,9 @@ import threading
 import time
 import zoneinfo
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from sade_backend.services import kafka_security, log_detection, log_mapping
+from sade_backend.services import kafka_security, log_detection, log_mapping, vector_client
 
 SOURCES = ("syslog", "kafka")
 STATES = ("preview", "live")
@@ -542,54 +543,142 @@ def _remove(directory: str, rels) -> None:
             path.unlink()
 
 
-# Every file a source may have, in the order they can go (readers before what they read).
 _FULL_PLAIN = {"plain": {"tcp": True, "udp": True, "allow": ["0.0.0.0/0"]}}
+_SPLIT = Path("transforms/syslog_split.yaml")
+_RELAY = Path("sinks/syslog_relay.yaml")
+_RELAY_TLS = """tls:
+  enabled: true
+  ca_file: /etc/vector-relay/server.crt
+  crt_file: /etc/vector-relay/server.crt
+  key_file: /etc/vector-relay/server.key
+  verify_certificate: true
+"""
+
+
+def _stream_replica(directory: str) -> tuple[str, str] | None:
+    """Only the two-collector profile enables stream forwarding. Upload-only deployments stay independent."""
+    urls = vector_client.stream_urls(os.environ.get("SADE_VECTOR_API_URL", "http://vector:8686"))
+    if len(urls) == 1:
+        return None
+    replica_dir = os.environ.get("SADE_VECTOR_UPLOAD_MAPPING_DIR")
+    if len(urls) != 2 or not replica_dir or Path(replica_dir).resolve() == Path(directory).resolve():
+        raise RuntimeError("Stream scaling requires one extra Vector with a separate mapping directory")
+    host = urlsplit(urls[1]).hostname
+    if not host:
+        raise RuntimeError("Missing Vector stream replica hostname")
+    return host, replica_dir
+
+
+def mapping_directories(directory: str) -> list[Path]:
+    replica = _stream_replica(directory)
+    return [Path(directory), Path(replica[1])] if replica else [Path(directory)]
+
+
+def _syslog_split(directory: str, conf: dict, host: str) -> None:
+    # A single long-lived TCP connection can feed both workers. Evaluate the coin flip ONCE:
+    # the only two outputs are "relay" and its complement. Plain senders have already passed the IP check.
+    inputs = "".join(f"  - {i}\n" for i in stream_inputs("syslog", conf))
+    _write(directory, _SPLIT, (
+        "type: route\n"
+        f"inputs:\n{inputs}"
+        "reroute_unmatched: true\n"
+        "route:\n"
+        "  relay: 'random_int(0, 2) == 1'\n"
+    ))
+    # The native Vector protocol preserves the parsed header timestamp and envelope. The relay carries
+    # unmasked events, so authenticate both endpoints and keep pending events in bounded memory.
+    _write(directory, _RELAY, (
+        "type: vector\n"
+        "inputs: [syslog_split.relay]\n"
+        f'address: "https://{host}:6000"\n'
+        "batch:\n  max_events: 1000\n  timeout_secs: 0.2\n"
+        "buffer:\n  type: memory\n  max_events: 4096\n  when_full: block\n"
+        + _RELAY_TLS
+    ))
 
 
 def _all_files(source: str) -> list[Path]:
+    """Every managed path, in removal order (readers before their inputs)."""
     full = _FULL_PLAIN if source == "syslog" else {}
+    relay = [_RELAY, _SPLIT] if source == "syslog" else []
     return [*reversed(list(dropped_files(source, full))), log_mapping.STREAM_TRANSFORMS[source],
-            *reversed(list(sample_files(source))), *reversed(list(plain_files(full))), Path("sources") / f"{source}.yaml"]
+            *reversed(list(sample_files(source))), *relay,
+            *reversed(list(plain_files(full))), Path("sources") / f"{source}.yaml"]
 
 
 def write_files(source: str, conf: dict, state: str, mapping: dict | None, directory: str,
                 read_before: list[dict] | None = None, rules: log_detection.UserRules | None = None) -> None:
-    """Source and sample pipeline always; the mapping transform (→ normalize → ClickHouse) and the count of messages
-    that were not stored only when live. vector reloads after each file, so a component is written before anything
-    that reads it, and a reader is removed before what it reads.
+    """Set up preview samples and, when live, mapping → normalize → ClickHouse and drop counters.
+    Kafka consumers share one group. Only the primary accepts external Syslog and samples it.
     read_before (Kafka): what earlier groups already stored, so a new period does not store it again.
     rules: the Data Types ruleset the transform's sade.detections applies (log_detection.saved_rules); None = built-in."""
+    replica = _stream_replica(directory)
+    # Generate once so even a preview created across a clock tick shares a single Kafka consumer group.
+    listener = source_yaml(source, conf, state)
+    relay_host = None
+    if replica:
+        host, replica_dir = replica
+        if source == "kafka":
+            _write_pipeline(source, conf, state, mapping, replica_dir, read_before, rules, listener)
+        elif state == "live":
+            relay_host = host
+            # No public listener or duplicate samples on this worker. Only accept the mutual-TLS relay.
+            relay = "type: vector\naddress: 0.0.0.0:6000\n" + _RELAY_TLS
+            _write_pipeline(source, conf, state, mapping, replica_dir, read_before, rules, relay, receiver=True)
+    _write_pipeline(source, conf, state, mapping, directory, read_before, rules, listener, relay_host=relay_host)
+    if replica and source == "syslog" and state != "live":
+        _remove(replica[1], _all_files(source))
+
+
+def _write_pipeline(source: str, conf: dict, state: str, mapping: dict | None, directory: str,
+                    read_before: list[dict] | None, rules: log_detection.UserRules | None, listener: str,
+                    *, receiver: bool = False, relay_host: str | None = None) -> None:
+    if receiver:
+        conf = {k: v for k, v in conf.items() if k != "plain"}
     # Kafka passwords: the secret backend is written before the source that names it (SECRET[...]) and removed only
     # after a source that no longer names it.
     backend = Path(directory) / kafka_security.BACKEND_FILE
     if source == "kafka" and kafka_security.needs_backend(conf):
         _write(directory, kafka_security.BACKEND_FILE, kafka_security.backend_yaml())
-    _write(directory, Path("sources") / f"{source}.yaml", source_yaml(source, conf, state))
-    if source == "kafka" and not kafka_security.needs_backend(conf) and backend.exists():
-        backend.unlink()
+    source_path = Path("sources") / f"{source}.yaml"
+    if source == "syslog" and not receiver:
+        _write(directory, source_path, listener)
     plain = plain_files(conf) if source == "syslog" else {}
     for rel, text in plain.items():
         _write(directory, rel, text)
-    for rel, text in sample_files(source, conf).items():
-        _write(directory, rel, text)
+    if not receiver:
+        for rel, text in sample_files(source, conf).items():
+            _write(directory, rel, text)
+    inputs = stream_inputs(source, conf)
+    if relay_host:
+        _syslog_split(directory, conf, relay_host)
+        inputs = ["syslog_split._unmatched"]
     dropped = dropped_files(source, conf)
     if state == "live":
         log_mapping.write_stream_transform(
             mapping or log_mapping.default_stream_mapping(), source, directory,
             period_window(conf) if source == "kafka" else None, read_before if source == "kafka" else None,
             conf.get("timezone") or DEFAULT_TIMEZONE, conf.get("topic_timezones") if source == "kafka" else None,
-            stream_inputs(source, conf), rules)
+            inputs, rules)
         for rel, text in dropped.items():
             _write(directory, rel, text)
     else:
         _remove(directory, [*reversed(list(dropped)), log_mapping.STREAM_TRANSFORMS[source]])
+    if source == "kafka" or receiver:
+        # Install a new consumer only after preparing its mapping. Preview must never use the live mapping.
+        _write(directory, source_path, listener)
+    if source == "kafka" and not kafka_security.needs_backend(conf) and backend.exists():
+        backend.unlink()
     if source == "syslog":
+        if not relay_host:
+            _remove(directory, [_RELAY, _SPLIT])
         # a plaintext listener turned off goes after everything that read it was rewritten
         _remove(directory, [rel for rel in reversed(list(plain_files(_FULL_PLAIN))) if rel not in plain])
 
 
 def remove_files(source: str, directory: str) -> None:
     """Generated files only, readers first so nothing is left without an input."""
-    _remove(directory, _all_files(source))
-    if source == "kafka":
-        _remove(directory, [kafka_security.BACKEND_FILE])  # after the source that reads it
+    for target in mapping_directories(directory):
+        _remove(str(target), _all_files(source))
+        if source == "kafka":
+            _remove(str(target), [kafka_security.BACKEND_FILE])  # after the source that reads it
