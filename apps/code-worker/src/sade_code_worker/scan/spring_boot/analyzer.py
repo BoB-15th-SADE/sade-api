@@ -30,7 +30,9 @@ from sade_code_worker.scan.spring_boot.http_client import (
     HttpCallFact, SpringHttpClients, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call,
     _webclient_call, rest_template_verb,
 )
-from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _datasource_name, raw_jdbc_call, spring_jdbc_call
+from sade_code_worker.scan.spring_boot.jdbc_access import (
+    JdbcCallFact, _datasource_name, placeholder_bindings, raw_jdbc_call, spring_jdbc_call,
+)
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
 from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, operation_of_statements, physical_tables
@@ -1716,6 +1718,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     graph = CallGraph()
     sink_calls: dict[tuple[str, int], int] = {}     # (file, call start byte) -> the first edge that call made
     http_sends: dict[tuple[str, int], dict] = {}    # (file, call start byte) -> HTTP sink of a call made no edge here
+    db_bindings: dict[tuple[str, int], tuple] = {}  # (file, call start byte) -> the column each SQL value is bound to
     expression_types = ExpressionTypes(classes)
     flow_entries: list[tuple[int, dict, JavaClass, JavaMethod, JavaMethod, JavaClass, str]] = []
     code_declarations: list[tuple] = []
@@ -2313,6 +2316,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         continue
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
                             or raw_jdbc_call(call, owner, current, constants))
+                    if jdbc and (bound := placeholder_bindings(call, owner, current, constants, jdbc)):
+                        db_bindings.setdefault((owner.file, call.start_byte), bound)
                     if jdbc:
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
                         covered_sites.add((owner.file, call.start_byte))
@@ -2575,6 +2580,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     jpa = jpa_index.call(call, clazz, method, constants) if mybatis is None else None
                     jdbc = (spring_jdbc_call(call, clazz, method, constants)
                             or raw_jdbc_call(call, clazz, method, constants)) if mybatis is None and jpa is None else None
+                    if jdbc is not None and (bound := placeholder_bindings(call, clazz, method, constants, jdbc)):
+                        db_bindings.setdefault((clazz.file, call.start_byte), bound)
                     if jdbc is not None or mybatis is not None or jpa is not None:
                         site = (clazz.file, call.start_byte)
                         if site in covered_sites:
@@ -2728,7 +2735,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         _sinks(edges, nodes, sink_calls, http_sends), sensitive_rules, lambda module: gradle_reachable.get(module, {module}),
         kotlin_beans=lambda target, owner, current, receiver, module: _implementations(
             target, owner, current, receiver, classes, gradle_reachable.get(module, {module}),
-            None, profile_cache.get(module), config, module)[0])
+            None, profile_cache.get(module), config, module)[0], bindings=db_bindings)
     for index, entry_api, owner, method, route, controller, module in flow_entries:
         apis[index]["code"]["privacy_taint"] = privacy.run(entry_api, owner, method, module, route, controller)
     if on_progress:

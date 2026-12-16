@@ -273,6 +273,9 @@
     "flows": [{"entry_api": {}, "source": {"parameter": "<string>"}, "types": ["<string>"],
                "sink": {"kind": "<log|database|http>", "call": "<string>", "file": "<string>", "line": "<integer>"},
                "via": []}]
+    // database sink 선택 필드: "table"(쓰거나 읽는 테이블), "column"(값이 저장되는 열 하나). column은 SQL과 인자로
+    // 그 값이 들어가는 열을 확인했을 때만 쓴다(Spring JdbcTemplate.update의 `?`, Node ORM). 값이 두 열에 들어가면
+    // 열마다 흐름이 하나씩이고, WHERE에만 쓰인 값이나 확인하지 못한 값은 column 없이 나온다. API 행의 privacy_taint도 같다.
   }
   // 세 필드 모두 소스 선언이며 실행 증거가 아니다.
 }
