@@ -471,8 +471,7 @@ def transform_id(mapping_or_profiles: dict) -> str:
 
 
 def _write_named(directory: str, name: str, text: str, earlier: re.Pattern) -> Path:
-    # Startup and mapping updates both pass through here. Upload replicas share
-    # only these two transforms; they must never run Kafka consumers or syslog.
+    # File mappings are mirrored independently of the optional stream routing in stream_source.
     replica_dir = os.environ.get("SADE_VECTOR_UPLOAD_MAPPING_DIR")
     if replica_dir and Path(replica_dir) != Path(directory):
         _replace_transform(replica_dir, name, text, earlier)

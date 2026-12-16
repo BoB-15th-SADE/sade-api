@@ -92,25 +92,33 @@ def post(url: str, rows: list[dict], profile: str, body_columns: list[str], acce
         raise VectorUnavailable("vector did not accept the rows") from error
 
 
-def upload_urls(url: str) -> list[str]:
+def _replica_urls(url: str, variable: str) -> list[str]:
     """The primary plus opt-in hostnames, keeping the service's API, CSV or lines port."""
-    replicas = os.getenv("SADE_VECTOR_UPLOAD_REPLICAS", "").strip()
+    replicas = os.getenv(variable, "").strip()
     if not replicas:
         return [url]
     parts = urllib.parse.urlsplit(url)
     if not parts.hostname or parts.username is not None:
-        raise VectorUnavailable("invalid primary Vector URL for replicated uploads")
+        raise VectorUnavailable("invalid primary Vector URL")
     hosts = {parts.hostname.lower()}
     urls = [url]
     for value in replicas.split(","):
         host = value.strip().lower()
         if not re.fullmatch(r"[\w-]+(?:\.[\w-]+)*", host, flags=re.ASCII):
-            raise VectorUnavailable("expected comma-separated Vector upload hostnames")
+            raise VectorUnavailable(f"expected comma-separated Vector hostnames in {variable}")
         if host not in hosts:
             hosts.add(host)
             authority = host if parts.port is None else f"{host}:{parts.port}"
             urls.append(parts._replace(netloc=authority).geturl())
     return urls
+
+
+def upload_urls(url: str) -> list[str]:
+    return _replica_urls(url, "SADE_VECTOR_UPLOAD_REPLICAS")
+
+
+def stream_urls(url: str) -> list[str]:
+    return _replica_urls(url, "SADE_VECTOR_STREAM_REPLICAS")
 
 
 def _batches(rows: Iterable[Row], batch_size: int) -> Iterator[list[Row]]:
@@ -229,4 +237,12 @@ def healthy(api_url: str) -> bool:
         with urllib.request.urlopen(f"{api_url.rstrip('/')}/health", timeout=3) as res:
             return res.status == 200
     except (urllib.error.URLError, TimeoutError, ConnectionError):
+        return False
+
+
+def streams_healthy(api_url: str) -> bool:
+    """A single failed collector makes the stream totals incomplete."""
+    try:
+        return all(healthy(url) for url in stream_urls(api_url))
+    except VectorUnavailable:
         return False

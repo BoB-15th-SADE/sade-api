@@ -82,7 +82,7 @@ export function LogSourcesPage() {
   return (
     <>
       {head}
-      {!st.vector && <p role="alert" className="m-0 border border-[#eedbb5] bg-amber-bg dark:border-[#5a4a1e] px-4 py-2.5 text-[14px] text-amber">{t('The log collector is not running. Logs cannot be stored until it starts.')}</p>}
+      {!st.vector && <p role="alert" className="m-0 border border-[#eedbb5] bg-amber-bg dark:border-[#5a4a1e] px-4 py-2.5 text-[14px] text-amber">{t('A log collector is not responding. Check the Vector containers.')}</p>}
       <UnknownServiceNote rows={st.freshness?.unknown_service_rows} />
       <AnalysisState freshness={st.freshness} />
       <Section>
