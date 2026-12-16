@@ -240,22 +240,48 @@ def _datasource_name(owner: JavaClass, method: JavaMethod,
     return None
 
 
+_CLIENT = "org.springframework.jdbc.core.simple.JdbcClient"
+_CLIENT_READS = {"single", "optional", "list", "set", "stream", "singleRow", "singleValue",
+                 "listOfRows", "singleColumn", "optionalValue"}
+
+
+def _client_sql(receiver: Node, name: str, owner: JavaClass, method: JavaMethod) -> Node | None:
+    if name in _CLIENT_READS:
+        if receiver.type != "method_invocation" or _text(receiver.child_by_field_name("name"), owner.source) != "query":
+            return None
+        receiver = receiver.child_by_field_name("object")
+    elif name != "update":
+        return None
+    if not receiver or receiver.type != "method_invocation" or _text(receiver.child_by_field_name("name"), owner.source) != "sql":
+        return None
+    client = receiver.child_by_field_name("object")
+    if client and _qualified_type(owner, _receiver_type(owner, method, client, owner.source)) == _CLIENT:
+        return receiver
+    return None
+
+
 def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
                      constants: JavaSymbols) -> JdbcCallFact | None:
     receiver = call.child_by_field_name("object")
     name = _text(call.child_by_field_name("name"), owner.source)
-    template_type = _template_type(receiver, owner, method) if receiver else None
-    if name not in _EXECUTIONS or not template_type:
+    if receiver is None:
         return None
-    sql = _sql_expression(call, owner, constants, method)
+    if sql_call := _client_sql(receiver, name, owner, method):
+        template_type, technology = _CLIENT, "jdbc_client"
+        receiver = sql_call.child_by_field_name("object")
+    elif name in _EXECUTIONS and (template_type := _template_type(receiver, owner, method)):
+        sql_call, technology = call, "jdbc_template"
+    else:
+        return None
+    sql = _sql_expression(sql_call, owner, constants, method)
     operation, tables, query = _sql_details(sql)
     statements = analyze_sql(sql) if sql is not None else [{
-        "command": _sql_command(call, owner, method, constants),
+        "command": _sql_command(sql_call, owner, method, constants),
         "tables_complete": False, "tables": None}]
     operation = operation or operation_for(statements[0]["command"])
     return JdbcCallFact(operation, tables, query,
                         owner.source_ref(call.start_point.row + 1, f"{template_type.rsplit('.', 1)[-1]}.{name}"),
-                        "jdbc_template", {"type_name": template_type, "method_name": name},
+                        technology, {"type_name": template_type, "method_name": name},
                         datasource_name=_datasource_name(owner, method, receiver), statements=statements)
 
 

@@ -767,6 +767,7 @@
           "enum": [
             "jdbc",
             "jdbc_template",
+            "jdbc_client",
             "mybatis",
             "jpa",
             "hibernate",
