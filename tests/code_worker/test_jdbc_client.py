@@ -8,10 +8,10 @@ from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.contract_validation import validate_artifacts
 
 
-def _accesses(body, package="org.springframework.jdbc.core.simple"):
+def _accesses(body, package="org.springframework.jdbc.core.simple", imported="JdbcClient"):
     files = {
         "app/src/main/java/x/Orders.java": f'''package x;
-            import {package}.JdbcClient;
+            import {package}.{imported};
             @RestController class Orders {{
               private JdbcClient client;
               @PostMapping("/orders") void orders(String table) {{ {body} }}
@@ -82,3 +82,26 @@ def test_unrelated_chain_or_unexecuted_spec():
         client.sql("select * from orders").query(String.class).list().stream();
     ''')
     assert access["execution"]["method_name"] == "list"
+
+
+@pytest.mark.parametrize("body", [
+    '''var stmt = client.sql("delete from orders");
+       if (table != null) stmt = client.sql("delete from archive");
+       stmt.update();''',
+    '''String sql = "delete from orders";
+       if (table != null) { sql = "delete from archive"; }
+       client.sql(sql).update();''',
+    '''var stmt = table == null ? client.sql("delete from orders") : client.sql("delete from archive");
+       stmt.update();''',
+])
+def test_conditional_sql_does_not_claim_the_last_table(body):
+    access, = _accesses(body)
+    assert access["operation"] == "write"
+    assert access["tables"] is None and not access.get("query")
+    assert access["statements"] == [{"command": "DELETE", "tables_complete": False, "tables": None}]
+
+
+def test_client_wildcard_import_requires_matching_package():
+    call = 'client.sql("SELECT id FROM orders").query(Long.class).single();'
+    assert _accesses(call, imported="*")[0]["tables"] == [{"name": "orders"}]
+    assert not _accesses(call, "example", "*")
