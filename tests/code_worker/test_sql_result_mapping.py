@@ -1,21 +1,33 @@
 """SQL table roles survive code scan, result mapping, and the API response model."""
 
+from string import Template
+
+import pytest
+
 from sade_analysis_worker.mapping import MappingInputs, build_results
 from sade_backend.models import DbAccess
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
 
 
-def test_join_table_roles_reach_api_details():
+@pytest.mark.parametrize(("jdbc_type", "execute"), [
+    ("JdbcTemplate", 'jdbc.update("UPDATE users u SET active = true FROM orders o WHERE o.user_id = u.id")'),
+    ("simple.JdbcClient", 'jdbc.sql("UPDATE users u SET active = true FROM orders o WHERE o.user_id = u.id").update()'),
+])
+def test_join_table_roles_reach_api_details(jdbc_type, execute):
     files = {
-        "app/src/main/java/x/Items.java": '''package x;
-            import org.springframework.jdbc.core.JdbcTemplate;
+        "app/src/main/java/x/Items.java": Template('''package x;
+            import org.springframework.jdbc.core.$jdbc_type;
             @RestController class Items {
-              private JdbcTemplate jdbc;
-              @PostMapping("/items") void save() {
-                jdbc.update("UPDATE users u SET active = true FROM orders o WHERE o.user_id = u.id");
+              private ItemService service;
+              @PostMapping("/items") void save() { service.save(); }
+            }
+            @Service class ItemService {
+              private $client jdbc;
+              void save() {
+                $execute;
               }
-            }''',
+            }''').substitute(jdbc_type=jdbc_type, client=jdbc_type.split('.')[-1], execute=execute),
         "app/src/main/resources/application.yml": "spring:\n  datasource:\n    url: jdbc:postgresql://db:5432/shop\n",
     }
     artifacts = scan_snapshot(SourceSnapshot(
