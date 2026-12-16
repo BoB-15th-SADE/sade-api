@@ -41,7 +41,7 @@ class JdbcCallFact:
     execution: dict[str, str]
     address: str | None = None
     connection_evidence: dict | None = None
-    driver_manager: bool = False
+    direct_connection: bool = False
     datasource_name: str | None = None
     statements: list[dict] | None = None
     table_sources: list[dict] | None = None

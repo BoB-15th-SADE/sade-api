@@ -41,6 +41,7 @@ from sade_code_worker.scan.spring_boot.jooq_access import jooq_call
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
 from sade_code_worker.scan.spring_boot.querydsl_access import querydsl_call
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
+from sade_code_worker.scan.spring_boot.r2dbc_access import r2dbc_call, r2dbc_database, r2dbc_databases
 from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, operation_of_statements, physical_tables
 from sade_code_worker.scan.spring_boot.spring_config import (
     ConfigFact, ConfigIndex, _compose_for_module, _resolve_placeholders, profile_matches, profile_rank,
@@ -586,7 +587,7 @@ def _mongo_targets(module: str, config: ConfigIndex, compose: ComposeIndex, reac
                    nodes: dict[str, dict], profiles: ProfileContext | None):
     configured, evidence, resolved = _database(
         module, config, compose, reachable, pctx=profiles, mongo_only=True)
-    return _register_targets(module, nodes, configured), evidence, resolved
+    return _database_targets(module, nodes, configured), evidence, resolved
 
 
 def _named_jdbc_targets(module: str, datasource_name: str, config: ConfigIndex,
@@ -594,10 +595,16 @@ def _named_jdbc_targets(module: str, datasource_name: str, config: ConfigIndex,
                         nodes: dict[str, dict]) -> tuple[list[tuple[str, list[dict]]], list[dict], bool]:
     configured, evidence, resolved = _database(
         module, config, compose, reachable, datasource_name)
-    return _register_targets(module, nodes, configured), evidence, resolved
+    return _database_targets(module, nodes, configured), evidence, resolved
 
 
-def _register_targets(module: str, nodes: dict[str, dict], configured: list[dict]) -> list[tuple[str, list[dict]]]:
+def _r2dbc_targets(module: str, config: ConfigIndex, compose: ComposeIndex, reachable: set[str],
+                   profiles: ProfileContext, nodes: dict[str, dict]) -> tuple[list[tuple[str, list[dict]]], list[dict], bool]:
+    configured, evidence, resolved = r2dbc_databases(module, config, compose, reachable, profiles)
+    return _database_targets(module, nodes, configured), evidence, resolved
+
+
+def _database_targets(module: str, nodes: dict[str, dict], configured: list[dict]) -> list[tuple[str, list[dict]]]:
     targets = []
     for node in configured:
         db_id = _database_node_id(module, node, nodes)
@@ -1293,8 +1300,9 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
     if fact.technology != "mongodb" and any(nodes[key].get("system") == "mongodb" for key, _ in targets):
         targets, db_evidence = [], []
     resolved = db_resolved
-    if fact.driver_manager:
-        direct_node = _direct_jdbc_database(fact.address) if fact.address else None
+    if fact.direct_connection:
+        parse_database = r2dbc_database if fact.technology == "r2dbc" else _direct_jdbc_database
+        direct_node = parse_database(fact.address) if fact.address else None
         targets = []
         resolved = direct_node is not None
         if direct_node:
@@ -1309,7 +1317,7 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
             direct_evidence = [fact.connection_evidence] if fact.connection_evidence else []
             nodes.setdefault(db_id, {**direct_node, "evidence": direct_evidence})
             targets = [(db_id, direct_evidence)]
-    for db_id, target_evidence in (targets or [(None, db_evidence if not fact.driver_manager else [])]):
+    for db_id, target_evidence in (targets or [(None, db_evidence if not fact.direct_connection else [])]):
         evidence = [fact.evidence]
         evidence.extend(source for source in fact.table_sources or [] if source not in evidence)
         if fact.connection_evidence and fact.connection_evidence not in evidence:
@@ -1319,7 +1327,7 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
                 "resolution": ("resolved" if resolved else "candidate") if db_id else "unresolved",
                 "evidence": evidence, "via": via, "database": detail}
         if db_id:
-            edge["basis"] = "code_reference" if fact.driver_manager else "configured_address"
+            edge["basis"] = "code_reference" if fact.direct_connection else "configured_address"
         if entry:
             edge["entry_api"] = entry
         edges.append(edge)
@@ -2363,7 +2371,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
                             or jooq_call(call, owner, current, constants, classes)
                             or raw_jdbc_call(call, owner, current, constants)
-                            or mongo_call(call, owner, current, constants, classes))
+                            or mongo_call(call, owner, current, constants, classes)
+                            or r2dbc_call(call, owner, current, constants))
                     if jdbc and (bound := placeholder_bindings(call, owner, current, constants, jdbc)):
                         db_bindings.setdefault((owner.file, call.start_byte), bound)
                     if jdbc:
@@ -2373,7 +2382,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         if jdbc.technology == "mongodb":
                             targets, evidence, resolved = _mongo_targets(
                                 module, config, compose, gradle_reachable.get(module, {module}), nodes, pctx)
-                        elif jdbc.datasource_name is not None and not jdbc.driver_manager:
+                        elif jdbc.technology == "r2dbc" and not jdbc.direct_connection:
+                            targets, evidence, resolved = _r2dbc_targets(
+                                module, config, compose, gradle_reachable.get(module, {module}), pctx, nodes)
+                        elif jdbc.datasource_name is not None and not jdbc.direct_connection:
                             targets, evidence, resolved = _named_jdbc_targets(
                                 module, jdbc.datasource_name, config, compose,
                                 gradle_reachable.get(module, {module}), nodes)
@@ -2655,7 +2667,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     jdbc = (spring_jdbc_call(call, clazz, method, constants)
                             or jooq_call(call, clazz, method, constants, classes)
                             or raw_jdbc_call(call, clazz, method, constants)
-                            or mongo_call(call, clazz, method, constants, classes)) if mybatis is None and jpa is None else None
+                            or mongo_call(call, clazz, method, constants, classes)
+                            or r2dbc_call(call, clazz, method, constants)) if mybatis is None and jpa is None else None
                     if jdbc is not None and (bound := placeholder_bindings(call, clazz, method, constants, jdbc)):
                         db_bindings.setdefault((clazz.file, call.start_byte), bound)
                     if jdbc is not None or mybatis is not None or jpa is not None:
@@ -2675,15 +2688,18 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", source_module + "_" + name).strip("_")
                         nodes.setdefault(service_id, {"kind": "service", "name": name,
                                                       "evidence": [clazz.source_ref()]})
-                        db_nodes, db_evidence, db_resolved = _database(
-                            source_module, config, compose, gradle_reachable.get(source_module, {source_module}),
-                            mongo_only=jdbc is not None and jdbc.technology == "mongodb")
-                        targets = []
-                        for node in db_nodes:
-                            db_id = _database_node_id(source_module, node, nodes)
-                            nodes.setdefault(db_id, node)
-                            targets.append((db_id, node["evidence"]))
-                        if jdbc is not None and jdbc.datasource_name is not None and not jdbc.driver_manager:
+                        if jdbc is not None and jdbc.technology == "r2dbc":
+                            profiles = profile_cache.get(source_module) or resolve_active_profiles(
+                                source_module, config, compose, (requested_profiles or {}).get(name))
+                            targets, db_evidence, db_resolved = _r2dbc_targets(
+                                source_module, config, compose, gradle_reachable.get(source_module, {source_module}),
+                                profiles, nodes)
+                        else:
+                            db_nodes, db_evidence, db_resolved = _database(
+                                source_module, config, compose, gradle_reachable.get(source_module, {source_module}),
+                                mongo_only=jdbc is not None and jdbc.technology == "mongodb")
+                            targets = _database_targets(source_module, nodes, db_nodes)
+                        if jdbc is not None and jdbc.datasource_name is not None and not jdbc.direct_connection:
                             targets, db_evidence, db_resolved = _named_jdbc_targets(
                                 source_module, jdbc.datasource_name, config, compose,
                                 gradle_reachable.get(source_module, {source_module}), nodes)
