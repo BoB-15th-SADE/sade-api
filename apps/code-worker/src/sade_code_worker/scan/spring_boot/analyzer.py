@@ -42,7 +42,7 @@ from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, 
 from sade_code_worker.scan.spring_boot.querydsl_access import querydsl_call
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
 from sade_code_worker.scan.spring_boot.r2dbc_access import (
-    R2dbcIndex, R2dbcRepositoryFact, is_publisher, publisher_used, r2dbc_database, r2dbc_databases,
+    R2dbcIndex, ReactiveRepositoryFact, is_publisher, publisher_used, r2dbc_database, r2dbc_databases,
 )
 from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, operation_of_statements, physical_tables
 from sade_code_worker.scan.spring_boot.spring_config import (
@@ -1302,7 +1302,7 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
                        nodes: dict[str, dict], edges: list[dict]) -> None:
     detail = {"technology": fact.technology, "execution": fact.execution,
               "operation": fact.operation, "tables": fact.tables}
-    if isinstance(fact, R2dbcRepositoryFact):
+    if isinstance(fact, ReactiveRepositoryFact):
         detail.update(repository_call=fact.execution, entity_type=fact.entity_name)
     if fact.statements is not None:
         detail["statements"] = fact.statements
@@ -2068,8 +2068,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
             if entry:
                 flow_entries.append((len(apis) - 1, {"service": service_name, **entry}, method_owner, method, api_method,
                                      clazz, module))
-            # A helper returning a cold publisher may be invoked without consuming its result.
-            used_results: dict[Node, bool] = {method.node: True}
+            # Explore consumed publishers first, so an ignored invocation cannot mark the same
+            # helper seen before a wrapper returns it. Still visit ignored calls for eager effects.
+            discarded: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = []
             queue: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = [
                 (method_owner, method, [], frozenset())]
             # Kotlin top-level functions reached from source (auditEmail(r.email), r.email.normalized()) wait until the
@@ -2077,8 +2078,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
             later: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = []
             seen: set[tuple[str, int, frozenset[str]]] = set()
             thrown_facts: list[tuple[str | None, JavaClass, Node]] = []
-            while queue or later:
-                owner, current, via, caught_context = queue.pop(0) if queue else later.pop(0)
+            while queue or later or discarded:
+                result_used = bool(queue or later)
+                owner, current, via, caught_context = (queue or later or discarded).pop(0)
                 key = (owner.file, current.node.start_byte, caught_context)
                 if key in seen:
                     continue
@@ -2353,7 +2355,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     reactive = r2dbc_index.call(call, owner, current, module)
                     if call.type == "method_reference" and reactive is None:
                         continue
-                    if (reactive and not used_results.get(current.node, True)
+                    if (reactive and not result_used
                             and not publisher_used(call, owner, returned=False)):
                         covered_sites.add((owner.file, call.start_byte))
                         continue
@@ -2623,11 +2625,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                        compiler_resolved=binding is not None)
                             call_via = [*next_via, *([call_ref] if binding else []), *bean_evidence,
                                         *_bean_conditions(bean, target)]
-                            if is_publisher(callee_class, callee.returns):
-                                used_results[callee.node] = used_results.get(callee.node, False) or publisher_used(
-                                    call, owner, returned=used_results.get(current.node, True))
-                            queue.append((callee_class, callee, call_via,
-                                          caught_context | frozenset(catches)))
+                            ignored = is_publisher(callee_class, callee.returns) and not publisher_used(
+                                call, owner, returned=result_used)
+                            (discarded if ignored else queue).append(
+                                (callee_class, callee, call_via, caught_context | frozenset(catches)))
                         if not followed:
                             flow_issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
                                 "detail": f"No matching method at {owner.file}:{call.start_point.row + 1}"})

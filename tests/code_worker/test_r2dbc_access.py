@@ -413,3 +413,64 @@ def test_client_factory_field_initializer_and_non_subscribing_object_method():
     edge, = edges
     assert flow["nodes"][edge["to"]]["host"] == "warehouse"
     assert edge["database"]["operation"] == "read"
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_reactive_crud_document_keeps_mongodb_access(mixed):
+    source = '''
+        import org.springframework.data.repository.reactive.ReactiveCrudRepository;
+        import org.springframework.data.mongodb.core.mapping.Document;
+        import reactor.core.publisher.Mono;
+        @Document("orders") class Order {}
+        interface Orders extends ReactiveCrudRepository<Order, String> {}
+        @RestController class Items {
+          Orders repo;
+          @GetMapping("/orders") Mono<Order> orders() {
+            repo.deleteAll();
+            return repo.findById("sample");
+          }
+          void purge() { repo.deleteAll().subscribe(); }
+        }
+    '''
+    config = "spring.data.mongodb.uri=mongodb://mongo:27017/store"
+    if mixed:
+        source += '''
+            @Configuration class Config {
+              @Bean io.r2dbc.spi.ConnectionFactory factory() {
+                return io.r2dbc.spi.ConnectionFactories.get("r2dbc:mysql://factory/products");
+              }
+            }'''
+        config += "\n" + _URL + "\nspring.datasource.url=jdbc:postgresql://blocking:5432/shop"
+    flow, edges = _scan(source, config)
+    assert len(edges) == 2
+    read, write = sorted(edges, key=lambda edge: edge["database"]["operation"])
+    assert read["entry_api"]["path"] == "/orders" and "entry_api" not in write
+    for edge in edges:
+        assert edge["database"]["technology"] == "mongodb"
+        assert edge["database"]["tables"] == [{"name": "orders"}]
+        assert flow["nodes"][edge["to"]]["host"] == "mongo"
+
+
+@pytest.mark.parametrize("body", [
+    "service.cleanup(); return service.wrapper();",
+    "service.wrapper(); return service.cleanup();",
+    "service.cleanup(); return service.nested();",
+])
+def test_discarded_invocation_must_not_hide_a_consumed_path(body):
+    _, edges = _scan('''
+        import org.springframework.r2dbc.core.DatabaseClient;
+        import reactor.core.publisher.Mono;
+        @Service class ItemService {
+            DatabaseClient db;
+            Mono<Void> cleanup() { return db.sql("DELETE FROM old_orders").then(); }
+            Mono<Void> wrapper() { return cleanup(); }
+            Mono<Void> nested() { return wrapper(); }
+        }
+        @RestController class Items {
+            ItemService service;
+            @PostMapping("/items") Mono<Void> run() { ''' + body + ''' }
+        }''')
+    edge, = edges
+    assert edge["entry_api"]["path"] == "/items"
+    assert edge["database"]["tables"] == [{"name": "old_orders"}]
+    assert edge["database"]["operation"] == "write"

@@ -16,8 +16,9 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, JavaSymbols, _children, _receiver_binding, _receiver_type, _resolve_class, _text, _walk,
 )
 from sade_code_worker.scan.spring_boot.jdbc_access import (
-    JdbcCallFact, _declaration, _qualified_type, _sql_command, _sql_details, _sql_expression,
+    JdbcCallFact, _declaration, _matches_import, _sql_command, _sql_details, _sql_expression,
 )
+from sade_code_worker.scan.spring_boot.mongo_access import document_collection
 from sade_code_worker.scan.spring_boot.spring_config import (
     ConfigFact, ConfigIndex, _compose_for_module, resolve_config_text,
 )
@@ -89,20 +90,14 @@ def r2dbc_databases(module: str, config: ConfigIndex, compose: ComposeIndex,
     return list(nodes.values()), sources, known and len(nodes) == 1
 
 
-def _matches(owner: JavaClass, name: str | None, expected: str) -> bool:
-    actual = _qualified_type(owner, name)
-    package, _, short = expected.rpartition(".")
-    return actual == expected or (actual == short and package in owner.wildcard_imports)
-
-
 def _factory(receiver: Node, owner: JavaClass, method: JavaMethod,
              constants: JavaSymbols) -> tuple[str | None, dict | None] | None:
     value = _initializer(receiver, owner, method)
     if value.type == "method_invocation" and _text(value.child_by_field_name("name"), owner.source) == "get":
-        if _matches(owner, _text(value.child_by_field_name("object"), owner.source), _FACTORIES):
+        if _matches_import(owner, _text(value.child_by_field_name("object"), owner.source), _FACTORIES):
             return (_sql_expression(value, owner, constants, method),
                     owner.source_ref(value.start_point.row + 1, "ConnectionFactories.get"))
-    if _matches(owner, _receiver_type(owner, method, receiver, owner.source), _FACTORY):
+    if _matches_import(owner, _receiver_type(owner, method, receiver, owner.source), _FACTORY):
         return None, None
     return None
 
@@ -117,8 +112,8 @@ _DEFERRED = {"defer", "deferContextual", "flatMap", "flatMapMany", "flatMapSeque
 
 
 def is_publisher(owner: JavaClass, written: str) -> bool:
-    return (_matches(owner, written, "reactor.core.publisher.Mono")
-            or _matches(owner, written, "reactor.core.publisher.Flux"))
+    return (_matches_import(owner, written, "reactor.core.publisher.Mono")
+            or _matches_import(owner, written, "reactor.core.publisher.Flux"))
 
 
 def publisher_used(call: Node, owner: JavaClass, *, returned: bool = True) -> bool:
@@ -187,7 +182,7 @@ def _initializer(node: Node, owner: JavaClass, method: JavaMethod) -> Node:
     if node.type in {"identifier", "field_access"} and owner.node:
         written, field = _receiver_binding(owner, method, node, owner.source)
         body = owner.node.child_by_field_name("body")
-        if field and body and (_matches(owner, written, _CLIENT) or _matches(owner, written, _FACTORY)):
+        if field and body and (_matches_import(owner, written, _CLIENT) or _matches_import(owner, written, _FACTORY)):
             for declaration in _children(body, "field_declaration"):
                 for item in _children(declaration, "variable_declarator"):
                     if _text(item.child_by_field_name("name"), owner.source) == field:
@@ -215,14 +210,14 @@ def _client_sql(receiver: Node, terminal: str, owner: JavaClass, method: JavaMet
         value = _initializer(base, owner, method)
         if name == "sql":
             if (value.type == "method_invocation" and _text(value.child_by_field_name("name"), owner.source) == "create"
-                    and _matches(owner, _text(value.child_by_field_name("object"), owner.source), _CLIENT)):
+                    and _matches_import(owner, _text(value.child_by_field_name("object"), owner.source), _CLIENT)):
                 arguments = value.child_by_field_name("arguments")
                 if arguments and arguments.named_children:
                     factory = _factory(arguments.named_children[0], owner, method, constants)
                     if factory is not None:
                         return step, *factory
                 return step, None, owner.source_ref(value.start_point.row + 1, "DatabaseClient.create")
-            if _matches(owner, _receiver_type(owner, method, base, owner.source), _CLIENT):
+            if _matches_import(owner, _receiver_type(owner, method, base, owner.source), _CLIENT):
                 return step, None, None
             break
         if name not in _BINDINGS:
@@ -273,13 +268,13 @@ _BASE = re.compile(r"\b((?:[\w.]+\.)?(R2dbcRepository|ReactiveCrudRepository))\s
 
 
 @dataclass(frozen=True)
-class R2dbcRepositoryFact(JdbcCallFact):
+class ReactiveRepositoryFact(JdbcCallFact):
     entity_name: str = ""
 
 
 def _annotation(owner: JavaClass, declaration: Node, name: str) -> Node | None:
     for _, annotation in _annotations(declaration, owner, {name.rsplit(".", 1)[1]}):
-        if _matches(owner, _text(annotation.child_by_field_name("name"), owner.source), name):
+        if _matches_import(owner, _text(annotation.child_by_field_name("name"), owner.source), name):
             return annotation
     return None
 
@@ -324,13 +319,13 @@ class R2dbcIndex:
             if owner.language != "java":
                 continue
             if owner.kind == "interface_declaration" and (base := _BASE.search(owner.extends)):
-                if _matches(owner, base[1], _REPOSITORIES[base[2]]):
+                if _matches_import(owner, base[1], _REPOSITORIES[base[2]]):
                     self.repositories[id(owner)] = (base[2], base[3])
             if not any(name in {"Configuration", "SpringBootApplication"} for name, _, _ in owner.annotations):
                 continue
             for methods in owner.methods.values():
                 for method in methods:
-                    if not _matches(owner, method.returns, _FACTORY) or not any(
+                    if not _matches_import(owner, method.returns, _FACTORY) or not any(
                             name == "Bean" for name, _, _ in method.annotations):
                         continue
                     # A custom factory supersedes the Boot default. Never guess its address
@@ -351,13 +346,13 @@ class R2dbcIndex:
         if not fact and self.repositories:
             fact = self._repository_call(call, owner, method, module)
         factories = self.factories.get(module, [])
-        if not fact or fact.direct_connection or not factories:
+        if not fact or fact.technology != "r2dbc" or fact.direct_connection or not factories:
             return fact
         address, source = factories[0] if len(factories) == 1 else (None, None)
         return replace(fact, direct_connection=True, address=address, connection_evidence=source)
 
     def _repository_call(self, call: Node, owner: JavaClass, method: JavaMethod,
-                         module: str) -> R2dbcRepositoryFact | None:
+                         module: str) -> ReactiveRepositoryFact | None:
         if call.type == "method_reference" and len(call.named_children) == 2:
             receiver, name_node = call.named_children
         else:
@@ -377,11 +372,13 @@ class R2dbcIndex:
         if len(matches) > 1 or (matches and matches[0].node.child_by_field_name("body")):
             return None
         annotation = _annotation(repository, matches[0].node, _QUERY) if matches else None
+        technology = "r2dbc"
         if base == "ReactiveCrudRepository" and not annotation:
-            # ReactiveCrudRepository is shared by Spring Data stores, including MongoDB.
-            if entity and any(key == "Document" for key, _, _ in entity.annotations):
-                return None
-            if not mapping and module not in self.modules and module not in self.factories:
+            # A document repository must not inherit a relational address, even in a mixed module.
+            if entity and entity.node and _annotation(
+                    entity, entity.node, "org.springframework.data.mongodb.core.mapping.Document"):
+                technology = "mongodb"
+            elif not mapping and module not in self.modules and module not in self.factories:
                 return None
         if annotation:
             sql = _query_sql(annotation, repository, self.constants)
@@ -393,14 +390,19 @@ class R2dbcIndex:
             if not operation:
                 return None
             query = None
-            tables = _table(entity, mapping, self.constants) if mapping else None
-            source = entity.source_ref(mapping.start_point.row + 1, "@Table") if mapping else repository.source_ref()
+            if technology == "mongodb":
+                collection, sources = document_collection(entity)
+                tables = [{"name": collection}] if collection else None
+                source = sources[0] if sources else entity.source_ref()
+            else:
+                tables = _table(entity, mapping, self.constants) if mapping else None
+                source = entity.source_ref(mapping.start_point.row + 1, "@Table") if mapping else repository.source_ref()
             statements = [{"command": None, "tables_complete": False, "tables": None}]
             if tables:
                 statements[0].update(tables=[{**table, "access": operation} for table in tables],
                                      tables_incomplete_reason="unresolved_query")
         execution = {"type_name": repository.name, "method_name": name}
-        return R2dbcRepositoryFact(operation, tables, query,
+        return ReactiveRepositoryFact(operation, tables, query,
                                    owner.source_ref(call.start_point.row + 1, f"{repository.name}.{name}"),
-                                   "r2dbc", execution, statements=statements, entity_name=entity_name,
+                                   technology, execution, statements=statements, entity_name=entity_name,
                                    table_sources=[source] if source else [])
