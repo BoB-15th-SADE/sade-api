@@ -3,7 +3,7 @@
 import re
 from pathlib import PurePosixPath
 
-from sade_code_worker.scan.spring_boot.java_mapping import JavaClass
+from sade_code_worker.scan.spring_boot.java_mapping import JavaClass, _resolve_class
 
 
 _RELATIONAL = "org.springframework.data.relational.core.mapping.Table"
@@ -42,3 +42,33 @@ def is_data_jdbc(repo: JavaClass, entity: JavaClass | None, stores: set[str]) ->
                      for method in methods for name, _, _ in method.annotations):
         return query == _JDBC_QUERY
     return bool(relational_table(entity)) or stores == {"jdbc"}
+
+
+def jdbc_query(repo: JavaClass, annotation: str) -> bool:
+    return repo.imports.get("Query") == _JDBC_QUERY or annotation.startswith("@" + _JDBC_QUERY)
+
+
+def aggregate_members(root: JavaClass, classes: dict[tuple[str, str], JavaClass]) -> tuple[list[JavaClass], bool]:
+    """Resolve explicitly mapped collection values, including nested aggregates."""
+    members = []
+    pending = [root]
+    seen = set()
+    complete = True
+    while pending:
+        entity = pending.pop()
+        key = (entity.module, entity.qualified_name)
+        if key in seen:
+            continue
+        seen.add(key)
+        for field, field_type in {**entity.fields, **dict(entity.record_fields)}.items():
+            annotations = entity.field_annotations.get(field, [])
+            if not any(name == "MappedCollection" for name, _, _ in annotations):
+                continue
+            match = re.fullmatch(r"(?:java\.util\.)?(?:List|Set|Collection|Map)<(?:[^<>,]+,)?\s*([\w.]+)\s*>", field_type)
+            child = _resolve_class(classes, entity, match.group(1)) if match else None
+            if child is None or not relational_table(child):
+                complete = False
+            else:
+                pending.append(child)
+                members.append(child)
+    return members, complete

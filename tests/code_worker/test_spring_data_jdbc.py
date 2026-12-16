@@ -68,3 +68,36 @@ def test_jpa_entity_in_jdbc_module():
     ''', build={"app/build.gradle": "implementation 'org.springframework.data:spring-data-jdbc'"})
     assert access.get("technology") != "spring_data_jdbc"
     assert access["tables"] == [{"name": "jpa_orders"}]
+
+
+def test_jdbc_query_is_sql_and_overrides_entity_table():
+    access = _access('''
+        import org.springframework.data.jdbc.repository.query.Query;
+        import org.springframework.data.relational.core.mapping.Table;
+        @Table("orders") class Order {}
+        interface OrderRepo extends CrudRepository<Order, Long> {
+          @Query("update order_log set status='private' where order_id = :id")
+          int archive(Long id);
+        }
+    ''', "repo.archive(1L)")
+    assert access["query"]["language"] == "sql"
+    assert access["tables"] == [{"name": "order_log"}]
+    assert access["operation"] == "write"
+    assert "private" not in str(access)
+
+
+@pytest.mark.parametrize("child,complete", [('@Table("lines") class Line {}', True), ("", False)])
+def test_aggregate_save_tracks_declared_children(child, complete):
+    access = _access('''
+        import org.springframework.data.relational.core.mapping.Table;
+        import org.springframework.data.relational.core.mapping.MappedCollection;
+        @Table("orders") class Order {
+            @MappedCollection(idColumn="order_id") List<Line> lines;
+        }
+        interface OrderRepo extends CrudRepository<Order, Long> {}
+    ''' + child, "repo.save(order)")
+    expected = ["orders", "lines"] if complete else ["orders"]
+    assert [table["name"] for table in access["tables"]] == expected
+    statement, = access["statements"]
+    assert statement["tables_complete"] is complete
+    assert all(item["access"] == "write" for item in statement["tables"])

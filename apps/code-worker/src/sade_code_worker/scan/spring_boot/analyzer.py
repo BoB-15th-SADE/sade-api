@@ -30,7 +30,9 @@ from sade_code_worker.scan.spring_boot.http_client import (
     HttpCallFact, SpringHttpClients, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call,
     _webclient_call, rest_template_verb,
 )
-from sade_code_worker.scan.spring_boot.data_jdbc_access import data_stores, is_data_jdbc, relational_table
+from sade_code_worker.scan.spring_boot.data_jdbc_access import (
+    aggregate_members, data_stores, is_data_jdbc, jdbc_query, relational_table,
+)
 from sade_code_worker.scan.spring_boot.jdbc_access import (
     JdbcCallFact, _datasource_name, placeholder_bindings, raw_jdbc_call, spring_jdbc_call,
 )
@@ -747,7 +749,7 @@ def _repository_query(clazz: JavaClass, candidates: list[JavaMethod]) -> tuple[d
             literal = _text(value, clazz.source)
             # Include the closing delimiter when removing the text block's incidental indentation.
             query = dedent(literal[3:]).removesuffix('"""').strip() if literal.startswith('"""') else literal[1:-1]
-            native = _text(attributes.get("nativeQuery"), clazz.source) == "true"
+            native = jdbc_query(clazz, raw) or _text(attributes.get("nativeQuery"), clazz.source) == "true"
         else:
             named = bool(re.search(r"\bvalue\s*=", raw))
             values = _annotation_attribute(raw, "value") if named else _literal_strings(raw)
@@ -2416,7 +2418,23 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         query, query_operation, query_source = _repository_query(target, matches)
                         tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
                         statements = _statement_details(query, query_operation if query_source else _operation(target_method), tables)
-                        if not query and target_method == "save" and tables:
+                        technology = _repository_technology(target)
+                        if is_data_jdbc(target, entity, stores.get(target.module, set())):
+                            technology = "spring_data_jdbc"
+                        if (technology == "spring_data_jdbc" and not query_source and entity and tables
+                                and _operation(target_method) == "write"):
+                            children, complete = aggregate_members(entity, classes)
+                            for child in children:
+                                mapped, sources = _physical_table(child, module, config, compose, profile_cache.get(module))
+                                if not mapped:
+                                    complete = False
+                                tables.extend(table for table in mapped or [] if table not in tables)
+                                table_sources.extend(source for source in sources if source not in table_sources)
+                            statements = [{"command": None, "tables_complete": complete,
+                                           "tables": [{**table, "access": "write"} for table in tables]}]
+                            if not complete:
+                                statements[0]["tables_incomplete_reason"] = "unresolved_mapping"
+                        elif not query_source and target_method == "save" and tables:
                             if _single_table_entity(entity, classes):
                                 statements = [{"command": None, "tables_complete": True,
                                                "tables": [{**table, "access": "write"} for table in tables]}]
@@ -2446,9 +2464,6 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             tables = [{key: table[key] for key in ("name", "schema") if key in table}
                                       for table in mapped] if complete else None
                         execution = {"type_name": target.name, "method_name": target_method}
-                        technology = _repository_technology(target)
-                        if is_data_jdbc(target, entity, stores.get(target.module, set())):
-                            technology = "spring_data_jdbc"
                         database_detail = {"technology": technology,
                                            "execution": execution,
                                            "operation": query_operation if query_source else _operation(target_method),
