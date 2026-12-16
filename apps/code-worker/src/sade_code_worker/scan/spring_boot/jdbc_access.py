@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from tree_sitter import Node
@@ -246,35 +247,103 @@ _CLIENT_READS = {"single", "optional", "list", "set", "stream", "singleRow", "si
                  "listOfRows", "singleColumn", "optionalValue"}
 
 
-def _client_sql(receiver: Node, name: str, owner: JavaClass, method: JavaMethod) -> Node | None:
-    needs_query = name in _CLIENT_READS
-    if not needs_query and name != "update":
-        return None
-    # Follow only the receiver, never callbacks or parameters. Local values must precede their use.
-    while receiver:
-        if receiver.type == "identifier":
-            declaration = _declaration(_text(receiver, owner.source), receiver, owner, method)
-            value = declaration[1] if declaration else None
-            if not value or value.start_byte >= receiver.start_byte:
-                return None
-            receiver = value
+def _matches_import(owner: JavaClass, written: str | None, expected: str) -> bool:
+    actual = _qualified_type(owner, written)
+    package, _, name = expected.rpartition(".")
+    return actual == expected or (actual == name and package in owner.wildcard_imports)
+
+
+def _local_values(ref: Node, owner: JavaClass, method: JavaMethod) -> list[Node]:
+    """Possible initializers at a use. Only unconditional assignments replace earlier values."""
+    name = _text(ref, owner.source)
+    scopes = set()
+    parent = ref.parent
+    while parent and parent != method.node:
+        scopes.add(parent)
+        parent = parent.parent
+    values = []
+    declared = False
+    for node in _walk(method.node):
+        if node.end_byte > ref.start_byte:
             continue
-        if receiver.type != "method_invocation":
-            return None
-        step = _text(receiver.child_by_field_name("name"), owner.source)
-        parent = receiver.child_by_field_name("object")
-        if needs_query:
-            if step != "query":
-                return None
-            needs_query = False
-        elif step == "sql":
-            if parent and _qualified_type(owner, _receiver_type(owner, method, parent, owner.source)) == _CLIENT:
-                return receiver
-            return None
-        elif step not in {"param", "params", "paramSource"}:
-            return None
-        receiver = parent
-    return None
+        if node.type == "variable_declarator" and node.parent.parent in scopes:
+            if _text(node.child_by_field_name("name"), owner.source) == name:
+                declared = True
+                value = node.child_by_field_name("value")
+                values = [value] if value else []
+        elif declared and node.type == "assignment_expression":
+            if _text(node.child_by_field_name("left"), owner.source) != name:
+                continue
+            value = node.child_by_field_name("right")
+            if not value:
+                continue
+            if (node.parent.type == "expression_statement" and node.parent.parent in scopes
+                    and node.parent.parent.type == "block"):
+                values = []
+            values.append(value)
+    return values
+
+
+def _expression_nodes(args: list[Node], owner: JavaClass, method: JavaMethod) -> Iterator[Node]:
+    """Include local expressions behind query arguments, never unrelated builders in the method."""
+    pending = list(args)
+    seen = set()
+    while pending:
+        node = pending.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        yield node
+        if node.type == "identifier":
+            parent = node.parent
+            if parent and node not in (parent.child_by_field_name("name"), parent.child_by_field_name("field")):
+                pending.extend(_local_values(node, owner, method))
+        else:
+            pending.extend(node.named_children)
+
+
+def _client_sql(receiver: Node, name: str, owner: JavaClass, method: JavaMethod) -> list[Node]:
+    if name not in _CLIENT_READS and name != "update":
+        return []
+    pending = [(receiver, name in _CLIENT_READS)]
+    seen = set()
+    calls = []
+    while pending:
+        step, needs_query = pending.pop()
+        if (step, needs_query) in seen:
+            continue
+        seen.add((step, needs_query))
+        if step.type == "identifier":
+            pending.extend((value, needs_query) for value in _local_values(step, owner, method))
+        elif step.type == "ternary_expression":
+            pending.extend((step.child_by_field_name(key), needs_query)
+                           for key in ("consequence", "alternative") if step.child_by_field_name(key))
+        elif step.type == "method_invocation":
+            action = _text(step.child_by_field_name("name"), owner.source)
+            parent = step.child_by_field_name("object")
+            if not parent:
+                continue
+            if needs_query and action == "query":
+                pending.append((parent, False))
+            elif not needs_query and action in {"param", "params", "paramSource"}:
+                pending.append((parent, False))
+            elif not needs_query and action == "sql":
+                if _matches_import(owner, _receiver_type(owner, method, parent, owner.source), _CLIENT):
+                    calls.append(step)
+    return calls
+
+
+def _client_variants(calls: list[Node], owner: JavaClass, method: JavaMethod, constants: JavaSymbols):
+    for site in calls:
+        args = _values(site.child_by_field_name("arguments"))
+        values = _local_values(args[0], owner, method) if args and args[0].type == "identifier" else []
+        if values:
+            for value in values:
+                sql = constants.value(value, owner.source, owner)
+                yield sql, command_prefix(sql) if sql else None
+        else:
+            sql = _sql_expression(site, owner, constants, method)
+            yield sql, command_prefix(sql) if sql else _sql_command(site, owner, method, constants)
 
 
 def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
@@ -283,17 +352,22 @@ def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
     name = _text(call.child_by_field_name("name"), owner.source)
     if receiver is None:
         return None
-    if sql_call := _client_sql(receiver, name, owner, method):
+    if calls := _client_sql(receiver, name, owner, method):
         template_type, technology = _CLIENT, "jdbc_client"
-        receiver = sql_call.child_by_field_name("object")
+        receiver = calls[0].child_by_field_name("object")
+        variants = set(_client_variants(calls, owner, method, constants))
+        commands = {command for _, command in variants}
+        sql = next(iter(variants))[0] if len(variants) == 1 else None
+        command = next(iter(commands)) if len(commands) == 1 else None
     elif name in _EXECUTIONS and (template_type := _template_type(receiver, owner, method)):
-        sql_call, technology = call, "jdbc_template"
+        technology = "jdbc_template"
+        sql = _sql_expression(call, owner, constants, method)
+        command = _sql_command(call, owner, method, constants) if sql is None else None
     else:
         return None
-    sql = _sql_expression(sql_call, owner, constants, method)
     operation, tables, query = _sql_details(sql)
     statements = analyze_sql(sql) if sql is not None else [{
-        "command": _sql_command(sql_call, owner, method, constants),
+        "command": command,
         "tables_complete": False, "tables": None}]
     operation = operation or operation_for(statements[0]["command"])
     return JdbcCallFact(operation, tables, query,

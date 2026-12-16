@@ -7,7 +7,7 @@ from tree_sitter import Node
 from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, JavaSymbols, _receiver_type, _resolve_class, _text,
 )
-from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _qualified_type, _values
+from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _matches_import, _values
 
 
 _CLIENTS = {"org.springframework.data.mongodb.core.MongoTemplate",
@@ -33,10 +33,14 @@ def _collection(args: list[Node], name: str, owner: JavaClass, method: JavaMetho
     else:
         return constants.value(args[-1], owner.source, owner), []
     entity = _resolve_class(classes, owner, entity_type) if entity_type else None
+    return document_collection(entity)
+
+
+def document_collection(entity: JavaClass | None) -> tuple[str | None, list[dict]]:
     if entity:
         for annotation, raw, line in entity.annotations:
             if annotation != "Document" or not (
-                    entity.imports.get(annotation) == _DOCUMENT or raw.startswith("@" + _DOCUMENT)):
+                    _matches_import(entity, annotation, _DOCUMENT) or raw.startswith("@" + _DOCUMENT)):
                 continue
             match = re.search(r'(?:\(\s*|(?:collection|value)\s*=\s*)"([^"$#\\]+)"\s*[,)]', raw)
             if match:
@@ -50,8 +54,9 @@ def mongo_call(call: Node, owner: JavaClass, method: JavaMethod, constants: Java
     receiver = call.child_by_field_name("object")
     if not receiver or name not in _READ | _WRITE | _BOTH:
         return None
-    client = _qualified_type(owner, _receiver_type(owner, method, receiver, owner.source))
-    if client not in _CLIENTS:
+    written = _receiver_type(owner, method, receiver, owner.source)
+    client = next((kind for kind in _CLIENTS if _matches_import(owner, written, kind)), None)
+    if not client:
         return None
     operation = "read" if name in _READ else "write" if name in _WRITE else "read_write"
     collection, sources = _collection(_values(call.child_by_field_name("arguments")), name, owner, method,

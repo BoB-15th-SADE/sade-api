@@ -287,3 +287,39 @@ def test_local_factory_class_shadows_wildcard_import():
           }
         }'''))
     assert edges == []
+
+
+@pytest.mark.parametrize("expr", ["ids", "alias"])
+def test_local_subquery_never_claims_all_sources(expr):
+    edge, = _edges(_scan(f'''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        import static x.QUser.user;
+        @Entity @Table(name="users") class User {{ Long id; }}
+        @Entity @Table(name="orders") class Order {{ Long userId; }}
+        @RestController class Users {{
+          JPAQueryFactory factory;
+          @GetMapping("/users") Object users() {{
+            var ids = factory.select(QOrder.order.userId).from(QOrder.order);
+            var alias = ids;
+            return factory.selectFrom(user).where(user.id.in({expr})).fetch();
+          }}
+        }}'''))
+    statement, = edge["database"]["statements"]
+    assert statement["tables"] == [{"name": "users", "access": "read"}]
+    assert not statement["tables_complete"]
+
+
+def test_unrelated_subquery_does_not_affect_scalar_predicate():
+    edge, = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        import static x.QUser.user;
+        @Entity @Table(name="users") class User { Long id; }
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/users") Object users() {
+            var ignored = factory.selectFrom(user);
+            Long id = 1L;
+            return factory.selectFrom(user).where(user.id.eq(id)).fetch();
+          }
+        }'''))
+    assert edge["database"]["statements"][0]["tables_complete"]
