@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from tree_sitter import Node
@@ -281,6 +282,24 @@ def _local_values(ref: Node, owner: JavaClass, method: JavaMethod) -> list[Node]
                 values = []
             values.append(value)
     return values
+
+
+def _expression_nodes(args: list[Node], owner: JavaClass, method: JavaMethod) -> Iterator[Node]:
+    """Include local expressions behind query arguments, never unrelated builders in the method."""
+    pending = list(args)
+    seen = set()
+    while pending:
+        node = pending.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        yield node
+        if node.type == "identifier":
+            parent = node.parent
+            if parent and node not in (parent.child_by_field_name("name"), parent.child_by_field_name("field")):
+                pending.extend(_local_values(node, owner, method))
+        else:
+            pending.extend(node.named_children)
 
 
 def _client_sql(receiver: Node, name: str, owner: JavaClass, method: JavaMethod) -> list[Node]:

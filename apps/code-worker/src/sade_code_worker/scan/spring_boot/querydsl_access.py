@@ -7,7 +7,7 @@ from tree_sitter import Node
 from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, _receiver_type, _resolve_class, _text, _walk,
 )
-from sade_code_worker.scan.spring_boot.jdbc_access import _declaration, _qualified_type, _values
+from sade_code_worker.scan.spring_boot.jdbc_access import _declaration, _expression_nodes, _qualified_type, _values
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, _association_target, _entity
 
 
@@ -110,20 +110,20 @@ def _chain(call: Node, owner: JavaClass, method: JavaMethod, write: bool,
     return None
 
 
-def _additional_sources(args: list[Node], aliases: dict[str, JavaClass], owner: JavaClass) -> bool:
+def _additional_sources(args: list[Node], aliases: dict[str, JavaClass], owner: JavaClass,
+                        method: JavaMethod) -> bool:
     """Nested queries and implicit association paths can add tables not listed in from/join."""
-    for arg in args:
-        for node in _walk(arg):
-            if node.type == "method_invocation" and _text(
-                    node.child_by_field_name("name"), owner.source) in {"from", "selectFrom"}:
-                return True
-            if node.type != "field_access":
-                continue
-            base = _text(node.child_by_field_name("object"), owner.source)
-            field = _text(node.child_by_field_name("field"), owner.source)
-            if base in aliases and any(name in {"ManyToOne", "OneToOne", "OneToMany", "ManyToMany"}
-                                       for name, _, _ in aliases[base].field_annotations.get(field, [])):
-                return True
+    for node in _expression_nodes(args, owner, method):
+        if node.type == "method_invocation" and _text(
+                node.child_by_field_name("name"), owner.source) in {"from", "selectFrom"}:
+            return True
+        if node.type != "field_access":
+            continue
+        base = _text(node.child_by_field_name("object"), owner.source)
+        field = _text(node.child_by_field_name("field"), owner.source)
+        if base in aliases and any(name in {"ManyToOne", "OneToOne", "OneToMany", "ManyToMany"}
+                                   for name, _, _ in aliases[base].field_annotations.get(field, [])):
+            return True
     return False
 
 
@@ -167,7 +167,7 @@ def querydsl_call(call: Node, owner: JavaClass, method: JavaMethod,
             aliases[_text(path, owner.source)] = entity
             if name in _JOINS and len(args) == 2:
                 aliases[_text(args[1], owner.source)] = entity
-    complete = bool(refs) and complete and not _additional_sources(expressions, aliases, owner)
+    complete = bool(refs) and complete and not _additional_sources(expressions, aliases, owner, method)
     return JpaCallFact("jpa", operation, None, None,
                        {"type_name": builder, "method_name": terminal},
                        refs[0][0] if len(refs) == 1 and complete else None,
