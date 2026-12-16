@@ -7,11 +7,11 @@ from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.contract_validation import validate_artifacts
 
 
-def _scan(body, client="MongoTemplate", package="org.springframework.data.mongodb.core", mongo=True, jdbc=True):
+def _scan(body, client="MongoTemplate", package="org.springframework.data.mongodb.core", mongo=True, jdbc=True, wildcard=False):
     files = {
         "app/src/main/java/x/Orders.java": f'''package x;
-            import {package}.{client};
-            import org.springframework.data.mongodb.core.mapping.Document;
+            import {package}.{"*" if wildcard else client};
+            import org.springframework.data.mongodb.core.mapping.{"*" if wildcard else "Document"};
             @Document(collection="order_data") class Order {{}}
             @RestController class Orders {{
               private {client} db;
@@ -99,3 +99,10 @@ def test_sql_client_cannot_use_mongo_uri():
     edge, = _edges(artifacts)
     assert edge["to"] is None
     assert edge["resolution"] == "unresolved"
+
+
+@pytest.mark.parametrize("client", ["MongoTemplate", "MongoOperations"])
+def test_wildcard_client_and_document_imports(client):
+    edge, = _edges(_scan("db.findAll(Order.class);", client=client, wildcard=True))
+    assert edge["database"]["tables"] == [{"name": "order_data"}]
+    assert not _edges(_scan("db.findAll(Order.class);", client=client, package="example", wildcard=True))

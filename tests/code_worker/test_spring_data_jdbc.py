@@ -101,3 +101,45 @@ def test_aggregate_save_tracks_declared_children(child, complete):
     statement, = access["statements"]
     assert statement["tables_complete"] is complete
     assert all(item["access"] == "write" for item in statement["tables"])
+
+
+@pytest.mark.parametrize("mapping", [
+    '@Table("#{tenant.tableName()}")', '@Table(name="${tenant.table}")',
+    '@Table(value="orders", schema="#{tenant.schema()}")',
+])
+def test_runtime_mapping_is_not_a_physical_table(mapping):
+    access = _access(f'''
+        import org.springframework.data.relational.core.mapping.Table;
+        {mapping} class Order {{}}
+        interface OrderRepo extends CrudRepository<Order, Long> {{}}
+    ''', "repo.save(new Order())")
+    assert access["operation"] == "write"
+    assert access["tables"] is None
+    assert not access["statements"][0]["tables_complete"]
+
+
+def test_relational_child_without_mapped_collection_and_transient_member():
+    access = _access('''
+        import org.springframework.data.relational.core.mapping.*;
+        import org.springframework.data.annotation.Transient;
+        @Table("orders") class Order {
+            java.util.Set<Line> lines;
+            @Transient java.util.List<Memo> notes;
+        }
+        @Table("order_lines") class Line {}
+        @Table("notes") class Memo {}
+        interface OrderRepo extends CrudRepository<Order, Long> {}
+    ''', "repo.save(new Order())")
+    assert access["tables"] == [{"name": "orders"}, {"name": "order_lines"}]
+
+
+def test_jdbc_query_removes_numeric_literals_and_comments():
+    access = _access('''
+        import org.springframework.data.jdbc.repository.query.Query;
+        class Order {}
+        interface OrderRepo extends CrudRepository<Order, Long> {
+          @Query("SELECT * FROM orders WHERE id = 1234567890 /* private */") Order one();
+        }
+    ''', "repo.one()")
+    assert access["tables"] == [{"name": "orders"}]
+    assert "1234567890" not in str(access) and "private" not in str(access)
