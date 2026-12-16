@@ -336,6 +336,29 @@ def _member(value: _Value, name: str) -> _Value:
     return tuple(replace(trace, path=trace.path[1:]) for trace in value if trace.path and trace.path[0].name == name)
 
 
+def _columns(trace: _Trace, bindings: tuple | None, values: list[_Value],
+             elements: dict[int, list[_Value]]) -> tuple[str, ...] | None:
+    """The columns a SQL call stores this value in, from the argument (or array element) it is passed as: () when it
+    only fills WHERE placeholders, None when that is not known (no bindings, or the value is also in an argument or
+    placeholder whose column is not read, such as the SQL text itself or LOWER(?))."""
+    if not bindings:
+        return None
+    by_position = {(argument, element): (column, stored) for argument, element, column, stored in bindings}
+    reached = [(index, None) for index, value in enumerate(values) if index not in elements and trace in value]
+    reached += [(index, element) for index, parts in elements.items()
+                for element, value in enumerate(parts) if trace in value]
+    columns: list[str] = []
+    for position in reached:
+        if position not in by_position:
+            return None
+        column, stored = by_position[position]
+        if stored and column is None:
+            return None
+        if column and column not in columns:
+            columns.append(column)
+    return tuple(columns)
+
+
 def _stored(name: str, sink: dict, values: list[_Value]) -> _Value:
     """repository.save(owner) returns the entity it stored: the same values go on (return repository.save(x))."""
     return values[0] if sink.get("kind") == "database" and name.lower() in _SAVE_RETURNS and len(values) == 1 else ()
@@ -823,6 +846,8 @@ class _Review:
             if sink.get("operation") == "read":
                 return          # findByEmail(email), a SELECT: the value is looked up with, not stored
         key = (trace.field, trace.file, trace.line, sink["kind"], frame.owner.file, line)
+        if sink.get("column"):
+            key += (sink.get("table"), sink["column"])     # one finding per column the value is stored in
         if len(self.findings) >= _MAX_FLOWS and key not in self.findings:
             self.unresolved.add("finding_limit")
             return
@@ -1641,7 +1666,20 @@ class _Review:
         handed = {index for index, item in enumerate(arguments)
                   if self.bag(item, frame)}
         received = frame.receiver if implicit_this else self.expression(receiver, frame, depth)
-        values = [() if index in handed else self.expression(arg, frame, depth) for index, arg in enumerate(arguments)]
+        bindings = self.flows.bindings.get((owner.file, node.start_byte))
+        elements: dict[int, list[_Value]] = {}       # update(sql, new Object[]{a, b}): each element's value
+        values = []
+        for index, arg in enumerate(arguments):
+            initializer = arg.child_by_field_name("value") if arg.type == "array_creation_expression" else None
+            if index in handed:
+                values.append(())
+            elif bindings and initializer is not None and any(
+                    item[0] == index and item[1] is not None for item in bindings):
+                elements[index] = [self.expression(item, frame, depth)
+                                   for item in initializer.named_children if not item.is_extra]
+                values.append(self.merge(*elements[index]))     # what the array's own value is (its elements)
+            else:
+                values.append(self.expression(arg, frame, depth))
         if handed:
             targets = self.flows.resolve(owner, method, node, self.module)
             if not targets:
@@ -1655,7 +1693,9 @@ class _Review:
         sink = self.flows.sinks.get((owner.file, node.start_byte))   # this call node, not any call on its line
         if sink:                                  # a call the analyzer linked to a database or an outbound HTTP target
             for trace in flowing:
-                self.record(trace, {**sink, "call": name}, frame, node)
+                columns = _columns(trace, bindings, values, elements) if sink["kind"] == "database" else None
+                for column in columns or (None,):       # jdbc.update("INSERT INTO t(email) VALUES (?)", email)
+                    self.record(trace, {**sink, **({"column": column} if column else {}), "call": name}, frame, node)
             return _stored(name, sink, values)
         if self.logger(owner, method, receiver) and (name in _LOG_METHODS or name.startswith("print")):
             for trace in self.rendered(flowing, "log_object_rendering_unresolved"):
@@ -2228,8 +2268,11 @@ class PrivacyFlows:
                  resolve: Callable[[JavaClass, JavaMethod, Node, str], list[tuple[JavaClass, JavaMethod]]],
                  sinks: dict[tuple[str, int], dict], saved_rules: dict | None = None,  # (file, call start byte)
                  reachable: Callable[[str], Collection[str]] | None = None,
-                 kotlin_beans: Callable | None = None):
+                 kotlin_beans: Callable | None = None, bindings: dict[tuple[str, int], tuple] | None = None):
         self.classes, self.resolve, self.sinks = classes, resolve, sinks
+        # (file, call start byte) of a database sink -> the column each of its values is bound to
+        # (jdbc_access.placeholder_bindings: argument, array element or None, column, stored)
+        self.bindings = bindings or {}
         self.reachable = reachable or (lambda module: {module})
         self.kotlin_beans = kotlin_beans
         from sade_common.sensitive import effective

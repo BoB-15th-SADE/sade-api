@@ -138,3 +138,52 @@ def physical_tables(statements: list[dict]) -> list[dict] | None:
                 seen.add(key)
                 result.append(item)
     return result
+
+
+def placeholder_targets(sql: str | None) -> list[tuple[str | None, bool]] | None:
+    """Where each positional `?` of one INSERT or UPDATE statement goes, in text order: (column, True) for a value stored
+    in that column as it is, (None, False) for a WHERE value (compared with, not stored), (None, True) for a value
+    stored through an expression (LOWER(?), COALESCE(?, c)): stored, but not as itself in one known column.
+    None when that is not known for every placeholder: not exactly one parsed INSERT ... (columns) VALUES or UPDATE,
+    a named parameter (:email), or a placeholder anywhere else (ON CONFLICT, a CTE, UPDATE ... FROM, LIMIT)."""
+    if not sql or len(sql) > 100_000 or "`" in sql or re.search(r"\b(?:FROM|JOIN|UPDATE|INTO)\s*\[", sql, re.I):
+        return None
+    try:
+        trees = [tree for tree in parse(sql, error_level=ErrorLevel.RAISE) if tree is not None]
+    except (ParseError, TokenError, ValueError, RecursionError):
+        return None
+    if len(trees) != 1:
+        return None
+    tree = trees[0]
+    placeholders = list(tree.find_all(exp.Placeholder))
+    if not placeholders or any(item.this is not None for item in placeholders):
+        return None
+
+    def inside(node: exp.Expression) -> list[tuple[str | None, bool]]:
+        return [(None, True) for _ in node.find_all(exp.Placeholder)]
+
+    found: list[tuple[str | None, bool]] = []
+    if isinstance(tree, exp.Insert):
+        schema, values = tree.this, tree.expression
+        if not isinstance(schema, exp.Schema) or not isinstance(values, exp.Values):
+            return None                             # INSERT INTO t VALUES (?): the columns are not named
+        columns = [item.name for item in schema.expressions]
+        if not columns or not all(columns):
+            return None
+        for row in values.expressions:
+            if not isinstance(row, exp.Tuple) or len(row.expressions) != len(columns):
+                return None
+            for column, item in zip(columns, row.expressions):
+                found.extend([(column, True)] if isinstance(item, exp.Placeholder) else inside(item))
+    elif isinstance(tree, exp.Update):
+        for item in tree.expressions:
+            if (isinstance(item, exp.EQ) and isinstance(item.this, exp.Column) and item.this.name
+                    and isinstance(item.expression, exp.Placeholder)):
+                found.append((item.this.name, True))
+            else:
+                found.extend(inside(item))
+        where = tree.args.get("where")
+        found.extend((None, False) for _ in (where.find_all(exp.Placeholder) if where else ()))
+    else:
+        return None
+    return found if len(found) == len(placeholders) else None

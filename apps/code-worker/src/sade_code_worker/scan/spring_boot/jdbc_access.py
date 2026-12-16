@@ -10,7 +10,7 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, JavaSymbols, _children, _receiver_type, _text, _walk,
 )
 from sade_code_worker.scan.spring_boot.sql_statements import (
-    analyze_sql, command_prefix, operation_for, operation_of_statements, physical_tables,
+    analyze_sql, command_prefix, operation_for, operation_of_statements, physical_tables, placeholder_targets,
 )
 
 
@@ -257,3 +257,55 @@ def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
                         owner.source_ref(call.start_point.row + 1, f"{template_type.rsplit('.', 1)[-1]}.{name}"),
                         "jdbc_template", {"type_name": template_type, "method_name": name},
                         datasource_name=_datasource_name(owner, method, receiver), statements=statements)
+
+
+_POSITIONAL_TEMPLATES = {"org.springframework.jdbc.core.JdbcTemplate", "org.springframework.jdbc.core.JdbcOperations"}
+_NOT_ONE_VALUE = {"array_creation_expression", "array_initializer", "lambda_expression", "method_reference"}
+
+
+def placeholder_bindings(call: Node, owner: JavaClass, method: JavaMethod, constants: JavaSymbols,
+                         fact: JdbcCallFact) -> tuple[tuple[int, int | None, str | None, bool], ...] | None:
+    """The placeholder each value of a JdbcTemplate.update call is bound to, by argument index (and element index in
+    `new Object[]{..}`): (argument, element or None, column, stored) with column and stored as placeholder_targets
+    gives them. Read for update(sql, a, b) and update(sql, new Object[]{a, b}[, new int[]{..}]) with a SQL the scan
+    reads; None when the values do not line up with the placeholders one by one (a count that differs, an array or
+    a value whose type is not known passed as one argument, a PreparedStatementSetter, named parameters)."""
+    if (fact.technology != "jdbc_template" or fact.execution.get("method_name") != "update"
+            or fact.execution.get("type_name") not in _POSITIONAL_TEMPLATES):
+        return None
+    targets = placeholder_targets(_sql_expression(call, owner, constants, method))
+    values = _values(call.child_by_field_name("arguments"))
+    if not targets or len(values) < 2:
+        return None
+    if values[1].type == "array_creation_expression" and len(values) in (2, 3):
+        elements = values[1].child_by_field_name("value")
+        if elements is None or len(_values(elements)) != len(targets) or (
+                len(values) == 3 and not _int_array(values[2], owner, method)):
+            return None
+        return tuple((1, index, column, stored) for index, (column, stored) in enumerate(targets))
+    rest = values[1:]
+    if len(rest) != len(targets):
+        return None
+    for item in rest:
+        if item.type in _NOT_ONE_VALUE or (item.type == "object_creation_expression"
+                                           and any(child.type == "class_body" for child in item.named_children)):
+            return None                 # an Object[] given whole, a PreparedStatementSetter: not one value per `?`
+        if item.type in {"identifier", "field_access"}:
+            declared = _receiver_type(owner, method, item, owner.source)
+            simple = (declared or "").split("<", 1)[0].strip().rsplit(".", 1)[-1]
+            if not declared or declared.strip().endswith("]") or simple in {"Object", "var"} or simple.endswith("Setter"):
+                return None             # a local that may hold the whole argument array
+    return tuple((index + 1, None, column, stored) for index, (column, stored) in enumerate(targets))
+
+
+def _values(node: Node | None) -> list[Node]:
+    """The argument expressions of an argument list or the elements of an array initializer, comments left out."""
+    return [item for item in node.named_children if not item.is_extra] if node is not None else []
+
+
+def _int_array(node: Node, owner: JavaClass, method: JavaMethod) -> bool:
+    """update(sql, args, argTypes): the int[] of SQL types (new int[]{Types.VARCHAR} or an int[] local)."""
+    if node.type == "array_creation_expression":
+        return _text(node.child_by_field_name("type"), owner.source) == "int"
+    declared = _receiver_type(owner, method, node, owner.source) if node.type in {"identifier", "field_access"} else None
+    return bool(declared) and declared.replace(" ", "") == "int[]"
