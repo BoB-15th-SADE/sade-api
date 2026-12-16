@@ -474,3 +474,86 @@ def test_discarded_invocation_must_not_hide_a_consumed_path(body):
     assert edge["entry_api"]["path"] == "/items"
     assert edge["database"]["tables"] == [{"name": "old_orders"}]
     assert edge["database"]["operation"] == "write"
+
+
+@pytest.mark.parametrize("body", [
+    '''var stmt = client.sql("DELETE FROM orders");
+       if (id != null) stmt = client.sql("DELETE FROM archived");
+       return stmt.fetch().rowsUpdated();''',
+    '''String sql = "DELETE FROM orders";
+       if (id != null) { sql = "DELETE FROM archived"; }
+       return client.sql(sql).then();''',
+    '''var stmt = id == null ? client.sql("DELETE FROM orders") : client.sql("DELETE FROM archived");
+       var alias = stmt;
+       return alias.then();''',
+    '''var stmt = client.sql("DELETE FROM orders WHERE id=:id");
+       if (id != null) stmt = client.sql("DELETE FROM archived WHERE id=:id");
+       var result = stmt.bind("id", id).fetch();
+       return result.rowsUpdated();''',
+])
+def test_client_conditional_source_keeps_only_common_command(body):
+    flow, edges = _scan(_client(body))
+    edge, = edges
+    assert flow["nodes"][edge["to"]]["host"] == "reactive"
+    access = edge["database"]
+    assert access["operation"] == "write"
+    assert access["tables"] is None and not access.get("query")
+    assert access["statements"] == [{"command": "DELETE", "tables_complete": False, "tables": None}]
+
+
+def test_client_different_commands_do_not_inherit_last_write():
+    _, edges = _scan(_client('''
+        var stmt = client.sql("SELECT id FROM items");
+        if (id != null) stmt = client.sql("DELETE FROM ignored");
+        return stmt.then();
+    '''))
+    edge, = edges
+    access = edge["database"]
+    assert access["operation"] is None and access["tables"] is None
+    assert not access["statements"][0]["tables_complete"]
+
+
+def test_unconditional_overwrite_after_branch_and_compound_sql():
+    _, edges = _scan(_client('''
+        var stmt = client.sql("DELETE FROM orders");
+        if (id != null) stmt = client.sql("DELETE FROM archived");
+        String sql = "UPDATE inventory";
+        sql += " SET active = false";
+        stmt = client.sql(sql);
+        return stmt.fetch().rowsUpdated();
+    '''))
+    edge, = edges
+    assert edge["database"]["tables"] == [{"name": "inventory"}]
+    assert edge["database"]["statements"][0]["tables_complete"]
+
+
+def test_conditional_factories_cannot_borrow_the_last_address():
+    _, edges = _scan(_client('''
+        var stmt = DatabaseClient.create(io.r2dbc.spi.ConnectionFactories.get("r2dbc:postgresql://one/db"))
+            .sql("DELETE FROM events");
+        if (id != null) stmt = DatabaseClient.create(io.r2dbc.spi.ConnectionFactories.get("r2dbc:postgresql://two/db"))
+            .sql("DELETE FROM events");
+        return stmt.then();
+    '''))
+    edge, = edges
+    assert edge["to"] is None
+    assert edge["database"]["tables"] == [{"name": "events"}]
+
+
+def test_typed_client_from_an_opaque_factory_keeps_sql_without_guessing_address():
+    _, edges = _scan(_client('''
+        DatabaseClient other = lookupClient(id);
+        return other.sql("DELETE FROM queue").then();
+    '''))
+    edge, = edges
+    assert edge["database"]["tables"] == [{"name": "queue"}]
+    assert edge["to"] is None and edge["resolution"] == "unresolved"
+
+
+def test_conditional_sql_argument_shares_only_the_command():
+    _, edges = _scan(_client('''
+        return client.sql(id == null ? "DELETE FROM orders" : "DELETE FROM archive").then();
+    '''))
+    edge, = edges
+    assert edge["database"]["statements"] == [
+        {"command": "DELETE", "tables_complete": False, "tables": None}]

@@ -16,7 +16,7 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, JavaSymbols, _children, _receiver_binding, _receiver_type, _resolve_class, _text, _walk,
 )
 from sade_code_worker.scan.spring_boot.jdbc_access import (
-    JdbcCallFact, _declaration, _matches_import, _sql_command, _sql_details, _sql_expression,
+    JdbcCallFact, _client_statement, _local_values, _matches_import, _sql_details, _sql_expression,
 )
 from sade_code_worker.scan.spring_boot.mongo_access import document_collection
 from sade_code_worker.scan.spring_boot.spring_config import (
@@ -92,7 +92,12 @@ def r2dbc_databases(module: str, config: ConfigIndex, compose: ComposeIndex,
 
 def _factory(receiver: Node, owner: JavaClass, method: JavaMethod,
              constants: JavaSymbols) -> tuple[str | None, dict | None] | None:
-    value = _initializer(receiver, owner, method)
+    candidates = _origins(receiver, owner, method)
+    if len(candidates) != 1:
+        if _matches_import(owner, _receiver_type(owner, method, receiver, owner.source), _FACTORY):
+            return None, owner.source_ref(receiver.start_point.row + 1, "ConnectionFactory")
+        return None
+    value = candidates[0]
     if value.type == "method_invocation" and _text(value.child_by_field_name("name"), owner.source) == "get":
         if _matches_import(owner, _text(value.child_by_field_name("object"), owner.source), _FACTORIES):
             return (_sql_expression(value, owner, constants, method),
@@ -173,12 +178,7 @@ _BINDINGS = {"bind", "bindNull", "bindValues", "bindProperties", "filter"}
 _MAPPING = {"fetch", "map", "mapValue", "mapProperties"}
 
 
-def _initializer(node: Node, owner: JavaClass, method: JavaMethod) -> Node:
-    while node.type == "identifier":
-        declaration = _declaration(_text(node, owner.source), node, owner, method)
-        if not declaration or not declaration[1] or declaration[1].start_byte >= node.start_byte:
-            break
-        node = declaration[1]
+def _field_value(node: Node, owner: JavaClass, method: JavaMethod) -> Node:
     if node.type in {"identifier", "field_access"} and owner.node:
         written, field = _receiver_binding(owner, method, node, owner.source)
         body = owner.node.child_by_field_name("body")
@@ -190,40 +190,87 @@ def _initializer(node: Node, owner: JavaClass, method: JavaMethod) -> Node:
     return node
 
 
-def _client_sql(receiver: Node, terminal: str, owner: JavaClass, method: JavaMethod,
-                constants: JavaSymbols) -> tuple[Node, str | None, dict | None] | None:
-    """Trace the execute spec backwards. Reactor operators after one()/all() are not extra executions."""
-    step = _initializer(receiver, owner, method)
-    if terminal in {"all", "one", "first", "rowsUpdated"}:
-        mapping = _text(step.child_by_field_name("name"), owner.source)
-        if mapping not in _MAPPING or (terminal == "rowsUpdated" and mapping != "fetch"):
-            return None
-        base = step.child_by_field_name("object")
-        if not base:
-            return None
-        step = _initializer(base, owner, method)
-    while step.type == "method_invocation":
-        name = _text(step.child_by_field_name("name"), owner.source)
-        base = step.child_by_field_name("object")
-        if base is None:
-            break
-        value = _initializer(base, owner, method)
-        if name == "sql":
-            if (value.type == "method_invocation" and _text(value.child_by_field_name("name"), owner.source) == "create"
-                    and _matches_import(owner, _text(value.child_by_field_name("object"), owner.source), _CLIENT)):
-                arguments = value.child_by_field_name("arguments")
-                if arguments and arguments.named_children:
-                    factory = _factory(arguments.named_children[0], owner, method, constants)
-                    if factory is not None:
-                        return step, *factory
-                return step, None, owner.source_ref(value.start_point.row + 1, "DatabaseClient.create")
-            if _matches_import(owner, _receiver_type(owner, method, base, owner.source), _CLIENT):
-                return step, None, None
-            break
-        if name not in _BINDINGS:
-            break
-        step = value
+def _origins(node: Node, owner: JavaClass, method: JavaMethod) -> list[Node]:
+    """Follow local aliases and conditional expressions without selecting a branch by file order."""
+    pending = [node]
+    seen = set()
+    origins = []
+    while pending:
+        value = pending.pop()
+        if value in seen:
+            continue
+        seen.add(value)
+        if value.type == "identifier" and (local := _local_values(value, owner, method)):
+            pending.extend(local)
+        elif value.type == "ternary_expression":
+            pending.extend(branch for key in ("consequence", "alternative")
+                           if (branch := value.child_by_field_name(key)))
+        elif value.type == "parenthesized_expression" and len(value.named_children) == 1:
+            pending.append(value.named_children[0])
+        else:
+            origins.append(_field_value(value, owner, method))
+    return origins
+
+
+def _client_source(base: Node, owner: JavaClass, method: JavaMethod,
+                   constants: JavaSymbols) -> tuple[str | None, dict | None] | None:
+    if (base.type == "method_invocation" and _text(base.child_by_field_name("name"), owner.source) == "create"
+            and _matches_import(owner, _text(base.child_by_field_name("object"), owner.source), _CLIENT)):
+        arguments = base.child_by_field_name("arguments")
+        if arguments and arguments.named_children:
+            factory = _factory(arguments.named_children[0], owner, method, constants)
+            if factory is not None:
+                return factory
+        return None, owner.source_ref(base.start_point.row + 1, "DatabaseClient.create")
+    if _matches_import(owner, _receiver_type(owner, method, base, owner.source), _CLIENT):
+        return None, None
     return None
+
+
+def _client_sql(receiver: Node, terminal: str, owner: JavaClass, method: JavaMethod,
+                constants: JavaSymbols) -> tuple[list[Node], bool, str | None, dict | None] | None:
+    """Follow each possible execute spec to its SQL and compare their connection identities."""
+    pending = [(receiver, terminal in {"all", "one", "first", "rowsUpdated"})]
+    seen = set()
+    calls = []
+    sources = []
+    complete = True
+    while pending:
+        ref, needs_mapping = pending.pop()
+        for step in _origins(ref, owner, method):
+            if (step, needs_mapping) in seen:
+                continue
+            seen.add((step, needs_mapping))
+            base = step.child_by_field_name("object")
+            name = _text(step.child_by_field_name("name"), owner.source)
+            if not base or step.type != "method_invocation":
+                complete = False
+            elif needs_mapping:
+                if name in _MAPPING and (terminal != "rowsUpdated" or name == "fetch"):
+                    pending.append((base, False))
+                else:
+                    complete = False
+            elif name in _BINDINGS:
+                pending.append((base, False))
+            elif name == "sql":
+                origins = _origins(base, owner, method)
+                found = [_client_source(value, owner, method, constants) for value in origins]
+                if None in found and _matches_import(owner, _receiver_type(owner, method, base, owner.source), _CLIENT):
+                    # A typed client can be produced by an opaque helper. Its SQL is known,
+                    # but there is no proof it uses the default connection factory.
+                    found = [(None, owner.source_ref(base.start_point.row + 1, "DatabaseClient"))]
+                if any(source is not None for source in found):
+                    calls.append(step)
+                    sources.extend(source for source in found if source is not None)
+                if None in found:
+                    complete = False
+            else:
+                complete = False
+    if not calls:
+        return None
+    if not complete or len({(address, source is not None) for address, source in sources}) != 1:
+        return calls, complete, None, owner.source_ref(receiver.start_point.row + 1, "DatabaseClient")
+    return calls, complete, *sources[0]
 
 
 def _client_call(call: Node, owner: JavaClass, method: JavaMethod,
@@ -245,17 +292,16 @@ def _client_call(call: Node, owner: JavaClass, method: JavaMethod,
     client = _client_sql(receiver, name, owner, method, constants)
     if not client or not publisher_used(call, owner):
         return None
-    sql_call, address, source = client
-    sql = _sql_expression(sql_call, owner, constants, method)
+    calls, complete, address, source = client
+    sql, command = _client_statement(calls, complete, owner, method, constants)
     operation, tables, query = _sql_details(sql)
     if query and not query["statement"]:
         query = None
     statements = analyze_sql(sql)
     if sql is None:
-        command = _sql_command(sql_call, owner, method, constants)
         statements[0]["command"] = command
         operation = operation_for(command)
-    return JdbcCallFact(operation, tables, query, owner.source_ref(sql_call.start_point.row + 1, "DatabaseClient.sql"),
+    return JdbcCallFact(operation, tables, query, owner.source_ref(calls[0].start_point.row + 1, "DatabaseClient.sql"),
                         "r2dbc", {"type_name": _CLIENT, "method_name": name}, address=address,
                         connection_evidence=source, direct_connection=source is not None, statements=statements)
 
