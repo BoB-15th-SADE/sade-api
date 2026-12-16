@@ -116,3 +116,181 @@ def test_multiline_query_reports_the_terminal_line_once():
                     .stream().collect(toList());'''))
     assert edge["evidence"][0]["line"] == 10
     assert edge["evidence"][0]["handler"] == "DSLContext.fetch"
+
+
+_GENERATED = {
+    "app/src/main/java/gen/Tables.java": """package gen;
+        import gen.tables.Orders;
+        public class Tables {
+            public static final Orders ORDERS = Orders.ORDERS;
+        }""",
+    "app/src/main/java/gen/tables/Orders.java": """package gen.tables;
+        import gen.Sales;
+        import org.jooq.impl.DSL;
+        import org.jooq.impl.TableImpl;
+        public class Orders extends TableImpl<OrdersRecord> {
+            public static final Orders ORDERS = new Orders();
+            private Orders(Name alias, Table<OrdersRecord> aliased) {
+                super(alias, null, aliased, null, DSL.comment("not_a_table"));
+            }
+            public Orders() { this(DSL.name("purchase_orders"), null); }
+            public Orders(String alias) { this(DSL.name(alias), ORDERS); }
+            @Override public Schema getSchema() { return aliased() ? null : Sales.SALES; }
+        }""",
+    "app/src/main/java/gen/Sales.java": """package gen;
+        import org.jooq.impl.SchemaImpl;
+        public class Sales extends SchemaImpl {
+            public static final Sales SALES = new Sales();
+            private Sales() { super("shop_sales", null); }
+        }""",
+}
+
+
+def test_generated_table_alias_and_join_reach_api_details_and_flow():
+    from sade_analysis_worker.mapping import MappingInputs, build_results
+    from sade_backend.models import DbAccess
+
+    artifacts = _scan("""
+        var o = Tables.ORDERS.as("o");
+        ctx.select().from(o).leftJoin(DSL.table("shop.users").as("u"))
+            .on(DSL.trueCondition()).fetch();
+    """, imports="import gen.Tables;", extra=_GENERATED)
+    edge, = _edges(artifacts)
+    assert edge["database"]["tables"] == [
+        {"name": "purchase_orders", "schema": "shop_sales"}, {"name": "users", "schema": "shop"}]
+    assert {source["file"] for source in edge["evidence"]} >= set(_GENERATED)
+    mapped, flow = build_results(MappingInputs(
+        "run", code_inventory=artifacts["code_inventory.json"], code_flow=artifacts["code_flow.json"]))
+    api = next(item for item in mapped["sade.apis"] if item["sade.path_template"] == "/orders")
+    access, = api["sade.code"]["db_access"]
+    detail = DbAccess.model_validate(access)
+    assert edge["database"]["technology"] == "jooq"
+    assert detail.statements[0].tables_complete
+    assert [(t.schema_, t.name, t.access) for t in detail.statements[0].tables] == [
+        ("shop_sales", "purchase_orders", "read"), ("shop", "users", "read")]
+    db_edge, = [e for e in flow["edges"] if e["kind"] == "database"]
+    assert {(t["name"], t["operation"]) for t in db_edge["tables"]} == {
+        ("purchase_orders", "read"), ("users", "read")}
+
+
+@pytest.mark.parametrize("imports", [
+    "import static gen.Tables.ORDERS;", "import static gen.tables.Orders.ORDERS;",
+    "import static gen.Tables.*;",
+])
+def test_static_table_import_for_writes(imports):
+    edge, = _edges(_scan("ctx.deleteFrom(ORDERS).execute();", imports=imports, extra=_GENERATED))
+    assert edge["database"]["statements"] == [{
+        "command": "DELETE", "tables_complete": True,
+        "tables": [{"name": "purchase_orders", "schema": "shop_sales", "access": "write"}],
+    }]
+
+
+def test_super_constructor_and_joined_update_keep_source_and_target_roles():
+    extra = {**_GENERATED, "app/src/main/java/gen/tables/Orders.java": """package gen.tables;
+        import gen.Sales;
+        public class Orders extends org.jooq.impl.TableImpl<OrdersRecord> {
+            public static final Orders ORDERS = new Orders();
+            public Orders() { super("purchase_orders", Sales.SALES); }
+        }"""}
+    edge, = _edges(_scan("""
+        ctx.update(Tables.ORDERS).set(DSL.field("status"), input)
+            .from(DSL.table("users")).where(DSL.trueCondition()).execute();
+    """, imports="import gen.Tables;", extra=extra))
+    assert edge["database"]["statements"] == [{
+        "command": "UPDATE", "tables_complete": True,
+        "tables": [{"name": "purchase_orders", "schema": "shop_sales", "access": "write"},
+                   {"name": "users", "access": "read"}],
+    }]
+
+
+def test_missing_generated_declaration_cannot_be_guessed_from_field_or_similar_class():
+    extra = {path: file for path, file in _GENERATED.items() if not path.endswith("Tables.java")}
+    edge, = _edges(_scan("ctx.selectFrom(Tables.ORDERS).fetch();", imports="import gen.Tables;", extra=extra))
+    assert edge["database"]["tables"] is None
+    assert edge["database"]["statements"] == [{
+        "command": "SELECT", "tables_complete": False, "tables": None,
+        "tables_incomplete_reason": "unresolved_mapping",
+    }]
+
+
+@pytest.mark.parametrize("clause", [
+    '.join(DSL.table(input)).on(DSL.trueCondition())',
+    '.join(ctx.selectFrom(DSL.table("items")).asTable("i")).on(DSL.trueCondition())',
+    '.whereExists(ctx.selectFrom(DSL.table("users")))',
+    '.where("id IN (SELECT user_id FROM users)")',
+    '.where(DSL.condition("id IN (SELECT user_id FROM users)"))',
+])
+def test_unknown_join_or_subquery_preserves_only_confirmed_outer_table(clause):
+    edge, = _edges(_scan(f'ctx.select().from(DSL.table("orders")){clause}.fetch();'))
+    assert edge["database"]["tables"] is None
+    statement, = edge["database"]["statements"]
+    assert not statement["tables_complete"]
+    assert statement["tables"] == [{"name": "orders", "access": "read"}]
+
+
+def test_reassigned_local_does_not_keep_stale_alias():
+    edge, = _edges(_scan("""
+        var alias = Tables.ORDERS.as("o");
+        if (input != null) { alias = getOtherTable(input); }
+        ctx.selectFrom(alias).fetch();
+    """, imports="import gen.Tables;", extra=_GENERATED))
+    assert edge["database"]["tables"] is None
+
+
+def test_join_aliases_for_same_table_are_not_additional_physical_tables():
+    edge, = _edges(_scan("""
+        ctx.select().from(Tables.ORDERS.as("o"))
+            .join(Tables.ORDERS.as("parent")).on(DSL.trueCondition()).fetch();
+    """, imports="import gen.Tables;", extra=_GENERATED))
+    assert edge["database"]["statements"] == [{
+        "command": "SELECT", "tables_complete": True,
+        "tables": [{"name": "purchase_orders", "schema": "shop_sales", "access": "read"}],
+    }]
+
+
+def test_local_alias_shadows_static_import_even_after_assignment():
+    edge, = _edges(_scan("""
+        var ORDERS = DSL.table("current");
+        ORDERS = DSL.table(input);
+        ctx.selectFrom(ORDERS).fetch();
+    """, imports="import static gen.Tables.ORDERS;", extra=_GENERATED))
+    assert edge["database"]["tables"] is None
+
+
+@pytest.mark.parametrize("replacement", [
+    "return chooseSchema() ? null : Sales.SALES;",
+    "if (chooseSchema()) { return Other.OTHER; } return Sales.SALES;",
+    "return Missing.MISSING;",
+])
+def test_unconfirmed_generated_schema_is_not_assumed(replacement):
+    extra = {path: src.replace("return aliased() ? null : Sales.SALES;", replacement)
+             for path, src in _GENERATED.items()}
+    edge, = _edges(_scan("ctx.selectFrom(Tables.ORDERS).fetch();", imports="import gen.Tables;", extra=extra))
+    assert edge["database"]["tables"] is None
+    assert edge["database"]["statements"][0]["tables_incomplete_reason"] == "unresolved_mapping"
+
+
+def test_direct_static_dsl_table_and_self_joined_update():
+    extra = {"app/src/main/java/gen/Tables.java": """package gen;
+        import org.jooq.impl.DSL;
+        public class Tables {
+            public static final Table<?> ORDERS = DSL.table(DSL.name("sales", "order_history"));
+        }"""}
+    edge, = _edges(_scan("""
+        ctx.update(Tables.ORDERS).set(DSL.field("status"), input)
+            .from(Tables.ORDERS.as("old")).where(DSL.trueCondition()).execute();
+    """, imports="import gen.Tables;", extra=extra))
+    assert edge["database"]["statements"] == [{
+        "command": "UPDATE", "tables_complete": True,
+        "tables": [{"name": "order_history", "schema": "sales", "access": "read_write"}],
+    }]
+
+
+def test_cyclic_table_references_stay_unknown():
+    extra = {"app/src/main/java/gen/Tables.java": """package gen;
+        public class Tables {
+            public static final Table<?> ORDERS = Tables.OTHER;
+            public static final Table<?> OTHER = Tables.ORDERS;
+        }"""}
+    edge, = _edges(_scan("ctx.selectFrom(Tables.ORDERS).fetch();", imports="import gen.Tables;", extra=extra))
+    assert edge["database"]["tables"] is None

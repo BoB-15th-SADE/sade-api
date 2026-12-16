@@ -2361,7 +2361,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                           nodes, edges, config, compose, profile_cache.get(module))
                         continue
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
-                            or jooq_call(call, owner, current, constants)
+                            or jooq_call(call, owner, current, constants, classes)
                             or raw_jdbc_call(call, owner, current, constants)
                             or mongo_call(call, owner, current, constants, classes))
                     if jdbc and (bound := placeholder_bindings(call, owner, current, constants, jdbc)):
@@ -2653,7 +2653,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     jpa = (jpa_index.call(call, clazz, method, constants)
                            or querydsl_call(call, clazz, method, classes)) if mybatis is None else None
                     jdbc = (spring_jdbc_call(call, clazz, method, constants)
-                            or jooq_call(call, clazz, method, constants)
+                            or jooq_call(call, clazz, method, constants, classes)
                             or raw_jdbc_call(call, clazz, method, constants)
                             or mongo_call(call, clazz, method, constants, classes)) if mybatis is None and jpa is None else None
                     if jdbc is not None and (bound := placeholder_bindings(call, clazz, method, constants, jdbc)):
