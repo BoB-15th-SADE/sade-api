@@ -3,7 +3,7 @@
 import re
 from pathlib import PurePosixPath
 
-from sade_code_worker.scan.spring_boot.java_mapping import JavaClass, _resolve_class
+from sade_code_worker.scan.spring_boot.java_mapping import JavaClass, _PRIMITIVES, _resolve_class
 from sade_code_worker.scan.spring_boot.jdbc_access import _matches_import
 
 
@@ -49,8 +49,15 @@ def jdbc_query(repo: JavaClass, annotation: str) -> bool:
     return _matches_import(repo, "Query", _JDBC_QUERY) or annotation.startswith("@" + _JDBC_QUERY)
 
 
+_SIMPLE_FIELDS = set(_PRIMITIVES) | {
+    "BigInteger", "Date", "Time", "Timestamp", "Instant", "LocalDate", "LocalTime", "LocalDateTime",
+    "OffsetDateTime", "OffsetTime", "ZonedDateTime", "Duration", "AggregateReference",
+}
+_COLLECTION = re.compile(r"(?:java\.util\.)?(?:List|Set|Collection|Map)\s*<\s*(?:[^<>,]+,\s*)?([\w.]+)\s*>")
+
+
 def aggregate_members(root: JavaClass, classes: dict[tuple[str, str], JavaClass]) -> tuple[list[JavaClass], bool]:
-    """Follow collection members with a relational table, including nested aggregates."""
+    """Follow single and collection-valued children, excluding references stored in the parent row."""
     members = []
     pending = [root]
     seen = set()
@@ -63,16 +70,28 @@ def aggregate_members(root: JavaClass, classes: dict[tuple[str, str], JavaClass]
         seen.add(key)
         for field, field_type in {**entity.fields, **dict(entity.record_fields)}.items():
             annotations = entity.field_annotations.get(field, [])
-            explicit = any(name == "MappedCollection" for name, _, _ in annotations)
-            if (any(name == "Transient" for name, _, _ in annotations)
+            names = {name for name, _, _ in annotations}
+            if (names & {"Transient", "ReadOnlyProperty", "Id"}
                     or "static" in entity.field_modifiers.get(field, set())):
                 continue
-            match = re.fullmatch(r"(?:java\.util\.)?(?:List|Set|Collection|Map)<(?:[^<>,]+,)?\s*([\w.]+)\s*>", field_type)
-            child = _resolve_class(classes, entity, match.group(1)) if match else None
-            if not child or not relational_table(child):
-                if explicit:
-                    complete = False
+            embedded = "Embedded" in names or any(
+                re.search(r"\bEmbedded\.(?:Nullable|Empty)\b", raw) for _, raw, _ in annotations)
+            match = _COLLECTION.fullmatch(field_type)
+            target = match.group(1) if match else field_type
+            simple = target.partition("<")[0].removesuffix("[]").rsplit(".", 1)[-1]
+            if simple in _SIMPLE_FIELDS and "MappedCollection" not in names:
+                continue
+            child = _resolve_class(classes, entity, target)
+            if not child:
+                complete = False
+                continue
+            if child.kind == "enum_declaration":
                 continue
             pending.append(child)
+            if embedded:
+                continue
+            if not relational_table(child):
+                complete = False
+                continue
             members.append(child)
     return members, complete
