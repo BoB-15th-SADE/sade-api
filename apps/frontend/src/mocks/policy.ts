@@ -229,7 +229,7 @@ function builtinRule(id: string, mode: 'field' | 'value', names: string[], patte
   const rid = `builtin:${id}:${mode}`;
   const current = state.builtinOverrides[rid] ?? { names, pattern, enabled: true };
   return { id: rid, mode, builtin: true, default_names: names, default_pattern: pattern,
-    modified: !!state.builtinOverrides[rid], ...current };
+    modified: !!state.builtinOverrides[rid], exact: false, ...current };
 }
 
 function rulesView(): SensitiveRules {
@@ -244,7 +244,7 @@ function rulesView(): SensitiveRules {
       rules: [
         builtinRule(id, 'field', names.split(' '), null),
         ...(VALUE_PATTERNS[id] ? [builtinRule(id, 'value', [], VALUE_PATTERNS[id]!)] : []),
-        ...state.custom.filter(r => r.type_id === id).map(({ type_id: _, ...r }) => ({ ...r, builtin: false })),
+        ...state.custom.filter(r => r.type_id === id).map(({ type_id: _, ...r }) => ({ exact: false, ...r, builtin: false })),
       ],
     })),
   };

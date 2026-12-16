@@ -146,7 +146,8 @@ export function DataTypesPage() {
         <Table className="table-fixed"><TableHeader><TableRow>{RULE_HEADS.map(h => <TableHead key={h}>{head(h)}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{rulePages.rows.map(rule => <TableRow key={rule.id} className={ROW}>
             <TableCell className="font-mono text-[14px] font-medium">{label(rule.type_id)}</TableCell>
-            <TableCell className="text-[14px]">{t(rule.mode === 'field' ? 'Field name' : 'Value')}</TableCell>
+            <TableCell className="text-[14px]">{t(rule.mode === 'field' ? 'Field name' : 'Value')}
+              {rule.mode === 'field' && rule.exact && <span className="ml-1.5 whitespace-nowrap rounded bg-sunk px-1.5 py-0.5 text-[12px] text-muted-foreground">{t('Exact match')}</span>}</TableCell>
             <TableCell className="max-w-[420px] truncate font-mono text-[14px]" title={rule.mode === 'field' ? rule.names.join(', ') : rule.pattern ?? ''}>{rule.mode === 'field' ? rule.names.join(', ') : rule.pattern}</TableCell>
             <TableCell><Switch checked={rule.enabled} disabled={save.isPending} label={t('Use rule for {type}', { type: label(rule.type_id) })} onChange={() => changeRule(rule.id, 'toggle')} /></TableCell>
             <TableCell><div className="flex gap-1">

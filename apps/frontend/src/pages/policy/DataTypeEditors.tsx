@@ -1,7 +1,7 @@
 // Rule editor brought back from 531502e / 74ed31b. Exclusions and history are not in contract v0, so they stay off.
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { splitNames, usePolicyWrite, type CustomRule, type RuleMode, type RuleTest, type RuleTestResult, type SensitiveRules } from '../../api/policy';
+import { splitNames, usePolicyWrite, type BuiltinRuleOverride, type CustomRule, type RuleMode, type RuleTest, type RuleTestResult, type SensitiveRules } from '../../api/policy';
 import { ApiError } from '../../api/client';
 import { useT } from '../../i18n/i18n';
 import { Button } from '@/components/ui/button';
@@ -51,6 +51,9 @@ export function RuleEditor({ snapshot: initialSnapshot, target, onClose }: { sna
   const [mode, setMode] = useState<RuleMode>(editing?.mode ?? 'field');
   const [names, setNames] = useState((builtin ? fieldRule : editing)?.names.join(', ') ?? '');
   const [pattern, setPattern] = useState((builtin ? valueRule : editing)?.pattern ?? '');
+  // Field names only: off, compound names such as userEmail and emailAddress also match (code scan taint sources).
+  const [exact, setExact] = useState(!!(builtin ? fieldRule : editing)?.exact);
+  const exactHelp = useId();
   const [restoring, setRestoring] = useState(false);
   const save = usePolicyWrite<SensitiveRules, ReturnType<typeof putBody>>('PUT', '/rules/sensitive');
   const saved = (updated: SensitiveRules) => {
@@ -62,7 +65,8 @@ export function RuleEditor({ snapshot: initialSnapshot, target, onClose }: { sna
   if (!builtin && mode === 'value' && pattern) { try { new RegExp(pattern); } catch { patternError = t('Not a valid regular expression.'); } }
   const nameList = splitNames(names);
   const ready = builtin ? nameList.length > 0 && (!valueRule || !!pattern) : mode === 'field' ? nameList.length > 0 : !!pattern && !patternError;
-  const draft: CustomRule = { type_id: type, mode, names: mode === 'field' ? nameList : [], pattern: mode === 'value' ? pattern : null, enabled: editing?.enabled ?? true };
+  const draft: CustomRule = { type_id: type, mode, names: mode === 'field' ? nameList : [], pattern: mode === 'value' ? pattern : null, enabled: editing?.enabled ?? true,
+    ...(mode === 'field' && exact ? { exact: true } : {}) };
   const selected = originals.find(r => r.mode === mode);
   const testRule: RuleTest | null = !ready ? null : { ...(mode === 'field' ? { mode, names: nameList, sample: '' } : { mode, pattern, sample: '' }),
     ...(selected ? { builtin_rule_id: selected.id } : {}) };
@@ -73,10 +77,11 @@ export function RuleEditor({ snapshot: initialSnapshot, target, onClose }: { sna
     if (builtin) {
       const overrides = savedBuiltinOverrides(snapshot);
       for (const rule of originals) {
-        const replacement = { names: rule.mode === 'field' ? nameList : [], pattern: rule.mode === 'value' ? pattern : null,
-          enabled: restoring ? true : rule.enabled };
+        const exactOn = rule.mode === 'field' && exact;
+        const replacement: BuiltinRuleOverride = { names: rule.mode === 'field' ? nameList : [], pattern: rule.mode === 'value' ? pattern : null,
+          enabled: restoring ? true : rule.enabled, ...(exactOn ? { exact: true } : {}) };
         if (JSON.stringify(replacement.names) === JSON.stringify(rule.default_names ?? rule.names)
-          && replacement.pattern === (rule.default_pattern ?? null) && replacement.enabled) delete overrides[rule.id];
+          && replacement.pattern === (rule.default_pattern ?? null) && replacement.enabled && !exactOn) delete overrides[rule.id];
         else overrides[rule.id] = replacement;
       }
       save.mutate(putBody(snapshot, { builtin_overrides: overrides }), { onSuccess: saved });
@@ -100,12 +105,20 @@ export function RuleEditor({ snapshot: initialSnapshot, target, onClose }: { sna
             {(!builtin || valueRule) && <option value="value">{t('Value (regular expression)')}</option>}
           </select>
         </Field>
-        {mode === 'field' ? (
+        {mode === 'field' ? (<>
           <Field label="Field names">
             <textarea className={control} rows={3} value={names} onChange={e => setNames(e.target.value)} placeholder="cust_eml, receiver_email" aria-label={t('Field names')} />
             <span className="text-xs text-muted-foreground">{t('Separate names with commas or new lines. Case, - and _ are ignored.')}</span>
           </Field>
-        ) : (
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[var(--color-primary)]" checked={exact} onChange={e => setExact(e.target.checked)}
+              aria-describedby={exactHelp} />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-medium">{t('Exact match only')}</span>
+              <span id={exactHelp} className="text-xs text-muted-foreground">{t('Only names written exactly like these match. Off: variants such as userEmail and emailAddress also match.')}</span>
+            </span>
+          </label>
+        </>) : (
           <Field label="Pattern">
             <Input className="font-mono" value={pattern} onChange={e => setPattern(e.target.value)} placeholder="EMP-\d{6}" aria-invalid={!!patternError} aria-label={t('Pattern')} />
             {patternError ? <span className="text-xs text-danger">{patternError}</span>
@@ -121,6 +134,7 @@ export function RuleEditor({ snapshot: initialSnapshot, target, onClose }: { sna
           {builtin && <Button type="button" variant="outline" className="mr-auto" disabled={save.isPending} onClick={() => {
             setNames((fieldRule?.default_names ?? fieldRule?.names ?? []).join(', '));
             setPattern(valueRule?.default_pattern ?? '');
+            setExact(false);
             setRestoring(true);
           }}>{t('Restore defaults')}</Button>}
           <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>{t('Cancel')}</Button>

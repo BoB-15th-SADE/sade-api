@@ -162,6 +162,50 @@ describe('Data Types', () => {
     expect(put.custom_rules).toHaveLength(1);
   });
 
+  it('saves exact match on a built-in field rule, loads it back and drops the override when it is turned off', async () => {
+    const sent = bodies();
+    renderApp('/datatypes');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit rules for EMAIL' }));
+    let dialog = within(await screen.findByRole('dialog', { name: 'Edit built-in rules' }));
+    const box = () => dialog.getByRole('checkbox', { name: /^Exact match only/ });
+    expect(box()).not.toBeChecked();
+    expect(dialog.getByText('Only names written exactly like these match. Off: variants such as userEmail and emailAddress also match.')).toBeInTheDocument();
+    fireEvent.click(box());
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const writes = () => sent.filter(s => s.method === 'PUT').map(s => s.body as { builtin_overrides: Record<string, { exact?: boolean }> });
+    expect(writes()[0]!.builtin_overrides['builtin:email:field']).toMatchObject({ pattern: null, enabled: true, exact: true });
+    expect(writes()[0]!.builtin_overrides['builtin:email:value']).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit rules for EMAIL' }));
+    dialog = within(await screen.findByRole('dialog'));
+    expect(box()).toBeChecked();
+    // value rules have no exact option
+    fireEvent.change(dialog.getByRole('combobox', { name: 'Match by' }), { target: { value: 'value' } });
+    expect(dialog.queryByRole('checkbox', { name: /^Exact match only/ })).toBeNull();
+    fireEvent.change(dialog.getByRole('combobox', { name: 'Match by' }), { target: { value: 'field' } });
+    fireEvent.click(box());
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes()[1]!.builtin_overrides).toEqual({});
+  }, 20_000);
+
+  it('adds an exact user field rule and marks it in the rule list', async () => {
+    const sent = bodies();
+    renderApp('/datatypes');
+    await screen.findByText('PASSPORT');
+    fireEvent.click(screen.getByRole('button', { name: 'Add rule' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Field names' }), { target: { value: 'gayoung' } });
+    fireEvent.click(dialog.getByRole('checkbox', { name: /^Exact match only/ }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const put = sent.find(s => s.method === 'PUT')!.body as { custom_rules: Record<string, unknown>[] };
+    // the rule saved before keeps its shape: exact is sent only when on
+    expect(put.custom_rules[0]).toEqual({ type_id: 'email', mode: 'field', names: ['cust_eml', 'receiver_email'], pattern: null, enabled: true });
+    expect(put.custom_rules[1]).toMatchObject({ mode: 'field', names: ['gayoung'], pattern: null, enabled: true, exact: true });
+    expect(await screen.findByText('Exact match')).toBeInTheDocument();
+  }, 20_000);
+
   it('tests a sample without saving it, then saves a value rule', { timeout: 20_000 }, async () => {
     const sent = bodies();
     renderApp('/datatypes');

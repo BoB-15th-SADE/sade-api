@@ -2882,6 +2882,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "exact": {
+            "default": false,
+            "title": "Exact",
+            "type": "boolean"
+          },
           "names": {
             "anyOf": [
               {
@@ -4175,6 +4180,11 @@
           "enabled": {
             "default": true,
             "title": "Enabled",
+            "type": "boolean"
+          },
+          "exact": {
+            "default": false,
+            "title": "Exact",
             "type": "boolean"
           },
           "mode": {
@@ -13730,6 +13740,11 @@
           },
           "enabled": {
             "title": "Enabled",
+            "type": "boolean"
+          },
+          "exact": {
+            "default": false,
+            "title": "Exact",
             "type": "boolean"
           },
           "id": {
