@@ -38,6 +38,7 @@ from sade_code_worker.scan.spring_boot.jdbc_access import (
     JdbcCallFact, _datasource_name, placeholder_bindings, raw_jdbc_call, spring_jdbc_call,
 )
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
+from sade_code_worker.scan.spring_boot.querydsl_access import querydsl_call
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
 from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, operation_of_statements, physical_tables
 from sade_code_worker.scan.spring_boot.spring_config import (
@@ -1380,7 +1381,7 @@ def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id
                       compose: ComposeIndex, profiles: ProfileContext | None) -> None:
     tables, table_sources = _physical_table(fact.entity, module, config, compose, profiles)
     jpql_statement = None
-    if fact.query and fact.query.get("language") == "jpql":
+    if fact.command or (fact.query and fact.query.get("language") == "jpql"):
         mapped = []
         complete = fact.jpql_complete
         table_sources = []
@@ -1393,8 +1394,11 @@ def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id
                 mapped.append({**table, "access": access})
             table_sources.extend(source for source in sources if source not in table_sources)
         mapped.extend(fact.jpql_join_tables)
-        parsed = analyze_sql(fact.query["statement"])
-        jpql_statement = {"command": parsed[0]["command"] if len(parsed) == 1 else None,
+        command = fact.command
+        if command is None:
+            parsed = analyze_sql(fact.query["statement"])
+            command = parsed[0]["command"] if len(parsed) == 1 else None
+        jpql_statement = {"command": command,
                           "tables_complete": complete,
                           "tables": mapped or None}
         if mapped and not complete:
@@ -2341,7 +2345,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                               owner.source_ref(call.start_point.row + 1), service_id,
                                               targets, evidence, resolved, next_via, entry, nodes, edges)
                         continue
-                    jpa = jpa_index.call(call, owner, current, constants)
+                    jpa = (jpa_index.call(call, owner, current, constants)
+                           or querydsl_call(call, owner, current, classes))
                     if jpa:
                         covered_sites.add((owner.file, call.start_byte))
                         targets, evidence, resolved = db_targets, db_evidence, db_resolved
@@ -2643,7 +2648,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                 mapper_datasource = _datasource_name(target, matches[0])
                                 if mapper_datasource is not None:
                                     mybatis_datasource = mapper_datasource
-                    jpa = jpa_index.call(call, clazz, method, constants) if mybatis is None else None
+                    jpa = (jpa_index.call(call, clazz, method, constants)
+                           or querydsl_call(call, clazz, method, classes)) if mybatis is None else None
                     jdbc = (spring_jdbc_call(call, clazz, method, constants)
                             or raw_jdbc_call(call, clazz, method, constants)
                             or mongo_call(call, clazz, method, constants, classes)) if mybatis is None and jpa is None else None

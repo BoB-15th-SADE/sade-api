@@ -48,6 +48,7 @@ class JpaCallFact:
     jpql_refs: tuple[tuple[JavaClass, str], ...] = ()
     jpql_join_tables: tuple[dict, ...] = ()
     jpql_complete: bool = False
+    command: str | None = None  # Querydsl constructs a JPQL command without a literal query.
 
 
 def _qualified(owner: JavaClass, type_name: str | None) -> str | None:
