@@ -1181,7 +1181,7 @@
         "처리 기록"
        ],
        "applies_to": "Shadow API",
-       "copy_template": "[API 보안 조치 요청] {method} {path} ({service})\n\n문제: 명세와 API 목록에 없는 API(Shadow API)가 호출되고 있습니다.\n- 호출 수와 마지막 호출 시각: {evidence}\n\n근거: 기업 API 보안 관리 안내서 3.2.2 API 목록 관리 ③\n- 【조문】 안전성 기준 제6조 제3항: 개인정보가 홈페이지 등을 통해 권한 없는 자에게 공개되거나 유출되지 않도록 하여야 함\n\n조치:\n- 분기 1회 이상 호출 기록을 목록과 대조해 미등록 API와 담당자 없는 API를 찾는다.\n\n확인: 수정 후 SADE 분석을 다시 실행해 이 점검이 양호로 바뀌는지 확인합니다.",
+       "copy_template": "[API 보안 조치 요청] {method} {path} ({service})\n\n문제: 명세와 API 목록에 없는 API(Shadow API)가 호출되고 있습니다.\n- 호출 수와 마지막 호출 시각: {evidence}\n\n근거: 기업 API 보안 관리 안내서 3.2.2 API 목록 관리 ③\n- 【조문】 안전성 기준 제6조 제3항: 개인정보가 홈페이지 등을 통해 권한 없는 자에게 공개되거나 유출되지 않도록 하여야 함\n\n조치:\n- 찾은 API는 담당자를 정해 명세를 작성해 운영하거나 차단한다.\n\n확인: 수정 후 SADE 분석을 다시 실행해 이 점검이 양호로 바뀌는지 확인합니다.",
        "decided_by": "sade",
        "status": "fail",
        "reason": null,

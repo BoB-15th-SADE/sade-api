@@ -63,7 +63,7 @@ def test_person_and_team_mapping_deduplicates_slack_ids_and_omits_disabled_peopl
         'U012AAA0001': ['@alice', '@alias'], 'U012BBB0002': ['@bob']}
 
 
-@pytest.mark.parametrize(('rule', 'check'), [('P1_EXTERNAL_HTTP_SENSITIVE', '3.5.4-1'), ('P1_URL_LONG_CREDENTIAL', '3.6.1-3')])
+@pytest.mark.parametrize(('rule', 'check'), [('P1_EXTERNAL_HTTP_SENSITIVE', '3.5.3-1'), ('P1_URL_LONG_CREDENTIAL', '3.5.3-3')])
 def test_message_uses_existing_guidance_and_stored_evidence_without_raw_values(rule, check):
     message = compose(detail(payload(rule=rule)), 'run-pinned', ['@alice'], 'https://sade.internal:8443')
     guidance = content.CHECK_SUMMARIES.get(check, (content.CHECKS[check]['조치_사항'],))
