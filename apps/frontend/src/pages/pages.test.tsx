@@ -270,9 +270,9 @@ describe('Inventory', () => {
           const scopeBadge = ['Public', 'Partner'].includes(text) && /\bbg-/.test(el.className);
           // Sensitive Data: one red filled icon per category.
           const label = el.className.includes('bg-danger-bg') && el.hasAttribute('data-category');
-          // Shadow and No Auth Declared are red badges; Zombie and Mismatch yellow filled ones.
+          // Shadow and No Auth Declared are red badges; Zombie, Mismatch and a deprecated API still called yellow filled ones.
           const danger = ['Shadow', 'No Auth Declared'].includes(text) && el.className.includes('bg-danger-bg');
-          const caution = ['Zombie', 'Mismatch'].includes(text) && el.className.includes('text-amber') && /\bbg-/.test(el.className);
+          const caution = ['Zombie', 'Mismatch', 'Deprecated, still called'].includes(text) && el.className.includes('text-amber') && /\bbg-/.test(el.className);
           // Source tags (Code, Spec, Log): one filled colour each.
           const source = ['Code', 'Spec', 'Log'].includes(text) && !!el.closest('[data-sources]') && /\bbg-/.test(el.className);
           expect(scopeBadge || label || danger || caution || source).toBe(true);

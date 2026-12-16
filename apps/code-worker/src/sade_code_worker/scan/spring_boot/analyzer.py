@@ -636,6 +636,18 @@ def _table_attribute(raw: str, key: str) -> str | None:
     return None
 
 
+_OPERATION_DEPRECATED = re.compile(r"\bdeprecated\s*=\s*true\b")
+
+
+def _deprecated(declarations) -> dict | None:
+    """@Deprecated (Java, Kotlin) or the OpenAPI @Operation(deprecated = true) on a handler or its controller."""
+    for owner, annotations in declarations:
+        for name, raw, line in annotations:
+            if name == "Deprecated" or (name == "Operation" and _OPERATION_DEPRECATED.search(raw)):
+                return {"annotation": name, "file": owner.file, "line": line}
+    return None
+
+
 def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
                     compose: ComposeIndex, profiles: ProfileContext | None = None) -> tuple[list[dict] | None, list[dict]]:
     if entity is None:
@@ -1941,6 +1953,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                 api["code"]["path_prefix"] = {"prefix": prefix.prefix, "file": prefix.owner.file, "line": prefix.line}
             if path_profiles:
                 api["code"]["path_profile"] = {"profile": "default", "settings": path_profiles}
+            if deprecated := _deprecated(((method_owner, method.annotations), (api_owner, api_method.annotations),
+                                          (clazz, clazz.annotations), (method_owner, method_owner.annotations),
+                                          (api_owner, api_owner.annotations))):
+                api["code"]["deprecated"] = deprecated
             apis.append(api)
             api_history_eligible.append(method_owner is api_owner and method is api_method
                                         and original_path is not None and "${" not in original_path)

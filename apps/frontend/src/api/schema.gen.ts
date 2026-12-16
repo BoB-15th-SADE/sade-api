@@ -956,6 +956,8 @@ export interface components {
       code: components["schemas"]["ApiCode"] | null;
       /** Deployment Evidence */
       deployment_evidence: components["schemas"]["DeploymentEvidence"][];
+      /** Deprecated */
+      deprecated: components["schemas"]["DeprecationMark"][];
       /**
        * Exposure
        * @enum {string}
@@ -1147,6 +1149,8 @@ export interface components {
       auth_evidence: components["schemas"]["ApiAuthEvidence"] | null;
       /** Base Urls */
       base_urls: components["schemas"]["BaseUrl"][];
+      /** Deprecated */
+      deprecated: components["schemas"]["DeprecationMark"][];
       /**
        * Exposure
        * @enum {string}
@@ -2038,7 +2042,7 @@ export interface components {
       /** Outside */
       outside: string[];
       /** Part */
-      part: ("path" | "query" | "header" | "cookie" | "body") | null;
+      part: ("body" | "header" | "query" | "path" | "cookie") | null;
       /** Path */
       path: string | null;
       /** Service */
@@ -2326,6 +2330,23 @@ export interface components {
       registered_routes?: components["schemas"]["RegisteredRoute"][];
       /** Service */
       service: string;
+    };
+    /**
+     * DeprecationMark
+     * @description Where an API is marked deprecated: the uploaded spec (`deprecated: true`) or a code annotation.
+     */
+    DeprecationMark: {
+      /** Annotation */
+      annotation?: string | null;
+      /** File */
+      file?: string | null;
+      /** Line */
+      line?: number | null;
+      /**
+       * Source
+       * @enum {string}
+       */
+      source: "spec" | "code";
     };
     /** DetectedVsClosed */
     DetectedVsClosed: {

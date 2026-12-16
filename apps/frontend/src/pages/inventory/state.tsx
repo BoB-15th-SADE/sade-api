@@ -112,6 +112,30 @@ export function StateDetail({ api }: { api: Pick<ApiListItem, 'state' | 'sources
   );
 }
 
+// Deprecated (12-16): where the mark was found, and whether the API is still called. Not a state: Shadow and
+// Zombie stay as they are. Still called means the callers have not moved to the replacement yet.
+const DEPRECATED_SOURCE: Record<'spec' | 'code', string> = { spec: 'Spec', code: 'Code' };
+
+export function deprecatedNote(a: Pick<ApiListItem, 'deprecated' | 'usage'>): { text: string; hint: string } {
+  const where = [...new Set(a.deprecated.map(mark => mark.source))].map(source => DEPRECATED_SOURCE[source]);
+  return a.usage.calls > 0
+    ? { text: 'Deprecated, still called', hint: where.join(', ') }
+    : { text: 'Deprecated', hint: where.join(', ') };
+}
+
+export function DeprecatedTag({ a }: { a: Pick<ApiListItem, 'deprecated' | 'usage'> }) {
+  const t = useInventoryT();
+  const note = deprecatedNote(a);
+  const called = a.usage.calls > 0;
+  return (
+    <span className={cn('mt-0.5 w-fit rounded-sm px-1.5 text-[12.5px]', called ? 'bg-amber-bg text-amber' : 'bg-muted text-muted-foreground')}
+      data-deprecated={called ? 'called' : 'idle'}
+      title={`${t('Marked deprecated in')}: ${note.hint.split(', ').map(w => t(w)).join(', ')}`}>
+      {t(note.text)}
+    </span>
+  );
+}
+
 export type Category = 'personal' | 'financial' | 'credential' | 'other';
 const CATEGORIES: { key: Category; label: string; icon: LucideIcon }[] = [
   { key: 'personal', label: 'Personal data', icon: UserRound },

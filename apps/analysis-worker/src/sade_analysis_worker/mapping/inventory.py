@@ -819,6 +819,16 @@ class InventoryBuilder:
             return "not_in_spec"
         return "unknown"
 
+    @staticmethod
+    def _deprecated(entry: Entry) -> list[Json]:
+        """Where the API is marked deprecated: the spec operation's `deprecated: true`, or a code annotation."""
+        marks = [{"source": "spec"}] if entry.spec and entry.spec.operation.get("deprecated") is True else []
+        for ref in entry.codes:
+            mark = (ref.api.get("code") or {}).get("deprecated")
+            if mark and {"source": "code", **mark} not in marks:
+                marks.append({"source": "code", **mark})
+        return marks
+
     def _auth_evidence(self, entry: Entry) -> Json | None:
         records = [(ref.api.get("code") or {}).get("auth_evidence") for ref in entry.codes]
         if not any(records):
@@ -1058,6 +1068,7 @@ class InventoryBuilder:
             "sade.sources": sources,
             "sade.status": self._status(entry, sources),
             "sade.external_target": entry.group in self.external_targets,
+            **({"sade.deprecated": marks} if (marks := self._deprecated(entry)) else {}),
             "sade.hosts": self.hosts.get(entry.group, []),
             **self.exposure.judge(
                 entry.group,

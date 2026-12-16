@@ -398,6 +398,7 @@ describe('panel facts', () => {
         sources: { code: true, spec: true, log: false },
         status: 'documented',
         external_target: false,
+        deprecated: [],
         gateway_probe: false,
         hosts: [],
         access: { auth: { spec: auth, code: auth, log: 'unknown' }, auth_summary: 'unknown', scope: null },

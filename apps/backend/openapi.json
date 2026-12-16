@@ -917,6 +917,13 @@
             "title": "Deployment Evidence",
             "type": "array"
           },
+          "deprecated": {
+            "items": {
+              "$ref": "#/components/schemas/DeprecationMark"
+            },
+            "title": "Deprecated",
+            "type": "array"
+          },
           "exposure": {
             "enum": [
               "public",
@@ -1146,6 +1153,7 @@
           "sources",
           "status",
           "external_target",
+          "deprecated",
           "hosts",
           "access",
           "auth_evidence",
@@ -1550,6 +1558,13 @@
             "title": "Base Urls",
             "type": "array"
           },
+          "deprecated": {
+            "items": {
+              "$ref": "#/components/schemas/DeprecationMark"
+            },
+            "title": "Deprecated",
+            "type": "array"
+          },
           "exposure": {
             "enum": [
               "public",
@@ -1715,6 +1730,7 @@
           "sources",
           "status",
           "external_target",
+          "deprecated",
           "hosts",
           "access",
           "auth_evidence",
@@ -4347,11 +4363,11 @@
             "anyOf": [
               {
                 "enum": [
-                  "path",
-                  "query",
+                  "body",
                   "header",
-                  "cookie",
-                  "body"
+                  "query",
+                  "path",
+                  "cookie"
                 ],
                 "type": "string"
               },
@@ -5521,6 +5537,57 @@
           "environment"
         ],
         "title": "DeploymentScope",
+        "type": "object"
+      },
+      "DeprecationMark": {
+        "description": "Where an API is marked deprecated: the uploaded spec (`deprecated: true`) or a code annotation.",
+        "properties": {
+          "annotation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annotation"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "source": {
+            "enum": [
+              "spec",
+              "code"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "DeprecationMark",
         "type": "object"
       },
       "DetectedVsClosed": {

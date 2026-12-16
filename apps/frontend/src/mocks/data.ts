@@ -128,6 +128,7 @@ interface Row {
   // Omitted: [] when the API has both code and a customer spec, otherwise null (not compared).
   mismatch?: ApiMismatch[] | null;
   code?: Partial<ApiCode>;
+  deprecated?: ApiDetail['deprecated'];
 }
 
 const ROWS: Row[] = [
@@ -162,6 +163,8 @@ const ROWS: Row[] = [
     service: 'order-service', method: 'DELETE', path: '/api/cart/items/{itemId}', summary: null,
     sources: 'csl', status: 'documented', auth: ['declared', 'declared'], state: 'analyzed',
     calls: 2210, lastSeen: ago(650), reason: 'ok', statusCounts: { '204': 2210 },
+    // Replaced by PATCH /api/cart but still called (12-16): the callers have not moved yet.
+    deprecated: [{ source: 'code', annotation: 'Deprecated', file: 'order-service/src/main/java/shop/order/CartController.java', line: 58 }],
   },
   {
     service: 'order-service', method: 'POST', path: '/api/orders', summary: 'Place an order',
@@ -225,6 +228,7 @@ const ROWS: Row[] = [
     service: 'order-service', method: 'POST', path: '/api/members/signup', summary: 'Sign up',
     sources: 'cs', status: 'documented', auth: ['not_declared', 'not_declared'],
     labels: ['EMAIL', 'PHONE', 'NAME'], state: 'analyzed', reason: 'not_called', deploymentState: 'zombie',
+    deprecated: [{ source: 'spec' }, { source: 'code', annotation: 'Operation', file: 'order-service/src/main/java/shop/order/MemberController.java', line: 41 }],
   },
   {
     service: 'order-service', method: 'GET', path: '/api/members/me',
@@ -403,6 +407,7 @@ function build(row: Row): ApiDetail {
     status: row.status,
     observation_reason: null,
     external_target: false,
+    deprecated: row.deprecated ?? [],
     gateway_probe: false,
     hosts: service.hosts,
     access: {
@@ -494,6 +499,7 @@ export function toListItem(d: ApiDetail): ApiListItem {
     sources: d.sources,
     status: d.status,
     external_target: d.external_target,
+    deprecated: d.deprecated,
     gateway_probe: d.gateway_probe,
     observation_reason: d.observation_reason,
     hosts: d.hosts,
