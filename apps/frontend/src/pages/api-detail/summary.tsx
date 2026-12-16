@@ -7,7 +7,7 @@ import type { AccessScope, AccessScopeEvidence, ApiDetail, AuthSummary, Exposure
 import { useSaveApiOwners, useStatus } from '../../api/hooks';
 import { Hint, Time, USAGE_EMPTY } from '../../components/values';
 import { accessScopeLook, DASH, EXPOSURE_TAG, lookClass, normalClass, okClass, sensitiveLook, SOURCE_CLASS, type Look } from '../inventory/display';
-import { groupLabels, STATE_LOOK, stateNote, useLabelCategories, type Category } from '../inventory/state';
+import { DeprecatedTag, groupLabels, STATE_LOOK, stateNote, useLabelCategories, type Category } from '../inventory/state';
 import { useInventoryT } from '../inventory/words';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -239,6 +239,15 @@ function StateCard({ api }: { api: ApiDetail }) {
       <Row name={<span className="text-muted-foreground">{t('Sources found')}</span>}>
         <span className="flex flex-wrap gap-1">{(['code', 'spec', 'log'] as const).map(s => <SourceTag key={s} source={s} on={!!api.sources[s]} />)}</span>
       </Row>
+      {api.deprecated.length > 0 && <Row name={<span className="text-muted-foreground">{t('Deprecated')}</span>}>
+        <div className="space-y-1" data-deprecated="">
+          <DeprecatedTag a={api} />
+          {api.deprecated.map(mark => <div key={`${mark.source}:${mark.file}:${mark.line}`}>
+            <SourceTag source={mark.source} on /> {mark.source === 'spec' ? 'deprecated: true'
+              : <span className="font-mono text-[12.5px]">@{mark.annotation} {mark.file}:{mark.line}</span>}
+          </div>)}
+        </div>
+      </Row>}
       {api.deployment_evidence?.map(scope => {
         const refs = [scope.deployment_ref, ...(scope.registration_refs ?? []), scope.code_input_ref,
           scope.official_spec_ref, scope.log_input_ref].filter(Boolean);

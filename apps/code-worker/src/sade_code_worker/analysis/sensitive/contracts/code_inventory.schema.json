@@ -1259,6 +1259,17 @@
                 "required": ["prefix", "file", "line"],
                 "additionalProperties": false
               },
+              "deprecated": {
+                "description": "The handler or its controller is marked deprecated in code: @Deprecated, or the OpenAPI @Operation(deprecated = true).",
+                "type": "object",
+                "properties": {
+                  "annotation": {"type": "string"},
+                  "file": {"type": "string"},
+                  "line": {"type": "integer"}
+                },
+                "required": ["annotation", "file", "line"],
+                "additionalProperties": false
+              },
               "path_profile": {
                 "description": "Set when no Spring profile was chosen or found and path uses a setting that a profile file sets to another value: path has the value Spring uses with no active profile (the base application file, or application-default). settings lists each such key with that value and the other profiles' values. Not runtime proof of which profile is deployed.",
                 "type": "object",

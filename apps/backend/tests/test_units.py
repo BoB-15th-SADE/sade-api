@@ -106,7 +106,7 @@ def test_detail_uses_api_names():
         "api_ref", "api_key", "service", "method", "path_template", "path_key", "summary", "sources", "status",
         "hosts", "access", "mismatch", "sensitive_labels", "sensitive_state", "fields", "code", "usage",
         "external", "exposure", "reachable", "gateway_bypass", "exposure_from", "base_urls", "external_paths", "sensitive_analysis",
-        "log_via", "external_target", "gateway_probe", "history", "priority", "owner_assignment",
+        "log_via", "external_target", "deprecated", "gateway_probe", "history", "priority", "owner_assignment",
         "observation_reason", "deployment_evidence",
         "auth_evidence", "response_evidence", "access_scope", "access_scope_evidence", "external_access_unconfirmed", "state",
     }

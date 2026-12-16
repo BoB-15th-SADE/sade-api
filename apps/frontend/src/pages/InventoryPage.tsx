@@ -49,7 +49,7 @@ import { ANALYSIS_STATES } from '../api/analysis';
 import { ANALYSIS_LOOK, CENTERED_TABLE, LEFT_CELL } from './inventory/display';
 import { ApiPanel } from './inventory/panel';
 import { FilterMenu, type FilterOption, type FilterSection } from './inventory/filters';
-import { SensitiveIcons, StateCell, useLabelCategories } from './inventory/state';
+import { DeprecatedTag, SensitiveIcons, StateCell, useLabelCategories } from './inventory/state';
 import { UnknownServiceNote } from './logs/stored';
 import { SameServiceCard } from './inventory/merge';
 import { DEFAULT_SORT, FILTER_KEYS, nextSort, readInventoryParams, sortOf, type InventoryFilters } from './inventory/params';
@@ -144,6 +144,8 @@ function Row({ a, runId, picked, onPick, showBaseUrl, categories }: { a: ApiList
                 {t('Probe at the gateway')}
               </span>
             )}
+            {/* Marked deprecated in the spec or the code (12-16). Still called: amber, the callers have not moved yet. */}
+            {a.deprecated.length > 0 && <DeprecatedTag a={a} />}
             {/* A host outside our services that they called (Flow's External edge); listed only when picked. */}
             {a.external_target && (
               <span className="mt-0.5 w-fit rounded-sm bg-muted px-1.5 text-[12.5px] text-muted-foreground"

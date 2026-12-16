@@ -653,7 +653,7 @@ class PriorityEvidence(PriorityModel):
     point: PriorityPoint | None
     request: PriorityRequest | None
     type_id: str | None
-    location: Literal["path", "query", "header", "cookie", "body"] | None
+    location: FieldPart | None
     code: PriorityCode
     credential_kind: Literal["password", "long_lived", "short_lived", "unknown", "not_credential"] | None
     value_present: bool | None
@@ -864,6 +864,14 @@ class ApiResponseEvidence(Model):
     conditions: list[str] = Field(default_factory=list)
 
 
+class DeprecationMark(Model):
+    """Where an API is marked deprecated: the uploaded spec (`deprecated: true`) or a code annotation."""
+    source: Literal["spec", "code"]
+    annotation: str | None = None  # Deprecated | Operation
+    file: str | None = None
+    line: int | None = None
+
+
 class ApiListItem(ResponseWithDefaults):
     priority: ApiPriority = Field(default_factory=read_priority, validation_alias="sade.priority")
     api_ref: str
@@ -876,6 +884,8 @@ class ApiListItem(ResponseWithDefaults):
     status: ApiStatus = Field(validation_alias="sade.status")
     # #154: an outside target seen only in callers' outbound logs (not a service). Rows written before read as false
     external_target: bool = Field(default=False, validation_alias="sade.external_target")
+    # 12-16: not part of the Shadow or Zombie state. Rows written before read as []
+    deprecated: list[DeprecationMark] = Field(default_factory=list, validation_alias="sade.deprecated")
     hosts: list[str] = Field(validation_alias="sade.hosts")
     access: Access = Field(validation_alias="sade.access")
     auth_evidence: ApiAuthEvidence | None = Field(default=None, validation_alias="sade.auth_evidence")

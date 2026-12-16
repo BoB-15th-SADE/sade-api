@@ -133,7 +133,7 @@ def test_list_shape_and_default_sort(client, runs, conn):
     assert set(item) == {
         "api_ref", "api_key", "service", "method", "path_template", "summary", "sources", "status", "hosts",
         "access", "sensitive_labels", "sensitive_state", "usage", "external", "exposure", "reachable",
-        "gateway_bypass", "base_urls", "sensitive_analysis", "external_target", "gateway_probe", "history", "priority",
+        "gateway_bypass", "base_urls", "sensitive_analysis", "external_target", "deprecated", "gateway_probe", "history", "priority",
         "access_scope", "access_scope_evidence", "external_access_unconfirmed", "auth_evidence", "state", "observation_reason",
     }
     assert item["external_target"] is False  # #154; rows written before read as false

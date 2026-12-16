@@ -181,6 +181,9 @@
         // 런타임 등록을 소스로 추정한 선언이며 실제 노출 증거가 아니다.
         "path_prefix": {"prefix": "<string>", "file": "<string>", "line": "<integer>"}
         // 선택: addPathPrefix가 붙인 접두어. path에는 이미 포함돼 있다.
+        "deprecated": {"annotation": "<string>", "file": "<string>", "line": "<integer>"}
+        // 선택 (12-16): 핸들러나 컨트롤러에 @Deprecated(Java, Kotlin) 또는 @Operation(deprecated = true)가 붙어 있다.
+        //   annotation은 찾은 어노테이션 이름이다. 메서드에 붙은 것을 클래스에 붙은 것보다 먼저 쓴다.
         "path_profile": {"profile": "default",
                          "settings": [{"key": "<string>", "value": "<string>", "file": "<string>", "line": "<integer>",
                                        "profiles": [{"profile": "<string>", "value": "<string>",
