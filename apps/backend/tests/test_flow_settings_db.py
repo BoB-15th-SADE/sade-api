@@ -238,7 +238,7 @@ def test_settings_get(client, settings_version):
     assert body["version"] == settings_version
     assert set(body) == {
         "version", "updated_at", "internal_networks", "partner_ips", "service_aliases", "gateway_rules",
-        "context_paths", "address_services", "deployment_scopes",
+        "context_paths", "address_services", "deployment_scopes", "zombie_min_observation_days",
     }
 
 
