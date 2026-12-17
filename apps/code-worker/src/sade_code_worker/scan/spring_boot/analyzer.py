@@ -1481,7 +1481,7 @@ def _implementations(target: JavaClass, owner: JavaClass, current: JavaMethod, r
     if receiver is not None:
         eligible = implementations if all(application is None or application.scans(candidate) is True
                                           for candidate in implementations) else []
-        chosen, evidence, requires_qualifier = spring_field_candidate(owner, current, receiver, eligible)
+        chosen, evidence, requires_qualifier = spring_field_candidate(owner, current, receiver, eligible, classes)
     if chosen is not None:
         uncertain = _bean_active_state(chosen, profiles, config, module) is not True
         if uncertain and not requires_qualifier and len(implementations) > 1:
