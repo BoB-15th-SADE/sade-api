@@ -1,0 +1,102 @@
+"""Java container identity must survive storage, lookup and later mutations."""
+import pytest
+
+from tests.code_worker.test_library_models import _java, _kinds
+
+
+def scan(body):
+    methods = """
+        static class Holder {
+            List<String> values;
+            List<String> items() { return values; }
+        }
+        static class Envelope {
+            final List<String> content;
+            Envelope(List<String> input) { this.content = input; }
+        }
+        @GetMapping("/test") String test(@RequestParam String email, @RequestParam String phone,
+                                        @RequestParam boolean flag) {
+            List<String> data = new ArrayList<>(List.of("x", email));
+            List<String> other = new ArrayList<>(List.of("x", phone));
+            """ + body + """
+            return "";
+        }
+    """
+    return _java(methods)["/test"]
+
+
+STORAGE = [
+    ("Holder h = new Holder(); h.values = data;", "h.values"),
+    ("Holder h = new Holder(); h.values = data;", "h.items()"),
+    ("Envelope env = new Envelope(data);", "env.content"),
+    ('Map<String,List<String>> m = new HashMap<>(); m.put("first", data);', 'm.get("first")'),
+    ("List<List<String>> rows = new ArrayList<>(); rows.add(data);", "rows.get(0)"),
+]
+
+
+@pytest.mark.parametrize("store, reference", STORAGE)
+@pytest.mark.parametrize("mutate", [False, True])
+def test_java_indirect_reference(store, reference, mutate):
+    operation = reference + ".remove(0);" if mutate else ""
+    result = scan(store + operation + "log.info(data.get(0)); log.info(other.get(0));")
+    assert _kinds(result) == ([("email", "log")] if mutate else []), result
+    assert result["status"] == "complete", result
+
+
+@pytest.mark.parametrize("store, reference", STORAGE)
+def test_java_read_after_source_mutation(store, reference):
+    result = scan(store + "data.remove(0); log.info(" + reference + ".get(0));")
+    assert _kinds(result) == [("email", "log")] and result["status"] == "complete", result
+
+
+@pytest.mark.parametrize("body", [
+    'Holder h = new Holder(); h.values = data; h.values = other; h.items().remove(0);',
+    'Map<String,List<String>> m = new HashMap<>(); m.put("a", data); m.put("a", other); m.get("a").remove(0);',
+    'Map<String,List<String>> m = new HashMap<>(); m.put("a", data); m.put("b", other); m.get("b").remove(0);',
+    'List<List<String>> rows = new ArrayList<>(); rows.add(data); rows.add(other); rows.get(1).remove(0);',
+    'List<List<String>> rows = new ArrayList<>(); rows.add(data); rows.set(0, other); rows.get(0).remove(0);',
+    'List<List<String>> rows = new ArrayList<>(); rows.add(data); rows.add(0, other); rows.get(0).remove(0);',
+    'Holder h = new Holder(); h.values = other; List<String> alias = h.items(); alias.remove(0);',
+])
+def test_only_the_referenced_list_changes(body):
+    result = scan(body + "log.info(data.get(0)); log.info(other.get(0));")
+    assert _kinds(result) == [("phone", "log")] and result["status"] == "complete", result
+
+
+def test_rebinding_the_original_name_does_not_redirect_a_reference():
+    result = scan("""
+        List<String> first = data;
+        Envelope env = new Envelope(data);
+        data = other;
+        env.content.remove(0);
+        log.info(data.get(0)); log.info(first.get(0));
+    """)
+    assert _kinds(result) == [("email", "log")] and result["status"] == "complete", result
+
+
+def test_conditional_target_cannot_strongly_replace_both_lists():
+    result = scan("""
+        Holder h = new Holder();
+        if (flag) { h.values = data; } else { h.values = other; }
+        h.values.remove(0);
+        log.info(data.get(0));
+        log.info(other.get(0));
+        log.info(data.get(1));
+        log.info(other.get(1));
+    """)
+    assert sorted(f["source"]["field"] for f in result["findings"]) == ["email", "email", "phone", "phone"], result
+
+
+def test_reference_join_and_reallocation():
+    from sade_code_worker.scan.spring_boot.local_heap import LocalHeap
+    h = LocalHeap()
+    for site, name in enumerate(("left", "right", "row"), 1):
+        h.allocate(name, site, "")
+    h.link(3, "field", "list", frozenset({1}))
+    branch = h.fork()
+    branch.link(3, "field", "list", frozenset({2}))
+    assert h.targets(3, "field", "list") == {1}
+    joined = LocalHeap.join([h, branch], lambda *args: ())
+    assert joined.targets(3, "field", "list") == {1, 2}
+    joined.allocate("left", 1, "")
+    assert joined.targets(3, "field", "list") == {None, 2}
