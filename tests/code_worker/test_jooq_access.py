@@ -316,3 +316,96 @@ def test_unrelated_local_builder_does_not_affect_scalar_filters():
         ctx.selectFrom(DSL.table("orders")).where(DSL.field("id", Long.class).eq(id)).fetch();
     '''))
     assert edge["database"]["statements"][0]["tables_complete"]
+
+
+@pytest.mark.parametrize("target", ["orders", "this.orders"])
+def test_instance_table_alias_follows_generated_declaration(target):
+    edge, = _edges(_scan(f"ctx.selectFrom({target}).fetch();", imports="import gen.tables.Orders;",
+                         members="Orders orders = Orders.ORDERS;", extra=_GENERATED))
+    assert edge["database"]["tables"] == [{"name": "purchase_orders", "schema": "shop_sales"}]
+    assert any(s["file"].endswith("/Orders.java") for s in edge["evidence"])
+
+
+@pytest.mark.parametrize("assignment", ["orders", "this.orders"])
+def test_mutable_instance_alias_with_another_assignment_is_not_stable(assignment):
+    edge, = _edges(_scan("ctx.selectFrom(orders).fetch();", imports="import gen.tables.Orders;",
+                         members=f"""Orders orders = Orders.ORDERS;
+                             void change(Orders next) {{ {assignment} = next; }}""", extra=_GENERATED))
+    assert edge["database"]["tables"] is None
+
+
+_POM = """<project><build><plugins><plugin>
+    <groupId>org.jooq</groupId><artifactId>jooq-codegen-maven</artifactId>
+    <configuration><generator><target><packageName>gen</packageName></target></generator></configuration>
+    </plugin></plugins></build></project>"""
+_GRADLE = """apply plugin: 'nu.studer.jooq'
+    jooq { main { generator {
+        strategy { name = 'org.jooq.util.DefaultGeneratorStrategy' }
+        target { packageName = 'gen' }
+    } } }"""
+
+
+@pytest.mark.parametrize("build", [{"app/pom.xml": _POM}, {"app/build.gradle": _GRADLE}])
+@pytest.mark.parametrize(("target", "imports"), [
+    ("Tables.ORDER_ITEMS", "import gen.Tables; import gen.tables.pojos.OrderItems;"),
+    ("OrderItems.ORDER_ITEMS", "import gen.tables.OrderItems; import gen.tables.records.OrderItemsRecord;"),
+    ("ORDER_ITEMS", "import static gen.tables.OrderItems.ORDER_ITEMS; import gen.tables.records.OrderItemsRecord;"),
+])
+def test_absent_codegen_uses_matching_generated_type_and_column_reference(target, imports, build):
+    artifacts = _scan(f"ctx.selectFrom({target}).fetch();", imports=imports, extra=build, members=f"""
+        void insert() {{ ctx.insertInto({target}, {target}.ID).values(1).execute(); }}
+    """)
+    edges = _edges(artifacts)
+    assert {edge["database"]["operation"] for edge in edges} == {"read", "write"}
+    for edge in edges:
+        path, content = next(iter(build.items()))
+        line = next(i for i, text in enumerate(content.splitlines(), 1) if "packageName" in text)
+        assert {"file": path, "line": line} in edge["evidence"]
+        assert any(ref.get("handler") == "inferred from jOOQ code generation" for ref in edge["evidence"])
+        assert edge["database"]["tables"] == [{"name": "order_items"}]
+        assert edge["database"]["statements"][0]["tables_complete"]
+
+
+@pytest.mark.parametrize(("imports", "members"), [
+    ("import gen.Tables;", "void other() { use(Tables.ORDERS.ID); }"),
+    ("import gen.Tables; import other.tables.pojos.Orders;", "void other() { use(Tables.ORDERS.ID); }"),
+    ("import gen.Tables; import gen.tables.records.OrdersRecord;", "void other() { use(Tables.OTHER.ID); }"),
+    ("import gen.Tables; import gen.tables.pojos.Orders;", "String comment = \"Tables.ORDERS.ID\";"),
+    ("import gen.Tables; import gen.tables.pojos.Orders;", "Object Tables; void other() { use(Tables.ORDERS.ID); }"),
+    ("import gen.Tables; import gen.tables.pojos.Orders;", "void other(Object Tables) { use(Tables.ORDERS.ID); }"),
+])
+def test_incomplete_or_shadowed_codegen_evidence_stays_unknown(imports, members):
+    edge, = _edges(_scan("ctx.selectFrom(Tables.ORDERS).fetch();", imports=imports, members=members,
+                         extra={"app/pom.xml": _POM}))
+    assert edge["database"]["tables"] is None
+
+
+def test_codegen_convention_does_not_override_unresolved_declaration():
+    extra = {"app/pom.xml": _POM, "app/src/main/java/gen/Tables.java": """package gen;
+        public class Tables {
+            public static final Table<?> ORDERS = lookup();
+        }"""}
+    edge, = _edges(_scan("ctx.selectFrom(Tables.ORDERS).where(Tables.ORDERS.ID.eq(1)).fetch();",
+                         imports="import gen.Tables; import gen.tables.records.OrdersRecord;", extra=extra))
+    assert edge["database"]["tables"] is None
+
+
+def test_local_shadow_of_imported_holder_is_not_generated_table():
+    edge, = _edges(_scan("""
+        var Tables = choose(input);
+        ctx.selectFrom(Tables.ORDERS).where(Tables.ORDERS.ID.eq(1)).fetch();
+    """, imports="import gen.Tables; import gen.tables.pojos.Orders;", extra={"app/pom.xml": _POM}))
+    assert edge["database"]["tables"] is None
+
+
+@pytest.mark.parametrize("build", [
+    {}, {"other/pom.xml": _POM}, {"app/pom.xml": _POM.replace(">gen<", ">other<")},
+    {"app/pom.xml": _POM.replace("<target>", "<strategy><name>x.Custom</name></strategy><target>")},
+    {"app/build.gradle": _GRADLE.replace("org.jooq.util.DefaultGeneratorStrategy", "x.Custom")},
+    {"app/pom.xml": _POM.replace("<generator>", "<generator><name>x.Custom</name>")},
+    {"app/build.gradle": _GRADLE.replace("generator {", "generator { name = 'x.Custom'")},
+])
+def test_missing_or_custom_codegen_cannot_prove_physical_name(build):
+    edge, = _edges(_scan("ctx.selectFrom(Tables.ORDERS).where(Tables.ORDERS.ID.eq(1)).fetch();",
+                         imports="import gen.Tables; import gen.tables.pojos.Orders;", extra=build))
+    assert edge["database"]["tables"] is None

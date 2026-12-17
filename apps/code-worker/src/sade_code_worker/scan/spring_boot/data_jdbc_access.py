@@ -1,9 +1,10 @@
 """Evidence that distinguishes imperative Spring Data JDBC from other repositories."""
 
 import re
+from collections.abc import Callable
 from pathlib import PurePosixPath
 
-from sade_code_worker.scan.spring_boot.java_mapping import JavaClass, _PRIMITIVES, _resolve_class
+from sade_code_worker.scan.spring_boot.java_mapping import JavaClass, JavaMethod, _PRIMITIVES, _children, _resolve_class, _text
 from sade_code_worker.scan.spring_boot.jdbc_access import _matches_import
 
 
@@ -30,6 +31,54 @@ def relational_table(entity: JavaClass | None) -> str | None:
         for name, raw, _ in entity.annotations:
             if name == "Table" and (_matches_import(entity, name, _RELATIONAL) or raw.startswith("@" + _RELATIONAL)):
                 return raw
+    return None
+
+
+def default_relational_name(entity: JavaClass) -> str | None:
+    """Spring Data's default naming convention, only for a missing or empty mapping."""
+    for name, raw, _ in entity.annotations:
+        if name == "Table" and (not relational_table(entity) or not re.fullmatch(r"@[^()]+(?:\(\s*\))?", raw)):
+            return None
+    return relational_type_name(entity)
+
+
+def relational_type_name(entity: JavaClass) -> str | None:
+    if not re.fullmatch(r"[A-Z][a-zA-Z0-9]*", entity.name):
+        return None
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", entity.name).lower()
+
+
+def custom_naming_modules(classes: dict) -> set[str]:
+    return {clazz.module for clazz in classes.values()
+            if "NamingStrategy" in clazz.extends or any(
+                method.returns.endswith("NamingStrategy") for group in clazz.methods.values() for method in group)}
+
+
+def inherited_jdbc_query(repo: JavaClass, classes: dict, select: Callable[[JavaClass], list[JavaMethod]]
+                         ) -> tuple[JavaClass, JavaMethod | None] | None:
+    """Find fragment declarations without splitting the type arguments of generic parents.
+    Stop each path at a matching declaration. Ambiguous queries suppress aggregate inference.
+    """
+    pending = [repo]
+    seen = set()
+    matches = []
+    while pending:
+        current = pending.pop()
+        if id(current) in seen or current.node is None or current.kind != "interface_declaration":
+            continue
+        seen.add(id(current))
+        if current is not repo and (methods := select(current)):
+            matches.extend((current, method) for method in methods)
+            continue
+        for clause in _children(current.node, "extends_interfaces"):
+            for bases in _children(clause, "type_list"):
+                for base in bases.named_children:
+                    parent = _resolve_class(classes, current, _text(base, current.source))
+                    if parent:
+                        pending.append(parent)
+    for declaring, method in matches:
+        if any(name == "Query" and jdbc_query(declaring, raw) for name, raw, _ in method.annotations):
+            return declaring, method if len(matches) == 1 else None
     return None
 
 

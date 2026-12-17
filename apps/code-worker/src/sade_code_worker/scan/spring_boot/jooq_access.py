@@ -2,9 +2,11 @@
 
 import re
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 
 from tree_sitter import Node
 
+from sade_code_worker.scan.spring_boot.application_context import _pom_text, _project_poms, _without_gradle_comments
 from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, JavaSymbols, _children, _receiver_binding, _receiver_type, _resolve_class, _text, _walk,
 )
@@ -107,25 +109,93 @@ def _schema_reference(clazz: JavaClass) -> Node | None:
     return value
 
 
+_Codegen = dict[str, tuple[str, dict]]
+
+
+def jooq_codegen_targets(files: dict[str, str]) -> _Codegen:
+    """Only default naming with a literal, module-local generation target is usable."""
+    targets = {}
+    for path, text in files.items():
+        file = PurePosixPath(path)
+        module = str(file.parent)
+        if file.name == "pom.xml" and "jooq-codegen-maven" in text:
+            project = _project_poms({path: text}).get(module)
+            if project is None:
+                continue
+            generators = [gen for plugin in project.findall("build/plugins/plugin")
+                          if _pom_text(plugin, "groupId") == "org.jooq"
+                          and _pom_text(plugin, "artifactId") == "jooq-codegen-maven"
+                          for gen in plugin.findall(".//generator")]
+            if len(generators) != 1 or any(generators[0].find(key) is not None for key in ("strategy", "name")):
+                continue
+            package = _pom_text(generators[0].find("target"), "packageName")
+        elif file.name in {"build.gradle", "build.gradle.kts"} and "jooq" in text:
+            text = _without_gradle_comments(text)
+            if not re.search(r"\bjooq\s*\{", text) or not re.search(r"\bgenerator\s*\{", text):
+                continue
+            default_strategy = (r"""\bstrategy\s*\{\s*name\s*=\s*["']org\.jooq\.(?:util|codegen)\."""
+                                r"""DefaultGeneratorStrategy["']\s*\}""")
+            if re.search(r"\b(?:strategy|matchers)\b", re.sub(default_strategy, "", text)):
+                continue
+            generator = re.search(r"""\bgenerator\s*\{[^{}]*?\bname\s*=\s*["']([^"']+)["']""", text)
+            if generator and generator[1] not in {"org.jooq.util.DefaultGenerator", "org.jooq.codegen.JavaGenerator"}:
+                continue
+            packages = re.findall(r"""\btarget\s*\{[^{}]*?\bpackageName\s*=\s*["']([\w.]+)["']""", text)
+            if len(packages) != 1:
+                continue
+            package = packages[0]
+        else:
+            continue
+        if package and (match := re.search(r"""\bpackageName\s*(?:>|=\s*["'])\s*""" + re.escape(package), text)):
+            targets[module] = (package, {"file": path, "line": text.count("\n", 0, match.start()) + 1})
+    return targets
+
+
+def _shadowed(node: Node, owner: JavaClass, method: JavaMethod) -> bool:
+    base = node.child_by_field_name("object") or node
+    return bool(_receiver_type(owner, method, base, owner.source) or _local_value(base, owner, method))
+
+
+def _stable_field(owner: JavaClass, name: str) -> bool:
+    """A repository may cache a generated table in a field instead of a local alias."""
+    modifiers = owner.field_modifiers.get(name, set())
+    if "final" in modifiers:
+        return True
+    if modifiers & {"public", "protected", "static"} or not owner.node or owner.field_annotations.get(name):
+        return False
+    for part in _walk(owner.node):
+        if part.type == "assignment_expression":
+            left = part.child_by_field_name("left")
+            if _text(left, owner.source).rsplit(".", 1)[-1] == name:
+                return False
+    return True
+
+
 @dataclass
 class _Tables:
     classes: dict[tuple[str, str], JavaClass]
     constants: JavaSymbols
+    codegen: _Codegen
     sources: list[dict] = field(default_factory=list)
 
     def _field(self, node: Node, owner: JavaClass) -> tuple[Node, JavaClass] | None:
         prefix, _, name = _text(node, owner.source).rpartition(".")
-        if prefix:
-            candidates = [owner.imports.get(prefix, prefix)]
-        elif name in owner.fields:
+        own_field = prefix in {"", "this"} and name in owner.fields
+        if own_field:
+            if not _stable_field(owner, name):
+                return None
             candidates = [owner.qualified_name]
+        elif prefix:
+            candidates = [owner.imports.get(prefix, prefix)]
         else:
             imports = owner.static_imports.get(name) or owner.static_imports.get("*", [])
             candidates = [item.rsplit(".", 1)[0] for item in imports]
         matches = []
         for candidate in candidates:
-            clazz = _resolve_class(self.classes, owner, candidate)
-            if not clazz or not clazz.node or not {"static", "final"} <= clazz.field_modifiers.get(name, set()):
+            clazz = owner if own_field else _resolve_class(self.classes, owner, candidate)
+            if not clazz or not clazz.node:
+                continue
+            if not own_field and not {"static", "final"} <= clazz.field_modifiers.get(name, set()):
                 continue
             body = clazz.node.child_by_field_name("body")
             for decl in _children(body, "field_declaration") if body else []:
@@ -133,6 +203,52 @@ class _Tables:
                     if _name(var, clazz) == name and (value := var.child_by_field_name("value")):
                         matches.append((value, clazz))
         return matches[0] if len(matches) == 1 else None
+
+    def _missing_codegen(self, node: Node, owner: JavaClass, method: JavaMethod) -> dict | None:
+        """For build-only jOOQ sources require a matching record/POJO and a table column."""
+        reference = _text(node, owner.source)
+        prefix, _, name = reference.rpartition(".")
+        if owner.module not in self.codegen or not re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*", name):
+            return None
+        if _shadowed(node, owner, method):
+            return None
+        if prefix:
+            holder = owner.imports.get(prefix)
+        else:
+            imports = owner.static_imports.get(name, [])
+            if len(imports) != 1 or name in owner.fields:
+                return None
+            holder = imports[0].rsplit(".", 1)[0]
+        if not holder or _resolve_class(self.classes, owner, holder):
+            return None
+        model = "".join(word.capitalize() for word in name.split("_"))
+        if holder.endswith(".Tables"):
+            package = holder.removesuffix(".Tables") + ".tables"
+            if _resolve_class(self.classes, owner, f"{package}.{model}"):
+                return None  # A partial snapshot cannot prove the forwarding field.
+        elif holder.endswith(f".tables.{model}"):
+            package = holder.rsplit(".", 1)[0]
+        else:
+            return None
+        target, source = self.codegen[owner.module]
+        # Multi-schema generation inserts a schema package before ".tables".
+        if not package.startswith(target + ".") or package.count(".") - target.count(".") not in {1, 2}:
+            return None
+        companions = {f"{package}.records.{model}Record", f"{package}.pojos.{model}"}
+        if companions.isdisjoint(owner.imports.values()):
+            return None
+        for candidate in (m for overloads in owner.methods.values() for m in overloads):
+            for part in _walk(candidate.node):
+                if part.type != "field_access":
+                    continue
+                table = part.child_by_field_name("object")
+                column = _text(part.child_by_field_name("field"), owner.source)
+                if (_text(table, owner.source) == reference and re.fullmatch(r"[A-Z][A-Z0-9_]*", column)
+                        and not _shadowed(table, owner, candidate)):
+                    self.sources.extend([source, owner.source_ref(
+                        part.start_point.row + 1, "inferred from jOOQ code generation")])
+                    return {"name": name.lower()}
+        return None
 
     def _constructor(self, node: Node, owner: JavaClass, base: str) -> tuple[JavaClass, list[Node]] | None:
         if node.type != "object_creation_expression" or _values(node.child_by_field_name("arguments")):
@@ -189,7 +305,7 @@ class _Tables:
                         return None
                 ref = self._field(node, owner)
                 if not ref:
-                    return None
+                    return self._missing_codegen(node, owner, method) if method else None
                 node, owner = ref
                 method = None
                 self.sources.append(owner.source_ref(node.start_point.row + 1))
@@ -259,7 +375,7 @@ def _statement(chain: list[Node], command: str, owner: JavaClass, method: JavaMe
 
 
 def jooq_call(call: Node, owner: JavaClass, method: JavaMethod, constants: JavaSymbols,
-              classes: dict[tuple[str, str], JavaClass]) -> JdbcCallFact | None:
+              classes: dict[tuple[str, str], JavaClass], codegen: _Codegen) -> JdbcCallFact | None:
     terminal = _name(call, owner)
     if terminal not in _TERMINALS:
         return None
@@ -279,7 +395,7 @@ def jooq_call(call: Node, owner: JavaClass, method: JavaMethod, constants: JavaS
     command = _COMMANDS.get(_name(chain[0], owner))
     if not command:
         return None
-    tables = _Tables(classes, constants)
+    tables = _Tables(classes, constants, codegen)
     statements = [_statement(chain, command, owner, method, tables)]
     line = call.child_by_field_name("name").start_point.row + 1
     return JdbcCallFact(operation_for(command), physical_tables(statements), None,

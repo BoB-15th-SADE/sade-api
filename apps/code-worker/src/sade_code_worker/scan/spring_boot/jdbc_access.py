@@ -361,9 +361,9 @@ def _sql_choices(value: Node) -> Iterator[Node]:
             yield node
 
 
-def _client_statement(calls: list[Node], complete: bool, owner: JavaClass, method: JavaMethod,
+def _spring_statement(calls: list[Node], complete: bool, owner: JavaClass, method: JavaMethod,
                       constants: JavaSymbols) -> tuple[str | None, str | None]:
-    """Keep the SQL or command shared by every reachable client statement."""
+    """Keep the SQL or command shared by every reachable Spring JDBC statement."""
     variants = set()
     for site in calls:
         args = _values(site.child_by_field_name("arguments"))
@@ -411,11 +411,10 @@ def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
     if calls:
         template_type, technology = _CLIENT, "jdbc_client"
         receiver = calls[0].child_by_field_name("object")
-        sql, command = _client_statement(calls, complete, owner, method, constants)
+        sql, command = _spring_statement(calls, complete, owner, method, constants)
     elif name in _EXECUTIONS and (template_type := _template_type(receiver, owner, method)):
         technology = "jdbc_template"
-        sql = _sql_expression(call, owner, constants, method)
-        command = _sql_command(call, owner, method, constants) if sql is None else None
+        sql, command = _spring_statement([call], True, owner, method, constants)
     else:
         return None
     operation, tables, query = _sql_details(sql)

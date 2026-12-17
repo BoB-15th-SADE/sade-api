@@ -15,8 +15,9 @@ from sade_code_worker.scan.spring_boot.code_declarations import _annotations, _a
 from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, JavaSymbols, _children, _receiver_binding, _receiver_type, _resolve_class, _text, _walk,
 )
+from sade_code_worker.scan.spring_boot.data_jdbc_access import custom_naming_modules, relational_type_name
 from sade_code_worker.scan.spring_boot.jdbc_access import (
-    JdbcCallFact, _client_statement, _local_values, _matches_import, _sql_details, _sql_expression,
+    JdbcCallFact, _spring_statement, _local_values, _matches_import, _sql_details, _sql_expression,
 )
 from sade_code_worker.scan.spring_boot.mongo_access import document_collection
 from sade_code_worker.scan.spring_boot.spring_config import (
@@ -293,7 +294,7 @@ def _client_call(call: Node, owner: JavaClass, method: JavaMethod,
     if not client or not publisher_used(call, owner):
         return None
     calls, complete, address, source = client
-    sql, command = _client_statement(calls, complete, owner, method, constants)
+    sql, command = _spring_statement(calls, complete, owner, method, constants)
     operation, tables, query = _sql_details(sql)
     if query and not query["statement"]:
         query = None
@@ -329,18 +330,6 @@ def _annotation(owner: JavaClass, declaration: Node, name: str) -> Node | None:
     return None
 
 
-def default_relational_name(entity: JavaClass) -> str | None:
-    if not re.fullmatch(r"[A-Z][a-zA-Z0-9]*", entity.name):
-        return None
-    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", entity.name).lower()
-
-
-def custom_naming_modules(classes: dict) -> set[str]:
-    return {clazz.module for clazz in classes.values()
-            if "NamingStrategy" in clazz.extends or any(
-                method.returns.endswith("NamingStrategy") for group in clazz.methods.values() for method in group)}
-
-
 def _has_spring_id(entity: JavaClass) -> bool:
     for entries in entity.field_annotations.values():
         for name, raw, _ in entries:
@@ -363,7 +352,7 @@ def _table(entity: JavaClass, annotation: Node | None, constants: JavaSymbols, *
                 return None
             if not _has_spring_id(entity):
                 return None
-        table = default_relational_name(entity)
+        table = relational_type_name(entity)
     else:
         return None
     if not table or "#{" in table or "${" in table:

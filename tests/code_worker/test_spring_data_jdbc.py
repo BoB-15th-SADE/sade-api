@@ -194,3 +194,88 @@ def test_embedded_transient_read_only_and_id_references_are_not_child_tables():
     ''', "repo.save(new Order())")
     assert access["tables"] == [{"name": "orders"}]
     assert access["statements"][0]["tables_complete"]
+
+
+@pytest.mark.parametrize(("call", "operation", "tables"), [
+    ("repo.findLinesById(1L)", "read", {"accounts", "lines"}),
+    ("repo.deleteLinesById(1L)", "write", {"lines"}),
+])
+def test_inherited_query_uses_declaring_interface_imports_instead_of_aggregate(call, operation, tables):
+    access = _access('''
+        import fragments.Parent;
+        import org.springframework.data.relational.core.mapping.Table;
+        @Table("orders") class Order { Line line; }
+        @Table("lines") class Line {}
+        interface OrderRepo extends CrudRepository<Order, Long>, Parent {}
+    ''', call, {"app/src/main/java/fragments/Parent.java": '''
+        package fragments;
+        import org.springframework.data.jdbc.repository.query.Query;
+        interface Queries {
+            @Query("select l.* from accounts a join lines l on a.id=l.id where a.id=:id")
+            List<Line> findLinesById(Long id);
+            @Query("delete from lines where id=:id")
+            int deleteLinesById(Long id);
+        }
+        public interface Parent extends Queries {}
+    '''})
+    assert access["technology"] == "spring_data_jdbc"
+    assert access["operation"] == operation
+    assert {table["name"] for table in access["tables"]} == tables
+    assert access["query"]["language"] == "sql"
+
+
+def test_local_query_precedes_superinterface():
+    access = _access('''
+        import org.springframework.data.jdbc.repository.query.Query;
+        class Order {}
+        interface Parent { @Query("delete from incorrect") int removeAll(); }
+        interface OrderRepo extends CrudRepository<Order, Long>, Parent {
+            @Query("delete from current_rows") int removeAll();
+        }
+    ''', "repo.removeAll()")
+    assert access["tables"] == [{"name": "current_rows"}]
+
+
+def test_unresolved_inherited_query_does_not_claim_root_table():
+    access = _access('''
+        import org.springframework.data.jdbc.repository.query.Query;
+        import org.springframework.data.relational.core.mapping.Table;
+        @Table("orders") class Order {}
+        interface Parent { @Query(SQL) int deleteLinesById(Long id); }
+        interface OrderRepo extends CrudRepository<Order, Long>, Parent {}
+    ''', "repo.deleteLinesById(1L)")
+    assert access["tables"] is None
+    assert access["operation"] is None
+
+
+@pytest.mark.parametrize("annotation", ["", "@Table", "@Table()"])
+def test_default_data_jdbc_table_for_repository_root(annotation):
+    access = _access(f'''
+        import org.springframework.data.relational.core.mapping.Table;
+        {annotation} class OrderLine {{}}
+        interface OrderRepo extends CrudRepository<OrderLine, Long> {{}}
+    ''', build={"app/build.gradle": "implementation 'org.springframework.data:spring-data-jdbc'"})
+    assert access["tables"] == [{"name": "order_line"}]
+
+
+def test_default_table_disabled_by_custom_naming_strategy():
+    access = _access('''
+        import org.springframework.data.relational.core.mapping.NamingStrategy;
+        class CustomNames implements NamingStrategy {}
+        class OrderLine {}
+        interface OrderRepo extends CrudRepository<OrderLine, Long> {}
+    ''', build={"app/build.gradle": "implementation 'org.springframework.data:spring-data-jdbc'"})
+    assert access["tables"] is None
+
+
+def test_competing_parent_queries_do_not_pick_a_table_or_operation():
+    access = _access('''
+        import org.springframework.data.jdbc.repository.query.Query;
+        import org.springframework.data.relational.core.mapping.Table;
+        @Table("orders") class Order {}
+        interface First { @Query("delete from a") int deleteItems(); }
+        interface Second { @Query("delete from b") int deleteItems(); }
+        interface OrderRepo extends CrudRepository<Order, Long>, First, Second {}
+    ''', "repo.deleteItems()")
+    assert access["tables"] is None
+    assert access["operation"] is None
