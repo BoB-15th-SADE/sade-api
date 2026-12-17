@@ -34,6 +34,7 @@ from sade_code_worker.scan.spring_boot.data_jdbc_access import (
     aggregate_members, custom_naming_modules, data_stores, default_relational_name, inherited_jdbc_query,
     is_data_jdbc, jdbc_query, relational_table,
 )
+from sade_code_worker.scan.spring_boot.mongo_access import mongo_call
 from sade_code_worker.scan.spring_boot.jdbc_access import (
     JdbcCallFact, _datasource_name, _sql_details, placeholder_bindings, raw_jdbc_call, spring_jdbc_call,
 )
@@ -380,7 +381,8 @@ def _server_for_module(module: str, service_name: str, config: ConfigIndex,
 def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
               application_modules: set[str] | None = None,
               datasource_name: str | None = None,
-              pctx: ProfileContext | None = None, embedded_h2: bool = False) -> tuple[list[dict], list[dict], bool]:
+              pctx: ProfileContext | None = None, *, embedded_h2: bool = False,
+              mongo_only: bool = False) -> tuple[list[dict], list[dict], bool]:
     service = _compose_for_module(module, compose)
     env = service.environment if service else None
     if pctx is None:
@@ -391,6 +393,8 @@ def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
     source_modules = sorted(application_modules or {module})
     all_facts = [fact for source_module in source_modules for fact in config.facts
                  if fact.module == source_module]
+    if mongo_only:
+        return _mongodb_database(module, all_facts, service, pctx)
     dynamic = {}
     for fact in all_facts:
         match = re.fullmatch(r"spring\.datasource\.dynamic\.datasource\.([^.]+)\.url", fact.key)
@@ -517,31 +521,51 @@ def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
                 evidence.append({"file": str(PurePosixPath(module) / "pom.xml"), "line": 1})
                 return [{"kind": "database", "system": "h2", "name": next(iter(names)),
                          "host": None, "port": None, "evidence": evidence}], evidence, True
-        return _mongodb_database(module, all_facts, service, profiles, profile_unknown, profile_sources, env)
+        return _mongodb_database(module, all_facts, service, pctx)
     ordered = sorted(candidates.values(), key=lambda node: (
         node["system"] or "", node["host"] or "", node["port"] or 0, node["name"] or ""))
     return ordered, sources, all_known and len(ordered) == 1
 
 
 def _mongodb_database(module: str, all_facts: list[ConfigFact], service: ComposeService | None,
-                      profiles: set[str], profile_unknown: bool, profile_sources: list[dict],
-                      env: dict[str, str | None] | None) -> tuple[list[dict], list[dict], bool]:
-    facts = [fact for fact in all_facts if fact.key == "spring.data.mongodb.uri"]
-    direct_override = bool(service and service.environment.get("SPRING_DATA_MONGODB_URI"))
-    if direct_override and service:
-        source = service.env_sources.get("SPRING_DATA_MONGODB_URI", (service.file, service.line))
-        facts = [ConfigFact(module, "spring.data.mongodb.uri", service.environment["SPRING_DATA_MONGODB_URI"],
-                            source[0], source[1], None)]
-    if not facts:
-        return [], [], True
-    sources = [*profile_sources, *({"file": fact.file, "line": fact.line} for fact in facts)]
-    if profile_unknown and not direct_override:
-        return [], sources, False
-    applicable = [fact for fact in facts if profile_matches(fact.profile, profiles)]
-    conditional = [fact for fact in applicable if fact.profile is not None]
-    if conditional:
-        applicable = conditional
+                      pctx: ProfileContext) -> tuple[list[dict], list[dict], bool]:
+    env = service.environment if service else None
+
+    def settings(field: str) -> list[ConfigFact]:
+        key = "spring.data.mongodb." + field
+        override = key.upper().replace(".", "_")
+        if service and override in service.environment:
+            file, line = service.env_sources.get(override, (service.file, service.line))
+            return [ConfigFact(module, key, service.environment[override], file, line, None)]
+        return pctx.winners([fact for fact in all_facts if fact.key == key])
+
+    applicable = settings("uri")
     if not applicable:
+        values = {}
+        sources = []
+        for field in ("host", "port", "database"):
+            facts = settings(field)
+            if not facts:
+                continue
+            sources.extend({"file": fact.file, "line": fact.line} for fact in facts)
+            value, known = pctx.select(facts, env)
+            if pctx.unknown or not known or not value or any(fact.value is None for fact in facts):
+                return [], sources, False
+            values[field] = value
+        if not values:
+            return [], [], True
+        sources.extend(pctx.sources)
+        host, raw_port = values.get("host"), values.get("port")
+        if not host or not re.fullmatch(r"[A-Za-z0-9._-]+", host):
+            return [], sources, False
+        if raw_port and (not re.fullmatch(r"[0-9]{1,5}", raw_port) or not 1 <= int(raw_port) <= 65535):
+            return [], sources, False
+        return [{"kind": "database", "system": "mongodb", "name": values.get("database"),
+                 "host": host, "port": int(raw_port) if raw_port else None, "evidence": sources}], sources, True
+
+    profile_sources = pctx.sources
+    sources = [*profile_sources, *({"file": fact.file, "line": fact.line} for fact in applicable)]
+    if pctx.unknown and not (env and env.get("SPRING_DATA_MONGODB_URI")):
         return [], sources, False
     nodes: dict[tuple, dict] = {}
     complete = True
@@ -592,17 +616,28 @@ def _database_node_id(module: str, node: dict, nodes: dict[str, dict]) -> str:
     return db_id
 
 
+def _mongo_targets(module: str, config: ConfigIndex, compose: ComposeIndex, reachable: set[str],
+                   nodes: dict[str, dict], profiles: ProfileContext | None):
+    configured, evidence, resolved = _database(
+        module, config, compose, reachable, pctx=profiles, mongo_only=True)
+    return _register_targets(module, nodes, configured), evidence, resolved
+
+
 def _named_jdbc_targets(module: str, datasource_name: str, config: ConfigIndex,
                         compose: ComposeIndex, reachable: set[str],
                         nodes: dict[str, dict]) -> tuple[list[tuple[str, list[dict]]], list[dict], bool]:
     configured, evidence, resolved = _database(
         module, config, compose, reachable, datasource_name)
+    return _register_targets(module, nodes, configured), evidence, resolved
+
+
+def _register_targets(module: str, nodes: dict[str, dict], configured: list[dict]) -> list[tuple[str, list[dict]]]:
     targets = []
     for node in configured:
         db_id = _database_node_id(module, node, nodes)
         nodes.setdefault(db_id, node)
         targets.append((db_id, node["evidence"]))
-    return targets, evidence, resolved
+    return targets
 
 
 def _repository_entity(clazz: JavaClass) -> str | None:
@@ -1295,6 +1330,8 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
     if fact.query:
         detail["query"] = fact.query
     targets = db_targets
+    if fact.technology != "mongodb" and any(nodes[key].get("system") == "mongodb" for key, _ in targets):
+        targets, db_evidence = [], []
     resolved = db_resolved
     if fact.driver_manager:
         direct_node = _direct_jdbc_database(fact.address) if fact.address else None
@@ -1314,6 +1351,7 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
             targets = [(db_id, direct_evidence)]
     for db_id, target_evidence in (targets or [(None, db_evidence if not fact.driver_manager else [])]):
         evidence = [fact.evidence]
+        evidence.extend(source for source in fact.table_sources or [] if source not in evidence)
         if fact.connection_evidence and fact.connection_evidence not in evidence:
             evidence.append(fact.connection_evidence)
         evidence.extend(source for source in target_evidence if source not in evidence)
@@ -2362,14 +2400,18 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                           nodes, edges, config, compose, profile_cache.get(module))
                         continue
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
-                            or raw_jdbc_call(call, owner, current, constants))
+                            or raw_jdbc_call(call, owner, current, constants)
+                            or mongo_call(call, owner, current, constants, classes))
                     if jdbc and (bound := placeholder_bindings(call, owner, current, constants, jdbc)):
                         db_bindings.setdefault((owner.file, call.start_byte), bound)
                     if jdbc:
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
                         covered_sites.add((owner.file, call.start_byte))
                         targets, evidence, resolved = db_targets, db_evidence, db_resolved
-                        if jdbc.datasource_name is not None and not jdbc.driver_manager:
+                        if jdbc.technology == "mongodb":
+                            targets, evidence, resolved = _mongo_targets(
+                                module, config, compose, gradle_reachable.get(module, {module}), nodes, pctx)
+                        elif jdbc.datasource_name is not None and not jdbc.driver_manager:
                             targets, evidence, resolved = _named_jdbc_targets(
                                 module, jdbc.datasource_name, config, compose,
                                 gradle_reachable.get(module, {module}), nodes)
@@ -2514,9 +2556,15 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         if query:
                             database_detail["query"] = query
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
-                        for db_id, target_evidence in (db_targets or [(None, db_evidence)]):
+                        targets, evidence, resolved = db_targets, db_evidence, db_resolved
+                        if technology == "mongodb":
+                            targets, evidence, resolved = _mongo_targets(
+                                module, config, compose, gradle_reachable.get(module, {module}), nodes, pctx)
+                        elif technology and any(nodes[key].get("system") == "mongodb" for key, _ in targets):
+                            targets, evidence = [], []
+                        for db_id, target_evidence in (targets or [(None, evidence)]):
                             edge = {"from": service_id, "to": db_id, "kind": "database_access",
-                                    "resolution": ("resolved" if db_resolved else "candidate") if db_id else "unresolved",
+                                    "resolution": ("resolved" if resolved else "candidate") if db_id else "unresolved",
                                     "evidence": [call_ref, *table_sources, *([query_source] if query_source else []), *target_evidence],
                                     "via": next_via, "database": database_detail}
                             if db_id:
@@ -2658,7 +2706,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                     mybatis_datasource = mapper_datasource
                     jpa = jpa_index.call(call, clazz, method, constants) if mybatis is None else None
                     jdbc = (spring_jdbc_call(call, clazz, method, constants)
-                            or raw_jdbc_call(call, clazz, method, constants)) if mybatis is None and jpa is None else None
+                            or raw_jdbc_call(call, clazz, method, constants)
+                            or mongo_call(call, clazz, method, constants, classes)) if mybatis is None and jpa is None else None
                     if jdbc is not None and (bound := placeholder_bindings(call, clazz, method, constants, jdbc)):
                         db_bindings.setdefault((clazz.file, call.start_byte), bound)
                     if jdbc is not None or mybatis is not None or jpa is not None:
@@ -2680,7 +2729,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                                       "evidence": [clazz.source_ref()]})
                         db_nodes, db_evidence, db_resolved = _database(
                             source_module, config, compose, gradle_reachable.get(source_module, {source_module}),
-                            embedded_h2=source_module in h2_modules)
+                            embedded_h2=source_module in h2_modules,
+                            mongo_only=jdbc is not None and jdbc.technology == "mongodb")
                         targets = []
                         for node in db_nodes:
                             db_id = _database_node_id(source_module, node, nodes)
