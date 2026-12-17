@@ -13,7 +13,7 @@ from sade_code_worker.scan.spring_boot.kotlin_native import (
 )
 from sade_code_worker.scan.spring_boot.privacy_flows import (
     _BAG_READS, _BAG_SAFE, _BAG_SAFE_CONSUMERS, _BAG_VIEWS, _LOG_METHODS, _LOG_TYPES, _MAP_TYPES, _RESPONSE_TYPES,
-    _Frame, _Member, _Review, _Trace, _member, _type_name, _element, _index,
+    _Frame, _Member, _Review, _Trace, _member, _type_name, _element, _index, _position, _reindex,
 )
 
 # a value read through these is not the value: a size, a position, a boolean
@@ -924,6 +924,7 @@ class KotlinPrivacy:
             frame.variables[name] = self.review.merge(frame.variables.get(name, ()), value) if compound else value
             return frame.variables[name]
         value = self.expression(parts[-1], frame, depth)
+        value = self.review.escape_positions(frame, parts[-1], value)
         if target.type == "identifier":
             # a member of the implicit receiver: the object a scope function or an initializer builds, else this
             name = text(target, owner.source)
@@ -1086,8 +1087,14 @@ class KotlinPrivacy:
                     self.mutated(holder, added, frame, iterated=own is None and name not in _RUN_ONCE)
             if name in _LAMBDA_TEST:
                 return ()
-            return self.review.merge(received, added) if name in {"also", "apply"} else \
-                received if name in _LAMBDA_KEEP else result
+            if name in {"also", "apply"}:
+                return self.review.merge(received, added)
+            value = received if name in _LAMBDA_KEEP else result
+            # Predicates, sort keys and flattened callbacks can change positions
+            # in the result. They do not permute the original receiver.
+            if name in _RUN_ONCE or name in {"onEach", "onEachIndexed"}:
+                return value
+            return _reindex(value)
         if received and name in _MAP_READS and any(trace.path and trace.path[0].entry for trace in received):
             key = args[0] if args else None
             literal_key = text(key, owner.source).strip('"') if key is not None and key.type == "string_literal" \
@@ -1095,6 +1102,27 @@ class KotlinPrivacy:
             return self.review.merge(self.review.entry_values(received, literal_key), *values[1:])
         if name in {"await", "awaitAll", "toList", "asFlow", "asSequence"}:
             return received
+        if receiver is not None and receiver.type == "identifier" and literal is None:
+            local_name = text(receiver, owner.source)
+            factory = frame.heap.types.get(frame.heap.sites.get(local_name))
+            if factory in {"arrayOf", "mutableListOf"}:
+                if name in {"reverse", "sort", "sortDescending", "shuffle"} and not args:
+                    self.review.update_positions(frame, receiver, _reindex(received))
+                    return ()
+                if name in {"reversed", "sorted", "sortedDescending", "shuffled", "distinct"} and not args:
+                    return _reindex(received)
+                if name in {"drop", "take"} and len(args) == 1:
+                    count = _position(args[0], owner.source)
+                    if count is None:
+                        return _reindex(received)
+                    if name == "drop":
+                        return _reindex(received, lambda i: i - count)
+                    return _reindex(received, lambda i: i if i < count else -1) if count else ()
+                if factory == "mutableListOf" and name in {"add", "removeAt", "set"} and (
+                        len(args) == (1 if name == "removeAt" else 2) and not any(argument_names or ())):
+                    index = _position(args[0], owner.source)
+                    if index is not None:
+                        return self.review.edit_sequence(frame, receiver, received, name, index, values)
         constructed = _resolve_class(self.flows.classes, owner, declared) if declared else None
         if name == "copy" and constructed and constructed.record_fields:
             made = JavaMethod("<init>", constructed.name, constructed.node, [],
@@ -1132,6 +1160,11 @@ class KotlinPrivacy:
         if text(receiver, owner.source) == "ResponseEntity" and name in {
                 "ok", "created", "accepted", "status"} and flowing:
             return flowing
+        # Unknown methods and project extensions can write through the receiver
+        # or an argument. Only explicit sequence models above preserve slots.
+        self.review.escape_positions(frame, receiver, received)
+        for arg, value in zip(args, values):
+            self.review.escape_positions(frame, arg, value)
         target = constructed
         targets = [target] if target else []
         if target and target.kind == "interface_declaration" and self.flows.kotlin_beans:

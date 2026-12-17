@@ -1192,6 +1192,20 @@ class _Review:
         self.update_positions(frame, node, widened)
         return widened
 
+    def edit_sequence(self, frame, receiver, received, name, index, values):
+        """A proven positional add, removal or replacement on a mutable list."""
+        previous = _element(received, str(index))
+        if name == "add":
+            updated = _reindex(received, lambda i: i + (i >= index))
+        elif name in {"remove", "removeAt"}:
+            updated = _reindex(received, lambda i: -1 if i == index else i - (i > index))
+        else:
+            updated = _reindex(received, lambda i: -1 if i == index else i)
+        if name in {"add", "set"}:
+            updated = self.merge(updated, _indexed(values[1], str(index)))
+        self.update_positions(frame, receiver, updated)
+        return () if name == "add" else previous
+
     def static_sequence(self, full, name, arguments, values, frame):
         source = frame.owner.source
         if (full, name) in {("java.util.List", "of"), ("java.util.Arrays", "asList")}:
@@ -1289,17 +1303,7 @@ class _Review:
                 index = _position(arguments[0], source)
                 if index is not None and full in {"java.util.List", "java.util.ArrayList", "java.util.LinkedList",
                                                  "java.util.concurrent.CopyOnWriteArrayList"}:
-                    previous = _element(received, str(index))
-                    if name == "add":
-                        updated = _reindex(received, lambda i: i + (i >= index))
-                    elif name == "remove":
-                        updated = _reindex(received, lambda i: -1 if i == index else i - (i > index))
-                    else:
-                        updated = _reindex(received, lambda i: -1 if i == index else i)
-                    if name != "remove":
-                        updated = self.merge(updated, _indexed(values[1], str(index)))
-                    self.update_positions(frame, receiver, updated)
-                    return () if name == "add" else previous
+                    return self.edit_sequence(frame, receiver, received, name, index, values)
             if name in {"remove", "removeFirst", "removeLast", "poll", "pollFirst", "pollLast", "pop",
                         "removeAll", "removeIf", "retainAll", "sort", "push", "addFirst", "offerFirst",
                         "addAll"} or (name in {"add", "set"} and len(arguments) == 2):

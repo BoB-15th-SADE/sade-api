@@ -149,6 +149,10 @@ def test_node_derived_array_and_object_reference(operation, expected):
     ("mutableListOf", "l.removeAt(1); log.info(l[0])", False),
     ("mutableListOf", "val a = l; a.removeAt(0); log.info(l[0])", True),
     ("arrayOf", "l.reverse(); log.info(l[0])", True),
+    ("arrayOf", "log.info(l.drop(1)[0])", True),
+    ("arrayOf", "l.drop(1); log.info(l[0])", False),
+    ("mutableListOf", "l.add(0, \"new\"); log.info(l[2])", True),
+    ("mutableListOf", "l.add(0, \"new\"); log.info(l[1])", False),
     ("arrayOf", "log.info(l[0])", False),
     ("arrayOf", "log.info(l[1])", True),
 ])
@@ -206,3 +210,19 @@ def test_unknown_position_still_holds_a_whole_value():
     t = result["POST", "/test"]
     check(t, True)
     assert not t["findings"][0].get("fragment")
+
+
+def test_kotlin_unknown_reordering_keeps_the_flow_and_uncertainty():
+    from tests.code_worker.test_kotlin_taint import _scan
+
+    t, _ = _scan("""
+        @PostMapping("/x")
+        fun x(@RequestBody r: Req): String {
+            val items = mutableListOf("x", "y")
+            items[1] = r.email
+            items.rearrangeExternally()
+            log.info(items[0])
+            return "ok"
+        }
+    """)
+    assert t["status"] == "partial" and ("email", "log") in _kinds(t), t
