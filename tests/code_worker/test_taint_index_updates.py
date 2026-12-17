@@ -177,3 +177,32 @@ def test_fresh_nested_array_retains_independent_inner_positions():
         }
     """)["/test"]
     assert _kinds(result) == [("email", "log")], result
+
+
+def test_node_array_stored_before_first_write():
+    result, _ = _taint(_express("""
+        app.post('/test', (req, res) => {
+            const arr = [];
+            const box = {items: arr};
+            arr[0] = 'x';
+            arr[1] = req.body.email;
+            box.items.shift();
+            console.log(arr[0]);
+        });
+    """))
+    check(result["POST", "/test"], True)
+
+
+def test_unknown_position_still_holds_a_whole_value():
+    result, _ = _taint(_express("""
+        function move(a) { a.reverse(); }
+        app.post('/test', (req, res) => {
+            const a = [];
+            a[1] = req.body.email;
+            move(a);
+            console.log(a[0]);
+        });
+    """))
+    t = result["POST", "/test"]
+    check(t, True)
+    assert not t["findings"][0].get("fragment")

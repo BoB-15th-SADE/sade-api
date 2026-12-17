@@ -86,6 +86,8 @@ QUIET_MIDDLEWARE = {"cors", "helmet", "compression", "cookie-parser", "body-pars
 REQUEST_LOGGERS = {"morgan", "pino-http", "express-winston", "express-pino-logger", "express-requests-logger",
                    "express-bunyan-logger"}
 REQUEST_HOOKS = r"onRequest|preParsing|preValidation|preHandler|preSerialization|onSend|onResponse|onError|onTimeout|onRequestAbort"
+# A container element at an unknown position still has array semantics.
+_ANY_INDEX = "*"
 ARRAY_CALLBACKS = {"map", "forEach", "filter", "find", "some", "every", "flatMap", "reduce", "then", "finally"}
 STRING_METHODS = {"trim", "toLowerCase", "toUpperCase", "slice", "substring", "substr", "replace", "replaceAll",
                   "split", "concat", "padStart", "padEnd", "normalize", "toString", "valueOf", "join", "at", "charAt",
@@ -383,8 +385,7 @@ class _Review:
             if base and index is not None and index.type == "number":
                 position = text(index, src)
                 if any(isinstance(item, Trace) and item.element is not None for item in base):
-                    return frozenset(replace(item, element=None) if isinstance(item, Trace) else item for item in base
-                                     if not isinstance(item, Trace) or item.element in (None, position))
+                    return _array_element(base, position)
                 # email[0]: a character of a personal value, followed as a fragment; an element of an array of
                 # objects (users[0].email) or of a request array keeps the member shape
                 return frozenset(replace(item, fragment=True) if isinstance(item, Trace) and not item.path else item
@@ -446,7 +447,7 @@ class _Review:
                     values = _array_positions(values, (lambda i: i + offset) if offset is not None else None)
                     offset = None  # the length of a spread is unknown
                 else:
-                    values = _array_positions(values)  # nested positions do not describe the outer array
+                    values = _array_positions(_escape_array(child, values, frame))
                 result.update(values)
             return frozenset(result)
         if t in ("template_string", "unary_expression", "template_substitution"):
@@ -458,7 +459,8 @@ class _Review:
                 if pair.type == "pair":
                     key = pair.child_by_field_name("key")
                     name = string_value(key, src) or text(key, src)
-                    found = self.value(pair.child_by_field_name("value"), frame)
+                    value_node = pair.child_by_field_name("value")
+                    found = _escape_array(value_node, self.value(value_node, frame), frame)
                     if key.type != "computed_property_name":
                         out = set(_without(frozenset(out), name))   # { ...dto, password: hash }: the later key wins
                     for item in found:
@@ -466,7 +468,7 @@ class _Review:
                 elif pair.type == "shorthand_property_identifier":
                     name = text(pair, src)
                     out = set(_without(frozenset(out), name))
-                    for item in frame.vars.get(name, frozenset()):
+                    for item in _escape_array(pair, frame.vars.get(name, frozenset()), frame):
                         out.add(_prefixed(item, name))
                 elif pair.type == "spread_element":
                     out |= self.value(pair, frame)
@@ -476,8 +478,11 @@ class _Review:
                 out = set(_without(frozenset(out), name)) | {_prefixed(item, name) for item in found}
             return frozenset(out)
         if t == "assignment_expression":
-            result = self.value(node.child_by_field_name("right"), frame)
-            self.assign(node.child_by_field_name("left"), result, frame)
+            right, left = node.child_by_field_name("right"), node.child_by_field_name("left")
+            result = self.value(right, frame)
+            if left is not None and left.type in {"member_expression", "subscript_expression"}:
+                result = _escape_array(right, result, frame)
+            self.assign(left, result, frame)
             return result
         if t == "spread_element":
             values = frozenset().union(*(self.value(child, frame) for child in node.named_children))
@@ -599,9 +604,12 @@ class _Review:
             if first.type == "subscript_expression" and frame.kinds.get(key) == "array" and not document:
                 index = first.child_by_field_name("index")
                 if index is not None and index.type == "number" and text(first.child_by_field_name("object"), src) == key:
-                    slot = text(index, src)
-                    old = frozenset(t for t in old if not isinstance(t, Trace) or t.element != slot or
-                                    (path and t.path[:len(path)] != path))
+                    if frame.allocations.get(key) in frame.escaped_arrays:
+                        slot = _ANY_INDEX  # unseen aliases can reorder even future writes
+                    else:
+                        slot = text(index, src)
+                        old = frozenset(t for t in old if not isinstance(t, Trace) or t.element != slot or
+                                        (path and t.path[:len(path)] != path))
             if slot is None and old and len(path) == 1 and self.overwrites(target, key, path[0], frame):
                 old = _without(old, path[0])            # obj.password = hash: the earlier value is gone from obj
             placed = _placed(values, path)
@@ -811,8 +819,7 @@ class _Review:
                 if local is not None:
                     _write_aliases(frame, local, updated)
                 if method == "shift":
-                    return _array_positions(frozenset(
-                        x for x in receiver if not isinstance(x, Trace) or x.element in (None, "0")))
+                    return _array_element(receiver, "0")
                 if method in {"splice", "pop"}:
                     # The last index and splice range can depend on an unknown length.
                     return _array_positions(receiver)
@@ -832,6 +839,10 @@ class _Review:
             if method == "forEach" and kind in ("map", "set") and args and args[0].type in (
                     "arrow_function", "function_expression", "function"):
                 return self.callback(args[0], receiver, frame)
+        if method in ARRAY_CALLBACKS and indexed:
+            # The callback sees an element, not its slot. A filter or flatMap
+            # creates a different sequence without changing the source order.
+            receiver = _array_element(receiver)
         if method in ARRAY_CALLBACKS and args and args[0].type in ("arrow_function", "function_expression", "function"):
             return self.callback(args[0], receiver, frame) | (receiver if method in ("filter", "find") else frozenset())
         if method in ARRAY_CALLBACKS and args and receiver:
@@ -946,6 +957,10 @@ class _Review:
                     self.record(self.flatten(carried | receiver, node, frame.file.rel), live, frame, node)
                 return frozenset()
         if callee not in PURE:
+            # Unmodelled code may reorder an argument or its receiver.
+            for arg, held in zip(args, values):
+                _escape_array(arg, held, frame)
+            _escape_array(receiver_node, receiver, frame)
             self.opaque_documents |= {item.document_tag.identity for item in carried | receiver
                                       if isinstance(item, Trace) and item.document_tag}
             for argument in [*args, *([receiver_node] if receiver_node is not None else [])]:
@@ -1438,12 +1453,9 @@ class _Review:
         if direct and arguments is not None:
             # A callee can reorder a mutable array. Forget the caller's old positions
             # even when no new personal field is added to the argument.
-            for arg in arguments.named_children:
-                if arg.type == "identifier":
-                    name = text(arg, frame.file.src)
-                    held = frame.vars.get(name, ())
-                    if any(isinstance(t, Trace) and t.element is not None for t in held):
-                        _write_aliases(frame, name, _array_positions(held))
+            args = [c for c in arguments.named_children if c.type != "comment"]
+            for arg, held in zip(args, values):
+                _escape_array(arg, held, frame)
         callbacks = arguments is not None and any(
             child.type in FUNCTION_LITERALS or child.type == "identifier" and (
                 text(child, frame.file.src) in frame.given or self.closure(child, frame) is not None)
@@ -2090,6 +2102,7 @@ class _Frame:
     getters: dict = field(default_factory=dict) # local -> {member: getter function} of an object literal it holds
     watched: dict = field(default_factory=dict) # parameter the function also assigns -> what was written to its members
     allocations: dict[str, int] = field(default_factory=dict)
+    escaped_arrays: set[int] = field(default_factory=set)
     plain_documents: set = field(default_factory=set) # runtime plain results override an old static document binding
 
     def function_name(self) -> str:
@@ -2484,6 +2497,29 @@ def _member_written(function, name: str, src) -> bool:
                 _root_name(left, src) == name:
             return True
     return False
+
+
+def _array_element(values, position=None):
+    return frozenset(replace(t, element=None) if isinstance(t, Trace) else t for t in values
+                     if position is None or not isinstance(t, Trace) or t.element in (None, _ANY_INDEX, position))
+
+
+def _escape_array(node, values, frame):
+    """A nested reference can be mutated without a write to its original local."""
+    while node is not None and node.type in {"parenthesized_expression", "as_expression", "non_null_expression"}:
+        node = next(iter(node.named_children), None)
+    name = text(node, frame.file.src) if node is not None and node.type in {
+        "identifier", "shorthand_property_identifier"} else None
+    if name in frame.allocations:
+        frame.escaped_arrays.add(frame.allocations[name])
+    if not any(isinstance(t, Trace) and t.element is not None for t in values):
+        return values
+    widened = frozenset(replace(t, element=_ANY_INDEX) if isinstance(t, Trace) and t.element is not None
+                        else t for t in values)
+    if name in frame.vars:
+        current = frame.vars[name]
+        _write_aliases(frame, name, widened if current == values else _array_positions(current))
+    return widened
 
 
 def _array_positions(values, move=None):

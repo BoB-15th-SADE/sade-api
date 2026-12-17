@@ -6829,7 +6829,7 @@
   "scan:91fcf96322c1a07f42f5710071081342e221f7c989649f64d5c53e01dd517a5e"
  ],
  "tests/code_worker/test_taint_index_updates.py::test_node_index_after_transfer[drop(arr); console.log(arr[0]);-True]": [
-  "scan:fdc73f1714a3eac22d0fa2f10f9701214610708bd6cf0756217e919ff68cdf7e"
+  "scan:6b85a453eea08f7b42835264b68b968e629751abc3216b3edea3164a4878c373"
  ],
  "tests/code_worker/test_upload_source_reader.py::test_a_missing_commit_with_no_reason_is_still_refused": [
   "scan:36af8444a0e907dc6b6d976a782124485ec888399d091e6d49026ab3b0c402aa"
