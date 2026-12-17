@@ -10,7 +10,7 @@ from tree_sitter import Node
 
 from sade_code_worker.scan.compose_config import ComposeIndex
 from sade_code_worker.scan.spring_boot import jdk_models
-from sade_code_worker.scan.spring_boot.call_resolution import overload_candidates
+from sade_code_worker.scan.spring_boot.call_resolution import forwarded_field_type, overload_candidates
 from sade_code_worker.scan.spring_boot.code_declarations import _annotations, _attributes
 from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, JavaSymbols, _children, _receiver_binding, _receiver_type, _resolve_class, _text, _walk,
@@ -342,11 +342,18 @@ def _table(entity: JavaClass, annotation: Node | None, constants: JavaSymbols, *
         table = constants.value(name, entity.source, entity)
     elif allow_default:
         if not annotation:
-            # A plain DTO or a foreign mapping is not evidence of a relational table.
-            if any(key in {"Table", "Document", "Entity"} for key, _, _ in entity.annotations):
-                return None
             if not _has_spring_id(entity):
                 return None
+            for key, raw, _ in entity.annotations:
+                if key in {"Document", "Entity"}:
+                    return None
+                if key == "Table":
+                    # An empty JPA marker supplies no mapping to Spring Data Relational.
+                    written = raw.partition("(")[0].lstrip("@").strip()
+                    if not (re.fullmatch(r"@[^()]+(?:\(\s*\))?", raw) and any(
+                            _matches_import(entity, written, package + ".Table")
+                            for package in ("javax.persistence", "jakarta.persistence"))):
+                        return None
         table = relational_type_name(entity)
     else:
         return None
@@ -409,10 +416,31 @@ class R2dbcIndex:
                             address, ref = factory
                     self.factories.setdefault(owner.module, []).append((address, ref))
 
-    def call(self, call: Node, owner: JavaClass, method: JavaMethod, module: str) -> JdbcCallFact | None:
+    def _receiver(self, receiver: Node, owner: JavaClass, method: JavaMethod,
+                  subclass: JavaClass | None) -> JavaClass | None:
+        written, field = _receiver_binding(owner, method, receiver, owner.source)
+        if subclass and field and (target := forwarded_field_type(owner, field, subclass, self.classes)):
+            return target
+        return _resolve_class(self.classes, owner, written) if written else None
+
+    def inherited_receiver(self, owner: JavaClass, method: JavaMethod, receiver: Node | None,
+                           subclass: JavaClass | None, declaring: JavaClass, name: str) -> JavaClass | None:
+        """Keep the concrete receiver while following a method declared in a generic superclass."""
+        if not self.repositories:
+            return None
+        if receiver is None or receiver.type == "this":
+            return subclass if declaring is owner else None
+        target = self._receiver(receiver, owner, method, subclass)
+        if (target and target.superclass and name not in target.methods
+                and _resolve_class(self.classes, target, target.superclass) is declaring):
+            return target
+        return None
+
+    def call(self, call: Node, owner: JavaClass, method: JavaMethod, module: str,
+             subclass: JavaClass | None = None) -> JdbcCallFact | None:
         fact = _client_call(call, owner, method, self.constants)
         if not fact and self.repositories:
-            fact = self._repository_call(call, owner, method, module)
+            fact = self._repository_call(call, owner, method, module, subclass)
         factories = self.factories.get(module, [])
         if not fact or fact.technology != "r2dbc" or fact.direct_connection or not factories:
             return fact
@@ -420,15 +448,14 @@ class R2dbcIndex:
         return replace(fact, direct_connection=True, address=address, connection_evidence=source)
 
     def _repository_call(self, call: Node, owner: JavaClass, method: JavaMethod,
-                         module: str) -> ReactiveRepositoryFact | None:
+                         module: str, subclass: JavaClass | None) -> ReactiveRepositoryFact | None:
         if call.type == "method_reference" and len(call.named_children) == 2:
             receiver, name_node = call.named_children
         else:
             receiver, name_node = call.child_by_field_name("object"), call.child_by_field_name("name")
         if not receiver or not name_node:
             return None
-        written = _receiver_type(owner, method, receiver, owner.source)
-        repository = _resolve_class(self.classes, owner, written) if written else None
+        repository = self._receiver(receiver, owner, method, subclass)
         if not repository or id(repository) not in self.repositories or not publisher_used(call, owner):
             return None
         base, entity_name = self.repositories[id(repository)]
@@ -455,6 +482,12 @@ class R2dbcIndex:
             source = repository.source_ref(annotation.start_point.row + 1, "@Query")
         else:
             operation = self.operation(name)
+            if name == "findAllBy" and matches and len(matches[0].params) == 1:
+                # No predicate follows By when the only argument controls the result window.
+                parameter = matches[0].params[0][1]
+                if any(_matches_import(repository, parameter, "org.springframework.data.domain." + option)
+                       for option in ("Pageable", "Sort")):
+                    operation = "read"
             if not operation:
                 return None
             query = None

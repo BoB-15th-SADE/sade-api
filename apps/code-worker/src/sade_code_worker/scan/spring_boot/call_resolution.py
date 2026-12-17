@@ -8,7 +8,7 @@ from tree_sitter import Node
 
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan.spring_boot.java_mapping import (
-    JavaClass, JavaMethod, _children, _receiver_binding, _receiver_type, _resolve_class, _text,
+    JavaClass, JavaMethod, _children, _receiver_binding, _receiver_type, _resolve_class, _text, _walk,
 )
 
 _PRIMITIVES = {"boolean", "byte", "char", "short", "int", "long", "float", "double"}
@@ -49,11 +49,8 @@ def _annotation_string(raw: str) -> str | None:
         return None
 
 
-def _constructor_binding(owner: JavaClass, field: str, classes: dict) -> tuple[JavaClass, int] | None:
-    """A final field assigned directly from a parameter of the sole Java constructor."""
-    if owner.node is None or "final" not in owner.field_modifiers.get(field, set()):
-        return None
-    body = owner.node.child_by_field_name("body")
+def _sole_constructor(owner: JavaClass) -> tuple[list[Node], Node] | None:
+    body = owner.node.child_by_field_name("body") if owner.node else None
     constructors = _children(body, "constructor_declaration") if body else []
     if len(constructors) != 1:
         return None
@@ -61,10 +58,22 @@ def _constructor_binding(owner: JavaClass, field: str, classes: dict) -> tuple[J
     block = constructors[0].child_by_field_name("body")
     if not params or not block:
         return None
+    return _children(params, "formal_parameter"), block
+
+
+def _field_parameter(owner: JavaClass, field: str) -> tuple[int, Node] | None:
+    """A final field assigned directly from a parameter of the sole Java constructor."""
+    if "final" not in owner.field_modifiers.get(field, set()) or not (constructor := _sole_constructor(owner)):
+        return None
+    params, block = constructor
     source = owner.source
-    parameters = {_text(p.child_by_field_name("name"), source): p for p in _children(params, "formal_parameter")}
+    parameters = {_text(p.child_by_field_name("name"), source): p for p in params}
     shadowed = field in parameters
     for statement in block.named_children:
+        # A reassigned parameter no longer proves which instance reached the field.
+        for node in _walk(statement):
+            if node.type == "assignment_expression":
+                parameters.pop(_text(node.child_by_field_name("left"), source), None)
         if statement.type == "local_variable_declaration":
             shadowed |= any(_text(v.child_by_field_name("name"), source) == field
                             for v in _children(statement, "variable_declarator"))
@@ -78,9 +87,40 @@ def _constructor_binding(owner: JavaClass, field: str, classes: dict) -> tuple[J
             param = parameters.get(_text(right, source))
             if param is None or param.child_by_field_name("dimensions"):
                 return None
-            target = _resolve_class(classes, owner, _text(param.child_by_field_name("type"), source))
-            if target and target.kind == "class_declaration":
-                return target, param.start_point.row + 1
+            return params.index(param), param
+    return None
+
+
+def _constructor_binding(owner: JavaClass, field: str, classes: dict) -> tuple[JavaClass, int] | None:
+    if binding := _field_parameter(owner, field):
+        _, param = binding
+        target = _resolve_class(classes, owner, _text(param.child_by_field_name("type"), owner.source))
+        if target and target.kind == "class_declaration":
+            return target, param.start_point.row + 1
+    return None
+
+
+def forwarded_field_type(owner: JavaClass, field: str, subclass: JavaClass, classes: dict) -> JavaClass | None:
+    """Follow this.field = parameter back through a direct super(..., argument, ...) in the subclass."""
+    if not subclass.superclass or _resolve_class(classes, subclass, subclass.superclass) is not owner:
+        return None
+    binding = _field_parameter(owner, field)
+    constructor = _sole_constructor(subclass)
+    if not binding or not constructor:
+        return None
+    index, _ = binding
+    params, block = constructor
+    calls = _children(block, "explicit_constructor_invocation")
+    if len(calls) != 1 or _text(calls[0].child_by_field_name("constructor"), subclass.source) != "super":
+        return None
+    arguments = invocation_arguments(calls[0])
+    if index >= len(arguments) or arguments[index].type != "identifier":
+        return None
+    name = _text(arguments[index], subclass.source)
+    for param in params:
+        if (_text(param.child_by_field_name("name"), subclass.source) == name
+                and not param.child_by_field_name("dimensions")):
+            return _resolve_class(classes, subclass, _text(param.child_by_field_name("type"), subclass.source))
     return None
 
 

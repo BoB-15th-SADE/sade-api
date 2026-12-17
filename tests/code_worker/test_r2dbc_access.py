@@ -587,6 +587,8 @@ def _derived_repository(model, base="R2dbcRepository", package="org.springframew
     ('@Table("#{tenant.name}") class OrderLine { @Id long id; }', None),
     ('@Table(name=UNKNOWN) class OrderLine { @Id long id; }', None),
     ('@example.Table("ignored") class OrderLine { @Id long id; }', None),
+    ('@example.Table class OrderLine { @Id long id; }', None),
+    ('@jakarta.persistence.Table(name="legacy") class OrderLine { @Id long id; }', None),
     ("class OrderLine { @example.Id long id; }", None),
 ])
 def test_default_relational_name_needs_spring_mapping_evidence(model, expected):
@@ -640,3 +642,137 @@ def test_custom_naming_strategy_only_blocks_implicit_tables(mapping, expected):
     _, edges = _scan(source)
     edge, = edges
     assert edge["database"]["tables"] == expected
+
+
+@pytest.mark.parametrize("parameter", ["Pageable", "Sort"])
+def test_unfiltered_derived_query_with_paging_or_sorting(parameter):
+    _, edges = _scan(f"""
+        import org.springframework.data.domain.{parameter};
+        import org.springframework.data.annotation.Id;
+        import org.springframework.data.repository.reactive.ReactiveCrudRepository;
+        import reactor.core.publisher.Flux;
+        record Invoice(@Id Long id) {{}}
+        interface Invoices extends ReactiveCrudRepository<Invoice, Long> {{
+          Flux<Invoice> findAllBy({parameter} options);
+          default Flux<Invoice> findAllBy(String ignored) {{ return Flux.empty(); }}
+        }}
+        @RestController class Billing {{
+          Invoices invoices;
+          @GetMapping("/page") Flux<Invoice> page({parameter} options) {{
+            invoices.findAllBy(options);
+            return invoices.findAllBy(options);
+          }}
+          @GetMapping("/local") Flux<Invoice> local() {{ return invoices.findAllBy("local"); }}
+        }}
+    """)
+    edge, = edges
+    assert edge["entry_api"]["path"] == "/page"
+    assert edge["database"]["operation"] == "read"
+    assert edge["database"]["tables"] == [{"name": "invoice"}]
+
+
+def test_find_all_by_with_a_foreign_pageable_is_not_a_derived_paging_query():
+    _, edges = _scan("""
+        import custom.Pageable;
+        import org.springframework.data.r2dbc.repository.R2dbcRepository;
+        import reactor.core.publisher.Flux;
+        record Invoice(Long id) {}
+        interface Invoices extends R2dbcRepository<Invoice, Long> {
+          Flux<Invoice> findAllBy(Pageable options);
+        }
+        @RestController class Billing {
+          Invoices invoices;
+          @GetMapping("/page") Flux<Invoice> page(Pageable options) {
+            return invoices.findAllBy(options);
+          }
+        }
+    """)
+    assert not edges
+
+
+@pytest.mark.parametrize("package", ["jakarta.persistence", "javax.persistence"])
+def test_empty_jpa_table_does_not_hide_spring_id_or_supply_a_database(package):
+    source = _derived_repository("@" + package + ".Table class OrderLine { @Id long id; }")
+    _, edges = _scan(source, "spring.r2dbc.url=<url>\nspring.datasource.url=jdbc:mysql://legacy/main")
+    edge, = edges
+    assert edge["database"]["tables"] == [{"name": "order_line"}]
+    assert edge["resolution"] == "unresolved" and edge["to"] is None
+    _, edges = _scan(source.replace("@Id long", "@jakarta.persistence.Id long"))
+    assert edges[0]["database"]["tables"] is None
+
+
+_INHERITED = """
+    import org.springframework.data.relational.core.mapping.Table;
+    import org.springframework.data.repository.reactive.ReactiveCrudRepository;
+    import org.springframework.data.r2dbc.repository.R2dbcRepository;
+    import reactor.core.publisher.Mono;
+    @Table("invoices") class Invoice {}
+    @Table("receipts") class Receipt {}
+    interface Invoices extends R2dbcRepository<Invoice, Long> {}
+    interface Receipts extends R2dbcRepository<Receipt, Long> {}
+    abstract class BaseStore<T> {
+        private final ReactiveCrudRepository data;
+        BaseStore(String name, ReactiveCrudRepository repo) { this.data = repo; }
+        Mono<Boolean> exists(Long id) { return data.existsById(id); }
+        Mono<T> update(Long id, T item) {
+            return exists(id).flatMap(found -> this.data.save(item));
+        }
+    }
+    @Service class InvoiceStore extends BaseStore<Invoice> {
+        InvoiceStore(Invoices invoices) { super("main", invoices); }
+    }
+    @Service class ReceiptStore extends BaseStore<Receipt> {
+        ReceiptStore(Receipts receipts) { super("other", receipts); }
+    }
+    abstract class BaseApi<T> {
+        private final BaseStore<T> store;
+        BaseApi(BaseStore<T> injected) { this.store = injected; }
+        @PutMapping("/{id}") Mono<T> update(@PathVariable Long id, @RequestBody T item) {
+            return store.update(id, item);
+        }
+        @GetMapping("/unused") Mono<Void> unused() { store.exists(1L); return Mono.empty(); }
+    }
+    @RestController @RequestMapping("/bills") class Billing extends BaseApi<Invoice> {
+        Billing(InvoiceStore service) { super(service); }
+    }
+    @RestController @RequestMapping("/payments") class Payments extends BaseApi<Receipt> {
+        Payments(ReceiptStore service) { super(service); }
+    }
+"""
+
+
+def test_inherited_endpoint_tracks_the_repository_forwarded_through_each_super_constructor():
+    _, edges = _scan(_INHERITED)
+    assert sorted((e["entry_api"]["path"], e["database"]["repository_call"]["type_name"],
+                   e["database"]["operation"], e["database"]["tables"][0]["name"]) for e in edges) == [
+        ("/bills/{id}", "Invoices", "read", "invoices"),
+        ("/bills/{id}", "Invoices", "write", "invoices"),
+        ("/payments/{id}", "Receipts", "read", "receipts"),
+        ("/payments/{id}", "Receipts", "write", "receipts"),
+    ]
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ('super("main", invoices)', 'super("main", select(invoices))'),
+    ('this.data = repo', 'this.data = select(repo)'),
+    ('this.data = repo', 'repo = select(repo); this.data = repo'),
+    ('private final ReactiveCrudRepository data', 'private ReactiveCrudRepository data'),
+    ('Billing(InvoiceStore service)', 'Billing() { super(null); } Billing(InvoiceStore service)'),
+])
+def test_inherited_endpoint_does_not_guess_a_repository_from_generic_arguments(before, after):
+    _, edges = _scan(_INHERITED.replace(before, after))
+    assert not any(edge.get("entry_api", {}).get("path") == "/bills/{id}" for edge in edges)
+
+
+def test_two_receivers_of_the_same_inherited_method_keep_both_accesses():
+    _, edges = _scan(_INHERITED + """
+        @RestController class Combined {
+            InvoiceStore first;
+            ReceiptStore second;
+            @GetMapping("/both") Mono<?> both() {
+                return Mono.zip(first.exists(1L), second.exists(2L));
+            }
+        }
+    """)
+    assert sorted(edge["database"]["tables"][0]["name"] for edge in edges
+                  if edge["entry_api"]["path"] == "/both") == ["invoices", "receipts"]
