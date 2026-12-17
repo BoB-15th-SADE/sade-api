@@ -7,18 +7,20 @@ from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.contract_validation import validate_artifacts
 
 
-def _scan(body, client="MongoTemplate", package="org.springframework.data.mongodb.core", mongo=True, jdbc=True, wildcard=False):
+def _scan(body, client="MongoTemplate", package="org.springframework.data.mongodb.core", mongo=True, jdbc=True,
+          wildcard=False, *, model="", properties="spring.data.mongodb.uri=mongodb://mongo:27017/store"):
     files = {
         "app/src/main/java/x/Orders.java": f'''package x;
             import {package}.{"*" if wildcard else client};
             import org.springframework.data.mongodb.core.mapping.{"*" if wildcard else "Document"};
             @Document(collection="order_data") class Order {{}}
+            {model}
             @RestController class Orders {{
               private {client} db;
               @PostMapping("/orders") void orders(Order order, String name) {{ {body} }}
             }}''',
         "app/src/main/resources/application.properties": ("spring.datasource.url=jdbc:postgresql://db:5432/shop\n" if jdbc else "")
-            + ("spring.data.mongodb.uri=mongodb://mongo:27017/store" if mongo else ""),
+            + (properties if mongo else ""),
     }
     artifacts = scan_snapshot(SourceSnapshot(
         "example/shop", "https://github.com/example/shop", "a" * 40, None, files), "mongo")
@@ -106,3 +108,66 @@ def test_wildcard_client_and_document_imports(client):
     edge, = _edges(_scan("db.findAll(Order.class);", client=client, wildcard=True))
     assert edge["database"]["tables"] == [{"name": "order_data"}]
     assert not _edges(_scan("db.findAll(Order.class);", client=client, package="example", wildcard=True))
+
+
+@pytest.mark.parametrize("model,collection", [
+    ("class LineItem {}", "lineItem"),
+    ("@Document class LineItem {}", "lineItem"),
+    ("@Document() class LineItem {}", "lineItem"),
+    ('@Document(collection="#{tenant.name}") class LineItem {}', None),
+    ("@Document(collection=DYNAMIC) class LineItem {}", None),
+    ('@example.Document("other") class LineItem {}', None),
+    ("", None),
+])
+def test_default_collection_requires_a_known_entity_without_a_dynamic_mapping(model, collection):
+    edge, = _edges(_scan("db.findAll(LineItem.class);", model=model))
+    assert edge["database"]["tables"] == ([{"name": collection}] if collection else None)
+
+
+@pytest.mark.parametrize("call,collection", [
+    ('getCollection("events").count()', "events"),
+    ('getCollection(name).count()', None),
+    ('aggregate(pipeline, "events", Order.class)', "events"),
+    ('aggregate(pipeline, LineItem.class, Order.class)', "lineItem"),
+    ('aggregate(pipeline, name, Order.class)', None),
+    ('aggregate(typedPipeline, Order.class)', None),
+])
+def test_read_uses_input_collection_only(call, collection):
+    edge, = _edges(_scan("db." + call + ";", model="class LineItem {}"))
+    detail = edge["database"]
+    assert detail["technology"] == "mongodb"
+    assert detail["operation"] == "read"
+    assert detail["tables"] == ([{"name": collection}] if collection else None)
+    assert detail["statements"][0]["tables_complete"] is bool(collection and not call.startswith("aggregate"))
+
+
+def test_count_requires_a_collection_from_a_mongo_client():
+    assert not _edges(_scan('db.getCollection("events");'))
+    assert not _edges(_scan('db.getCollection("events").count();', package="example"))
+    assert not _edges(_scan('db.other("events").count();'))
+    assert not _edges(_scan('db.aggregate(pipeline, "events", Order.class);', package="example"))
+
+
+def test_separate_mongo_properties_resolve_in_a_mixed_application():
+    artifacts = _scan("db.findAll(Order.class);", properties=(
+        "spring.data.mongodb.host=localhost\n"
+        "spring.data.mongodb.port=${DB_PORT:27018}\n"
+        "spring.data.mongodb.database=shop_db"))
+    edge, = _edges(artifacts)
+    assert edge["resolution"] == "resolved"
+    target = artifacts["code_flow.json"]["nodes"][edge["to"]]
+    assert (target["system"], target["host"], target["port"], target["name"]) == (
+        "mongodb", "localhost", 27018, "shop_db")
+    assert {s["line"] for s in target["evidence"] if s["file"].endswith("application.properties")} == {2, 3, 4}
+
+
+@pytest.mark.parametrize("settings", [
+    "",
+    "spring.data.mongodb.host=${UNKNOWN}",
+    "spring.data.mongodb.host=localhost\nspring.data.mongodb.port=65536",
+    "spring.data.mongodb.host=localhost\nspring.data.mongodb.port=bad",
+    "spring.data.mongodb.host=localhost\nspring.data.mongodb.uri=${UNKNOWN}",
+])
+def test_separate_mongo_properties_do_not_guess_a_destination(settings):
+    edge, = _edges(_scan("db.findAll(Order.class);", properties="spring.data.mongodb.database=shop\n" + settings))
+    assert edge["resolution"] == "unresolved" and edge["to"] is None

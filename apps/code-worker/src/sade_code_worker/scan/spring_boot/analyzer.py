@@ -14,7 +14,7 @@ from tree_sitter import Node
 
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan.spring_boot.application_context import (
-    ApplicationContext, discover_applications, mvc_json_modules,
+    ApplicationContext, discover_applications, embedded_h2_modules, mvc_json_modules,
 )
 from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
 from sade_code_worker.scan import call_probe
@@ -31,7 +31,8 @@ from sade_code_worker.scan.spring_boot.http_client import (
     _webclient_call, rest_template_verb,
 )
 from sade_code_worker.scan.spring_boot.data_jdbc_access import (
-    aggregate_members, data_stores, is_data_jdbc, jdbc_query, relational_table,
+    aggregate_members, custom_naming_modules, data_stores, default_relational_name, inherited_jdbc_query,
+    is_data_jdbc, jdbc_query, relational_table,
 )
 from sade_code_worker.scan.spring_boot.mongo_access import mongo_call
 from sade_code_worker.scan.spring_boot.jdbc_access import (
@@ -382,7 +383,8 @@ def _server_for_module(module: str, service_name: str, config: ConfigIndex,
 def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
               application_modules: set[str] | None = None,
               datasource_name: str | None = None,
-              pctx: ProfileContext | None = None, *, mongo_only: bool = False) -> tuple[list[dict], list[dict], bool]:
+              pctx: ProfileContext | None = None, *, embedded_h2: bool = False,
+              mongo_only: bool = False) -> tuple[list[dict], list[dict], bool]:
     service = _compose_for_module(module, compose)
     env = service.environment if service else None
     if pctx is None:
@@ -394,7 +396,7 @@ def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
     all_facts = [fact for source_module in source_modules for fact in config.facts
                  if fact.module == source_module]
     if mongo_only:
-        return _mongodb_database(module, all_facts, service, profiles, profile_unknown, profile_sources, env)
+        return _mongodb_database(module, all_facts, service, pctx)
     dynamic = {}
     for fact in all_facts:
         match = re.fullmatch(r"spring\.datasource\.dynamic\.datasource\.([^.]+)\.url", fact.key)
@@ -478,9 +480,9 @@ def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
             if not okay or resolved is None:
                 all_known = False
                 continue
-            memory_db = re.fullmatch(r"jdbc:h2:mem:([^;?]+)(?:[;?].*)?", resolved)
-            if memory_db:
-                system, host, port, name = "h2", None, None, memory_db.group(1)
+            local_db = re.fullmatch(r"jdbc:h2:(?:mem:([^;?]+)|~/([\w.-]+))(?:[;?].*)?", resolved)
+            if local_db:
+                system, host, port, name = "h2", None, None, local_db.group(1) or local_db.group(2)
             else:
                 match = re.fullmatch(r"jdbc:([a-zA-Z0-9]+)://([A-Za-z0-9._-]+)(?::(\d+))?/([^?]+)(?:\?.*)?", resolved)
                 if match is None:
@@ -507,31 +509,65 @@ def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
     if not has_facts and not dynamic:
         if datasource_name is not None:
             return [], [], True
-        return _mongodb_database(module, all_facts, service, profiles, profile_unknown, profile_sources, env)
+        if embedded_h2 and not profile_unknown and not any(
+                key.startswith("SPRING_DATASOURCE_") for key in (env or {})):
+            # Only a stable explicit name is useful. Do not substitute a generated UUID or a default.
+            settings = [f for f in all_facts if f.key.startswith("spring.datasource.")]
+            names = {str(f.value) for f in settings if f.key == "spring.datasource.name"}
+            unique = {str(f.value).lower() for f in settings if f.key == "spring.datasource.generate-unique-name"}
+            if (len(names) == 1 and unique == {"false"} and re.fullmatch(r"[\w.-]+", next(iter(names)))
+                    and all(f.profile is None and f.key.removeprefix("spring.datasource.") in
+                            {"name", "generate-unique-name", "username", "password"} for f in settings)):
+                evidence = [{"file": f.file, "line": f.line} for f in settings
+                            if f.key in {"spring.datasource.name", "spring.datasource.generate-unique-name"}]
+                evidence.append({"file": str(PurePosixPath(module) / "pom.xml"), "line": 1})
+                return [{"kind": "database", "system": "h2", "name": next(iter(names)),
+                         "host": None, "port": None, "evidence": evidence}], evidence, True
+        return _mongodb_database(module, all_facts, service, pctx)
     ordered = sorted(candidates.values(), key=lambda node: (
         node["system"] or "", node["host"] or "", node["port"] or 0, node["name"] or ""))
     return ordered, sources, all_known and len(ordered) == 1
 
 
 def _mongodb_database(module: str, all_facts: list[ConfigFact], service: ComposeService | None,
-                      profiles: set[str], profile_unknown: bool, profile_sources: list[dict],
-                      env: dict[str, str | None] | None) -> tuple[list[dict], list[dict], bool]:
-    facts = [fact for fact in all_facts if fact.key == "spring.data.mongodb.uri"]
-    direct_override = bool(service and service.environment.get("SPRING_DATA_MONGODB_URI"))
-    if direct_override and service:
-        source = service.env_sources.get("SPRING_DATA_MONGODB_URI", (service.file, service.line))
-        facts = [ConfigFact(module, "spring.data.mongodb.uri", service.environment["SPRING_DATA_MONGODB_URI"],
-                            source[0], source[1], None)]
-    if not facts:
-        return [], [], True
-    sources = [*profile_sources, *({"file": fact.file, "line": fact.line} for fact in facts)]
-    if profile_unknown and not direct_override:
-        return [], sources, False
-    applicable = [fact for fact in facts if profile_matches(fact.profile, profiles)]
-    conditional = [fact for fact in applicable if fact.profile is not None]
-    if conditional:
-        applicable = conditional
+                      pctx: ProfileContext) -> tuple[list[dict], list[dict], bool]:
+    env = service.environment if service else None
+
+    def settings(field: str) -> list[ConfigFact]:
+        key = "spring.data.mongodb." + field
+        override = key.upper().replace(".", "_")
+        if service and override in service.environment:
+            file, line = service.env_sources.get(override, (service.file, service.line))
+            return [ConfigFact(module, key, service.environment[override], file, line, None)]
+        return pctx.winners([fact for fact in all_facts if fact.key == key])
+
+    applicable = settings("uri")
     if not applicable:
+        values = {}
+        sources = []
+        for field in ("host", "port", "database"):
+            facts = settings(field)
+            if not facts:
+                continue
+            sources.extend({"file": fact.file, "line": fact.line} for fact in facts)
+            value, known = pctx.select(facts, env)
+            if pctx.unknown or not known or not value or any(fact.value is None for fact in facts):
+                return [], sources, False
+            values[field] = value
+        if not values:
+            return [], [], True
+        sources.extend(pctx.sources)
+        host, raw_port = values.get("host"), values.get("port")
+        if not host or not re.fullmatch(r"[A-Za-z0-9._-]+", host):
+            return [], sources, False
+        if raw_port and (not re.fullmatch(r"[0-9]{1,5}", raw_port) or not 1 <= int(raw_port) <= 65535):
+            return [], sources, False
+        return [{"kind": "database", "system": "mongodb", "name": values.get("database"),
+                 "host": host, "port": int(raw_port) if raw_port else None, "evidence": sources}], sources, True
+
+    profile_sources = pctx.sources
+    sources = [*profile_sources, *({"file": fact.file, "line": fact.line} for fact in applicable)]
+    if pctx.unknown and not (env and env.get("SPRING_DATA_MONGODB_URI")):
         return [], sources, False
     nodes: dict[tuple, dict] = {}
     complete = True
@@ -668,7 +704,8 @@ def _deprecated(declarations) -> dict | None:
 
 
 def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
-                    compose: ComposeIndex, profiles: ProfileContext | None = None) -> tuple[list[dict] | None, list[dict]]:
+                    compose: ComposeIndex, profiles: ProfileContext | None = None, *,
+                    boot_jpa: bool = False) -> tuple[list[dict] | None, list[dict]]:
     if entity is None:
         return None, []
     table = next((raw for name, raw, _ in entity.annotations if name == "Table"), None)
@@ -682,7 +719,8 @@ def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
     schema = _table_attribute(table, "schema") if table else None
     sources = [entity.source_ref()]
     if not name:
-        if not any(annotation == "Entity" for annotation, _, _ in entity.annotations):
+        entity_raw = next((raw for annotation, raw, _ in entity.annotations if annotation == "Entity"), None)
+        if not entity_raw:
             return None, []
         strategies = [resolve_property(config, compose, module, key, profiles) for key in (
             "spring.jpa.hibernate.naming.physical-strategy",
@@ -690,6 +728,11 @@ def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
         )]
         declared = [(value, evidence) for value, evidence in strategies if value or evidence]
         physical = {value for value, _ in declared}
+        if boot_jpa and not declared:
+            if any(re.search(r"\bname\s*=", raw) and not _table_attribute(raw, "name")
+                   for raw in (entity_raw, table or "")):
+                return None, []  # An explicit nonliteral name cannot fall back to a default.
+            physical = {"org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"}
         if len(physical) != 1 or next(iter(physical)) not in {
             "org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl",
             "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy",
@@ -704,7 +747,6 @@ def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
             return None, []
         sources.extend(source for _, evidence in declared for source in evidence if source not in sources)
         sources.extend(source for _, evidence in implicit for source in evidence if source not in sources)
-        entity_raw = next(raw for annotation, raw, _ in entity.annotations if annotation == "Entity")
         name = next(iter(_annotation_attribute(entity_raw, "name")), None) or entity.name
         if next(iter(physical)).endswith("CamelCaseToUnderscoresNamingStrategy"):
             # shortcut: Handle simple ASCII class names; leave other naming cases unresolved.
@@ -1385,7 +1427,7 @@ def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id
                       db_targets: list[tuple[str, list[dict]]], db_evidence: list[dict],
                       db_resolved: bool, via: list[dict], entry: dict | None,
                       nodes: dict[str, dict], edges: list[dict], config: ConfigIndex,
-                      compose: ComposeIndex, profiles: ProfileContext | None) -> None:
+                      compose: ComposeIndex, profiles: ProfileContext | None, *, boot_jpa: bool = False) -> None:
     tables, table_sources = _physical_table(fact.entity, module, config, compose, profiles)
     jpql_statement = None
     if fact.command or (fact.query and fact.query.get("language") == "jpql"):
@@ -1393,7 +1435,8 @@ def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id
         complete = fact.jpql_complete
         table_sources = []
         for entity, access in fact.jpql_refs:
-            physical, sources = _physical_table(entity, module, config, compose, profiles)
+            physical, sources = _physical_table(entity, module, config, compose, profiles,
+                                                boot_jpa=boot_jpa and fact.command is not None)
             if physical is None:
                 complete = False
                 continue
@@ -1593,8 +1636,8 @@ def _mapstruct_mapper(target: JavaClass) -> bool:
 
 
 def _call_targets(classes: dict[tuple[str, str], JavaClass], reachable: set[str], owner: JavaClass,
-                  current: JavaMethod, call: Node, compiler_calls: dict[tuple[str, int, str], CompilerCall]
-                  ) -> list[tuple[JavaClass, JavaMethod]]:
+                  current: JavaMethod, call: Node, compiler_calls: dict[tuple[str, int, str], CompilerCall],
+                  application: ApplicationContext | None = None) -> list[tuple[JavaClass, JavaMethod]]:
     """Methods a source call reaches, decided as the API traversal does: compiler binding when supplied, else the
     receiver type, the injected bean behind an interface, and the overload the argument types select."""
     receiver = call.child_by_field_name("object")
@@ -1611,7 +1654,7 @@ def _call_targets(classes: dict[tuple[str, str], JavaClass], reachable: set[str]
         return []
     owners = [target]
     if target.kind == "interface_declaration":
-        owners, _, _ = _implementations(target, owner, current, receiver, classes, reachable, None)
+        owners, _, _ = _implementations(target, owner, current, receiver, classes, reachable, application)
         owners = [types.declaring(item, target_method) or item for item in owners]
     found, missing = [], not owners
     for item in owners:
@@ -1695,7 +1738,11 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         snapshot, (lambda fraction: on_progress(0.25 * fraction)) if on_progress else None, extra)
     project_classes = classes
     stores = data_stores(snapshot.files)
+    custom_naming = custom_naming_modules(project_classes)
     applications, gradle_reachable = discover_applications(project_classes, snapshot.files)
+    boot_jpa_modules = {app.module for app in applications if "jpa" in stores.get(app.module, set())}
+    h2_modules = (embedded_h2_modules(snapshot.files, project_classes)
+                  if any(f.key == "spring.datasource.name" for f in config.facts) else set())
     json_modules = mvc_json_modules(snapshot.files, project_classes, gradle_reachable) if applications else set()
     from sade_code_worker.scan.spring_boot.ci_enrichment import pinned_library_classes
     classes = dict(project_classes)
@@ -1768,6 +1815,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     http_sends: dict[tuple[str, int], dict] = {}    # (file, call start byte) -> HTTP sink of a call made no edge here
     db_bindings: dict[tuple[str, int], tuple] = {}  # (file, call start byte) -> the column each SQL value is bound to
     expression_types = ExpressionTypes(classes)
+    implemented_interfaces = {interface.rsplit(".", 1)[-1] for clazz in classes.values() for interface in clazz.interfaces}
     flow_entries: list[tuple[int, dict, JavaClass, JavaMethod, JavaMethod, JavaClass, str]] = []
     code_declarations: list[tuple] = []
     library = LibraryEndpoints(snapshot.files, project_classes, config,
@@ -1853,7 +1901,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         if other_names := name_aliases(service_name, candidates):
             node.setdefault("aliases", other_names)
         db_nodes, db_evidence, db_resolved = _database(
-            module, config, compose, gradle_reachable.get(module, {module}), pctx=pctx)
+            module, config, compose, gradle_reachable.get(module, {module}), pctx=pctx, embedded_h2=module in h2_modules)
         if db_nodes and not db_resolved:
             flow_issues.append({"code": "DATABASE_CANDIDATE", "at": "/nodes",
                                 "detail": f"Multiple or conditional datasource destinations for {module}"})
@@ -2365,7 +2413,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                 gradle_reachable.get(module, {module}), nodes)
                         _append_jpa_edges(jpa, owner.source_ref(call.start_point.row + 1), module,
                                           service_id, targets, evidence, resolved, next_via, entry,
-                                          nodes, edges, config, compose, profile_cache.get(module))
+                                          nodes, edges, config, compose, profile_cache.get(module),
+                                          boot_jpa=module in boot_jpa_modules)
                         continue
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
                             or jooq_call(call, owner, current, constants, classes, jooq_targets)
@@ -2435,6 +2484,19 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         # a privacy HTTP sink even when no edge is made here (_sinks)
                         http_sends.setdefault((owner.file, call.start_byte), {"kind": "http", "method": verb})
                     mybatis_mapper = mybatis_index.mapper_call(target, target_method, matches) if target else None
+                    repository_entity = _repository_entity(target) if target else None
+                    if (repository_entity and target.kind == "interface_declaration"
+                            and target.name in implemented_interfaces and len(matches) == 1
+                            and not any(name == "Query" for name, _, _ in matches[0].annotations)):
+                        # Follow a concrete Querydsl override through ordinary call traversal
+                        # instead of emitting a second, derived repository query.
+                        overrides = _call_targets(classes, gradle_reachable.get(module, {module}), owner,
+                                                  current, call, compiler_calls, application)
+                        if len(overrides) == 1:
+                            impl, override = overrides[0]
+                            if any(node.type == "method_invocation" and querydsl_call(node, impl, override, classes)
+                                   for node in _walk(override.node)):
+                                repository_entity = None
                     if mybatis_mapper:
                         covered_sites.add((owner.file, call.start_byte))
                         targets, evidence, resolved = db_targets, db_evidence, db_resolved
@@ -2447,15 +2509,31 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                 gradle_reachable.get(module, {module}), nodes)
                         _append_mybatis_edges(mybatis_mapper, call_ref, service_id,
                                               targets, evidence, resolved, next_via, entry, nodes, edges)
-                    elif target and _repository_entity(target):
-                        entity_name = _repository_entity(target)
+                    elif target and repository_entity:
+                        entity_name = repository_entity
                         entity = _resolve_class(classes, target, entity_name) if entity_name else None
-                        query, query_operation, query_source = _repository_query(target, matches)
-                        tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
-                        statements = _statement_details(query, query_operation if query_source else _operation(target_method), tables)
                         technology = _repository_technology(target)
                         if is_data_jdbc(target, entity, stores.get(target.module, set())):
                             technology = "spring_data_jdbc"
+                        query, query_operation, query_source = _repository_query(target, matches)
+                        if not matches and technology == "spring_data_jdbc":
+                            inherited = inherited_jdbc_query(target, classes, lambda parent: overload_candidates(
+                                call, owner, current, parent, target_method, classes, expression_types))
+                            if inherited:
+                                declaring, declaration = inherited
+                                if declaration:
+                                    query, query_operation, query_source = _repository_query(declaring, [declaration])
+                                else:
+                                    query_source = declaring.source_ref()
+                        tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
+                        if technology == "spring_data_jdbc":
+                            if query_source and not query:
+                                tables, table_sources = None, []
+                            elif (not query_source and not tables and entity
+                                  and not custom_naming.intersection(gradle_reachable.get(module, {module}))
+                                  and (default_name := default_relational_name(entity))):
+                                tables, table_sources = [{"name": default_name}], [entity.source_ref()]
+                        statements = _statement_details(query, query_operation if query_source else _operation(target_method), tables)
                         if (technology == "spring_data_jdbc" and not query_source and entity and tables
                                 and _operation(target_method) == "write"):
                             children, complete = aggregate_members(entity, classes)
@@ -2684,6 +2762,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                                       "evidence": [clazz.source_ref()]})
                         db_nodes, db_evidence, db_resolved = _database(
                             source_module, config, compose, gradle_reachable.get(source_module, {source_module}),
+                            embedded_h2=source_module in h2_modules,
                             mongo_only=jdbc is not None and jdbc.technology == "mongodb")
                         targets = []
                         for node in db_nodes:
@@ -2713,7 +2792,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             _append_jpa_edges(jpa, clazz.source_ref(call.start_point.row + 1),
                                               source_module, service_id, targets, db_evidence, db_resolved,
                                               via, None, nodes, edges, config, compose,
-                                              profile_cache.get(source_module))
+                                              profile_cache.get(source_module), boot_jpa=source_module in boot_jpa_modules)
                         else:
                             _append_jdbc_edges(jdbc, source_module, service_id, targets, db_evidence,
                                                db_resolved, via, None, nodes, edges)
