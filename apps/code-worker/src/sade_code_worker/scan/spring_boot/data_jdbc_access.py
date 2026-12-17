@@ -39,6 +39,10 @@ def default_relational_name(entity: JavaClass) -> str | None:
     for name, raw, _ in entity.annotations:
         if name == "Table" and (not relational_table(entity) or not re.fullmatch(r"@[^()]+(?:\(\s*\))?", raw)):
             return None
+    return relational_type_name(entity)
+
+
+def relational_type_name(entity: JavaClass) -> str | None:
     if not re.fullmatch(r"[A-Z][a-zA-Z0-9]*", entity.name):
         return None
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", entity.name).lower()

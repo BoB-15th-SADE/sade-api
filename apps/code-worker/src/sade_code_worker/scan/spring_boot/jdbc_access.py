@@ -42,7 +42,7 @@ class JdbcCallFact:
     execution: dict[str, str]
     address: str | None = None
     connection_evidence: dict | None = None
-    driver_manager: bool = False
+    direct_connection: bool = False
     datasource_name: str | None = None
     statements: list[dict] | None = None
     table_sources: list[dict] | None = None
@@ -348,6 +348,19 @@ def _client_sql(receiver: Node, name: str, owner: JavaClass, method: JavaMethod)
     return calls, complete
 
 
+def _sql_choices(value: Node) -> Iterator[Node]:
+    pending = [value]
+    while pending:
+        node = pending.pop()
+        if node.type == "ternary_expression":
+            pending.extend(branch for key in ("consequence", "alternative")
+                           if (branch := node.child_by_field_name(key)))
+        elif node.type == "parenthesized_expression" and len(node.named_children) == 1:
+            pending.append(node.named_children[0])
+        else:
+            yield node
+
+
 def _spring_statement(calls: list[Node], complete: bool, owner: JavaClass, method: JavaMethod,
                       constants: JavaSymbols) -> tuple[str | None, str | None]:
     """Keep the SQL or command shared by every reachable Spring JDBC statement."""
@@ -355,10 +368,12 @@ def _spring_statement(calls: list[Node], complete: bool, owner: JavaClass, metho
     for site in calls:
         args = _values(site.child_by_field_name("arguments"))
         writes = _local_writes(args[0], owner, method) if args and args[0].type == "identifier" else ()
+        if args and args[0].type in {"ternary_expression", "parenthesized_expression"}:
+            writes = [("=", args[0], True)]
         local = set()
         for operator, value, unconditional in writes:
-            text = constants.value(value, owner.source, owner)
             if operator == "+=":
+                text = constants.value(value, owner.source, owner)
                 # An unknown or conditional suffix may introduce a JOIN or another statement.
                 # Preserve the leading command without treating the suffix as standalone SQL.
                 if unconditional and text is not None:
@@ -372,8 +387,10 @@ def _spring_statement(calls: list[Node], complete: bool, owner: JavaClass, metho
             else:
                 if unconditional:
                     local.clear()
-                command = command_prefix(text) if text else _sql_command(site, owner, method, constants, value)
-                local.add((text, command))
+                for choice in _sql_choices(value):
+                    text = constants.value(choice, owner.source, owner)
+                    command = command_prefix(text) if text else _sql_command(site, owner, method, constants, choice)
+                    local.add((text, command))
         if local:
             variants.update(local)
         else:

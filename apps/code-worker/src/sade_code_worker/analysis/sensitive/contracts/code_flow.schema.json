@@ -767,6 +767,7 @@
           "enum": [
             "jdbc",
             "jdbc_template",
+            "r2dbc",
             "jooq",
             "spring_data_jdbc",
             "jdbc_client",
