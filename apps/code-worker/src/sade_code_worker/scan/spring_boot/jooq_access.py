@@ -1,6 +1,7 @@
 """Source-backed execution of Java jOOQ DSLContext query chains."""
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -23,6 +24,7 @@ _COMMANDS = {
     "selectOne": "SELECT", "selectCount": "SELECT", "selectZero": "SELECT",
     "insertInto": "INSERT", "update": "UPDATE", "deleteFrom": "DELETE", "delete": "DELETE",
 }
+_RECORD_WRITES = {"store": None, "insert": "INSERT", "update": "UPDATE", "delete": "DELETE"}
 _TERMINALS = {
     "execute", "executeAsync", "fetch", "fetchOne", "fetchSingle", "fetchAny", "fetchOptional",
     "fetchInto", "fetchOneInto", "fetchSingleInto", "fetchAnyInto", "fetchOptionalInto",
@@ -131,22 +133,28 @@ def jooq_codegen_targets(files: dict[str, str]) -> _Codegen:
             package = _pom_text(generators[0].find("target"), "packageName")
         elif file.name in {"build.gradle", "build.gradle.kts"} and "jooq" in text:
             text = _without_gradle_comments(text)
-            if not re.search(r"\bjooq\s*\{", text) or not re.search(r"\bgenerator\s*\{", text):
+            markup = (re.search(r"\bgroovy\.xml\.MarkupBuilder\s*\(", text)
+                      and re.search(r"\borg\.jooq\.(?:util|codegen)\.GenerationTool\.generate\s*\(", text))
+            if not markup and not re.search(r"\bjooq\s*\{", text):
+                continue
+            block = r"\s*(?:\(\s*\))?\s*\{" if markup else r"\s*\{"
+            if len(re.findall(r"\bgenerator" + block, text)) != 1:
                 continue
             default_strategy = (r"""\bstrategy\s*\{\s*name\s*=\s*["']org\.jooq\.(?:util|codegen)\."""
                                 r"""DefaultGeneratorStrategy["']\s*\}""")
             if re.search(r"\b(?:strategy|matchers)\b", re.sub(default_strategy, "", text)):
                 continue
-            generator = re.search(r"""\bgenerator\s*\{[^{}]*?\bname\s*=\s*["']([^"']+)["']""", text)
+            generator = re.search(r"\bgenerator" + block + r"""[^{}]*?\bname\s*(?:=|\()\s*["']([^"']+)["']""", text)
             if generator and generator[1] not in {"org.jooq.util.DefaultGenerator", "org.jooq.codegen.JavaGenerator"}:
                 continue
-            packages = re.findall(r"""\btarget\s*\{[^{}]*?\bpackageName\s*=\s*["']([\w.]+)["']""", text)
+            literal = r"""\(\s*["']([\w.]+)["']\s*\)""" if markup else r"""=\s*["']([\w.]+)["']"""
+            packages = re.findall(r"\btarget" + block + r"[^{}]*?\bpackageName\s*" + literal, text)
             if len(packages) != 1:
                 continue
             package = packages[0]
         else:
             continue
-        if package and (match := re.search(r"""\bpackageName\s*(?:>|=\s*["'])\s*""" + re.escape(package), text)):
+        if package and (match := re.search(r"""\bpackageName\s*(?:>|[=(]\s*["'])\s*""" + re.escape(package), text)):
             targets[module] = (package, {"file": path, "line": text.count("\n", 0, match.start()) + 1})
     return targets
 
@@ -154,6 +162,18 @@ def jooq_codegen_targets(files: dict[str, str]) -> _Codegen:
 def _shadowed(node: Node, owner: JavaClass, method: JavaMethod) -> bool:
     base = node.child_by_field_name("object") or node
     return bool(_receiver_type(owner, method, base, owner.source) or _local_value(base, owner, method))
+
+
+def _column_refs(clazz: JavaClass, reference: str) -> Iterator[tuple[str, dict]]:
+    for candidate in (m for overloads in clazz.methods.values() for m in overloads):
+        for part in _walk(candidate.node):
+            if part.type != "field_access":
+                continue
+            table = part.child_by_field_name("object")
+            column = _text(part.child_by_field_name("field"), clazz.source)
+            if (_text(table, clazz.source) == reference and re.fullmatch(r"[A-Z][A-Z0-9_]*", column)
+                    and not _shadowed(table, clazz, candidate)):
+                yield column, clazz.source_ref(part.start_point.row + 1, "inferred from jOOQ code generation")
 
 
 def _stable_field(owner: JavaClass, name: str) -> bool:
@@ -205,7 +225,7 @@ class _Tables:
         return matches[0] if len(matches) == 1 else None
 
     def _missing_codegen(self, node: Node, owner: JavaClass, method: JavaMethod) -> dict | None:
-        """For build-only jOOQ sources require a matching record/POJO and a table column."""
+        """Corroborate a build-only generated table with its imports and column references."""
         reference = _text(node, owner.source)
         prefix, _, name = reference.rpartition(".")
         if owner.module not in self.codegen or not re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*", name):
@@ -235,18 +255,27 @@ class _Tables:
         if not package.startswith(target + ".") or package.count(".") - target.count(".") not in {1, 2}:
             return None
         companions = {f"{package}.records.{model}Record", f"{package}.pojos.{model}"}
-        if companions.isdisjoint(owner.imports.values()):
+        # Separate repositories often read the columns of a link table in one
+        # class and write its generated record in another. Match the exact holder.
+        users = [owner]
+        if prefix:
+            users.extend(clazz for clazz in self.classes.values()
+                         if clazz is not owner and clazz.module == owner.module and clazz.dependency is None
+                         and clazz.imports.get(prefix) == holder)
+        companion = next((clazz for clazz in users if not companions.isdisjoint(clazz.imports.values())), None)
+        direct = holder == f"{package}.{model}"
+        if not companion and not direct:
             return None
-        for candidate in (m for overloads in owner.methods.values() for m in overloads):
-            for part in _walk(candidate.node):
-                if part.type != "field_access":
-                    continue
-                table = part.child_by_field_name("object")
-                column = _text(part.child_by_field_name("field"), owner.source)
-                if (_text(table, owner.source) == reference and re.fullmatch(r"[A-Z][A-Z0-9_]*", column)
-                        and not _shadowed(table, owner, candidate)):
-                    self.sources.extend([source, owner.source_ref(
-                        part.start_point.row + 1, "inferred from jOOQ code generation")])
+        # The generated class and its singleton identify the model even without
+        # a record import when corroborated by multiple distinct columns.
+        columns = {}
+        for clazz in users:
+            for column, ref in _column_refs(clazz, reference):
+                columns[column] = ref
+                if companion or len(columns) >= 2:
+                    self.sources.extend([source, *columns.values()])
+                    if companion and companion is not owner:
+                        self.sources.append(companion.source_ref())
                     return {"name": name.lower()}
         return None
 
@@ -335,7 +364,16 @@ class _Tables:
         return None
 
 
-def _statement(chain: list[Node], command: str, owner: JavaClass, method: JavaMethod, tables: _Tables) -> dict:
+def _executed(node: Node, owner: JavaClass) -> bool:
+    """A value from an executed query (e.g. a returned key) is not a subquery."""
+    while (parent := node.parent) and parent.type == "method_invocation" and parent.child_by_field_name("object") == node:
+        if _name(parent, owner) in _TERMINALS:
+            return True
+        node = parent
+    return False
+
+
+def _statement(chain: list[Node], command: str | None, owner: JavaClass, method: JavaMethod, tables: _Tables) -> dict:
     known = {}
     reason = None
     for i, step in enumerate(chain):
@@ -346,7 +384,8 @@ def _statement(chain: list[Node], command: str, owner: JavaClass, method: JavaMe
                 "string_literal", "binary_expression"}:
             reason = "unresolved_query"  # Plain SQL may contain its own FROM.
         if any(nested.type == "method_invocation" and (
-                _name(nested, owner) in _COMMANDS or _dsl_call(nested, owner, "condition")
+                (_name(nested, owner) in _COMMANDS and not _executed(nested, owner))
+                or _dsl_call(nested, owner, "condition")
                 or _dsl_call(nested, owner, "sql")) for nested in _expression_nodes(args, owner, method)):
             reason = "unresolved_query"
         target = not i and (command != "SELECT" or name == "selectFrom")
@@ -356,13 +395,13 @@ def _statement(chain: list[Node], command: str, owner: JavaClass, method: JavaMe
             continue
         if not args:
             reason = "unresolved_query"
-        for arg in args[:1] if name == "insertInto" else args:
+        for arg in args[:1] if name in {"insertInto", "newRecord"} else args:
             table = tables.resolve(arg, owner, method)
             if not table:
                 reason = reason or ("unresolved_mapping" if arg.type in {"field_access", "identifier"}
                                     else "unresolved_query")
                 continue
-            access = operation_for(command) if target else "read"
+            access = (operation_for(command) or "write") if target else "read"
             key = (table.get("schema"), table["name"])
             if key in known and known[key]["access"] != access:
                 access = "read_write"
@@ -374,32 +413,74 @@ def _statement(chain: list[Node], command: str, owner: JavaClass, method: JavaMe
     return statement
 
 
+def _is_context(receiver: Node, owner: JavaClass, method: JavaMethod) -> bool:
+    context = _qualified_type(owner, _receiver_type(owner, method, receiver, owner.source))
+    return context == _CONTEXT or (context == "DSLContext" and "org.jooq" in owner.wildcard_imports)
+
+
+def _local_steps(ref: Node, value: Node, owner: JavaClass, method: JavaMethod) -> list[Node]:
+    """Fluent mutations between initialization and execution, including conditional joins."""
+    steps = []
+    for part in _walk(method.node):
+        if part.type != "expression_statement" or not (value.end_byte < part.start_byte < ref.start_byte):
+            continue
+        expr = next(iter(_children(part, "method_invocation")), None)
+        calls = []
+        while expr and expr.type == "method_invocation":
+            if _name(expr, owner) in _TERMINALS:
+                break
+            calls.append(expr)
+            expr = expr.child_by_field_name("object")
+        if expr and expr.type == "identifier" and expr.text == ref.text:
+            steps.extend(reversed(calls))
+    return steps
+
+
 def jooq_call(call: Node, owner: JavaClass, method: JavaMethod, constants: JavaSymbols,
               classes: dict[tuple[str, str], JavaClass], codegen: _Codegen) -> JdbcCallFact | None:
     terminal = _name(call, owner)
-    if terminal not in _TERMINALS:
+    record = terminal in _RECORD_WRITES
+    if not record and terminal not in _TERMINALS:
         return None
     receiver = call.child_by_field_name("object")
     chain = []
-    while receiver and receiver.type == "method_invocation":
-        if _name(receiver, owner) in _TERMINALS:
-            return None  # A second call on a fetched result is not another query.
-        chain.append(receiver)
-        receiver = receiver.child_by_field_name("object")
+    while receiver:
+        if receiver.type == "method_invocation":
+            if _name(receiver, owner) in _TERMINALS:
+                return None  # A second call on a fetched result is not another query.
+            chain.append(receiver)
+            receiver = receiver.child_by_field_name("object")
+        elif _is_context(receiver, owner, method):
+            break
+        elif receiver.type == "identifier" and (value := _local_value(receiver, owner, method)):
+            if value == receiver:
+                return None
+            if not record:
+                chain.extend(reversed(_local_steps(receiver, value, owner, method)))
+            receiver = value
+        else:
+            return None
     if not receiver or not chain:
         return None
-    context = _qualified_type(owner, _receiver_type(owner, method, receiver, owner.source))
-    if context != _CONTEXT and not (context == "DSLContext" and "org.jooq" in owner.wildcard_imports):
-        return None
     chain.reverse()
-    command = _COMMANDS.get(_name(chain[0], owner))
-    if not command:
-        return None
+    first = _name(chain[0], owner)
+    if record:
+        if len(chain) != 1 or first != "newRecord":
+            return None
+        execution = "org.jooq.UpdatableRecord"
+        command = _RECORD_WRITES[terminal]  # store() can choose INSERT or UPDATE at runtime.
+    else:
+        execution = _CONTEXT
+        command = _COMMANDS.get(first)
+        if not command:
+            return None
     tables = _Tables(classes, constants, codegen)
+    if record or chain[0].start_byte != call.start_byte:
+        tables.sources.append(owner.source_ref(chain[0].start_point.row + 1, f"DSLContext.{first}"))
     statements = [_statement(chain, command, owner, method, tables)]
     line = call.child_by_field_name("name").start_point.row + 1
-    return JdbcCallFact(operation_for(command), physical_tables(statements), None,
-                        owner.source_ref(line, f"DSLContext.{terminal}"),
-                        "jooq", {"type_name": _CONTEXT, "method_name": terminal},
+    return JdbcCallFact(operation_for(command) or "write", physical_tables(statements), None,
+                        owner.source_ref(line, f"{execution.rsplit('.', 1)[-1]}.{terminal}"),
+                        "jooq", {"type_name": execution, "method_name": terminal},
                         datasource_name=_datasource_name(owner, method, receiver), statements=statements,
                         table_sources=tables.sources)

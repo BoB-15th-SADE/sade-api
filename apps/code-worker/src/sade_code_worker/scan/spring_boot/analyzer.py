@@ -2576,16 +2576,23 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                                       expression_types, gradle_reachable.get(module, {module}), application)
                         if fragment:
                             target, repository_entity = fragment, None
-                    if (repository_entity and target.kind == "interface_declaration"
-                            and target.name in implemented_interfaces and len(matches) == 1
-                            and not any(name == "Query" for name, _, _ in matches[0].annotations)):
-                        # Follow a concrete Querydsl override through ordinary call traversal
+                    implemented_repo = (repository_entity and target.kind == "interface_declaration"
+                                        and target.name in implemented_interfaces)
+                    repo_methods = matches
+                    if implemented_repo and not matches and (parent := expression_types.declaring(target, target_method)):
+                        repo_methods = overload_candidates(call, owner, current, parent, target_method,
+                                                           classes, expression_types)
+                    if (implemented_repo and len(repo_methods) == 1
+                            and not any(name == "Query" for name, _, _ in repo_methods[0].annotations)):
+                        # Follow a concrete query override through ordinary call traversal
                         # instead of emitting a second, derived repository query.
                         overrides = _call_targets(classes, gradle_reachable.get(module, {module}), owner,
                                                   current, call, compiler_calls, application)
                         if len(overrides) == 1:
                             impl, override = overrides[0]
-                            if any(node.type == "method_invocation" and querydsl_call(node, impl, override, classes)
+                            if any(node.type == "method_invocation" and (
+                                    querydsl_call(node, impl, override, classes)
+                                    or jooq_call(node, impl, override, constants, classes, jooq_targets))
                                    for node in _walk(override.node)):
                                 repository_entity = None
                     if mybatis_mapper:
