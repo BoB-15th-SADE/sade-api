@@ -136,3 +136,57 @@ def test_declared_field_injection_uses_literal_qualifier_and_primary():
     assert all(any(part.get("handler", "").startswith("Spring bean candidate ") for part in edge["via"])
                for edge in injected)
     assert any(issue["code"] == "CALL_TARGET_SEVERAL" for issue in flow["scan"]["issues"])
+
+
+def _constructor_accesses(constructor, field="final Lookup lookup;", call="lookup.run();"):
+    flow = _scan({CONTROLLER: f'''
+        package shop;
+        import org.springframework.jdbc.core.JdbcTemplate;
+        import org.springframework.jdbc.core.simple.JdbcClient;
+
+        @RestController class Orders {{
+            {field}
+            {constructor}
+            @GetMapping("/orders") void orders() {{ {call} }}
+        }}
+        interface Lookup {{ void run(); }}
+        @Service class TemplateLookup implements Lookup {{
+            JdbcTemplate jdbc;
+            public void run() {{ jdbc.queryForList("select * from orders"); }}
+        }}
+        @Service class ClientLookup implements Lookup {{
+            JdbcClient jdbc;
+            public void run() {{ jdbc.sql("select * from orders").query(String.class).list(); }}
+        }}
+    '''})
+    return [edge["database"]["technology"] for edge in flow["edges"]
+            if edge["kind"] == "database_access" and edge.get("entry_api", {}).get("path") == "/orders"]
+
+
+def test_constructor_concrete_parameter_excludes_unused_implementation():
+    assert _constructor_accesses("Orders(TemplateLookup lookup) { this.lookup = lookup; }") == ["jdbc_template"]
+    assert _constructor_accesses("Orders(ClientLookup selected) { lookup = selected; }",
+                                 call="this.lookup.run();") == ["jdbc_client"]
+
+
+def test_ambiguous_constructor_or_reassigned_field_keeps_both_implementations():
+    both = {"jdbc_client", "jdbc_template"}
+    assert set(_constructor_accesses("Orders(Lookup lookup) { this.lookup = lookup; }")) == both
+    assert set(_constructor_accesses("""
+        Orders(TemplateLookup a) { this.lookup = a; }
+        Orders(ClientLookup b) { this.lookup = b; }
+    """)) == both
+    assert set(_constructor_accesses("""
+        Orders(TemplateLookup a) { this.lookup = a; }
+        void replace(ClientLookup other) { lookup = other; }
+    """, field="Lookup lookup;")) == both
+    assert set(_constructor_accesses("""
+        Orders(TemplateLookup a, ClientLookup b, boolean flag) { this.lookup = flag ? a : b; }
+    """)) == both
+    assert set(_constructor_accesses("""
+        Orders(TemplateLookup a, Lookup selected) {
+            Lookup lookup;
+            lookup = a;
+            this.lookup = selected;
+        }
+    """)) == both
