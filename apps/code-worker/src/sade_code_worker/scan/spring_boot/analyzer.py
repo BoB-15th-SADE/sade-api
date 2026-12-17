@@ -392,7 +392,7 @@ def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
     all_facts = [fact for source_module in source_modules for fact in config.facts
                  if fact.module == source_module]
     if mongo_only:
-        return _mongodb_database(module, all_facts, service, profiles, profile_unknown, profile_sources, env)
+        return _mongodb_database(module, all_facts, service, pctx)
     dynamic = {}
     for fact in all_facts:
         match = re.fullmatch(r"spring\.datasource\.dynamic\.datasource\.([^.]+)\.url", fact.key)
@@ -505,31 +505,51 @@ def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
     if not has_facts and not dynamic:
         if datasource_name is not None:
             return [], [], True
-        return _mongodb_database(module, all_facts, service, profiles, profile_unknown, profile_sources, env)
+        return _mongodb_database(module, all_facts, service, pctx)
     ordered = sorted(candidates.values(), key=lambda node: (
         node["system"] or "", node["host"] or "", node["port"] or 0, node["name"] or ""))
     return ordered, sources, all_known and len(ordered) == 1
 
 
 def _mongodb_database(module: str, all_facts: list[ConfigFact], service: ComposeService | None,
-                      profiles: set[str], profile_unknown: bool, profile_sources: list[dict],
-                      env: dict[str, str | None] | None) -> tuple[list[dict], list[dict], bool]:
-    facts = [fact for fact in all_facts if fact.key == "spring.data.mongodb.uri"]
-    direct_override = bool(service and service.environment.get("SPRING_DATA_MONGODB_URI"))
-    if direct_override and service:
-        source = service.env_sources.get("SPRING_DATA_MONGODB_URI", (service.file, service.line))
-        facts = [ConfigFact(module, "spring.data.mongodb.uri", service.environment["SPRING_DATA_MONGODB_URI"],
-                            source[0], source[1], None)]
-    if not facts:
-        return [], [], True
-    sources = [*profile_sources, *({"file": fact.file, "line": fact.line} for fact in facts)]
-    if profile_unknown and not direct_override:
-        return [], sources, False
-    applicable = [fact for fact in facts if profile_matches(fact.profile, profiles)]
-    conditional = [fact for fact in applicable if fact.profile is not None]
-    if conditional:
-        applicable = conditional
+                      pctx: ProfileContext) -> tuple[list[dict], list[dict], bool]:
+    env = service.environment if service else None
+
+    def settings(field: str) -> list[ConfigFact]:
+        key = "spring.data.mongodb." + field
+        override = key.upper().replace(".", "_")
+        if service and override in service.environment:
+            file, line = service.env_sources.get(override, (service.file, service.line))
+            return [ConfigFact(module, key, service.environment[override], file, line, None)]
+        return pctx.winners([fact for fact in all_facts if fact.key == key])
+
+    applicable = settings("uri")
     if not applicable:
+        values = {}
+        sources = []
+        for field in ("host", "port", "database"):
+            facts = settings(field)
+            if not facts:
+                continue
+            sources.extend({"file": fact.file, "line": fact.line} for fact in facts)
+            value, known = pctx.select(facts, env)
+            if pctx.unknown or not known or not value or any(fact.value is None for fact in facts):
+                return [], sources, False
+            values[field] = value
+        if not values:
+            return [], [], True
+        sources.extend(pctx.sources)
+        host, raw_port = values.get("host"), values.get("port")
+        if not host or not re.fullmatch(r"[A-Za-z0-9._-]+", host):
+            return [], sources, False
+        if raw_port and (not re.fullmatch(r"[0-9]{1,5}", raw_port) or not 1 <= int(raw_port) <= 65535):
+            return [], sources, False
+        return [{"kind": "database", "system": "mongodb", "name": values.get("database"),
+                 "host": host, "port": int(raw_port) if raw_port else None, "evidence": sources}], sources, True
+
+    profile_sources = pctx.sources
+    sources = [*profile_sources, *({"file": fact.file, "line": fact.line} for fact in applicable)]
+    if pctx.unknown and not (env and env.get("SPRING_DATA_MONGODB_URI")):
         return [], sources, False
     nodes: dict[tuple, dict] = {}
     complete = True
