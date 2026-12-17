@@ -48,6 +48,7 @@ class JpaCallFact:
     jpql_refs: tuple[tuple[JavaClass, str], ...] = ()
     jpql_join_tables: tuple[dict, ...] = ()
     jpql_complete: bool = False
+    command: str | None = None  # Querydsl constructs a JPQL command without a literal query.
 
 
 def _qualified(owner: JavaClass, type_name: str | None) -> str | None:
@@ -63,6 +64,44 @@ def _entity(classes: dict[tuple[str, str], JavaClass], owner: JavaClass,
             type_name: str | None) -> JavaClass | None:
     candidate = _resolve_class(classes, owner, type_name) if type_name else None
     return candidate if candidate and any(name == "Entity" for name, _, _ in candidate.annotations) else None
+
+
+def _association_target(classes: dict[tuple[str, str], JavaClass], source: JavaClass | None,
+                        field: str) -> tuple[JavaClass | None, dict | None, bool]:
+    """Resolve a JPA relation and any intermediary table shared by JPQL and Querydsl joins."""
+    if not source or field not in source.fields:
+        return None, None, False
+    field_annotations = source.field_annotations.get(field, [])
+    annotations = {name for name, _, _ in field_annotations}
+    if not annotations & {"ManyToOne", "OneToOne", "OneToMany", "ManyToMany"}:
+        return None, None, False
+    field_type = source.fields[field]
+    collection = bool(annotations & {"OneToMany", "ManyToMany"})
+    if collection:
+        match = re.search(r"<\s*([A-Za-z_][\w.]*)\s*>", field_type)
+        field_type = match.group(1) if match else None
+    candidate = _entity(classes, source, field_type)
+    join_annotation = next((raw for name, raw, _ in field_annotations if name == "JoinTable"), None)
+    join_table = None
+    if join_annotation:
+        join_name = next(iter(_annotation_attribute(join_annotation, "name")), None)
+        join_schema = next(iter(_annotation_attribute(join_annotation, "schema")), None)
+        if join_name:
+            join_table = {"name": join_name, "access": "read"}
+            if join_schema:
+                join_table["schema"] = join_schema
+    # A collection may involve an implicit join table whose physical name is unknown.
+    complete = join_table is not None or not (collection or join_annotation)
+    if candidate and "OneToMany" in annotations and not join_annotation:
+        # The foreign key may be on the child instead of in an intermediary table.
+        complete = bool(annotations & {"JoinColumn", "JoinColumns"})
+        inverse = next((value for name, raw, _ in field_annotations if name == "OneToMany"
+                        for value in _annotation_attribute(raw, "mappedBy")), None)
+        if inverse:
+            owning = {name for name, _, _ in candidate.field_annotations.get(inverse, [])}
+            complete = ("ManyToOne" in owning and "JoinTable" not in owning
+                        and _entity(classes, candidate, candidate.fields.get(inverse)) is source)
+    return candidate, join_table, candidate is not None and complete
 
 
 def _jpql_refs(classes: dict[tuple[str, str], JavaClass], owner: JavaClass,
@@ -88,29 +127,10 @@ def _jpql_refs(classes: dict[tuple[str, str], JavaClass], owner: JavaClass,
             continue
         if table.db:
             source = aliases.get(table.db)
-            field_annotations = source.field_annotations.get(table.name, []) if source else []
-            annotations = {name for name, _, _ in field_annotations}
-            field_type = source.fields.get(table.name) if source else None
-            if not (annotations & {"ManyToOne", "OneToOne", "OneToMany", "ManyToMany"}) or not field_type:
-                complete = False
-                continue
-            if annotations & {"OneToMany", "ManyToMany"}:
-                match = re.search(r"<\s*([A-Za-z_][\w.]*)\s*>", field_type)
-                field_type = match.group(1) if match else None
-            join_annotation = next((raw for name, raw, _ in field_annotations if name == "JoinTable"), None)
-            if join_annotation:
-                join_name = next(iter(_annotation_attribute(join_annotation, "name")), None)
-                join_schema = next(iter(_annotation_attribute(join_annotation, "schema")), None)
-                if join_name:
-                    join_table = {"name": join_name, "access": "read"}
-                    if join_schema:
-                        join_table["schema"] = join_schema
-                    join_tables.append(join_table)
-                else:
-                    complete = False
-            elif annotations & {"OneToMany", "ManyToMany"}:
-                complete = False  # A collection may require another join table.
-            candidate = _entity(classes, source, field_type) if source and field_type else None
+            candidate, join_table, resolved = _association_target(classes, source, table.name)
+            complete &= resolved
+            if join_table:
+                join_tables.append(join_table)
             if candidate:
                 refs.append((candidate, access_by_name.get((table.db, table.name), "read")))
                 aliases[table.alias_or_name] = candidate
