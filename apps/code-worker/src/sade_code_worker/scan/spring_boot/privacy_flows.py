@@ -354,6 +354,37 @@ def _element(value: _Value, key: str | None) -> _Value:
                  if key is None or not t.indices or t.indices[0] in (None, key))
 
 
+def _reindex(value: _Value, move: Callable[[int], int] | None = None) -> _Value:
+    """Transform only the outer index. A negative target drops a removed element.
+    Unknown positions may match any read, including after an unknown permutation.
+    """
+    result = []
+    for trace in value:
+        if not trace.indices or trace.indices[0] is None:
+            result.append(trace)
+            continue
+        old = trace.indices[0]
+        index = move(int(old)) if move and old.isdecimal() and len(old) <= 10 else None
+        if index is None or index >= 0:
+            key = None if index is None else str(index)
+            result.append(replace(trace, indices=(key, *trace.indices[1:])))
+    return tuple(result)
+
+
+def _position(node, source):
+    key = _index(_text(node, source))
+    return int(key) if key is not None and len(key) <= 10 else None
+
+
+def _range_value(value, bounds, source):
+    start, end = (_position(arg, source) for arg in bounds)
+    if start is None or end is None:
+        return _reindex(value)
+    if start >= end:
+        return ()
+    return _reindex(value, lambda i: i - start if i < end else -1)
+
+
 def _index(raw: str) -> str | None:
     return raw if re.fullmatch(r"0|[1-9][0-9]*", raw) else None
 
@@ -1143,6 +1174,33 @@ class _Review:
     def lambda_parameters(function: Node, source: bytes) -> list[str]:
         return lambda_parameters(function, source)
 
+    @staticmethod
+    def update_positions(frame, node, value):
+        if node is not None and node.type == "identifier":
+            local = _text_of(node, frame)
+            for alias in frame.heap.aliases(local):
+                if alias in frame.variables:
+                    frame.variables[alias] = value
+
+    def static_sequence(self, full, name, arguments, values, frame):
+        source = frame.owner.source
+        if (full, name) in {("java.util.List", "of"), ("java.util.Arrays", "asList")}:
+            # A single array can supply the varargs directly.
+            if len(values) == 1 and any(t.indices for t in values[0]):
+                return _reindex(values[0])
+            return self.merge(*(_indexed(v, str(i)) for i, v in enumerate(values)))
+        if full == "java.util.Arrays" and name == "copyOfRange" and len(arguments) >= 3:
+            return _range_value(values[0], arguments[1:3], source)
+        if arguments and (full == "java.util.Collections" and name in {
+                "reverse", "swap", "shuffle", "rotate", "sort"} or
+                full == "java.util.Arrays" and name in {"sort", "parallelSort"}):
+            self.update_positions(frame, arguments[0], _reindex(values[0]))
+            # A user comparator can have effects. Let the ordinary reader handle it.
+            if name not in {"sort", "parallelSort"} or len(arguments) == 1 or (
+                    full == "java.util.Arrays" and len(arguments) == 3):
+                return ()
+        return None
+
     def library_call(self, node: Node, name: str, receiver: Node | None, received: _Value, values: list[_Value],
                      arguments: list[Node], frame: _Frame, depth: int) -> _Value | None:
         """What a JDK call does with the values (jdk_models), or None when the receiver is not such a type or the
@@ -1170,8 +1228,9 @@ class _Review:
                     else:
                         found.extend((*values[index], *values[index + 1]))
                 return self.merge(tuple(found))
-            if (full, name) in {("java.util.List", "of"), ("java.util.Arrays", "asList")}:
-                return self.merge(*(_indexed(v, str(i)) for i, v in enumerate(values)))
+            sequence = self.static_sequence(full, name, arguments, values, frame)
+            if sequence is not None:
+                return sequence
             if (full, name) in jdk.STATIC_KEEP:
                 if (full, name) in {("java.util.Objects", "toString"), ("java.util.Arrays", "toString")}:
                     return self.rendered(flowing, "object_rendering_unresolved")
@@ -1211,8 +1270,32 @@ class _Review:
         if kind == jdk.COLLECTION:
             if name == "get" and len(arguments) == 1:
                 return _element(received, _index(_text(arguments[0], source)))
+            if name == "subList" and len(arguments) == 2:
+                return _range_value(received, arguments, source)
+            if name == "reversed":
+                return _reindex(received)
+            if name in {"add", "set", "remove"} and len(arguments) == (1 if name == "remove" else 2):
+                index = _position(arguments[0], source)
+                if index is not None and full in {"java.util.List", "java.util.ArrayList", "java.util.LinkedList",
+                                                 "java.util.concurrent.CopyOnWriteArrayList"}:
+                    previous = _element(received, str(index))
+                    if name == "add":
+                        updated = _reindex(received, lambda i: i + (i >= index))
+                    elif name == "remove":
+                        updated = _reindex(received, lambda i: -1 if i == index else i - (i > index))
+                    else:
+                        updated = _reindex(received, lambda i: -1 if i == index else i)
+                    if name != "remove":
+                        updated = self.merge(updated, _indexed(values[1], str(index)))
+                    self.update_positions(frame, receiver, updated)
+                    return () if name == "add" else previous
+            if name in {"remove", "removeFirst", "removeLast", "poll", "pollFirst", "pollLast", "pop",
+                        "removeAll", "removeIf", "retainAll", "sort", "push", "addFirst", "offerFirst",
+                        "addAll"} or (name in {"add", "set"} and len(arguments) == 2):
+                self.update_positions(frame, receiver, _reindex(received))
+                received = _reindex(received)
             if name in jdk.COLLECTION_ADD:
-                self.add_to(receiver, flowing, frame)
+                self.add_to(receiver, _reindex(flowing), frame)
                 return received if name == "set" else ()
             if name in jdk.COLLECTION_KEEP:
                 return self.rendered(received, "object_rendering_unresolved") if name == "toString" else received
@@ -1542,7 +1625,7 @@ class _Review:
         target = self.resolve(owner, declared) if declared else None
         return target is not None and (name in target.fields or any(field == name for field, _ in target.record_fields))
 
-    def static_imported(self, owner: JavaClass, name: str, flowing: _Value) -> _Value | None:
+    def static_imported(self, owner: JavaClass, name: str, flowing: _Value, arguments, values, frame) -> _Value | None:
         """valueOf(x) / ofNullable(x) / isNotBlank(x) imported with `import static`: the library static it names."""
         for declaration in owner.static_imports.get(name, []):
             full = declaration.rsplit(".", 1)[0]
@@ -1551,8 +1634,9 @@ class _Review:
             if full == "java.lang.String" and name in {"valueOf", "format", "join", "copyValueOf"} or (
                     full, name) in {("java.util.Objects", "toString"), ("java.util.Arrays", "toString")}:
                 return self.rendered(flowing, "object_rendering_unresolved")
-            if (full, name) in {("java.util.List", "of"), ("java.util.Arrays", "asList")}:
-                return self.merge(*(_indexed(v, str(i)) for i, v in enumerate(values)))
+            sequence = self.static_sequence(full, name, arguments, values, frame)
+            if sequence is not None:
+                return sequence
             if (full, name) in jdk.STATIC_KEEP:
                 return flowing
         return None
@@ -1763,7 +1847,7 @@ class _Review:
         if not targets:
             modelled = self.library_call(node, name, receiver, received, values, arguments, frame, depth)
             if modelled is None and receiver is None:
-                modelled = self.static_imported(owner, name, flowing)
+                modelled = self.static_imported(owner, name, flowing, arguments, values, frame)
             if modelled is not None:
                 return modelled
             built = self.lombok_builder(node, received, values, frame)
@@ -1819,7 +1903,13 @@ class _Review:
             # ProblemDetail.forStatusAndDetail(status, ex.getMessage()), ResponseEntity.status(..).body(..): a value
             # built from the message still shows it; an instance of unread code given the exception is not known
             return self.merge(received, *values)
+        # An escaped argument may be reordered through another reference.
+        # The callee sees the original order on entry, the caller cannot assume it on return.
+        for arg, value in zip(arguments, values):
+            if any(t.indices for t in value):
+                self.update_positions(frame, arg, _reindex(value))
         if not targets:
+            self.update_positions(frame, receiver, _reindex(received))
             self.unresolved.add("call_target_unresolved")
             if any(trace.path for trace in self.merge(received, *values)):
                 self.invalidate_objects(frame)
