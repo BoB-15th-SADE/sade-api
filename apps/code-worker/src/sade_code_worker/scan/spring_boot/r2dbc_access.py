@@ -23,7 +23,7 @@ from sade_code_worker.scan.spring_boot.mongo_access import document_collection
 from sade_code_worker.scan.spring_boot.spring_config import (
     ConfigFact, ConfigIndex, _compose_for_module, resolve_config_text,
 )
-from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, operation_for
+from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql
 
 if TYPE_CHECKING:
     from sade_code_worker.scan.spring_boot.analyzer import ProfileContext
@@ -294,14 +294,9 @@ def _client_call(call: Node, owner: JavaClass, method: JavaMethod,
     if not client or not publisher_used(call, owner):
         return None
     calls, complete, address, source = client
-    sql, command = _spring_statement(calls, complete, owner, method, constants)
-    operation, tables, query = _sql_details(sql)
+    operation, tables, query, statements = _spring_statement(calls, complete, owner, method, constants)
     if query and not query["statement"]:
         query = None
-    statements = analyze_sql(sql)
-    if sql is None:
-        statements[0]["command"] = command
-        operation = operation_for(command)
     return JdbcCallFact(operation, tables, query, owner.source_ref(calls[0].start_point.row + 1, "DatabaseClient.sql"),
                         "r2dbc", {"type_name": _CLIENT, "method_name": name}, address=address,
                         connection_evidence=source, direct_connection=source is not None, statements=statements)

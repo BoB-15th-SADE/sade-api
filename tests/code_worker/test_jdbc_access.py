@@ -557,3 +557,27 @@ def test_named_embedded_h2_requires_runtime_driver_and_no_override(scope, extra,
         assert (node["system"], node["name"], node["host"]) == ("h2", expected, None)
     else:
         assert edge["to"] is None
+
+
+@pytest.mark.parametrize("suffix", [
+    'if (term != null) sql += " AND title = ?";',
+    'if (term != null) { sql += " AND id > ?"; } sql += " ORDER BY id";',
+])
+def test_optional_filter_preserves_common_table_without_claiming_a_fixed_query(suffix):
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          JdbcTemplate db;
+          @GetMapping("/list") void list(String term) {
+            String sql = "SELECT * FROM books WHERE 1=1";
+            ''' + suffix + '''
+            db.query(sql, (r, i) -> 1);
+          }
+        }
+    ''')
+    access, = _db_edges(flow)
+    db = access["database"]
+    assert db["operation"] == "read"
+    assert db["tables"] == [{"name": "books"}]
+    assert not db.get("query")
+    assert db["statements"][0]["tables_complete"]

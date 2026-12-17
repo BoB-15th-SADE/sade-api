@@ -8,12 +8,12 @@ from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.contract_validation import validate_artifacts
 
 
-def _accesses(body, package="org.springframework.jdbc.core.simple", imported="JdbcClient"):
+def _accesses(body, package="org.springframework.jdbc.core.simple", imported="JdbcClient", fields=""):
     files = {
         "app/src/main/java/x/Orders.java": f'''package x;
             import {package}.{imported};
             @RestController class Orders {{
-              private JdbcClient client;
+              private JdbcClient client; {fields}
               @PostMapping("/orders") void orders(String table) {{ {body} }}
             }}''',
         "app/src/main/resources/application.properties": "spring.datasource.url=jdbc:postgresql://db:5432/shop",
@@ -155,3 +155,45 @@ def test_uncertain_append_never_records_a_fragment_as_the_entire_statement(appen
     assert access["operation"] == "write"
     assert access["tables"] is None and not access.get("query")
     assert not access["statements"][0]["tables_complete"]
+
+
+def test_text_block_constant_resolves_without_leaking_literals():
+    access, = _accesses('''
+        client.sql(LOOKUP).query(String.class).optional();
+    ''', fields='''
+        private static final String LOOKUP = """
+            SELECT title
+            FROM books WHERE title = 'private'""";
+    ''')
+    assert access["tables"] == [{"name": "books"}]
+    assert access["operation"] == "read"
+    assert "private" not in str(access)
+
+
+def test_conditional_text_blocks_share_target_without_claiming_a_specific_command():
+    access, = _accesses('''
+        var spec = client.sql(table == null ? ADD : EDIT).param("code", table);
+        spec.update();
+    ''', fields='''
+        static final String ADD = """
+            INSERT INTO inventory (code) VALUES (:code)""";
+        static final String EDIT = """
+            UPDATE inventory SET code = :code""";
+    ''')
+    assert access["tables"] == [{"name": "inventory"}]
+    assert access["operation"] == "write"
+    assert not access.get("query")
+    assert access["statements"] == [{"command": None, "tables_complete": True,
+                                     "tables": [{"name": "inventory", "access": "write"}]}]
+
+
+@pytest.mark.parametrize("alternative", [
+    '"DELETE FROM other"',
+    '"UPDATE archive.items SET code = ?"',
+    '"SELECT * FROM items"',
+    'externalSql()',
+])
+def test_conditional_sql_does_not_merge_different_roles_schemas_or_unknowns(alternative):
+    access, = _accesses(f'client.sql(table == null ? "DELETE FROM items" : {alternative}).update();')
+    assert access["tables"] is None
+    assert not access.get("query")

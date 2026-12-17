@@ -2,6 +2,7 @@
 
 import json
 import re
+import textwrap
 from collections import Counter
 from collections.abc import Callable
 from http import HTTPStatus
@@ -104,7 +105,16 @@ class JavaSymbols:
               active: frozenset[tuple[str, str]] = frozenset()) -> str | None:
         if node.type == "string_literal":
             try:
-                return json.loads(_text(node, source))
+                raw = _text(node, source)
+                if raw.startswith('"""') and raw.endswith('"""'):
+                    # Text blocks have an opening line break and incidental indentation.
+                    # Keep newlines for SQL line comments. Decline unsupported escapes.
+                    lines = raw[3:-3].splitlines(keepends=True)
+                    if not lines or lines[0].strip():
+                        return None
+                    body = textwrap.dedent("".join(lines[1:]))
+                    return re.sub(r'\\.', lambda m: json.loads('"' + m[0] + '"'), body)
+                return json.loads(raw)
             except (ValueError, json.JSONDecodeError):
                 return None
         if node.type == "binary_expression" and _text(node.child_by_field_name("operator"), source) == "+":
