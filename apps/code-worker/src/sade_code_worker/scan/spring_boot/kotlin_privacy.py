@@ -3,6 +3,7 @@
 import re
 from dataclasses import replace
 
+from sade_code_worker.scan.control_flow import literal_boolean, range_entry
 from sade_code_worker.scan.spring_boot.java_mapping import JavaMethod, _resolve_class
 from sade_code_worker.scan.spring_boot import jdk_models
 from sade_code_worker.scan.spring_boot.kotlin_native import (
@@ -222,26 +223,25 @@ class KotlinPrivacy:
     def state(frame):
         return dict(frame.variables), frame.receiver, frame.bags
 
-    def join(self, frame, forks, skip=frozenset(), receiver=True):
-        """What forks that may each have run assigned, added to the frame (which also stands for none of them)."""
+    def join(self, frame, forks, skip=frozenset(), receiver=True, exhaustive=False):
+        paths = forks if exhaustive else [frame, *forks]
         for name in frame.variables:
             if name not in skip:
-                frame.variables[name] = self.review.merge(frame.variables[name],
-                                                          *(fork.variables.get(name, ()) for fork in forks))
-        frame.heap = frame.heap.join([frame.heap, *(fork.heap for fork in forks)], self.review.merge)
+                frame.variables[name] = self.review.merge(*(p.variables.get(name, ()) for p in paths))
+        frame.heap = frame.heap.join([p.heap for p in paths], self.review.merge)
         if receiver:
-            frame.receiver = self.review.merge(frame.receiver, *(fork.receiver for fork in forks))
-        frame.bags = frame.bags | frozenset(name for fork in forks for name in fork.bags
-                                            if name in frame.variables and name not in skip)
+            frame.receiver = self.review.merge(*(p.receiver for p in paths))
+        frame.bags = (frame.bags & skip) | frozenset(name for p in paths for name in p.bags
+                                                    if name in frame.variables and name not in skip)
 
-    def branches(self, frame, depth, nodes):
+    def branches(self, frame, depth, nodes, exhaustive=False):
         """Branches that may each run: their values, and what they assign, merged into the frame."""
         results, forks = [], []
         for item in nodes:
             fork = frame.branch()
             results.append(self.expression(item, fork, depth))
             forks.append(fork)
-        self.join(frame, forks)
+        self.join(frame, forks, exhaustive=exhaustive)
         return self.review.merge(*results)
 
     def loop(self, frame, run, skip=frozenset()):
@@ -779,7 +779,13 @@ class KotlinPrivacy:
                     fork.variables[name] = item
                 fork.bags = fork.bags - set(names)
                 self.expression(body, fork, depth)
-            self.loop(frame, run, frozenset(names))
+            first = range_entry(text(iterable, owner.source)) if iterable else None
+            if first:
+                fork = frame.branch()
+                run(fork)
+                self.join(frame, [fork], frozenset(names), exhaustive=True)
+            if first is not False:
+                self.loop(frame, run, frozenset(names))
             return ()
         if kind in {"while_statement", "do_while_statement"}:
             def repeat(fork):
@@ -804,7 +810,11 @@ class KotlinPrivacy:
         if kind == "if_expression":
             condition = node.child_by_field_name("condition")
             self.expression(condition, frame, depth)
-            return self.branches(frame, depth, [part for part in node.named_children if part != condition])
+            arms = [part for part in node.named_children if part != condition and "comment" not in part.type]
+            known = literal_boolean(text(condition, owner.source)) if condition else None
+            if known is not None:
+                arms = arms[:1] if known else arms[1:]
+            return self.branches(frame, depth, arms, exhaustive=bool(arms) and (known is not None or len(arms) == 2))
         if kind == "try_expression":
             attempt = frame.branch()
             results = [self.expression(child(node, "block"), attempt, depth)]

@@ -34,6 +34,7 @@ from dataclasses import dataclass, field, replace
 from sqlglot import exp, parse
 from sqlglot.errors import ParseError, TokenError
 
+from sade_code_worker.scan.control_flow import literal_boolean, loop_entry
 from sade_code_worker.scan.node.engine.node_eval import ArrV, CallV, ClassV, Const, ExtV, FuncV, InstV, MemberV, ObjV
 from sade_code_worker.scan.node.engine.node_nest import NEST_NOT_TRACED, NEST_QUIET
 from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, param_patterns, pattern_names, \
@@ -1720,6 +1721,12 @@ class _Review:
             self.value(node.child_by_field_name("condition"), frame)
             before = dict(frame.vars)
             consequence = node.child_by_field_name("consequence")
+            known = literal_boolean(text(node.child_by_field_name("condition"), frame.file.src))
+            if known is True:
+                return self.statement(consequence, frame) if consequence is not None else frozenset()
+            if known is False:
+                alternative = node.child_by_field_name("alternative")
+                return self.statements(alternative.named_children, frame) if alternative is not None else frozenset()
             returned = self.statement(consequence, frame) if consequence is not None else frozenset()
             ends = [] if frame.dead else [frame.vars]
             frame.vars, frame.dead = dict(before), False
@@ -1897,6 +1904,9 @@ class _Review:
             elements = self.value(node.child_by_field_name("right"), frame)
             if not any(child.type == "of" for child in node.children):
                 elements = frozenset()
+        first = loop_entry(node, lambda item: text(item, src), "initializer")
+        if first is False:
+            return frozenset()
         target = _Target(label, "loop")
         frame.targets.append(target)
         head, returned = dict(frame.vars), frozenset()
@@ -1911,7 +1921,8 @@ class _Review:
                         self.statement(condition, frame)
                     else:
                         self.value(condition, frame)
-                    target.breaks.append(dict(frame.vars))      # the condition is false: the loop ends here
+                    if not first:
+                        target.breaks.append(dict(frame.vars))      # the condition can be false
                 if t == "for_in_statement" and node.child_by_field_name("left") is not None:
                     self.assign(node.child_by_field_name("left"), elements, frame)
                 inner = node.child_by_field_name("body")
@@ -1927,6 +1938,11 @@ class _Review:
                     ends = [frame.vars]
                     if t == "do_statement":
                         tested.append(dict(frame.vars))
+                if first:
+                    if not ends:
+                        break
+                    first, head = False, _join(ends)
+                    continue
                 joined = _join([head, *ends])
                 if joined == head:
                     break

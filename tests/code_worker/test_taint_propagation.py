@@ -209,3 +209,68 @@ app.get('/store', (req,res) => {
 });
 app.listen(8080);"""})
     assert logs(t['GET', '/store']) == ["phone"]
+
+
+def test_loop_entry_requires_proof():
+    t = review("""String copy = phone;
+        for (int index = 4; index > 2; index--) { copy = "cut"; }
+        log.info(copy);
+        for (int i = 3; i < 1; i++) { log.info(phone); }
+        copy = phone;
+        for (int j = 0; flag; j++) { copy = ""; }
+        log.info(copy);""")
+    assert logs(t) == ["phone"], t
+
+
+def test_opposite_guards_are_exclusive_unless_reassigned():
+    t = review("""String copy = "";
+        if (flag) { copy = phone; }
+        if (!flag) { log.info(copy); }
+        if (flag) { flag = false; }
+        if (!flag) { log.info(copy); }""")
+    assert logs(t) == ["phone"], t
+
+
+def test_only_feasible_python_paths():
+    t = python_review("""
+@app.get("/x")
+def route(phone: str, flag: bool):
+    if False:
+        print(phone)
+    elif flag:
+        print(phone)
+    if True:
+        copy = ""
+    else:
+        copy = phone
+    print(copy)
+""")
+    assert logs(t) == ["phone"], t
+
+
+def test_js_first_iteration_and_break_join():
+    from tests.code_worker.test_node_privacy import _taint
+    t, _ = _taint({"package.json": '{"name":"orders","dependencies":{"express":"4"}}',
+                    "app.js": """const app = require('express')();
+app.get('/store', (req,res) => {
+  let a = req.query.email;
+  let b = req.query.phone;
+  for (let pos = 1; pos <= 6; pos++) {
+    a = "";
+    if (req.query.skip) break;
+    b = "";
+  }
+  console.log(a);
+  console.log(b);
+});
+app.listen(8080);"""})
+    assert logs(t['GET', '/store']) == ["phone"]
+
+
+def test_typed_loop_initializer():
+    import tree_sitter_typescript
+    from tree_sitter import Language, Parser
+    from sade_code_worker.scan.control_flow import loop_entry
+    parser = Parser(Language(tree_sitter_typescript.language_typescript()))
+    node = parser.parse(b"for (let j: number = 8; j >= 2; j--) {}").root_node.named_children[0]
+    assert loop_entry(node, lambda n: n.text.decode(), "initializer") is True

@@ -593,19 +593,24 @@ class Frame:
                 self.sink({"kind": "response"}, node, self.trace.sent(value, model, keep) if model is not None
                           else self.trace.expand(value))
         elif kind == "if_statement":
-            self.eval(node.child_by_field_name("condition"))
-            before, outs, otherwise = self.env, [], False
-            for part in [node.child_by_field_name("consequence"), *node.children_by_field_name("alternative")]:
+            outs = []
+            for part in [node, *node.children_by_field_name("alternative")]:
+                condition = part.child_by_field_name("condition")
+                self.eval(condition)
+                if condition is not None and condition.type == "false":
+                    continue
+                before = self.env
                 self.env = dict(before)
-                if part.type == "elif_clause":
-                    self.eval(part.child_by_field_name("condition"))
-                    part = part.child_by_field_name("consequence")
-                elif part.type == "else_clause":
-                    otherwise, part = True, part.child_by_field_name("body")
-                if part is not None:
-                    self.block(part)
+                body = part.child_by_field_name("body" if condition is None else "consequence")
+                if body is not None:
+                    self.block(body)
                 outs.append(self.env)
-            self.env = join(outs + ([] if otherwise else [before]))
+                if condition is None or condition.type == "true":
+                    break
+                self.env = before
+            else:
+                outs.append(self.env)
+            self.env = join(outs)
         elif kind in ("for_statement", "while_statement"):
             items = self.eval(node.child_by_field_name("right") if kind == "for_statement"
                               else node.child_by_field_name("condition"))

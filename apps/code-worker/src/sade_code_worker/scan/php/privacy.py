@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 
 from tree_sitter import Node
 
+from sade_code_worker.scan.control_flow import literal_boolean, loop_entry
 from sade_code_worker.scan.php.handlers import FORM_REQUEST, REQUESTS, Calls, rules_schema
 from sade_code_worker.scan.php.source import (CALLS, FUNCTIONS, Index, PhpClass, PhpFile, arguments, chain,
                                               param_name, param_type, parameters, string_value, walk)
@@ -412,7 +413,10 @@ class Frame:
         before = self.env
         outs: list[dict] = []
         self.env = dict(before)
-        if self.exec(node.child_by_field_name("body")):
+        known = literal_boolean(self.file.text(node.child_by_field_name("condition")).lower())
+        if known is True:
+            return self.exec(node.child_by_field_name("body"))
+        if known is None and self.exec(node.child_by_field_name("body")):
             outs.append(self.env)
         otherwise = False
         for alternative in node.children_by_field_name("alternative"):
@@ -437,6 +441,10 @@ class Frame:
             else None
         before = self.env
         head = dict(before)
+        first = loop_entry(node, self.file.text, "initialize")
+        if first is False:
+            return True
+        breaks = []
         body = node.child_by_field_name("body")
         jumps: dict[str, list] = {"break": [], "continue": []}
         for _ in range(LOOP_PASSES):
@@ -450,7 +458,11 @@ class Frame:
             self.jumps.append(jumps)
             through = self.exec(body)
             self.jumps.pop()
+            breaks.extend(jumps["break"])
             ends = ([self.env] if through else []) + jumps["continue"]
+            if first and not ends:
+                self.env = join(breaks) if breaks else before
+                return bool(breaks)
             following = dict(head)
             if ends:
                 self.env = join(ends)
@@ -458,14 +470,15 @@ class Frame:
                     self.eval(child)
                 if kind == "do_statement":
                     self.eval(node.child_by_field_name("condition"))
-                following = join([head, self.env])
+                following = self.env if first else join([head, self.env])
+                first = False
             done = signature(following) == signature(head)
             head = following
             if done:
                 break
         else:
             self.trace.unresolved.add("analysis_limit")
-        self.env = join([head] + jumps["break"])
+        self.env = join([head] + breaks)
         return True
 
     def bind_foreach(self, node: Node, collection: Value) -> None:

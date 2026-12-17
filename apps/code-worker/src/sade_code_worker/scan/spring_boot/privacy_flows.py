@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from tree_sitter import Node
 
+from sade_code_worker.scan.control_flow import loop_entry
 from sade_code_worker.scan.spring_boot.local_heap import LocalHeap
 
 from sade_code_worker.scan.spring_boot import jdk_models as jdk
@@ -2172,6 +2173,12 @@ class _Review:
                 for item in (*updates, condition):
                     self.expression(item, fork, depth)
             return result, continues
+        first = loop_entry(statement, lambda item: _text(item, source), "init")
+        if first is False:
+            return ()
+        if first:
+            initial, continues = run(frame)
+            return self.merge(initial, self.repeat(frame, run)) if continues else initial
         return self.repeat(frame, run)
 
     def joined(self, frame: _Frame, states: list[tuple[dict[str, _Value], _Value, dict]]) -> _Frame:
@@ -2252,6 +2259,19 @@ class _Review:
                           for arm in arms for label in arm.named_children if label.type == "switch_label")
         return self.branches(frame, depth, arms, response, may_skip=not has_default)
 
+    @staticmethod
+    def opposite_guards(left, right, frame):
+        # Two adjacent ifs on the same boolean local form one exhaustive choice
+        # only if the first arm cannot change that local.
+        if right.type != "if_statement" or any(s.child_by_field_name("alternative") for s in (left, right)):
+            return False
+        source = frame.owner.source
+        a, b = (re.fullmatch(r"\(\s*(!?)\s*(\w+)\s*\)", _text(s.child_by_field_name("condition"), source))
+                for s in (left, right))
+        if not a or not b or a[1] == b[1] or a[2] != b[2] or a[2] not in frame.variables:
+            return False
+        return not re.search(rf"\b{re.escape(a[2])}\b", _text(left.child_by_field_name("consequence"), source))
+
     def statements(self, block: Node, frame: _Frame, depth: int,
                    *, response: Literal["json", "other"] | None = None) -> tuple[_Value, bool]:
         returned: _Value = ()
@@ -2260,7 +2280,11 @@ class _Review:
             children = [child for child in block.named_children if child.type != "switch_label"]
         else:
             children = block.named_children if block.type in {"block", "constructor_body"} else (block,)
-        for statement in children:
+        skip_next = False
+        for index, statement in enumerate(children):
+            if skip_next:
+                skip_next = False
+                continue
             self.steps += 1
             if self.steps > _MAX_STEPS:
                 self.unresolved.add("analysis_limit")
@@ -2310,8 +2334,12 @@ class _Review:
                     constant = _null_check(condition, frame.nulls, source)
                 names = ("consequence", "alternative") if constant is None else (
                     ("consequence",) if constant else ("alternative",))
-                result, continues = self.branches(frame, depth, [statement.child_by_field_name(n) for n in names],
-                                                  response, may_skip=False)
+                arms = [statement.child_by_field_name(n) for n in names]
+                if constant is None and index + 1 < len(children) and self.opposite_guards(
+                        statement, children[index + 1], frame):
+                    arms[1] = children[index + 1].child_by_field_name("consequence")
+                    skip_next = True
+                result, continues = self.branches(frame, depth, arms, response, may_skip=False)
                 returned = self.merge(returned, result)
                 if not continues:
                     return returned, False
