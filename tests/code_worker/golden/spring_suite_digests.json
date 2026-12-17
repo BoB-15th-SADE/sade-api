@@ -2077,7 +2077,7 @@
   "scan:6859924aedd60f4bbe04165adc32b5f20398a2365202dd74e45b76d5be83e949"
  ],
  "tests/code_worker/test_library_models.py::test_java_writes_into_a_container_are_not_lost": [
-  "scan:8948df8c197b9c009472264642889a63dedde54f34fa184ac6fa49f63cdb0892"
+  "scan:b6db7332bdd872e181ab8d0ebe01f2eef73fb2ae92ebe701b96337e589434f8a"
  ],
  "tests/code_worker/test_library_models.py::test_node_collections_base64_and_function_references": [
   "scan:93a0671436f1c301b8df60a8e8c797bf7f30bbbcc738318242ced9bf20353b77"
@@ -6932,6 +6932,105 @@
  ],
  "tests/code_worker/test_taint_index_updates.py::test_unknown_position_still_holds_a_whole_value": [
   "scan:d1b5db3ba2e81c9ddcb573152c664117dcd78165321f657a347570d37c400676"
+ ],
+ "tests/code_worker/test_taint_references.py::test_conditional_target_cannot_strongly_replace_both_lists": [
+  "scan:9fc6d6aac50bcff5340aa2aaee7d92e339bac06967fe1a00b53c9d1cc76e4281"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_indirect_reference[False-Envelope env = new Envelope(data);-env.content]": [
+  "scan:2d43ad7a4d88b43b9caad04048a204d714b23b932cb7efbcb9642401d45db01d"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_indirect_reference[False-Holder h = new Holder(); h.values = data;-h.items()]": [
+  "scan:4d3ee8d5e1025914eeb0649cf9765cf9c0b984dc2962b3475a2f41ac08df39b9"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_indirect_reference[False-Holder h = new Holder(); h.values = data;-h.values]": [
+  "scan:4d3ee8d5e1025914eeb0649cf9765cf9c0b984dc2962b3475a2f41ac08df39b9"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_indirect_reference[False-List<List<String>> rows = new ArrayList<>(); rows.add(data);-rows.get(0)]": [
+  "scan:9e4fc8af529c6f4d2a2bd12ffc3bee890df768dbe8b4a61e8635dd2bf17e30c4"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_indirect_reference[False-Map<String,List<String>> m = new HashMap<>(); m.put(\"first\", data);-m.get(\"first\")]": [
+  "scan:ede7f230f42d665c5df5d28e5fe0e011fe9ab09d1e82f5e2e1017c02de2f7056"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_indirect_reference[True-Envelope env = new Envelope(data);-env.content]": [
+  "scan:96d0050744cdb3f5ab8caa7f9c00178a518df7d05b6a92221904bf9f013d6739"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_indirect_reference[True-Holder h = new Holder(); h.values = data;-h.items()]": [
+  "scan:9bb717f8b45d92da76e4caf59ce118c616017c2245a9b2eca5dfe16b00bce32b"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_indirect_reference[True-Holder h = new Holder(); h.values = data;-h.values]": [
+  "scan:e6bfbb12124acf1a99f3e8c5bba1239ab82552673bd4d22430eabc1c4d58cc1b"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_indirect_reference[True-List<List<String>> rows = new ArrayList<>(); rows.add(data);-rows.get(0)]": [
+  "scan:e67fb8c30f4160c429790be4c060546a981e5d096361bee9e5375c09591c0554"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_indirect_reference[True-Map<String,List<String>> m = new HashMap<>(); m.put(\"first\", data);-m.get(\"first\")]": [
+  "scan:b93684dc2395e415549d47d693c27dbb8c90405a0e185701530109c88c22f6e8"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_read_after_source_mutation[Envelope env = new Envelope(data);-env.content]": [
+  "scan:355b6c54856de948cb6c6847d1bd4768520288ff281819984af87a5f5423c1a6"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_read_after_source_mutation[Holder h = new Holder(); h.values = data;-h.items()]": [
+  "scan:6c960eb0f6f5b0b6b49a872336c0f184a713a75eca386af5e4d5d6183fb8d33d"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_read_after_source_mutation[Holder h = new Holder(); h.values = data;-h.values]": [
+  "scan:c33e8c122836b60312fac5ab0d7f7ff05317ceb655db5c7691f68576340458d7"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_read_after_source_mutation[List<List<String>> rows = new ArrayList<>(); rows.add(data);-rows.get(0)]": [
+  "scan:b8c529ff8f3840989c08408a53f9ec47fd30def751fee1cdedb66e5520ee6f5c"
+ ],
+ "tests/code_worker/test_taint_references.py::test_java_read_after_source_mutation[Map<String,List<String>> m = new HashMap<>(); m.put(\"first\", data);-m.get(\"first\")]": [
+  "scan:135c331b7cfb1f818e74ec0144142d3e55b91130e9579915f59b84de454c5428"
+ ],
+ "tests/code_worker/test_taint_references.py::test_only_the_referenced_list_changes[Holder h = new Holder(); h.values = data; h.values = other; h.items().remove(0);]": [
+  "scan:69d3d7e17f4c06336ad1b6f8f9155740f69554ecbf9db4e8ce0207161056cce1"
+ ],
+ "tests/code_worker/test_taint_references.py::test_only_the_referenced_list_changes[Holder h = new Holder(); h.values = other; List<String> alias = h.items(); alias.remove(0);]": [
+  "scan:e5ae5175f66707740c36b035fa7c1268f38d059e3768e127d3b48b6839852fb6"
+ ],
+ "tests/code_worker/test_taint_references.py::test_only_the_referenced_list_changes[List<List<String>> rows = new ArrayList<>(); rows.add(data); rows.add(0, other); rows.get(0).remove(0);]": [
+  "scan:91f7e4a2f83a61fc8c530b658971dfd1fc04c52328a6128976a7b73042fdf9e0"
+ ],
+ "tests/code_worker/test_taint_references.py::test_only_the_referenced_list_changes[List<List<String>> rows = new ArrayList<>(); rows.add(data); rows.add(other); rows.get(1).remove(0);]": [
+  "scan:b4468953e0175e1538beb21a3107c5ebd7999a83f46c5ea333b3392907a1ce0f"
+ ],
+ "tests/code_worker/test_taint_references.py::test_only_the_referenced_list_changes[List<List<String>> rows = new ArrayList<>(); rows.add(data); rows.set(0, other); rows.get(0).remove(0);]": [
+  "scan:61879462861b8b48b43b6cb8433feab28eb6888b5c6ad419bda140cf4dacd273"
+ ],
+ "tests/code_worker/test_taint_references.py::test_only_the_referenced_list_changes[Map<String,List<String>> m = new HashMap<>(); m.put(\"a\", data); m.put(\"a\", other); m.get(\"a\").remove(0);]": [
+  "scan:b30e7e9d50153b58c923e38208ccea8a9688109488e721fb208b1ac729bd096b"
+ ],
+ "tests/code_worker/test_taint_references.py::test_only_the_referenced_list_changes[Map<String,List<String>> m = new HashMap<>(); m.put(\"a\", data); m.put(\"b\", other); m.get(\"b\").remove(0);]": [
+  "scan:433a71f2f07d9a15a0c09c7a46691bb719dc5950f1dcb9358d3a825520c932c7"
+ ],
+ "tests/code_worker/test_taint_references.py::test_rebinding_the_original_name_does_not_redirect_a_reference": [
+  "scan:155967156ec04d2772588088e51861cc614a0e01bda9cf1b59f5551b3c0ce5ce"
+ ],
+ "tests/code_worker/test_taint_references.py::test_updates_via_stored_references[Holder h = new Holder(); h.values = data; List<String> copy = new ArrayList<>(h.items()); copy.remove(0); log.info(data.get(0));-expected8]": [
+  "scan:12a00bd371f4b4a60b731f4f7d9428a4234fababef77b3bcdaee4659f1aac840"
+ ],
+ "tests/code_worker/test_taint_references.py::test_updates_via_stored_references[Holder h = new Holder(); h.values = data; change(h); log.info(data.get(0)); log.info(other.get(0));-expected7]": [
+  "scan:538b06384a0b5aa28029dfa90a952e70ac0667847c77c460fe9e3ab88a49e4db"
+ ],
+ "tests/code_worker/test_taint_references.py::test_updates_via_stored_references[Holder h = new Holder(); h.values = data; h.items().add(0, \"ok\"); log.info(data.get(1));-expected2]": [
+  "scan:66c7b036729b94338a0be4a598e30ce17df94d7006ade8ad5f9d357a33294d10"
+ ],
+ "tests/code_worker/test_taint_references.py::test_updates_via_stored_references[Holder h = new Holder(); h.values = data; h.items().add(0, \"ok\"); log.info(data.get(2));-expected1]": [
+  "scan:d4d726210187f9878ff1b96e1cf3669ba4dda618f4b774e21bd32d4813fe2306"
+ ],
+ "tests/code_worker/test_taint_references.py::test_updates_via_stored_references[Holder h = new Holder(); h.values = data; h.values.set(1, \"ok\"); log.info(data.get(1));-expected0]": [
+  "scan:92ed6231d9e345eb08be7ca49497712f972b27e5217590a44e43472253520bdf"
+ ],
+ "tests/code_worker/test_taint_references.py::test_updates_via_stored_references[List<List<String>> rows = new ArrayList<>(); rows.add(data); rows.add(other); Collections.reverse(rows); rows.get(0).remove(0); log.info(other.get(0));-expected6]": [
+  "scan:9cbe4bc9f7e53107f69ece814a9d56c45a9a16d4372c173299f540556eff5758"
+ ],
+ "tests/code_worker/test_taint_references.py::test_updates_via_stored_references[List<List<String>> rows = new ArrayList<>(); rows.add(data); rows.add(other); rows.remove(0); rows.get(0).remove(0); log.info(data.get(0)); log.info(other.get(0));-expected5]": [
+  "scan:a6e7c2181852551282ee5bc46c0f1b2d6ca7193f323dc6e7c0f4ac86c7ff58d7"
+ ],
+ "tests/code_worker/test_taint_references.py::test_updates_via_stored_references[List<String> empty = new ArrayList<>(); Holder h = new Holder(); h.values = empty; h.items().add(email); log.info(empty.get(0));-expected3]": [
+  "scan:659705b2466d5ea0d404b6492119d993389ab56281f17a108a50d9e095b54275"
+ ],
+ "tests/code_worker/test_taint_references.py::test_updates_via_stored_references[Map<String,List<String>> m = new HashMap<>(); m.put(\"a\", data); m.put(\"b\", other); String key = flag ? \"a\" : \"b\"; m.get(key).remove(0); log.info(data.get(0)); log.info(other.get(0));-expected4]": [
+  "scan:b20a3833518ad17869077173bc6778e17d44a19d9993a2edb84780351b0a890b"
  ],
  "tests/code_worker/test_upload_source_reader.py::test_a_missing_commit_with_no_reason_is_still_refused": [
   "scan:36af8444a0e907dc6b6d976a782124485ec888399d091e6d49026ab3b0c402aa"

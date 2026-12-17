@@ -1328,6 +1328,13 @@ class _Review:
 
     def escape_positions(self, frame, node, value):
         """An untracked reference can change the order observed by every local alias."""
+        if frame.heap.links:
+            sites = frame.heap.reachable(self.reference_sites(frame, node))
+            for name, site in frame.heap.sites.items():
+                if site in sites and name in frame.variables:
+                    frame.variables[name] = _reindex(frame.variables[name])
+            for site in sites:
+                frame.heap.reorder(site)
         if not any(t.indices for t in value):
             return value
         while node is not None and node.type in {"parenthesized_expression", "cast_expression"}:
@@ -1362,6 +1369,9 @@ class _Review:
         if arguments and (full == "java.util.Collections" and name in {
                 "reverse", "swap", "shuffle", "rotate", "sort"} or
                 full == "java.util.Arrays" and name in {"sort", "parallelSort"}):
+            sites = self.reference_sites(frame, arguments[0])
+            for site in sites - {None}:
+                frame.heap.reorder(site, reverse=name == "reverse" and len(sites) == 1)
             self.update_positions(frame, arguments[0], _reindex(values[0]))
             # A user comparator can have effects. Let the ordinary reader handle it.
             if name not in {"sort", "parallelSort"} or len(arguments) == 1 or (
@@ -1454,6 +1464,14 @@ class _Review:
                 self.update_positions(frame, receiver, _reindex(received))
                 received = _reindex(received)
             if name in jdk.COLLECTION_ADD:
+                sites = self.reference_sites(frame, receiver)
+                if sites and name == "add" and len(values) == 1:
+                    for alias, site in frame.heap.sites.items():
+                        if site in sites and alias in frame.variables:
+                            size = frame.heap.lengths.get(site)
+                            added = _indexed(flowing, str(size - 1) if size else None)
+                            frame.variables[alias] = self.merge(frame.variables[alias], added)
+                    return ()
                 self.add_to(receiver, _reindex(flowing), frame)
                 return received if name == "set" else ()
             if name in jdk.COLLECTION_KEEP:
@@ -2282,9 +2300,11 @@ class _Review:
                 # A freshly allocated row has no previous owner and keeps its inner indices.
                 base = left.child_by_field_name("object") if left.type == "field_access" else None
                 holder = frame.heap.sites.get(_text(base, source)) if base and base.type == "identifier" else None
+                refs = self.reference_sites(frame, right)
                 if holder is not None:
-                    frame.heap.link(holder, "field", _text(left.child_by_field_name("field"), source),
-                                    self.reference_sites(frame, right))
+                    frame.heap.link(holder, "field", _text(left.child_by_field_name("field"), source), refs)
+                    if not refs:
+                        value = self.escape_positions(frame, right, value)
                 elif left.type != "array_access" or right.type != "array_creation_expression":
                     value = self.escape_positions(frame, right, value)
             if left is not None and left.type == "identifier":

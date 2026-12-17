@@ -14,6 +14,7 @@ def scan(body):
             final List<String> content;
             Envelope(List<String> input) { this.content = input; }
         }
+        private void change(Holder holder) { holder.values.remove(0); }
         @GetMapping("/test") String test(@RequestParam String email, @RequestParam String phone,
                                         @RequestParam boolean flag) {
             List<String> data = new ArrayList<>(List.of("x", email));
@@ -115,3 +116,26 @@ def test_indexed_links_shift_and_dynamic_keys_remain_possible():
     heap.link(1, "key", None, frozenset({4}))
     assert heap.targets(1, "key", "name") == {4, None}
     assert heap.targets(1, "index", 1) == {3}
+
+
+@pytest.mark.parametrize("body, expected", [
+    ('Holder h = new Holder(); h.values = data; h.values.set(1, "ok"); log.info(data.get(1));', []),
+    ('Holder h = new Holder(); h.values = data; h.items().add(0, "ok"); log.info(data.get(2));', ["email"]),
+    ('Holder h = new Holder(); h.values = data; h.items().add(0, "ok"); log.info(data.get(1));', []),
+    ('List<String> empty = new ArrayList<>(); Holder h = new Holder(); h.values = empty; '
+     'h.items().add(email); log.info(empty.get(0));', ["email"]),
+    ('Map<String,List<String>> m = new HashMap<>(); m.put("a", data); '
+     'm.put("b", other); String key = flag ? "a" : "b"; m.get(key).remove(0); '
+     'log.info(data.get(0)); log.info(other.get(0));', ["email", "phone"]),
+    ('List<List<String>> rows = new ArrayList<>(); rows.add(data); rows.add(other); '
+     'rows.remove(0); rows.get(0).remove(0); log.info(data.get(0)); log.info(other.get(0));', ["phone"]),
+    ('List<List<String>> rows = new ArrayList<>(); rows.add(data); rows.add(other); '
+     'Collections.reverse(rows); rows.get(0).remove(0); log.info(other.get(0));', ["phone"]),
+    ('Holder h = new Holder(); h.values = data; change(h); log.info(data.get(0)); log.info(other.get(0));',
+     ["email"]),
+    ('Holder h = new Holder(); h.values = data; List<String> copy = new ArrayList<>(h.items()); '
+     'copy.remove(0); log.info(data.get(0));', []),
+])
+def test_updates_via_stored_references(body, expected):
+    result = scan(body)
+    assert _kinds(result) == [(name, "log") for name in expected], result

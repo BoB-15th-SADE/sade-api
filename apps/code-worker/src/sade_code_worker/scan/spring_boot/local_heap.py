@@ -51,6 +51,27 @@ class LocalHeap:
         elif site in self.lengths:
             self.lengths[site] += delta
 
+    def reachable(self, roots):
+        """Only objects reachable through the escaping arguments can be affected."""
+        edges = {}
+        for (parent, _, _), children in self.links.items():
+            edges.setdefault(parent, set()).update(children - {None})
+        pending = set(roots) - {None}
+        seen = set()
+        while pending:
+            site = pending.pop()
+            seen.add(site)
+            pending.update(edges.get(site, set()) - seen)
+        return seen
+
+    def reorder(self, site, reverse=False):
+        size = self.lengths.get(site)
+        if reverse and size is not None:
+            self.links = {(s, kind, size - i - 1 if s == site and kind == "index" and i is not None else i): refs
+                          for (s, kind, i), refs in self.links.items()}
+        else:
+            self.shift(site, None, 0)
+
     def allocate(self, name, site, declared):
         for old in [n for n, previous in self.sites.items() if previous == site]:
             self.sites.pop(old, None)
