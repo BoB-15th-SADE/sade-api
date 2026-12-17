@@ -178,7 +178,7 @@ def test_association_alias_and_entity_join_reach_api_details_and_result_flow():
 @pytest.mark.parametrize(("join", "known"), [
     (".leftJoin(user.unknown, QRole.role)", ["users"]),
     (".join(user.roles)", ["users", "roles"]),
-    (".where(JPAExpressions.selectOne().from(QRole.role).exists())", ["users"]),
+    (".where(JPAExpressions.selectOne().from(QMissing.missing).exists())", ["users"]),
     (".where(user.team.name.eq(name))", ["users"]),
 ])
 def test_unresolved_paths_and_nested_queries_keep_known_tables_without_claiming_completeness(join, known):
@@ -500,3 +500,204 @@ def test_repository_method_implemented_by_superclass_reaches_only_matching_overl
     edge, = [edge for edge in edges if edge.get("entry_api")]
     assert edge["database"]["execution"]["method_name"] == "fetch"
     assert edge["database"]["tables"] == [{"name": "users"}]
+
+
+@pytest.mark.parametrize("implementation", ["AccountSearchImpl", "AccountsImpl"])
+def test_jpa_fragment_dispatch_respects_overloads_and_keeps_standard_methods(implementation):
+    edges = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        @Entity @Table(name="accounts") class Account {}
+        @Entity @Table(name="people") class Person {}
+        @Entity @Table(name="logs") class Log {}
+        interface Accounts extends JpaRepository<Account, Long>, AccountSearch {}
+        interface AccountSearch {
+          Object findByOwner(String name);
+          Object findByOwner(Long id);
+        }
+        class %s implements AccountSearch {
+          JPAQueryFactory factory;
+          public Object findByOwner(String name) {
+            return factory.selectFrom(QPerson.person).fetch();
+          }
+          public Object findByOwner(Long id) {
+            return factory.selectFrom(QLog.log).fetch();
+          }
+        }
+        @RestController class Users {
+          Accounts accounts;
+          @GetMapping("/search") Object search(String name) { return accounts.findByOwner(name); }
+          @GetMapping("/all") Object all() { return accounts.findAll(); }
+        }''' % implementation))
+    calls = [(edge["entry_api"]["path"], edge["database"]["execution"]["method_name"],
+              edge["database"]["tables"]) for edge in edges if edge.get("entry_api")]
+    assert sorted(calls) == [("/all", "findAll", [{"name": "accounts"}]),
+                             ("/search", "fetch", [{"name": "people"}])]
+
+
+@pytest.mark.parametrize(("declaration", "implementation"), [
+    ("Object findByOwner();", "Unrelated"),
+    ('@Query("select a from Account a") Object findByOwner();', "AccountSearchImpl"),
+])
+def test_unrelated_implementation_or_declared_query_does_not_redirect_repository(declaration, implementation):
+    edges = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        @Entity @Table(name="accounts") class Account {}
+        @Entity @Table(name="logs") class Log {}
+        interface Accounts extends JpaRepository<Account, Long>, AccountSearch {}
+        interface AccountSearch { %s }
+        class %s implements AccountSearch {
+          JPAQueryFactory factory;
+          public Object findByOwner() { return factory.selectFrom(QLog.log).fetch(); }
+        }
+        @RestController class Users {
+          Accounts accounts;
+          @GetMapping("/search") Object search() { return accounts.findByOwner(); }
+        }''' % (declaration, implementation)))
+    edge, = [edge for edge in edges if edge.get("entry_api")]
+    assert edge["database"]["execution"]["method_name"] == "findByOwner"
+
+
+@pytest.mark.parametrize(("mapping", "complete"), [
+    ('@ManyToOne @JoinColumn(name="team_fk")', True),
+    ('@OneToOne @JoinColumn(name="team_fk")', True),
+    ('@ManyToOne @JoinColumn(name="team_fk", referencedColumnName="code")', False),
+    ('@OneToOne(mappedBy="user")', False),
+])
+def test_identifier_and_null_conditions_require_an_owning_primary_key_join(mapping, complete):
+    edge, = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        import static x.QUser.user;
+        @Entity @Table(name="users") class User { %s Team team; }
+        @Entity @Table(name="teams") class Team { @Id Long key; }
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/users") Object find(Long key) {
+            return factory.select(user.team.key).from(user)
+                .where(user.team.key.eq(key).or(user.team.isNull())).fetch();
+          }
+        }''' % mapping))
+    assert edge["database"]["statements"][0]["tables_complete"] is complete
+    assert edge["database"]["tables"] == ([{"name": "users"}] if complete else None)
+
+
+def test_projection_subquery_tracks_its_own_sources_and_correlated_outer_alias():
+    edge, = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        import com.querydsl.jpa.JPAExpressions;
+        import model.*;
+        import static model.QUser.user;
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/users") Object find() {
+            QPost subPost = new QPost("p");
+            QTag subTag = new QTag("t");
+            return factory.select(user.name, JPAExpressions.select(subPost.id.count())
+                .from(subPost).join(subPost.tag, subTag).where(subPost.userId.eq(user.id)))
+                .from(user).fetch();
+          }
+        }''', extra={
+        "app/src/main/java/model/User.java": 'package model; @Entity @Table(name="users") class User {}',
+        "app/src/main/java/model/Post.java": '''package model; @Entity @Table(name="posts") class Post {
+            @ManyToOne Tag tag;
+        }''',
+        "app/src/main/java/model/Tag.java": 'package model; @Entity @Table(name="tags") class Tag {}',
+    }))
+    assert edge["database"]["tables"] == [{"name": "users"}, {"name": "posts"}, {"name": "tags"}]
+
+
+def test_previous_fetch_is_a_scalar_input_not_a_subquery():
+    edges = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        @Entity @Table(name="users") class User {}
+        @Entity @Table(name="posts") class Post {}
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/users") Object find() {
+            List<User> users = factory.selectFrom(QUser.user).fetch();
+            var ids = users.stream().map(User::getId).toList();
+            return factory.selectFrom(QPost.post).where(QPost.post.userId.in(ids)).fetch();
+          }
+        }'''))
+    assert [edge["database"]["tables"] for edge in edges] == [[{"name": "users"}], [{"name": "posts"}]]
+
+
+@pytest.mark.parametrize(("package", "expected"), [
+    ("com.querydsl.jpa", [{"name": "users"}, {"name": "roles"}]),
+    ("custom", None),
+])
+def test_exists_subquery_requires_a_querydsl_origin(package, expected):
+    edge, = _edges(_scan(f"""
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        import {package}.JPAExpressions;
+        @Entity @Table(name="users") class User {{}}
+        @Entity @Table(name="roles") class Role {{}}
+        @RestController class Users {{
+          JPAQueryFactory factory;
+          @GetMapping("/users") Object find() {{
+            return factory.selectFrom(QUser.user)
+                .where(JPAExpressions.selectOne().from(QRole.role).exists()).fetch();
+          }}
+        }}"""))
+    assert edge["database"]["tables"] == expected
+
+
+def test_multiple_wildcard_entity_packages_do_not_prove_a_missing_q_type():
+    edge, = _edges(_scan("""
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        import a.*;
+        import b.*;
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/users") Object find() { return factory.selectFrom(QUser.user).fetch(); }
+        }""", extra={
+        f"app/src/main/java/{pkg}/User.java":
+            f'package {pkg}; @Entity @Table(name="{pkg}_users") public class User {{}}'
+        for pkg in ("a", "b")
+    }))
+    assert edge["database"]["tables"] is None
+
+
+@pytest.mark.parametrize(("first", "expected"), [
+    ("factory.select(QPerson.person.count()).from(QPerson.person)", [{"name": "people"}, {"name": "accounts"}]),
+    ("dynamic", None),
+])
+def test_count_fetch_uses_both_arms_of_an_exhaustive_assignment(first, expected):
+    edge, = _edges(_scan(f"""
+        import com.querydsl.jpa.impl.*;
+        @Entity @Table(name="accounts") class Account {{}}
+        @Entity @Table(name="people") class Person {{}}
+        @RestController class Users {{
+          JPAQueryFactory factory;
+          @GetMapping("/count") Object count(boolean flag, JPAQuery<?> dynamic) {{
+            JPAQuery<?> count;
+            if (flag) {{
+              count = {first};
+            }} else {{
+              count = factory.select(QAccount.account.count()).from(QAccount.account);
+            }}
+            return count.fetchOne();
+          }}
+        }}"""))
+    assert edge["database"]["tables"] == expected
+    assert edge["database"]["statements"][0]["tables_complete"] == bool(expected)
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("daily_totals", [{"name": "daily_totals"}]),
+    ("totals", [{"name": "totals"}]),
+    ("bad.identifier", None),
+])
+def test_boot_querydsl_explicit_logical_entity_name(name, expected):
+    edge, = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        @SpringBootApplication class App {}
+        @Entity(name="''' + name + '''") class DailyTotal {}
+        @RestController class Reports {
+          JPAQueryFactory factory;
+          @GetMapping("/reports") Object list() {
+            return factory.selectFrom(QDailyTotal.dailyTotal).fetch();
+          }
+        }''', configured=False, extra={
+            "app/build.gradle": 'implementation "org.springframework.boot:spring-boot-starter-data-jpa"',
+        }))
+    assert edge["database"]["tables"] == expected
