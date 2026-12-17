@@ -356,3 +356,106 @@ def test_generic_rule_names_count_only_exactly_whoever_saved_them():
     assert specific.source_types("newMemberId") == {"custom_member"}
     assert specific.source_types("ownerMemberNo") == {"custom_member"}
     assert specific.source_types("userId") == frozenset()
+
+
+# ---- exact rules: names that match only as the whole field name ------------------------------------------------
+
+
+def test_an_exact_custom_rule_matches_only_the_names_written():
+    member = [{"id": "custom_member_no", "label": "MEMBER", "category": "personal"}]
+    exact = sensitive.effective({"custom_types": member, "custom_rules": [
+        {"type_id": "custom_member_no", "mode": "field", "names": ["gayoung"], "exact": True}]})
+    # case, `_` and `-` are still ignored
+    for name in ("gayoung", "ga_young", "GaYoung", "GA-YOUNG"):
+        assert exact.source_types(name) == {"custom_member_no"}, name
+        assert exact.field_types(name) == {"custom_member_no"}, name
+    for name in ("userGayoung", "gayoungNo", "newGayoung", "gayoungs"):
+        assert exact.source_types(name) == frozenset(), name
+    # the same rule without exact (or exact false) still matches compound names
+    for flag in ({}, {"exact": False}):
+        loose = sensitive.effective({"custom_types": member, "custom_rules": [
+            {"type_id": "custom_member_no", "mode": "field", "names": ["gayoung"], **flag}]})
+        assert loose.source_types("userGayoung") == loose.source_types("gayoungNo") == {"custom_member_no"}
+        assert loose.source_types("gayoung") == {"custom_member_no"}
+
+
+def test_an_exact_rule_holds_for_its_own_type_and_leaves_builtin_names_alone():
+    rules = sensitive.effective({"custom_types": [{"id": "custom_member_no", "label": "M", "category": "personal"}],
+                                 "custom_rules": [
+        {"type_id": "custom_member_no", "mode": "field", "names": ["gayoung"]},
+        {"type_id": "email", "mode": "field", "names": ["gayoung", "email"], "exact": True}]})
+    # gayoung is exact for email only: a compound name still means the type that did not mark it exact
+    assert rules.source_types("gayoung") == {"custom_member_no", "email"}
+    assert rules.source_types("userGayoung") == {"custom_member_no"}
+    # email is also a built-in name of the email type: exact for email now, but the type's other built-in names
+    # (email_address, user_email) are exact names themselves and mailAddress comes from builtin.json's extra names
+    assert rules.source_types("newEmail") == frozenset()
+    assert rules.source_types("userEmail") == rules.source_types("emailAddress") == {"email"}
+    # a saved exact rule leaves the type's built-in compound names alone, builtin.json's extra names included
+    assert rules.source_types("mailAddress") == rules.source_types("userMailAddr") == {"email"}
+    # a value rule ignores exact
+    value = {"type_id": "email", "mode": "value", "pattern": r"MAIL-\d{4}"}
+    assert (sensitive.effective({"custom_rules": [{**value, "exact": True}]}).version
+            == sensitive.effective({"custom_rules": [value]}).version)
+
+
+def test_an_exact_builtin_override_stops_compound_names():
+    base = sensitive.effective(None)
+    assert base.source_types("userEmail") == base.source_types("newEmail") == {"email"}
+    rules = sensitive.effective({"builtin_overrides": {"builtin:email:field": {"names": ["email"], "exact": True}}})
+    for name in ("email", "Email", "e_mail", "E-Mail"):
+        assert rules.source_types(name) == {"email"}, name
+    # Blocking, not dropping: email still claims the words it covers in a compound name and then gives no type, so
+    # a neighbouring type (address, after the carrier) does not win emailAddress instead.
+    for name in ("userEmail", "newEmail", "ownerEmails", "emailAddress", "emailAddr"):
+        assert rules.source_types(name) == frozenset(), name
+    # builtin.json's extra email names (mail_address, mail_addr) block too when the built-in rule is exact
+    for name in ("mailAddress", "userMailAddr", "mail_address"):
+        assert base.source_types(name) == {"email"}, name
+        assert rules.source_types(name) == frozenset(), name
+    assert rules.source_types("billingAddress") == rules.source_types("deliveryAddr") == {"address"}
+    assert rules.source_types("newPassword") == base.source_types("newPassword") == {"password"}
+    assert rules.source_types("userPhone") == base.source_types("userPhone") == {"phone"}
+    # the same names without exact still match compound names
+    loose = sensitive.effective({"builtin_overrides": {"builtin:email:field": {"names": ["email"]}}})
+    assert loose.source_types("newEmail") == loose.source_types("userEmail") == {"email"}
+    # exact alone (the bundled names kept) is an override too
+    kept = sensitive.clean_builtin_overrides({"builtin:email:field": {"names": sensitive.field_names("email"),
+                                                                     "exact": True}})
+    assert kept == {"builtin:email:field": {"names": sensitive.field_names("email"), "pattern": None,
+                                            "enabled": True, "exact": True}}
+    assert sensitive.effective({"builtin_overrides": kept}).source_types("newEmail") == frozenset()
+    assert sensitive.effective({"builtin_overrides": kept}).source_types("user_email") == {"email"}
+    # exact false, or exact on a value rule, saves nothing
+    assert sensitive.clean_builtin_overrides({"builtin:email:field": {"names": sensitive.field_names("email"),
+                                                                     "exact": False}}) == {}
+    value = sensitive.builtin_rule_defaults()["builtin:email:value"]
+    assert sensitive.clean_builtin_overrides({"builtin:email:value": {"pattern": value["pattern"], "exact": True}}) == {}
+    with pytest.raises(ValueError):
+        sensitive.clean_builtin_overrides({"builtin:email:field": {"names": ["email"], "exact": "yes"}})
+
+
+def test_the_version_changes_only_with_an_exact_rule():
+    member = [{"id": "custom_member_no", "label": "M", "category": "personal"}]
+    rule = {"type_id": "custom_member_no", "mode": "field", "names": ["gayoung"]}
+    plain = sensitive.effective({"custom_types": member, "custom_rules": [rule]})
+    assert sensitive.effective({"custom_types": member, "custom_rules": [{**rule, "exact": False}]}).version == plain.version
+    exact = sensitive.effective({"custom_types": member, "custom_rules": [{**rule, "exact": True}]})
+    assert exact.version != plain.version and exact.types == plain.types
+    # the hash of a payload without exact is the one it always had (no new key)
+    assert plain.version == sensitive._hash({"schema": sensitive.SCHEMA, "normalize": sensitive.NORMALIZE,
+                                             "types": list(plain.types)})
+    names = {"names": ["email"]}
+    assert (sensitive.effective({"builtin_overrides": {"builtin:email:field": {**names, "exact": False}}}).version
+            == sensitive.effective({"builtin_overrides": {"builtin:email:field": names}}).version)
+    assert (sensitive.effective({"builtin_overrides": {"builtin:email:field": {**names, "exact": True}}}).version
+            != sensitive.effective({"builtin_overrides": {"builtin:email:field": names}}).version)
+    # a turned-off exact rule is no rule
+    off = sensitive.effective({"custom_types": member, "custom_rules": [{**rule, "exact": True, "enabled": False}]})
+    assert off.version == sensitive.effective({"custom_types": member, "custom_rules": []}).version
+
+
+def test_code_worker_config_accepts_an_exact_builtin_override():
+    config, _ = sensitive.code_worker_config({"custom_rules": [], "builtin_overrides": {
+        "builtin:email:field": {"names": ["email"], "exact": True}}})
+    assert config["rules"][0]["names"] == ["email"] and "exact" not in config["rules"][0]

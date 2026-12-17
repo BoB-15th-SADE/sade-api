@@ -1,8 +1,11 @@
 import type { BuiltinRuleOverride, CustomRule, DataImpact, SensitiveRules, SensitiveRulesPut } from '../../api/policy';
 
+// exact is sent only when on, so a rule without it is sent as before.
+const exactFlag = (r: { mode: string; exact?: boolean }) => (r.mode === 'field' && r.exact ? { exact: true } : {});
+
 // The PUT replaces every user rule, so each change sends the whole list.
 export const userRules = (s: SensitiveRules): (CustomRule & { id: string })[] =>
-  s.types.flatMap(type => (type.rules ?? []).filter(r => !r.builtin).map(r => ({ id: r.id, type_id: type.id, mode: r.mode, names: r.names, pattern: r.pattern, enabled: r.enabled })));
+  s.types.flatMap(type => (type.rules ?? []).filter(r => !r.builtin).map(r => ({ id: r.id, type_id: type.id, mode: r.mode, names: r.names, pattern: r.pattern, enabled: r.enabled, ...exactFlag(r) })));
 
 export const enabledTypes = (s: SensitiveRules) => s.types.filter(t => t.enabled !== false).map(t => t.id);
 
@@ -12,7 +15,7 @@ export const savedImpacts = (s: SensitiveRules): Record<string, DataImpact> =>
 
 export const savedBuiltinOverrides = (s: SensitiveRules): Record<string, BuiltinRuleOverride> =>
   Object.fromEntries(s.types.flatMap(type => (type.rules ?? []).filter(r => r.builtin && r.modified)
-    .map(r => [r.id, { names: r.names, pattern: r.pattern, enabled: r.enabled }])));
+    .map(r => [r.id, { names: r.names, pattern: r.pattern, enabled: r.enabled, ...exactFlag(r) }])));
 
 export function putBody(s: SensitiveRules, change: { enabled_types?: string[]; custom_rules?: CustomRule[]; impacts?: Record<string, DataImpact>;
   builtin_overrides?: Record<string, BuiltinRuleOverride> }): SensitiveRulesPut {

@@ -146,7 +146,9 @@ def clean_rules(enabled_types: list[str], custom_rules: list[dict[str, Any]],
             except ValueError as e:
                 raise InputError(str(e), [*loc, "pattern"]) from None
         rules.append({"type_id": rule["type_id"], "mode": rule["mode"], "names": names,
-                      "pattern": pattern if rule["mode"] == "value" else None, "enabled": rule.get("enabled", True)})
+                      "pattern": pattern if rule["mode"] == "value" else None, "enabled": rule.get("enabled", True),
+                      # kept only when on, so a payload without exact rules is stored as before
+                      **({"exact": True} if rule["mode"] == "field" and rule.get("exact") is True else {})})
     defaults, changed = default_impacts(), {}
     for type_id, level in (impacts or {}).items():
         try:
@@ -185,11 +187,11 @@ def catalog(version: int, payload: dict[str, Any]) -> dict[str, Any]:
     for type_id, label, category, _sensitivity, names in log_detection.TYPE_DEFS:
         rules = [{"id": rid, "mode": original["mode"],
                   **{k: overrides.get(rid, original)[k] for k in ("names", "pattern", "enabled")},
-                  "builtin": True, "modified": rid in overrides, "default_names": original["names"],
+                  "exact": bool(overrides.get(rid, {}).get("exact")), "builtin": True, "modified": rid in overrides, "default_names": original["names"],
                   "default_pattern": original["pattern"], "validator": original.get("validator")}
                  for rid, original in builtin.items() if original["type_id"] == type_id]
         rules += [{"id": f"rule_{i + 1}", "mode": r["mode"], "names": r["names"], "pattern": r["pattern"],
-                   "enabled": r["enabled"], "builtin": False}
+                   "enabled": r["enabled"], "exact": r.get("exact") is True and r["mode"] == "field", "builtin": False}
                   for i, r in enumerate(custom) if r["type_id"] == type_id]
         types.append({"id": type_id, "label": label, "category": category, "enabled": type_id in enabled,
                       "builtin": True, "rules": rules, "impact": impacts.get(type_id, defaults[type_id]),

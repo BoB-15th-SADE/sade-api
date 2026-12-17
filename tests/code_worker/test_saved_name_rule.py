@@ -135,3 +135,40 @@ def test_a_saved_rule_for_another_name_leaves_name_out(monkeypatch):
     monkeypatch.setenv("SADE_LANG_PYTHON", "1")
     other = {"custom_rules": [{"type_id": "name", "mode": "field", "names": ["title"], "enabled": True}]}
     assert _findings(JAVA, other) == _findings(JAVA, None)
+
+
+# An exact rule: its names match only as the whole field name (case, `_`, `-` ignored), never as compound names.
+EXACT = {"custom_rules": [], "builtin_overrides": {"builtin:email:field": {"names": ["email"], "exact": True}}}
+LOOSE = {"custom_rules": [], "builtin_overrides": {"builtin:email:field": {"names": ["email"]}}}
+
+SPRING_EXACT = {
+    "pom.xml": "<project><artifactId>shop</artifactId></project>",
+    "src/main/java/shop/ItemRequest.java": """package shop;
+public class ItemRequest {
+    private String email; private String userEmail;
+    public String getEmail() { return email; } public String getUserEmail() { return userEmail; }
+}
+""",
+    "src/main/java/shop/ItemController.java": """package shop;
+import org.springframework.web.bind.annotation.*;
+import org.slf4j.*;
+@RestController
+public class ItemController {
+    private static final Logger log = LoggerFactory.getLogger(ItemController.class);
+    @PostMapping("/items")
+    public String create(@RequestBody ItemRequest req) {
+        log.info("item {} {}", req.getEmail(), req.getUserEmail());
+        return "ok";
+    }
+}
+""",
+}
+
+
+def test_an_exact_rule_starts_a_spring_flow_from_email_but_not_from_user_email():
+    loose = _findings(SPRING_EXACT, LOOSE)
+    assert ("email", ("email",), "log") in loose, loose
+    assert ("userEmail", ("email",), "log") in loose, loose      # a compound name of `email`
+    exact = _findings(SPRING_EXACT, EXACT)
+    assert ("email", ("email",), "log") in exact, exact
+    assert not any(field == "userEmail" for field, _, _ in exact), exact

@@ -34,6 +34,8 @@ class SensitiveRule(Model):
     pattern: str | None  # value rules expose their regex; validator holds additional built-in checks
     enabled: bool
     builtin: bool
+    # field rules: the names match only as the whole field name (no compound taint-source names such as userEmail)
+    exact: bool = False
     modified: bool = False
     default_names: list[str] = Field(default_factory=list)
     default_pattern: str | None = None
@@ -108,12 +110,18 @@ class CustomRuleIn(Model):
     names: list[Name] = Field(default_factory=list, max_length=100)
     pattern: Pattern | None = None
     enabled: bool = True
+    # field rules: match only names written like these (case, -, _ ignored), not variants such as userEmail.
+    # Value rules ignore it.
+    exact: bool = False
 
 
 class BuiltinRuleOverride(Model):
     names: list[Name] | None = Field(default=None, max_length=100)
     pattern: Pattern | None = None
     enabled: bool = True
+    # field rules: match only names written like these (case, -, _ ignored), not variants such as userEmail.
+    # Value rules ignore it.
+    exact: bool = False
 
 
 class SensitiveRulesPut(Model):

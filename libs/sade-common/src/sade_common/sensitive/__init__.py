@@ -322,6 +322,9 @@ class Ruleset:
     carriers: frozenset[str] = frozenset()
     stop: frozenset[str] = frozenset()
     user_names: dict[str, frozenset[str]] = field(default_factory=dict)
+    # (rule name words, type id) of names a rule marked exact: they still take part in compound matching, but a span
+    # they win yields nothing (blocking, not dropping: a neighbouring type must not win the words they cover)
+    exact_sequences: tuple[tuple[tuple[str, ...], str], ...] = ()
 
     @property
     def type_ids(self) -> list[str]:
@@ -344,7 +347,7 @@ class Ruleset:
         Only taint sources use this; log detection, the VRL and spec classification keep exact names.
         """
         exact = self.field_types(name)
-        if exact or not self.sequences:
+        if exact or not (self.sequences or self.exact_sequences):
             return exact
         if declared_type is not None and re.sub(r"\W", "", str(declared_type).rsplit(".", 1)[-1].lower()) in NON_TEXT_TYPES:
             return frozenset()
@@ -352,7 +355,8 @@ class Ruleset:
         if len(words) < 2:
             return frozenset()
         spans = []
-        for rule, type_id in self.sequences:
+        for rule, type_id, blocked in [*((r, t, False) for r, t in self.sequences),
+                                       *((r, t, True) for r, t in self.exact_sequences)]:
             n = len(rule)
             for start in range(len(words) - n + 1):
                 found = words[start:start + n]
@@ -363,18 +367,20 @@ class Ruleset:
                     end += 1
                 if end != len(words):
                     continue
-                spans.append((start, start + n, type_id))
+                spans.append((start, start + n, type_id, blocked))
         if not spans:
             return frozenset()
         # the widest match: emailAddress is email, not address; userEmailAddr is email (addr is its carrier)
-        first = min(start for start, _, _ in spans)
+        first = min(s[0] for s in spans)
         best = [s for s in spans if s[0] == first]
-        widest = max(end - start for start, end, _ in best)
+        widest = max(s[1] - s[0] for s in best)
         best = [s for s in best if s[1] - s[0] == widest]
         start, end = best[0][0], best[0][1]
         if any(w in self.stop for i, w in enumerate(words) if not start <= i < end):
             return frozenset()
-        return frozenset(type_id for _, _, type_id in best)
+        # An exact rule's span is chosen like any other, then yields nothing: no narrower or later span stands in
+        # (emailAddress with email exact is not an address).
+        return frozenset(type_id for _, _, type_id, blocked in best if not blocked)
 
     def value_types(self, text: str, *, search: bool = True) -> set[str]:
         """Types whose value rules hit `text`. search False: only whole-value rules (a JSON float leaf)."""
@@ -455,19 +461,25 @@ def _mandatory_groups(nodes) -> set[int]:
 
 
 def clean_builtin_overrides(overrides: dict | None) -> dict[str, dict]:
-    """Validate replacements; sending the original content removes a saved override."""
+    """Validate replacements; sending the original content removes a saved override.
+
+    A field rule may carry `exact: true` (its names match only as the whole field name: no compound taint-source
+    names such as userEmail). It is kept only when true, so an override without it reads as before.
+    """
     if overrides is None:
         return {}
     if not isinstance(overrides, dict) or len(overrides) > 100:
         raise ValueError("Use a map of at most 100 built-in rule overrides.")
     defaults, result = builtin_rule_defaults(), {}
     for rid, change in overrides.items():
-        if rid not in defaults or not isinstance(change, dict) or set(change) - {"names", "pattern", "enabled"}:
+        if rid not in defaults or not isinstance(change, dict) or set(change) - {"names", "pattern", "enabled", "exact"}:
             raise ValueError("Unknown built-in rule or unsupported override fields: " + str(rid))
         original = defaults[rid]
         rule = {k: change.get(k, original[k]) for k in ("names", "pattern", "enabled")}
         if not isinstance(rule["enabled"], bool):
             raise ValueError("The rule's enabled flag must be boolean.")
+        if not isinstance(change.get("exact", False), bool):
+            raise ValueError("The rule's exact flag must be boolean.")
         names = rule["names"]
         if not isinstance(names, list) or len(names) > 100 or any(
                 not isinstance(n, str) or not name_key(n) or len(n) > 100 for n in names):
@@ -495,16 +507,18 @@ def clean_builtin_overrides(overrides: dict | None) -> dict[str, dict]:
                 raise ValueError("Keep the validator's named capture groups: " + ", ".join(sorted(required)))
             if required and not {compiled.groupindex[name] for name in required}.issubset(_mandatory_groups(_parser.parse(pattern, 0))):
                 raise ValueError("The validator's named capture groups must occur in every matching alternative.")
-        if rule != {k: original[k] for k in rule}:
+        if rule != {k: original[k] for k in rule} or original["mode"] == "field" and change.get("exact"):
             result[rid] = rule
+        if original["mode"] == "field" and change.get("exact"):  # value rules ignore it
+            rule["exact"] = True
     return result
 
 
 def effective(payload: dict | None = None) -> Ruleset:
     """The built-in types joined with a saved Data Types payload (ops.sensitive_rules), or built-in only for None.
 
-    payload: {"enabled_types": [type id], "custom_rules": [{type_id, mode: field|value, names, pattern, enabled}],
-    "builtin_overrides": {rule id: {names, pattern, enabled}},
+    payload: {"enabled_types": [type id], "custom_rules": [{type_id, mode: field|value, names, pattern, enabled, exact}],
+    "builtin_overrides": {rule id: {names, pattern, enabled, exact}},
     "custom_types": [{id, label, category}] (optional, code-worker's custom_<name> types)}. Rules of unknown types,
     turned-off rules and patterns outside compile_pattern are left out and listed in `skipped`.
     """
@@ -522,6 +536,8 @@ def _effective(payload_text: str) -> Ruleset:
     skipped: list[dict] = []
     builtin_keys = {t["id"]: {name_key(n) for n in t["fields"]} for t in doc["types"]}
     declared: dict[str, set[str]] = {}  # type id → name_key of the field names a person declared for it
+    exact_keys: dict[str, set[str]] = {}  # type id → name_key of names a rule marked exact (no compound names)
+    exact_builtin: set[str] = set()  # types whose built-in field rule is exact: builtin.json's extra names block too
     if isinstance(payload, dict):
         known = {t["id"] for t in types}
         defaults = builtin_rule_defaults()
@@ -539,6 +555,9 @@ def _effective(payload_text: str) -> Ruleset:
                 target["fields"] = list(override["names"]) if override["enabled"] else []
                 declared.setdefault(target["id"], set()).update(
                     name_key(n) for n in target["fields"] if name_key(n) not in builtin_keys[target["id"]])
+                if override.get("exact") and target["fields"]:
+                    exact_keys.setdefault(target["id"], set()).update(name_key(n) for n in target["fields"])
+                    exact_builtin.add(target["id"])
             else:
                 value = next(v for v in target["values"] if v["id"] == definition["value_id"])
                 if not override["enabled"]:
@@ -566,6 +585,8 @@ def _effective(payload_text: str) -> Ruleset:
                 names = [n for n in rule.get("names") or [] if isinstance(n, str) and name_key(n)]
                 target["fields"].extend(n for n in names if n not in target["fields"])
                 declared.setdefault(target["id"], set()).update(name_key(n) for n in names)
+                if rule.get("exact") is True and names:
+                    exact_keys.setdefault(target["id"], set()).update(name_key(n) for n in names)
             elif rule.get("mode") == "value" and rule.get("pattern"):
                 try:
                     compile_pattern(rule["pattern"])
@@ -587,8 +608,11 @@ def _effective(payload_text: str) -> Ruleset:
     # declared: only those enter the hash, so every other ruleset keeps the version it had.
     hidden = {type_id: sorted(keys & builtin_keys.get(type_id, set())) for type_id, keys in declared.items()
               if keys & builtin_keys.get(type_id, set())}
+    # Exact rules change only compound taint-source names, which `types` does not show: they enter the hash only when
+    # some rule is exact, so a payload without one keeps its version.
+    exact = {type_id: sorted(keys) for type_id, keys in sorted(exact_keys.items()) if keys}
     version = _hash({"schema": SCHEMA, "normalize": NORMALIZE, "types": types,
-                     **({"user_fields": hidden} if hidden else {})})
+                     **({"user_fields": hidden} if hidden else {}), **({"exact_fields": exact} if exact else {})})
     names: dict[str, set[str]] = {}
     user_names: dict[str, set[str]] = {}
     rules: list[ValueRule] = []
@@ -606,13 +630,21 @@ def _effective(payload_text: str) -> Ruleset:
     # exact_only holds for every rule name, built-in or saved: a saved `id` must not make userId and orderId personal
     exact_only = {name_key(n) for n in compound.get("exact_only", [])}
     extra = compound.get("names") or {}
+    # A name a rule marked exact (for its own type only) moves to exact_sequences: it still claims the words it covers
+    # in a compound name but gives no type there. builtin.json's extra names of the type (email: mail_address) move
+    # too when the built-in field rule itself is exact; a saved exact rule leaves the type's built-in names alone.
+    blocked = {(name_words(field_name), t["id"]) for t in types if t["enabled"]
+               for field_name in [*(f for f in t["fields"] if name_key(f) in exact_keys.get(t["id"], ())),
+                                  *(extra.get(t["id"], []) if t["id"] in exact_builtin else [])]
+               if name_words(field_name) and name_key(field_name) not in exact_only}
     sequences = {(name_words(field_name), t["id"]) for t in types if t["enabled"]
-                 for field_name in [*t["fields"], *extra.get(t["id"], [])]
-                 if name_words(field_name) and name_key(field_name) not in exact_only}
+                 for field_name in [*(f for f in t["fields"] if name_key(f) not in exact_keys.get(t["id"], ())),
+                                    *extra.get(t["id"], [])]
+                 if name_words(field_name) and name_key(field_name) not in exact_only} - blocked
     return Ruleset(version, tuple(copy.deepcopy(types)), {k: frozenset(v) for k, v in names.items()},
                    tuple(rules), frozenset(t["id"] for t in types if t["enabled"]), tuple(skipped),
                    tuple(sorted(sequences)), frozenset(compound.get("carriers", [])), frozenset(compound.get("stop", [])),
-                   {k: frozenset(v) for k, v in user_names.items()})
+                   {k: frozenset(v) for k, v in user_names.items()}, tuple(sorted(blocked)))
 
 
 # ---- code-worker rule file (A) ------------------------------------------------------------------------------------

@@ -6,7 +6,7 @@ import { useLang } from '../i18n/i18n';
 
 export type RuleMode = 'field' | 'value';
 export interface SensitiveRule { id: string; mode: RuleMode; names: string[]; pattern: string | null; enabled: boolean; builtin: boolean;
-  modified?: boolean; default_names?: string[]; default_pattern?: string | null; validator?: string | null }
+  exact?: boolean; modified?: boolean; default_names?: string[]; default_pattern?: string | null; validator?: string | null }
 // Data impact of a type for API priority: impact is what priority uses, default_impact the built-in level.
 export type DataImpact = 'high' | 'medium' | 'low';
 export interface SensitiveType { id: string; label: string; category: string; enabled?: boolean; builtin?: boolean; rules?: SensitiveRule[]; impact?: DataImpact; default_impact?: DataImpact }
@@ -25,8 +25,9 @@ export interface RulesApplied {
   engines: { engine: RuleEngine; state: EngineState; version: string | null }[];
   skipped: { rule: string; engines: RuleEngine[]; reason: string }[];
 }
-export interface CustomRule { type_id: string; mode: RuleMode; names: string[]; pattern: string | null; enabled: boolean }
-export type BuiltinRuleOverride = Pick<CustomRule, 'names' | 'pattern' | 'enabled'>;
+// exact (field rules): the names match only as written (case, - and _ ignored), not variants such as userEmail.
+export interface CustomRule { type_id: string; mode: RuleMode; names: string[]; pattern: string | null; enabled: boolean; exact?: boolean }
+export type BuiltinRuleOverride = Pick<CustomRule, 'names' | 'pattern' | 'enabled' | 'exact'>;
 export interface SensitiveRulesPut { base_version: number; enabled_types: string[]; custom_rules: CustomRule[]; impacts?: Record<string, DataImpact>;
   builtin_overrides?: Record<string, BuiltinRuleOverride> }
 export interface RuleTest { mode: RuleMode; names?: string[]; pattern?: string; sample: string; builtin_rule_id?: string }

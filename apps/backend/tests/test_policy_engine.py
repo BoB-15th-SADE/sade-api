@@ -87,9 +87,27 @@ def test_catalog_lists_the_19_types_with_builtin_and_custom_rules():
     assert types["ci"]["enabled"] is False and types["email"]["enabled"] is True
     assert [r["id"] for r in types["email"]["rules"]] == ["builtin:email:field", "builtin:email:value", "rule_1"]
     assert types["email"]["rules"][2] == {"id": "rule_1", "mode": "field", "names": ["cust_eml"], "pattern": None,
-                                          "enabled": True, "builtin": False}
+                                          "enabled": True, "exact": False, "builtin": False}
     assert [r["mode"] for r in types["name"]["rules"]] == ["field"]  # no value check for names
     assert types["card_number"]["label"] == "CARD_NO" and types["card_number"]["category"] == "financial"
+
+
+def test_an_exact_field_rule_is_stored_only_when_on_and_reaches_the_catalog():
+    rules = [{"type_id": "email", "mode": "field", "names": ["gayoung"], "exact": True},
+             {"type_id": "email", "mode": "field", "names": ["ga_mail"], "exact": False},
+             {"type_id": "email", "mode": "value", "pattern": r"MAIL-\d{4}", "exact": True}]   # value rules ignore it
+    payload = engine.clean_rules(engine.TYPE_IDS, rules,
+                                 builtin_overrides={"builtin:phone:field": {"names": ["phone"], "exact": True}})
+    assert [r.get("exact") for r in payload["custom_rules"]] == [True, None, None]
+    assert payload["builtin_overrides"]["builtin:phone:field"] == {"names": ["phone"], "pattern": None,
+                                                                   "enabled": True, "exact": True}
+    types = {t["id"]: t for t in engine.catalog(2, payload)["types"]}
+    assert [r["exact"] for r in types["email"]["rules"]] == [False, False, True, False, False]
+    assert types["phone"]["rules"][0]["exact"] is True and types["phone"]["rules"][0]["modified"]
+    # a payload without exact rules is stored as before
+    plain = engine.clean_rules(engine.TYPE_IDS, [{"type_id": "email", "mode": "field", "names": ["gayoung"]}])
+    assert plain["custom_rules"] == [{"type_id": "email", "mode": "field", "names": ["gayoung"], "pattern": None,
+                                      "enabled": True}]
 
 
 @pytest.mark.parametrize("enabled, rules, loc", [

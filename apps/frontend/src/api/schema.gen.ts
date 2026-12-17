@@ -1563,6 +1563,11 @@ export interface components {
        * @default true
        */
       enabled?: boolean;
+      /**
+       * Exact
+       * @default false
+       */
+      exact?: boolean;
       /** Names */
       names?: string[] | null;
       /** Pattern */
@@ -1993,6 +1998,11 @@ export interface components {
        * @default true
        */
       enabled?: boolean;
+      /**
+       * Exact
+       * @default false
+       */
+      exact?: boolean;
       /**
        * Mode
        * @enum {string}
@@ -4805,6 +4815,11 @@ export interface components {
       default_pattern?: string | null;
       /** Enabled */
       enabled: boolean;
+      /**
+       * Exact
+       * @default false
+       */
+      exact?: boolean;
       /** Id */
       id: string;
       /**

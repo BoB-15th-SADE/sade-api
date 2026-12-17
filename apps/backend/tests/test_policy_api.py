@@ -71,6 +71,19 @@ def test_builtin_edit_is_saved_returned_and_queues_reclassification(monkeypatch)
     assert calls == ["classify"]
 
 
+def test_exact_rules_are_saved_and_returned(monkeypatch):
+    calls, saved = _fake_save(monkeypatch, {})
+    response = _put(custom_rules=[{"type_id": "email", "mode": "field", "names": ["gayoung"], "exact": True}],
+                    builtin_overrides={"builtin:email:field": {"names": ["email"], "exact": True}})
+    assert response.status_code == 202, response.text
+    assert saved["custom_rules"][0]["exact"] is True
+    assert saved["builtin_overrides"]["builtin:email:field"]["exact"] is True
+    rules = {r["id"]: r for r in next(t for t in response.json()["types"] if t["id"] == "email")["rules"]}
+    assert rules["rule_1"]["exact"] is True and rules["builtin:email:field"]["exact"] is True
+    assert rules["builtin:email:value"]["exact"] is False
+    assert calls == ["classify"]
+
+
 def test_omitted_builtin_overrides_preserves_edits_and_empty_map_restores(monkeypatch):
     before = {"builtin_overrides": {"builtin:birth_date:field": {"names": ["birth_record"], "pattern": None, "enabled": True}}}
     calls, saved = _fake_save(monkeypatch, before)
@@ -254,7 +267,7 @@ def test_data_types_read_save_and_conflict(client, rules_restored):
     types = {t["id"]: t for t in saved.json()["types"]}
     assert types["ci"]["enabled"] is False
     assert types["account_number"]["rules"][-1] == {"id": "rule_2", "mode": "value", "names": [], "pattern": "ACC-[0-9]{8}",
-                                                    "enabled": False, "builtin": False, "modified": False,
+                                                    "enabled": False, "builtin": False, "exact": False, "modified": False,
                                                     "default_names": [], "default_pattern": None, "validator": None}
     stale = client.put("/api/v1/rules/sensitive", json=body)
     assert stale.status_code == 409 and stale.json()["errors"][0]["loc"] == ["body", "base_version"]
