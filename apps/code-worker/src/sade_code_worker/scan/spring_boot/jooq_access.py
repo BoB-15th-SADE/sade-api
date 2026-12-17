@@ -2,14 +2,16 @@
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
 from tree_sitter import Node
 
+from sade_code_worker.github_source_reader import SourceSnapshot
+
 from sade_code_worker.scan.spring_boot.application_context import _pom_text, _project_poms, _without_gradle_comments
 from sade_code_worker.scan.spring_boot.java_mapping import (
-    JavaClass, JavaMethod, JavaSymbols, _children, _receiver_binding, _receiver_type, _resolve_class, _text, _walk,
+    JavaClass, JavaMethod, JavaSymbols, _children, _parse_classes, _receiver_binding, _receiver_type, _resolve_class, _text, _walk,
 )
 from sade_code_worker.scan.spring_boot.jdbc_access import (
     JdbcCallFact, _datasource_name, _expression_nodes, _qualified_type, _values,
@@ -112,6 +114,36 @@ def _schema_reference(clazz: JavaClass) -> Node | None:
 
 
 _Codegen = dict[str, tuple[str, dict]]
+
+
+def jooq_declarations(snapshot: SourceSnapshot, classes: dict) -> dict:
+    """Index checked-in Maven output for jOOQ only. Never traverse generated controllers."""
+    paths = {path: text for path, text in snapshot.files.items()
+             if "/src/generated/java/" in "/" + path and path.endswith(".java")}
+    if not paths:
+        return classes
+    roots = set()
+    for module, project in _project_poms(snapshot.files).items():
+        for plugin in project.findall(".//build/plugins/plugin"):
+            if _pom_text(plugin, "groupId") != "org.jooq" or _pom_text(plugin, "artifactId") != "jooq-codegen-maven":
+                continue
+            for target in plugin.findall(".//generator/target"):
+                package = _pom_text(target, "packageName")
+                directory = _pom_text(target, "directory")
+                if (package and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", package)
+                        and directory and directory.rstrip("/") == "src/generated/java"):
+                    roots.add((module, package))
+    extra = []
+    for path, text in paths.items():
+        prefix, _, relative = ("/" + path).partition("/src/generated/java/")
+        module = prefix.lstrip("/") or "."
+        if any(module == root and relative.startswith(package.replace(".", "/") + "/")
+               for root, package in roots):
+            extra.append((path, text, module, True))
+    if not extra:
+        return classes
+    generated, _ = _parse_classes(replace(snapshot, files={}), extra=extra)
+    return {**generated, **classes}
 
 
 def jooq_codegen_targets(files: dict[str, str]) -> _Codegen:

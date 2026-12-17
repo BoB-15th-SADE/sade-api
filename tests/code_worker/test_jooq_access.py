@@ -581,3 +581,53 @@ def test_local_query_unknown_join_preserves_only_known_sources():
     """))
     assert edge["database"]["tables"] is None
     assert edge["database"]["statements"][0]["tables"] == [{"name": "lines", "access": "read"}]
+
+
+def test_concrete_generic_repository_uses_explicit_jooq_body():
+    edges = _edges(_scan("store.findAll();", members="private InventoryStore store;", extra={
+        "app/src/main/java/x/InventoryStore.java": """package x;
+            import org.jooq.DSLContext;
+            import org.jooq.impl.DSL;
+            interface LocalRepository<T, ID> { Object findAll(); }
+            @Repository class InventoryStore implements LocalRepository<Inventory, Long> {
+                private DSLContext sql;
+                public Object findAll() { return sql.selectFrom(DSL.table("stock")).fetch(); }
+            }""",
+    }))
+    linked, = [edge for edge in edges if edge.get("entry_api")]
+    assert linked["database"]["technology"] == "jooq"
+    assert linked["database"]["tables"] == [{"name": "stock"}]
+
+
+@pytest.mark.parametrize("package,expected", [
+    ("gen", [{"name": "purchase_orders", "schema": "shop_sales"}]),
+    ("unrelated", None),
+])
+def test_checked_in_maven_codegen_is_table_evidence_only(package, expected):
+    from sade_code_worker.github_source_reader import GitHubSourceReader
+
+    generated = {path.replace("src/main/", "src/generated/"): text for path, text in _GENERATED.items()}
+    extra = {**generated, "app/pom.xml": f"""
+      <project><profiles><profile><build><plugins><plugin>
+        <groupId>org.jooq</groupId><artifactId>jooq-codegen-maven</artifactId>
+        <configuration><generator><target>
+          <packageName>{package}</packageName><directory>src/generated/java</directory>
+        </target></generator></configuration>
+      </plugin></plugins></build></profile></profiles></project>""",
+        "app/src/generated/java/gen/Unexpected.java": """package gen;
+            @RestController class Unexpected {
+                @GetMapping("/unrelated") void run() {}
+            }"""}
+    artifacts = _scan("ctx.selectFrom(Tables.ORDERS).fetch();", imports="import gen.Tables;", extra=extra)
+    edge, = _edges(artifacts)
+    assert edge["database"]["tables"] == expected
+    assert "/unrelated" not in str(artifacts["code_inventory.json"])
+    for path in generated:
+        assert GitHubSourceReader._wanted(path, "app")
+        assert not GitHubSourceReader._wanted(path, "elsewhere")
+
+
+def test_checked_in_metadata_does_not_displace_application_sources_at_fetch_limit():
+    from sade_code_worker.github_source_reader import _read_order
+
+    assert _read_order("app/src/main/java/x/Users.java") < _read_order("app/src/generated/java/gen/Tables.java")
