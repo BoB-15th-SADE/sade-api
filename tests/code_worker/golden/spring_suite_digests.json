@@ -6720,6 +6720,21 @@
  "tests/code_worker/test_taint_accuracy.py::test_values_in_an_array_reach_the_logger": [
   "scan:6d5d4e88bae1be134d3fc5478c534fa812a2bd553440dcb006c92eb89d812e04"
  ],
+ "tests/code_worker/test_taint_index_updates.py::test_fresh_nested_array_retains_independent_inner_positions": [
+  "scan:d687305050cbc2bb2367ddfe151d1fd52f1bcd8411904b0525e0a7bb9cf3f4f1"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_java_collection_escapes_through_other_reference[Iterator<String> it = l.iterator(); it.next(); it.remove();]": [
+  "scan:9df3889f42617943bbfaefe7cefbb593f39a180e776ee4e2ac1c8b3fa32e5ce2"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_java_collection_escapes_through_other_reference[ListIterator<String> it = l.listIterator(); it.next(); it.remove();]": [
+  "scan:4951f16b528876c9085b05098abd00dcedb88bfe87d95b1b2b5d43e62038bfe3"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_java_collection_escapes_through_other_reference[held = l; dropHeld();]": [
+  "scan:5cc3f071219e2fa08dbabc1182384127c078c0354c0ccc6dfbeaeb74e12a5867"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_java_collection_escapes_through_other_reference[this.held = l; dropHeld();]": [
+  "scan:ecf066deec6efa5ed2902762ba917b476d9b8ab5a7f89810637c39097e6d7f2e"
+ ],
  "tests/code_worker/test_taint_index_updates.py::test_java_index_after_transfer[Arrays.sort(a); log.info(a[0]);-True]": [
   "scan:64e0b08cb3d2d6524f5f996c56b49527efd01fbc6ae39c1aea3b4b9ddab65217"
  ],
@@ -6770,6 +6785,90 @@
  ],
  "tests/code_worker/test_taint_index_updates.py::test_java_index_after_transfer[log.info(l.subList(0, 1).get(0));-False]": [
   "scan:93b984db171839de9afd54bab3ea8f5a3b1ebdbec2f0779f43e2bcdefeb3f860"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_java_stream_positions[l.stream().skip(1).toList(); log.info(l.get(0));-False]": [
+  "scan:72dbf9d1a0bb42de29f0731b4851951ceacc381a764a83865866c6a0fa19260f"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_java_stream_positions[log.info(l.stream().filter(v -> !v.equals(\"x\")).toList().get(0));-True]": [
+  "scan:0656f4c64f8f13f92ee1952f815be9dea1e8051de2516b00e2543008d31d961f"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_java_stream_positions[log.info(l.stream().limit(1).toList().get(0));-False]": [
+  "scan:0346eef99b7bff1caf049275423938f16fa748394b46982397fe7cf14869fa16"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_java_stream_positions[log.info(l.stream().skip(1).toList().get(0));-True]": [
+  "scan:8d59523edec69d32da130a55b6fd633fb28ea94f1e99f4ae13598ad7e0950c7c"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_java_stream_positions[log.info(l.stream().skip(1).toList().get(1));-False]": [
+  "scan:a4905a3407d61f9c92596f60bb1187f81fbc7ddade3d68414c0aa2d7328b9d85"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_java_stream_positions[log.info(l.stream().toList().get(0));-False]": [
+  "scan:f7d0128ba204a7a67a7bb2396f0430a84cbed5ffbbcb3d31243ee54addb6245c"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[arrayOf-l.drop(1); log.info(l[0])-False]": [
+  "scan:10ed1c6300f28f7d835072c33b8658005e7052f539eea098a10094f4eda8f753"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[arrayOf-l.reverse(); log.info(l[0])-True]": [
+  "scan:ed16caa3273296dda55d9de9f5ee4918859b4c86e5e4aebecda53fda6d401284"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[arrayOf-log.info(l.drop(1)[0])-True]": [
+  "scan:26cccbda5c7a496ec91eb20acb99c9183a53a011a392c18c1d9f3e3a49985806"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[arrayOf-log.info(l[0])-False]": [
+  "scan:b60078b481e45bc2902fafbab1182e999b500cbcc1c2d4605003a13d7a06208d"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[arrayOf-log.info(l[1])-True]": [
+  "scan:bacd26fc8c096aa5d4debef13e546aa53ad619e47232c7e33bc7219214019092"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[mutableListOf-l.add(0, \"new\"); log.info(l[1])-False]": [
+  "scan:5e9707078d05f75dfe899df02c54f07ba5536b720ef3935ba1fd38119cdece63"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[mutableListOf-l.add(0, \"new\"); log.info(l[2])-True]": [
+  "scan:ea9455e4aba9a83c92289a6adc8f1304867073e4bdc58e29a821057c57666cd7"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[mutableListOf-l.filter { it != \"x\" }; log.info(l[0])-False]": [
+  "scan:e5aa347ac775f8f3e0db57b202eac5edecde6406596add12040a0c9e6ae40c93"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[mutableListOf-l.removeAt(0); log.info(l[0])-True]": [
+  "scan:ad06ee93b42cc6b5eb72f5720284f86db0783b9628e5822d0f1a20056d7a39b1"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[mutableListOf-l.removeAt(1); log.info(l[0])-False]": [
+  "scan:a4a130f39c135067841e9492f5909410408fe9fe7a6f2fb845465c76c312cef3"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[mutableListOf-log.info(l.filter { it != \"x\" }[0])-True]": [
+  "scan:bc21ca45a37e289223597aef7c0b5e6005bdd0c82ea5d414b1e91405bf4e7724"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_collection_positions[mutableListOf-val a = l; a.removeAt(0); log.info(l[0])-True]": [
+  "scan:742d562941065c49f78eee671d421b78a8c18819fdbd8fad7b8638fc9443a745"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_kotlin_unknown_reordering_keeps_the_flow_and_uncertainty": [
+  "scan:ee23fc5121da31eba88b4ec0c3dd72d4c25b42c4fcce63b7e243e54dc570d1d3"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_array_stored_before_first_write": [
+  "scan:d01337a2aa17a0dd0683c41442adecade9c58b5bcfc238195fcf499309854950"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_derived_array_and_object_reference[arr.filter(keep); console.log(arr[0]);-False]": [
+  "scan:15c5a41952ed26974cb2449dbb1e0cece68840fd5230a1ebf42b31b3ea012bd8"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_derived_array_and_object_reference[console.log(arr.filter(keep)[0]);-True]": [
+  "scan:b24fb775e58a397ff68efbaa2c72d81c7ddc7d67ecc936effe0de50e98016cb3"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_derived_array_and_object_reference[console.log(arr.filter(x => x !== 'x')[0]);-True]": [
+  "scan:14115b1774f82418e993888ac760ad5ce9835729cda10f2321db4c9b74a27843"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_derived_array_and_object_reference[const o = {arr}; o.arr.shift(); console.log(arr[0]);-True]": [
+  "scan:7ba657b7959924bf5876b32ea75147b188834697d915f46dbd8846f15831cf7a"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_derived_array_and_object_reference[const o = {list: arr.slice()}; o.list.shift(); console.log(arr[0]);-False]": [
+  "scan:d92232819900d4d935dff184f670fba4f14dd699119efcf2400371c84d9c7cd4"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_derived_array_and_object_reference[const o = {list: arr}; o.list.shift(); console.log(arr[0]);-True]": [
+  "scan:79157d216c4d67b40799afa4b078d3b44f5000baea7b6e8164953ac34f7e3f64"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_derived_array_and_object_reference[const o = {list: arr}; o.list.shift(); console.log(o.list[0]);-True]": [
+  "scan:495c1581f0cd596daae5eb2b6e2d9ccf3a475908c27b0b6ca663c4c83f7fafd0"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_derived_array_and_object_reference[const o = {}; o.list = arr; o.list.shift(); console.log(arr[0]);-True]": [
+  "scan:97985dc1301d705af13d9dc05e1bfd604cfaf137470ef8ba74a51d715c396d3e"
  ],
  "tests/code_worker/test_taint_index_updates.py::test_node_index_after_transfer[arr.reverse(); console.log(arr[0]);-True]": [
   "scan:81a5d55b75398a64f0a2fd36a3d25f47eaf90828fd54d41af299fb4b5795ba03"
@@ -6830,6 +6929,9 @@
  ],
  "tests/code_worker/test_taint_index_updates.py::test_node_index_after_transfer[drop(arr); console.log(arr[0]);-True]": [
   "scan:6b85a453eea08f7b42835264b68b968e629751abc3216b3edea3164a4878c373"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_unknown_position_still_holds_a_whole_value": [
+  "scan:d1b5db3ba2e81c9ddcb573152c664117dcd78165321f657a347570d37c400676"
  ],
  "tests/code_worker/test_upload_source_reader.py::test_a_missing_commit_with_no_reason_is_still_refused": [
   "scan:36af8444a0e907dc6b6d976a782124485ec888399d091e6d49026ab3b0c402aa"
