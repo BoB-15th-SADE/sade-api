@@ -1185,6 +1185,12 @@ class _Review:
             return frozenset({site}) if site is not None else frozenset()
         if node.type in {"cast_expression", "parenthesized_expression"}:
             return self.reference_sites(frame, node.child_by_field_name("value") or _first_expression(node), depth + 1)
+        if node.type == "ternary_expression":
+            # c ? l : other: either object may be the one stored or edited; None keeps the choice unproven.
+            sites = {None}
+            for part in (node.child_by_field_name("consequence"), node.child_by_field_name("alternative")):
+                sites |= self.reference_sites(frame, part, depth + 1)
+            return frozenset(sites) if sites - {None} else frozenset()
         if not frame.heap.links or node.type not in {"field_access", "method_invocation"}:
             return frozenset()
         bases = self.reference_sites(frame, node.child_by_field_name("object"), depth + 1)
@@ -1424,7 +1430,7 @@ class _Review:
             if (full, name) in jdk.STATIC_KEEP:
                 if (full, name) in {("java.util.Objects", "toString"), ("java.util.Arrays", "toString")}:
                     return self.rendered(flowing, "object_rendering_unresolved")
-                return flowing
+                return self.kept_arguments(frame, arguments, values)
             return None
         full = self.library_type(owner, written)
         kind, element = jdk.kind_of(full), jdk.element_type(written)
@@ -1849,8 +1855,13 @@ class _Review:
             if sequence is not None:
                 return sequence
             if (full, name) in jdk.STATIC_KEEP:
-                return flowing
+                return self.kept_arguments(frame, arguments, values)
         return None
+
+    def kept_arguments(self, frame, arguments, values):
+        """Optional.of(list), Objects.requireNonNull(list): the result is the argument object itself, now also reachable
+        through a reference this frame does not track, so later edits through it may move its elements."""
+        return self.merge(*(self.escape_positions(frame, arg, value) for arg, value in zip(arguments, values)))
 
     def lombok_builder(self, node: Node, received: _Value, values: list[_Value], frame: _Frame) -> _Value | None:
         """Type.builder().email(x).phone(y).build() / object.toBuilder()...build() on a class of the scan Lombok gives

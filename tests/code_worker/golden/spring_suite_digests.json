@@ -6870,6 +6870,27 @@
  "tests/code_worker/test_taint_index_updates.py::test_node_derived_array_and_object_reference[const o = {}; o.list = arr; o.list.shift(); console.log(arr[0]);-True]": [
   "scan:97985dc1301d705af13d9dc05e1bfd604cfaf137470ef8ba74a51d715c396d3e"
  ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_index_after_escape_through_containers_and_choices[const h = []; h.push(arr); h[0].shift(); console.log(arr[0]);-True]": [
+  "scan:1afa8d59ce6f09f9d783f66f0687815c1677c5afde830ea9918622b4502bda6f"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_index_after_escape_through_containers_and_choices[const m = new Map(); m.set('k', arr); console.log(m.get('k')[1]);-True]": [
+  "scan:b6ded7677292b86d2316f200baec6f40e80a3b925d7001bc08865769c520287e"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_index_after_escape_through_containers_and_choices[const m = new Map(); m.set('k', arr); m.get('k').shift(); console.log(arr[0]);-True]": [
+  "scan:9ddd867de566f944b49bd5cb1de8efe8286b0b072fb5a3400d1035fa8b943d34"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_index_after_escape_through_containers_and_choices[const o = { a: arr || [] }; o.a.shift(); console.log(arr[0]);-True]": [
+  "scan:2a2a9736637e07451aa75eca740f34efa043f4e93d0b1ff93b81876f1ffeff5c"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_index_after_escape_through_containers_and_choices[const o = { a: req.query.x ? arr : ['p', 'q'] }; o.a.shift(); console.log(arr[0]);-True]": [
+  "scan:df97debd50b83a16205c001f37dba55393857a07782c95f5f2e4e6ae3ef3cbe8"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_index_after_escape_through_containers_and_choices[const o = {}; o.a = req.query.x ? arr : []; o.a.shift(); console.log(arr[0]);-True]": [
+  "scan:f1564b502bb4243162ff18e3bbce32ecf3522781ab5daf51485b57b245fd6d3f"
+ ],
+ "tests/code_worker/test_taint_index_updates.py::test_node_index_after_escape_through_containers_and_choices[const s = new Set(); s.add(arr); for (const v of s) { v.shift(); } console.log(arr[0]);-True]": [
+  "scan:5ef4b1bef3d10995fc0b87c7d3d3f4bbf12cb140ac6d127019561776a647b439"
+ ],
  "tests/code_worker/test_taint_index_updates.py::test_node_index_after_transfer[arr.reverse(); console.log(arr[0]);-True]": [
   "scan:81a5d55b75398a64f0a2fd36a3d25f47eaf90828fd54d41af299fb4b5795ba03"
  ],
@@ -6938,6 +6959,21 @@
  ],
  "tests/code_worker/test_taint_references.py::test_conditional_target_cannot_strongly_replace_both_lists": [
   "scan:9fc6d6aac50bcff5340aa2aaee7d92e339bac06967fe1a00b53c9d1cc76e4281"
+ ],
+ "tests/code_worker/test_taint_references.py::test_edits_through_a_wrapped_or_chosen_reference[Holder h = new Holder(); h.values = flag ? data : other; h.values.remove(0);-True]": [
+  "scan:8d6c81bdb0a9e097c7f14d9d5670744bd69340d05a94c7057ed91eca4f5db200"
+ ],
+ "tests/code_worker/test_taint_references.py::test_edits_through_a_wrapped_or_chosen_reference[Holder h = new Holder(); h.values = flag ? other : data; h.values.remove(0);-True]": [
+  "scan:8dc1fe2b5bbd0f727b4c5f969706fddc14d46988c76c68eca089f11502eea99a"
+ ],
+ "tests/code_worker/test_taint_references.py::test_edits_through_a_wrapped_or_chosen_reference[Objects.requireNonNull(data).remove(0);-True]": [
+  "scan:25bfbe883af6d043ee2a385d64df33afee385b48b3f0b3058dc3eebaa37b5284"
+ ],
+ "tests/code_worker/test_taint_references.py::test_edits_through_a_wrapped_or_chosen_reference[Optional.of(data).get().remove(0);-True]": [
+  "scan:5a67a0cf2ef531cec0ef7a3c214184b637792bd22865575075c3e807d5d001bb"
+ ],
+ "tests/code_worker/test_taint_references.py::test_edits_through_a_wrapped_or_chosen_reference[Optional.ofNullable(data).ifPresent(v -> v.remove(0));-True]": [
+  "scan:71467859f2c6d2b3d6344a51ea21510b679fa311f0104fb1352f0d8ceff2d443"
  ],
  "tests/code_worker/test_taint_references.py::test_java_indirect_reference[False-Envelope env = new Envelope(data);-env.content]": [
   "scan:2d43ad7a4d88b43b9caad04048a204d714b23b932cb7efbcb9642401d45db01d"

@@ -188,3 +188,18 @@ def test_mutation_through_nested_objects_leaves_siblings_unchanged():
     """)["/test"]
     assert len(result["findings"]) == 1 and _kinds(result) == [("email", "log")], result
     assert result["status"] == "complete", result
+
+
+@pytest.mark.parametrize("body, expected", [
+    # a library call that hands back the argument object itself: edits through the result move its elements
+    ("Optional.of(data).get().remove(0);", True),
+    ("Optional.ofNullable(data).ifPresent(v -> v.remove(0));", True),
+    ("Objects.requireNonNull(data).remove(0);", True),
+    # a ternary stores either list: either one may be edited through the field
+    ("Holder h = new Holder(); h.values = flag ? data : other; h.values.remove(0);", True),
+    ("Holder h = new Holder(); h.values = flag ? other : data; h.values.remove(0);", True),
+])
+def test_edits_through_a_wrapped_or_chosen_reference(body, expected):
+    result = scan(body + "log.info(data.get(0));")
+    assert (("email", "log") in _kinds(result)) == expected, result
+    assert result["status"] == "complete", result

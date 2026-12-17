@@ -226,3 +226,26 @@ def test_kotlin_unknown_reordering_keeps_the_flow_and_uncertainty():
         }
     """)
     assert t["status"] == "partial" and ("email", "log") in _kinds(t), t
+
+
+@pytest.mark.parametrize("body, expected", [
+    # stored in another container, then edited through it
+    ("const m = new Map(); m.set('k', arr); m.get('k').shift(); console.log(arr[0]);", True),
+    ("const m = new Map(); m.set('k', arr); console.log(m.get('k')[1]);", True),
+    ("const s = new Set(); s.add(arr); for (const v of s) { v.shift(); } console.log(arr[0]);", True),
+    ("const h = []; h.push(arr); h[0].shift(); console.log(arr[0]);", True),
+    # chosen by a condition: either array may be the one edited
+    ("const o = { a: req.query.x ? arr : ['p', 'q'] }; o.a.shift(); console.log(arr[0]);", True),
+    ("const o = { a: arr || [] }; o.a.shift(); console.log(arr[0]);", True),
+    ("const o = {}; o.a = req.query.x ? arr : []; o.a.shift(); console.log(arr[0]);", True),
+])
+def test_node_index_after_escape_through_containers_and_choices(body, expected):
+    result, _ = _taint(_express("""
+        app.post('/test', (req, res) => {
+            const arr = [];
+            arr[0] = 'x';
+            arr[1] = req.body.email;
+            """ + body + """
+        });
+    """))
+    assert (("email", "log") in _kinds(result["POST", "/test"])) == expected, result["POST", "/test"]

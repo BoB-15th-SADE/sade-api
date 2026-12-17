@@ -815,6 +815,9 @@ class _Review:
                     updated = receiver
                 if method in {"push", "unshift", "fill", "splice"}:
                     inserted = values[2:] if method == "splice" else values
+                    # h.push(arr): arr can now be edited through h[i] as well.
+                    for arg, held in zip(args[2:] if method == "splice" else args, inserted):
+                        _escape_array(arg, held, frame)
                     updated |= _array_positions(frozenset().union(*inserted))
                 if local is not None:
                     _write_aliases(frame, local, updated)
@@ -830,6 +833,10 @@ class _Review:
         if kind is not None:
             local = text(receiver_node, src)
             if kind != "array" and method in COLLECTION_ADD[kind]:
+                # m.set('k', arr): arr is now reachable through m as well, so later edits through m.get('k') can move
+                # its elements. Forget its positions like any other escape.
+                for arg, held in zip(args, values):
+                    carried = (carried - held) | _escape_array(arg, held, frame)
                 frame.vars[local] = frame.vars.get(local, frozenset()) | carried
                 return frame.vars[local]
             if method in COLLECTION_READ[kind]:
@@ -2508,6 +2515,17 @@ def _escape_array(node, values, frame):
     """A nested reference can be mutated without a write to its original local."""
     while node is not None and node.type in {"parenthesized_expression", "as_expression", "non_null_expression"}:
         node = next(iter(node.named_children), None)
+    # { a: x ? arr : other }, arr || fallback: every array the expression may give escapes.
+    branches = ()
+    if node is not None and node.type == "ternary_expression":
+        branches = (node.child_by_field_name("consequence"), node.child_by_field_name("alternative"))
+    elif node is not None and node.type == "binary_expression" and text(
+            node.child_by_field_name("operator"), frame.file.src) in {"||", "&&", "??"}:
+        branches = (node.child_by_field_name("left"), node.child_by_field_name("right"))
+    if branches:
+        for branch in branches:
+            values = _escape_array(branch, values, frame)
+        return values
     name = text(node, frame.file.src) if node is not None and node.type in {
         "identifier", "shorthand_property_identifier"} else None
     if name in frame.allocations:
