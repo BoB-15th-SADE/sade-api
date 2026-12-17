@@ -11,7 +11,7 @@ from sade_code_worker.scan.spring_boot.kotlin_native import (
 )
 from sade_code_worker.scan.spring_boot.privacy_flows import (
     _BAG_READS, _BAG_SAFE, _BAG_SAFE_CONSUMERS, _BAG_VIEWS, _LOG_METHODS, _LOG_TYPES, _MAP_TYPES, _RESPONSE_TYPES,
-    _Frame, _Member, _Review, _Trace, _member, _type_name,
+    _Frame, _Member, _Review, _Trace, _member, _type_name, _element, _index,
 )
 
 # a value read through these is not the value: a size, a position, a boolean
@@ -492,7 +492,8 @@ class KotlinPrivacy:
     def bind_local(self, frame, name, node):
         if node and node.type == "call_expression" and node.named_children:
             target = text(node.named_children[0], frame.owner.source)
-            if _resolve_class(self.flows.classes, frame.owner, target):
+            if _resolve_class(self.flows.classes, frame.owner, target) or re.fullmatch(
+                    r"(?:Int|Byte|Short|Char|Long|Float|Double|Boolean)?Array|arrayOf|mutableListOf", target):
                 frame.heap.allocate(name, node.start_byte, target)
                 return
         frame.heap.bind(name, text(node, frame.owner.source) if node and node.type == "identifier" else None)
@@ -855,7 +856,9 @@ class KotlinPrivacy:
                 self.expression(key, frame, depth)
             literal = text(keys[0], owner.source).strip('"') if len(keys) == 1 and keys[0].type == "string_literal" \
                 and all(part.type == "string_content" for part in keys[0].named_children) else None
-            return self.review.entry_values(base, literal)   # list[0] an element, map["k"] the entry under "k"
+            if len(keys) == 1 and literal is None:
+                base = _element(base, _index(text(keys[0], owner.source)))
+            return self.review.entry_values(base, literal)
         if kind == "infix_expression":
             parts = node.named_children
             operator = text(parts[1], owner.source) if len(parts) == 3 else ""
@@ -923,6 +926,11 @@ class KotlinPrivacy:
         base = target.named_children[0] if target.type in {"navigation_expression", "index_expression"} \
             and target.named_children else None
         local = text(base, owner.source) if base is not None and base.type == "identifier" else None
+        if local in frame.heap.sites and target.type == "index_expression" and not compound and len(target.named_children) == 2:
+            key = _index(text(target.named_children[1], owner.source))
+            if key is not None:
+                self.review.put_element(frame, local, key, value)
+                return value
         if local in frame.heap.sites and target.type == "navigation_expression" and not compound:
             self.review.write_field(frame, local, _Member(text(target.named_children[-1], owner.source)), value, node)
             return value

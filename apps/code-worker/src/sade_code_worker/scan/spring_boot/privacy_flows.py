@@ -246,6 +246,7 @@ class _Trace:
     path: tuple[_Member, ...] = ()           # the value is this member path inside the traced object
     via: tuple[tuple[str, int, str], ...] = ()
     fragment: bool = False                   # only a part of the value is left (substring, charAt, replace ...)
+    indices: tuple[str | None, ...] = ()  # outermost first, None may match any index
     rejectable: bool = False                 # a request field with a constraint a non-empty value can fail (@Email ..)
 
     def step(self, owner: JavaClass, method: JavaMethod, node: Node) -> "_Trace":
@@ -337,6 +338,19 @@ def _text_of(node: Node, frame: _Frame) -> str:
 
 def _fragments(value: _Value) -> _Value:
     return tuple(replace(trace, fragment=True) for trace in value)
+
+
+def _indexed(value: _Value, key: str | None) -> _Value:
+    return tuple(replace(t, indices=(key, *t.indices[:7])) for t in value)
+
+
+def _element(value: _Value, key: str | None) -> _Value:
+    return tuple(replace(t, indices=t.indices[1:]) for t in value
+                 if key is None or not t.indices or t.indices[0] in (None, key))
+
+
+def _index(raw: str) -> str | None:
+    return raw if re.fullmatch(r"0|[1-9][0-9]*", raw) else None
 
 
 def _member(value: _Value, name: str) -> _Value:
@@ -1151,6 +1165,8 @@ class _Review:
                     else:
                         found.extend((*values[index], *values[index + 1]))
                 return self.merge(tuple(found))
+            if (full, name) in {("java.util.List", "of"), ("java.util.Arrays", "asList")}:
+                return self.merge(*(_indexed(v, str(i)) for i, v in enumerate(values)))
             if (full, name) in jdk.STATIC_KEEP:
                 if (full, name) in {("java.util.Objects", "toString"), ("java.util.Arrays", "toString")}:
                     return self.rendered(flowing, "object_rendering_unresolved")
@@ -1188,6 +1204,8 @@ class _Review:
                 return _fragments(received) if name in jdk.BUILDER_KEEP_FRAGMENT else received
             return () if name in jdk.BUILDER_TEST else None
         if kind == jdk.COLLECTION:
+            if name == "get" and len(arguments) == 1:
+                return _element(received, _index(_text(arguments[0], source)))
             if name in jdk.COLLECTION_ADD:
                 self.add_to(receiver, flowing, frame)
                 return received if name == "set" else ()
@@ -1204,6 +1222,11 @@ class _Review:
                     if arguments[0].type == "string_literal" else None
                 added = tuple(replace(trace, path=(_Member(key, entry=True), *trace.path)) for trace in values[1]) \
                     if key is not None else self.merge(values[0], values[1])
+                local = _text(receiver, source)
+                if key is not None and name == "put" and local in frame.heap.sites:
+                    previous = self.entry_values(received, key)
+                    self.write_field(frame, local, _Member(key, entry=True), values[1], node)
+                    return previous
                 self.add_to(receiver, added, frame)
                 return ()
             if name in {"putAll", "merge"}:
@@ -1523,6 +1546,8 @@ class _Review:
             if full == "java.lang.String" and name in {"valueOf", "format", "join", "copyValueOf"} or (
                     full, name) in {("java.util.Objects", "toString"), ("java.util.Arrays", "toString")}:
                 return self.rendered(flowing, "object_rendering_unresolved")
+            if (full, name) in {("java.util.List", "of"), ("java.util.Arrays", "asList")}:
+                return self.merge(*(_indexed(v, str(i)) for i, v in enumerate(values)))
             if (full, name) in jdk.STATIC_KEEP:
                 return flowing
         return None
@@ -1888,6 +1913,11 @@ class _Review:
                         frame.variables[alias] = self.merge(frame.variables[alias], filled)
         return result
 
+    def put_element(self, frame, name, key, value):
+        for alias in frame.heap.aliases(name):
+            kept = tuple(t for t in frame.variables[alias] if key is None or t.indices[:1] != (key,))
+            frame.variables[alias] = self.merge(kept, _indexed(value, key))
+
     def write_field(self, frame, name, member, value, node):
         field_value = tuple(trace.step(frame.owner, frame.method, node) for trace in value)
         frame.heap.write(name, member.name, field_value)
@@ -1948,8 +1978,12 @@ class _Review:
             if left is not None and left.type == "identifier":
                 frame.nulls = frame.nulls - {name}            # reassigned: no longer the null it was given
             if left is not None and left.type == "array_access":
-                # h[i] = v: the array local holds its elements together; an array others may hold is partial
+                # Only replace a known index of a local allocation.
                 self.expression(left.child_by_field_name("index"), frame, depth)
+                local_array = _text(left.child_by_field_name("array"), source)
+                if local_array in frame.heap.sites and operator == "=":
+                    self.put_element(frame, local_array, _index(_text(left.child_by_field_name("index"), source)), value)
+                    return value
                 self.add_to(left.child_by_field_name("array"), self.merge(
                     value, self.expression(left, frame, depth) if operator != "=" else ()), frame)
                 return value
@@ -2015,16 +2049,19 @@ class _Review:
             return self.merge(*arms)
         if kind == "array_creation_expression":
             values = node.child_by_field_name("value")
-            return self.merge(*(self.expression(child, frame, depth) for child in (values.named_children if values else ())))
+            return self.expression(values, frame, depth)
         if kind == "lambda_expression":
             # handed to code the model does not read: the body may run later, any number of times, or not at all;
             # what it assigns outside is joined into the frame, what it returns is the lambda's value
             return self.run_function(node, None, frame, depth, again=True)
         if kind == "array_access":
             self.expression(node.child_by_field_name("index"), frame, depth)
-            return self.expression(node.child_by_field_name("array"), frame, depth)   # an array holds its elements
+            array = self.expression(node.child_by_field_name("array"), frame, depth)
+            return _element(array, _index(_text(node.child_by_field_name("index"), source)))
         if kind == "array_initializer":
-            return self.merge(*(self.expression(child, frame, depth) for child in node.named_children))
+            elements = (child for child in node.named_children if not child.is_extra)
+            return self.merge(*(_indexed(self.expression(child, frame, depth), str(i))
+                                for i, child in enumerate(elements)))
         if kind.endswith("_literal") or kind in {"true", "false", "null_literal"} or kind in _QUIET:
             return ()
         self.unresolved.add("expression_unresolved")

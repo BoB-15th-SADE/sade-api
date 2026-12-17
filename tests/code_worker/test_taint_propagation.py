@@ -83,3 +83,39 @@ app.listen(8080);"""}))
         log.info("{}", b.note)
     }""")
     assert logs(t) == ["phone"], t
+
+
+def test_indices_isolate_elements_and_preserve_unknown_reads():
+    t = review("""String[] box = new String[]{phone, "public"};
+        log.info(box[1]);
+        log.info(box[flag ? 0 : 1]);
+        box[0] = "removed";
+        log.info(box[0]);
+        box[flag ? 0 : 1] = phone;
+        log.info(box[1]);""")
+    assert logs(t) == ["phone", "phone"], t
+
+
+def test_list_and_map_replacement():
+    t = review("""List<String> codes = List.of(phone, "empty");
+        log.info(codes.get(1));
+        log.info(codes.get(0));
+        Map<String,String> fields = new HashMap<>();
+        fields.put("country", phone);
+        fields.put("country", "KR");
+        log.info(fields.get("country"));""")
+    assert logs(t) == ["phone"], t
+
+
+def test_javascript_array_fields_keep_the_index():
+    from tests.code_worker.test_node_privacy import _taint
+    t, _ = _taint({"package.json": '{"name":"orders","dependencies":{"express":"4"}}',
+                    "app.js": """const app = require('express')();
+app.get('/store', (req,res) => {
+  const data = [{note:''},{note:''}];
+  data[1].note = req.query.phone;
+  console.log(data[0].note);
+  console.log(data[1].note);
+});
+app.listen(8080);"""})
+    assert logs(t['GET', '/store']) == ["phone"]

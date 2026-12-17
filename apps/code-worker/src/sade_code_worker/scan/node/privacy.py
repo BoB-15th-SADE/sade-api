@@ -174,6 +174,7 @@ class Trace:
     uncertain: bool = False      # passed through code that may drop it, not read (a replacer that is not evaluated)
     # Private serializer identity does not change non-document trace hashes or output ordering.
     document_tag: DocumentTag | None = field(default=None, hash=False)
+    element: str | None = None  # known index in a fresh local array
 
 
 @dataclass(frozen=True)
@@ -378,6 +379,10 @@ class _Review:
                     _at_split(node.child_by_field_name("object"), src) is not None:
                 return _domain_only(base)                  # email.split("@")[1]
             if base and index is not None and index.type == "number":
+                position = text(index, src)
+                if any(isinstance(item, Trace) and item.element is not None for item in base):
+                    return frozenset(replace(item, element=None) if isinstance(item, Trace) else item for item in base
+                                     if not isinstance(item, Trace) or item.element in (None, position))
                 # email[0]: a character of a personal value, followed as a fragment; an element of an array of
                 # objects (users[0].email) or of a request array keeps the member shape
                 return frozenset(replace(item, fragment=True) if isinstance(item, Trace) and not item.path else item
@@ -572,9 +577,21 @@ class _Review:
                 if document:
                     self.document_serializers.add((document[0].file.rel, document[0].node.id))
             old = frame.vars.get(key, frozenset())
-            if old and len(path) == 1 and self.overwrites(target, key, path[0], frame):
+            slot = None
+            first = target
+            while first.type == "member_expression":
+                first = first.child_by_field_name("object")
+            if first.type == "subscript_expression" and frame.kinds.get(key) == "array" and not document:
+                index = first.child_by_field_name("index")
+                if index is not None and index.type == "number" and text(first.child_by_field_name("object"), src) == key:
+                    slot = text(index, src)
+                    old = frozenset(t for t in old if not isinstance(t, Trace) or t.element != slot or
+                                    (path and t.path[:len(path)] != path))
+            if slot is None and old and len(path) == 1 and self.overwrites(target, key, path[0], frame):
                 old = _without(old, path[0])            # obj.password = hash: the earlier value is gone from obj
             placed = _placed(values, path)
+            if slot is not None:
+                placed = frozenset(replace(t, element=slot) if isinstance(t, Trace) else t for t in placed)
             if document:
                 placed = _documented(placed, document, path[:-len(document[2])] if document[2] else path)
             if values or old is not frame.vars.get(key):
@@ -763,7 +780,10 @@ class _Review:
             local = text(receiver_node, src)
             if method in COLLECTION_ADD[kind] or kind == "array" and method == "splice":
                 added = frozenset().union(*(values[2:] if method == "splice" else values)) if values else frozenset()
-                frame.vars[local] = frame.vars.get(local, frozenset()) | added
+                updated = frame.vars.get(local, frozenset()) | added
+                if kind == "array" and method != "push":
+                    updated = frozenset(replace(t, element=None) if isinstance(t, Trace) else t for t in updated)
+                frame.vars[local] = updated
                 return frame.vars[local] if method in ("set", "add", "splice") else frozenset()
             if method in COLLECTION_READ[kind]:
                 return receiver
