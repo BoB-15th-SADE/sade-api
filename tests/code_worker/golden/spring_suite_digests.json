@@ -6933,6 +6933,9 @@
  "tests/code_worker/test_taint_index_updates.py::test_unknown_position_still_holds_a_whole_value": [
   "scan:d1b5db3ba2e81c9ddcb573152c664117dcd78165321f657a347570d37c400676"
  ],
+ "tests/code_worker/test_taint_references.py::test_conditional_removal_preserves_unaffected_prefix": [
+  "scan:fd1550c48feb32e4e590a025722cfa4936e95f33a6c95db9d5ddb268e9052f46"
+ ],
  "tests/code_worker/test_taint_references.py::test_conditional_target_cannot_strongly_replace_both_lists": [
   "scan:9fc6d6aac50bcff5340aa2aaee7d92e339bac06967fe1a00b53c9d1cc76e4281"
  ],
@@ -6981,6 +6984,9 @@
  "tests/code_worker/test_taint_references.py::test_java_read_after_source_mutation[Map<String,List<String>> m = new HashMap<>(); m.put(\"first\", data);-m.get(\"first\")]": [
   "scan:135c331b7cfb1f818e74ec0144142d3e55b91130e9579915f59b84de454c5428"
  ],
+ "tests/code_worker/test_taint_references.py::test_mutation_through_nested_objects_leaves_siblings_unchanged": [
+  "scan:4a1644b351b43b64ebbbff32a2c815be4eaab2e59fe3c1e1fba3121f4d21ef5f"
+ ],
  "tests/code_worker/test_taint_references.py::test_only_the_referenced_list_changes[Holder h = new Holder(); h.values = data; h.values = other; h.items().remove(0);]": [
   "scan:69d3d7e17f4c06336ad1b6f8f9155740f69554ecbf9db4e8ce0207161056cce1"
  ],
@@ -7001,6 +7007,9 @@
  ],
  "tests/code_worker/test_taint_references.py::test_only_the_referenced_list_changes[Map<String,List<String>> m = new HashMap<>(); m.put(\"a\", data); m.put(\"b\", other); m.get(\"b\").remove(0);]": [
   "scan:433a71f2f07d9a15a0c09c7a46691bb719dc5950f1dcb9358d3a825520c932c7"
+ ],
+ "tests/code_worker/test_taint_references.py::test_plain_setter_replaces_the_field_reference": [
+  "scan:6ed08a579d795484b7baf831687584582cc105e88bc171d08295f0837cec1e2a"
  ],
  "tests/code_worker/test_taint_references.py::test_rebinding_the_original_name_does_not_redirect_a_reference": [
   "scan:155967156ec04d2772588088e51861cc614a0e01bda9cf1b59f5551b3c0ce5ce"

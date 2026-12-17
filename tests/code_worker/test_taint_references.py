@@ -139,3 +139,52 @@ def test_indexed_links_shift_and_dynamic_keys_remain_possible():
 def test_updates_via_stored_references(body, expected):
     result = scan(body)
     assert _kinds(result) == [(name, "log") for name in expected], result
+
+
+def test_plain_setter_replaces_the_field_reference():
+    result = _java("""
+        static class Holder {
+            List<String> values;
+            void setValues(List<String> input) { this.values = input; }
+        }
+        @GetMapping("/test") String test(@RequestParam String email, @RequestParam String phone) {
+            List<String> a = new ArrayList<>(List.of("x", email));
+            List<String> b = new ArrayList<>(List.of("x", phone));
+            Holder h = new Holder();
+            h.values = a;
+            h.setValues(b);
+            h.values.remove(0);
+            log.info(a.get(0)); log.info(b.get(0));
+            return "";
+        }
+    """)["/test"]
+    assert _kinds(result) == [("phone", "log")] and result["status"] == "complete", result
+
+
+def test_conditional_removal_preserves_unaffected_prefix():
+    result = scan("""
+        Holder h = new Holder();
+        if (flag) { h.values = data; } else { h.values = other; }
+        h.values.remove(1);
+        log.info(data.get(0)); log.info(other.get(0));
+    """)
+    assert _kinds(result) == [] and result["status"] == "complete", result
+
+
+def test_mutation_through_nested_objects_leaves_siblings_unchanged():
+    result = _java("""
+        static class Box { String value; Box child; }
+        @GetMapping("/test") String test(@RequestParam String email) {
+            Box parent = new Box();
+            Box child = new Box();
+            parent.child = child;
+            child.value = email;
+            log.info(parent.child.value);
+            log.info(parent.value);
+            child.value = "clean";
+            log.info(parent.child.value);
+            return "";
+        }
+    """)["/test"]
+    assert len(result["findings"]) == 1 and _kinds(result) == [("email", "log")], result
+    assert result["status"] == "complete", result

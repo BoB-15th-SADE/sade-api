@@ -39,6 +39,8 @@ _MAX_STEPS = 1800
 _LOOP_PASSES = 6           # a loop body (or a lambda that may run again) is run until what it assigns stops growing,
                            # this often at most: past that the result is partial (analysis_limit)
 _MAX_CHAIN = 14
+_INDEXED_LISTS = {"java.util.List", "java.util.ArrayList", "java.util.LinkedList",
+                  "java.util.concurrent.CopyOnWriteArrayList"}
 _MAX_FLOWS = 32            # per API
 _MAX_SCAN_FLOWS = 2000
 
@@ -1176,7 +1178,7 @@ class _Review:
 
     def reference_sites(self, frame, node, depth=0):
         """Resolve local references without evaluating a call or its arguments a second time."""
-        if node is None or depth >= 12:
+        if node is None or depth >= _MAX_CHAIN:
             return frozenset()
         if node.type == "identifier":
             site = frame.heap.sites.get(_text_of(node, frame))
@@ -1248,7 +1250,7 @@ class _Review:
             return
         args = invocation_arguments(node)
         if not args:
-            if jdk.kind_of(self.library_type(frame.owner, declared)) == jdk.COLLECTION:
+            if self.library_type(frame.owner, declared) in _INDEXED_LISTS:
                 frame.heap.lengths[site] = 0
             return
         refs = [self.reference_sites(frame, arg) for arg in args]
@@ -1274,8 +1276,9 @@ class _Review:
         sites = self.reference_sites(frame, receiver)
         heap = frame.heap
         for site in sites - {None}:
-            kind = jdk.kind_of(self.library_type(frame.owner, heap.types.get(site)))
-            if kind not in {jdk.COLLECTION, jdk.MAP}:
+            full = self.library_type(frame.owner, heap.types.get(site))
+            kind = jdk.kind_of(full)
+            if full not in _INDEXED_LISTS and kind != jdk.MAP:
                 continue
             if name == "clear" and len(sites) == 1:
                 heap.links = {k: v for k, v in heap.links.items() if k[0] != site}
@@ -1345,16 +1348,25 @@ class _Review:
 
     def edit_sequence(self, frame, receiver, received, name, index, values):
         """A proven positional add, removal or replacement on a mutable list."""
+        def edit(current):
+            if name == "add":
+                moved = _reindex(current, lambda i: i + (i >= index))
+            elif name in {"remove", "removeAt"}:
+                return _reindex(current, lambda i: -1 if i == index else i - (i > index))
+            else:
+                moved = _reindex(current, lambda i: -1 if i == index else i)
+            return self.merge(moved, _indexed(values[1], str(index)))
+
         previous = _element(received, str(index))
-        if name == "add":
-            updated = _reindex(received, lambda i: i + (i >= index))
-        elif name in {"remove", "removeAt"}:
-            updated = _reindex(received, lambda i: -1 if i == index else i - (i > index))
+        sites = self.reference_sites(frame, receiver)
+        if len(sites) > 1:
+            # Each possible target retains its own unchanged path and its own edited path.
+            for alias, site in frame.heap.sites.items():
+                if site in sites and alias in frame.variables:
+                    current = frame.variables[alias]
+                    frame.variables[alias] = self.merge(current, edit(current))
         else:
-            updated = _reindex(received, lambda i: -1 if i == index else i)
-        if name in {"add", "set"}:
-            updated = self.merge(updated, _indexed(values[1], str(index)))
-        self.update_positions(frame, receiver, updated)
+            self.update_positions(frame, receiver, edit(received))
         return () if name == "add" else previous
 
     def static_sequence(self, full, name, arguments, values, frame):
@@ -1455,8 +1467,7 @@ class _Review:
                 return self.escape_positions(frame, receiver, received)
             if name in {"add", "set", "remove"} and len(arguments) == (1 if name == "remove" else 2):
                 index = _position(arguments[0], source)
-                if index is not None and full in {"java.util.List", "java.util.ArrayList", "java.util.LinkedList",
-                                                 "java.util.concurrent.CopyOnWriteArrayList"}:
+                if index is not None and full in _INDEXED_LISTS:
                     return self.edit_sequence(frame, receiver, received, name, index, values)
             if name in {"remove", "removeFirst", "removeLast", "poll", "pollFirst", "pollLast", "pop",
                         "removeAll", "removeIf", "retainAll", "sort", "push", "addFirst", "offerFirst",
@@ -1465,7 +1476,8 @@ class _Review:
                 received = _reindex(received)
             if name in jdk.COLLECTION_ADD:
                 sites = self.reference_sites(frame, receiver)
-                if sites and name == "add" and len(values) == 1:
+                if sites and name == "add" and len(values) == 1 and any(
+                        site in sites and alias in frame.variables for alias, site in frame.heap.sites.items()):
                     for alias, site in frame.heap.sites.items():
                         if site in sites and alias in frame.variables:
                             size = frame.heap.lengths.get(site)
@@ -2010,7 +2022,10 @@ class _Review:
                                                      bags=handed) for target, callee in targets))
         self.track_container_call(frame, receiver, name, arguments)
         if not received and not any(values):
-            return ()
+            # A clean list stored now can receive a traced value later.
+            if not (name.startswith("set") and len(arguments) == 1 and
+                    self.reference_sites(frame, receiver) and self.reference_sites(frame, arguments[0])):
+                return ()
         flowing = self.merge(*values)
         sink = self.flows.sinks.get((owner.file, node.start_byte))   # this call node, not any call on its line
         if sink:                                  # a call the analyzer linked to a database or an outbound HTTP target
@@ -2067,6 +2082,8 @@ class _Review:
             # user.setEmail(dto.getEmail()): a plain or Lombok setter stores the value in that member
             member = _Member(name[3].lower() + name[4:])
             if receiver_name in frame.heap.sites:
+                frame.heap.link(frame.heap.sites[receiver_name], "field", member.name,
+                                self.reference_sites(frame, arguments[0]))
                 self.write_field(frame, receiver_name, member, values[0], node)
                 return ()
             kept = frame.variables[receiver_name] if values[0] else tuple(      # setPassword(hash): replaced
@@ -2432,7 +2449,8 @@ class _Review:
             return frozenset(replace(trace, via=()) for trace in value)
         functions = {name: frozenset((held.function, frozenset((item, shape(value)) for item, value in held.captured))
                                      for held in helds) for name, helds in frame.callables.items()}
-        return {name: shape(value) for name, value in frame.variables.items()}, shape(frame.receiver), functions, frame.heap.links.copy()
+        return ({name: shape(value) for name, value in frame.variables.items()}, shape(frame.receiver),
+                functions, frame.heap.links.copy())
 
     def join(self, frame: _Frame, forks: list[_Frame]) -> None:
         """What forks that may each have run assigned, added to the frame (which also stands for none of them)."""
