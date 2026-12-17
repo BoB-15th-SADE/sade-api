@@ -39,7 +39,7 @@ from sade_code_worker.scan.spring_boot.mongo_access import mongo_call, template_
 from sade_code_worker.scan.spring_boot.jdbc_access import (
     JdbcCallFact, _datasource_name, _sql_details, placeholder_bindings, raw_jdbc_call, spring_jdbc_call,
 )
-from sade_code_worker.scan.spring_boot.jooq_access import jooq_call, jooq_codegen_targets
+from sade_code_worker.scan.spring_boot.jooq_access import jooq_call, jooq_codegen_targets, jooq_declarations
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
 from sade_code_worker.scan.spring_boot.querydsl_access import querydsl_call
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
@@ -1840,6 +1840,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         on_progress(0.25)
     constants = JavaSymbols(classes)
     jooq_targets = jooq_codegen_targets(snapshot.files)
+    jooq_classes = jooq_declarations(snapshot, classes)
     mongo_templates = template_endpoints(project_classes, constants)
     http_clients = SpringHttpClients(project_classes, constants)
     unread_auth = UnreadAuth(snapshot.files, classes)
@@ -2498,7 +2499,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                           boot_jpa=module in boot_jpa_modules)
                         continue
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
-                            or jooq_call(call, owner, current, constants, classes, jooq_targets)
+                            or jooq_call(call, owner, current, constants, jooq_classes, jooq_targets)
                             or raw_jdbc_call(call, owner, current, constants)
                             or mongo_call(call, owner, current, constants, classes)
                             or reactive)
@@ -2576,8 +2577,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                                       expression_types, gradle_reachable.get(module, {module}), application)
                         if fragment:
                             target, repository_entity = fragment, None
-                    implemented_repo = (repository_entity and target.kind == "interface_declaration"
-                                        and target.name in implemented_interfaces)
+                    implemented_repo = (repository_entity and (
+                        target.kind == "class_declaration" or
+                        (target.kind == "interface_declaration" and target.name in implemented_interfaces)))
                     repo_methods = matches
                     if implemented_repo and not matches and (parent := expression_types.declaring(target, target_method)):
                         repo_methods = overload_candidates(call, owner, current, parent, target_method,
@@ -2592,7 +2594,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             impl, override = overrides[0]
                             if any(node.type == "method_invocation" and (
                                     querydsl_call(node, impl, override, classes)
-                                    or jooq_call(node, impl, override, constants, classes, jooq_targets))
+                                    or jooq_call(node, impl, override, constants, jooq_classes, jooq_targets))
                                    for node in _walk(override.node)):
                                 repository_entity = None
                     if mybatis_mapper:
@@ -2842,7 +2844,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     jpa = (jpa_index.call(call, clazz, method, constants)
                            or querydsl_call(call, clazz, method, classes)) if mybatis is None else None
                     jdbc = (spring_jdbc_call(call, clazz, method, constants)
-                            or jooq_call(call, clazz, method, constants, classes, jooq_targets)
+                            or jooq_call(call, clazz, method, constants, jooq_classes, jooq_targets)
                             or raw_jdbc_call(call, clazz, method, constants)
                             or mongo_call(call, clazz, method, constants, classes)
                             or reactive) if mybatis is None and jpa is None else None
