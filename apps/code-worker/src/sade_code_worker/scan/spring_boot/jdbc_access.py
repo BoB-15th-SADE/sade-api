@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from tree_sitter import Node
@@ -292,7 +292,8 @@ def _local_values(ref: Node, owner: JavaClass, method: JavaMethod) -> list[Node]
     return values
 
 
-def _expression_nodes(args: list[Node], owner: JavaClass, method: JavaMethod) -> Iterator[Node]:
+def _expression_nodes(args: list[Node], owner: JavaClass, method: JavaMethod, *,
+                      stop_at: Callable[[Node], bool] | None = None) -> Iterator[Node]:
     """Include local expressions behind query arguments, never unrelated builders in the method."""
     pending = list(args)
     seen = set()
@@ -301,6 +302,8 @@ def _expression_nodes(args: list[Node], owner: JavaClass, method: JavaMethod) ->
         if node in seen:
             continue
         seen.add(node)
+        if stop_at and stop_at(node):
+            continue
         yield node
         if node.type == "identifier":
             parent = node.parent

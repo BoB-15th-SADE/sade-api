@@ -1587,6 +1587,43 @@ def _implementations(target: JavaClass, owner: JavaClass, current: JavaMethod, r
     return implementations, [], "CALL_TARGET_SEVERAL" if len(implementations) > 1 else None
 
 
+def _querydsl_fragment(repo: JavaClass, name: str, call: Node, owner: JavaClass, current: JavaMethod,
+                       classes: dict, types: ExpressionTypes, reachable: set[str],
+                       application: ApplicationContext | None) -> JavaClass | None:
+    """Resolve a Spring Data fragment before treating an inherited method as a derived query."""
+    if repo.node is None:
+        return None
+    declarations = []
+    for clause in _children(repo.node, "extends_interfaces"):
+        for bases in _children(clause, "type_list"):
+            for base in bases.named_children:
+                fragment = _resolve_class(classes, repo, _text(base, repo.source))
+                if fragment and fragment.kind == "interface_declaration":
+                    declarations.extend((fragment, method) for method in overload_candidates(
+                        call, owner, current, fragment, name, classes, types))
+    if len(declarations) != 1:
+        return None
+    fragment, declaration = declarations[0]
+    if declaration.node.child_by_field_name("body") or any(a == "Query" for a, _, _ in declaration.annotations):
+        return None
+    implementations, _, _ = _implementations(fragment, owner, current, call.child_by_field_name("object"),
+                                             classes, reachable, application)
+    if len(implementations) != 1:
+        return None
+    impl = implementations[0]
+    if impl.name not in {repo.name + "Impl", fragment.name + "Impl"}:
+        return None
+    declaring = types.declaring(impl, name)
+    if not declaring:
+        return None
+    matches = overload_candidates(call, owner, current, declaring, name, classes, types)
+    if len(matches) == 1 and any(node.type == "method_invocation"
+                                 and querydsl_call(node, declaring, matches[0], classes)
+                                 for node in _walk(matches[0].node)):
+        return fragment
+    return None
+
+
 def _call_owner(call: Node, owner: JavaClass, current: JavaMethod, classes: dict, types: ExpressionTypes,
                 binding: "CompilerCall | None") -> tuple[str | None, JavaClass | None]:
     """(receiver type name, class of the scan that declares the method or is the receiver's type) for a call: the
@@ -2533,6 +2570,12 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         http_sends.setdefault((owner.file, call.start_byte), {"kind": "http", "method": verb})
                     mybatis_mapper = mybatis_index.mapper_call(target, target_method, matches) if target else None
                     repository_entity = _repository_entity(target) if target else None
+                    if (repository_entity and not matches and target.kind == "interface_declaration"
+                            and _repository_technology(target) == "jpa"):
+                        fragment = _querydsl_fragment(target, target_method, call, owner, current, classes,
+                                                      expression_types, gradle_reachable.get(module, {module}), application)
+                        if fragment:
+                            target, repository_entity = fragment, None
                     if (repository_entity and target.kind == "interface_declaration"
                             and target.name in implemented_interfaces and len(matches) == 1
                             and not any(name == "Query" for name, _, _ in matches[0].annotations)):
