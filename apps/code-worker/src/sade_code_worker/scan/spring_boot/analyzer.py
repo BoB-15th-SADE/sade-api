@@ -77,6 +77,7 @@ from sade_code_worker.scan.spring_boot.gateway_auth import UnreadAuth, apply_gat
 from sade_code_worker.scan.spring_boot.gateway_dsl import read_gateway_routes
 from sade_code_worker.scan.spring_boot.security_rules import SecurityRules
 
+_Visit = tuple[JavaClass, JavaMethod, list[dict], frozenset[str], frozenset[Node], JavaClass | None]
 _CONTROLLERS = {"RestController", "Controller", "RepositoryRestController", "BasePathAwareController"}
 _DATA_REST_CONTROLLERS = {"RepositoryRestController", "BasePathAwareController"}
 
@@ -2172,18 +2173,19 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                      clazz, module))
             # Explore consumed publishers first, so an ignored invocation cannot mark the same
             # helper seen before a wrapper returns it. Still visit ignored calls for eager effects.
-            discarded: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str], frozenset[Node]]] = []
-            queue: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str], frozenset[Node]]] = [
-                (method_owner, method, [], frozenset(), frozenset())]
+            # An inherited method can use a different repository for each concrete receiver.
+            discarded: list[_Visit] = []
+            queue: list[_Visit] = [
+                (method_owner, method, [], frozenset(), frozenset(), clazz if method_owner is not clazz else None)]
             # Kotlin top-level functions reached from source (auditEmail(r.email), r.email.normalized()) wait until the
             # rest is walked, so they take only what is left of the call limit and never push out a call followed before
-            later: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str], frozenset[Node]]] = []
-            seen: set[tuple[str, int, frozenset[str], frozenset[Node]]] = set()
+            later: list[_Visit] = []
+            seen: set[tuple[str, int, frozenset[str], frozenset[Node], int]] = set()
             thrown_facts: list[tuple[str | None, JavaClass, Node]] = []
             while queue or later or discarded:
                 result_used = bool(queue or later)
-                owner, current, via, caught_context, excluded = (queue or later or discarded).pop(0)
-                key = (owner.file, current.node.start_byte, caught_context, excluded)
+                owner, current, via, caught_context, excluded, subclass = (queue or later or discarded).pop(0)
+                key = (owner.file, current.node.start_byte, caught_context, excluded, id(subclass))
                 if key in seen:
                     continue
                 seen.add(key)
@@ -2427,7 +2429,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                     # a callee's exception caught around this call is no response of the API
                                     (later if top_level else queue).append(
                                         (callee_owner, callee, [*next_via, *bean_evidence, *_bean_conditions(bean, target)],
-                                         caught_context | _kotlin_enclosing_catches(call_node, owner, current.node), frozenset()))
+                                         caught_context | _kotlin_enclosing_catches(call_node, owner, current.node),
+                                         frozenset(), None))
                     except Exception as error:
                         flow_issues.append({"code": "KOTLIN_ANALYSIS_ERROR", "at": "/edges",
                                             "detail": f"{owner.file}:{current.node.start_point.row + 1}: calls of "
@@ -2449,14 +2452,14 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                             else "not_found", owner.file, call.start_point.row + 1, _text(call, owner.source))
                             if len(references) == 1:
                                 graph.call((owner, current), (owner, references[0]), call.start_point.row + 1, service_name)
-                                queue.append((owner, references[0], next_via, caught_context, frozenset()))
+                                queue.append((owner, references[0], next_via, caught_context, frozenset(), subclass))
                             elif len(references) > 1:
                                 flow_issues.append({"code": "CALL_AMBIGUOUS", "at": "/edges",
                                     "detail": f"Method reference ambiguous at {owner.file}:{call.start_point.row + 1}"})
                             continue
                     if call.type not in ("method_invocation", "method_reference"):
                         continue
-                    reactive = r2dbc_index.call(call, owner, current, module)
+                    reactive = r2dbc_index.call(call, owner, current, module, subclass)
                     if call.type == "method_reference" and reactive is None:
                         continue
                     if (reactive and not result_used
@@ -2775,8 +2778,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             ignored = is_publisher(callee_class, callee.returns) and not publisher_used(
                                 call, owner, returned=result_used)
                             skipped = unreachable_branches(call, owner, current, callee_class, callee, classes)
+                            inherited = r2dbc_index.inherited_receiver(
+                                owner, current, receiver, subclass, callee_class, callee.name)
                             (discarded if ignored else queue).append(
-                                (callee_class, callee, call_via, caught_context | frozenset(catches), skipped))
+                                (callee_class, callee, call_via, caught_context | frozenset(catches), skipped, inherited))
                         if not followed:
                             flow_issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
                                 "detail": f"No matching method at {owner.file}:{call.start_point.row + 1}"})
