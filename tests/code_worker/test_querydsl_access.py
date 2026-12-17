@@ -323,3 +323,180 @@ def test_unrelated_subquery_does_not_affect_scalar_predicate():
           }
         }'''))
     assert edge["database"]["statements"][0]["tables_complete"]
+
+
+def test_repository_override_uses_inherited_factory_and_paths_from_declaring_package():
+    edges = _edges(_scan('''
+        import model.Author;
+        interface Authors extends BaseRepository<Author, Long> {
+          Object findByEmail(String email);
+          Object stats();
+        }
+        interface BaseRepository<T, ID> extends JpaRepository<T, ID> {}
+        class AuthorsImpl extends support.BaseImpl<Author> implements Authors {
+          public Object findByEmail(String email) {
+            return Optional.ofNullable(factory.select(author).from(author)
+                .where(author.email.eq(email)).fetchFirst());
+          }
+          public Object stats() {
+            return factory.select(book.count()).from(author).innerJoin(author.books, book).fetch();
+          }
+        }
+        @RestController class Users {
+          Authors authors;
+          @GetMapping("/email") Object email(String email) { return authors.findByEmail(email); }
+          @GetMapping("/stats") Object stats() { return authors.stats(); }
+          @GetMapping("/all") Object all() { return authors.findAll(); }
+        }''', extra={
+            "app/src/main/java/support/BaseImpl.java": '''package support;
+                import model.QAuthor;
+                import model.QBook;
+                import com.querydsl.jpa.impl.JPAQueryFactory;
+                public class BaseImpl<T> {
+                  protected JPAQueryFactory factory;
+                  protected QAuthor author = QAuthor.author;
+                  protected QBook book = QBook.book;
+                }''',
+            "app/src/main/java/model/Author.java": '''package model;
+                @Entity @Table(name="authors") public class Author {
+                  @OneToMany @JoinColumn(name="author_id") java.util.List<Book> books;
+                }''',
+            "app/src/main/java/model/Book.java": '''package model;
+                @Entity @Table(name="books") public class Book {}''',
+        }))
+    assert len(edges) == 3
+    calls = {edge["entry_api"]["path"]: edge["database"] for edge in edges}
+    assert calls["/all"]["execution"]["method_name"] == "findAll"
+    assert calls["/email"]["execution"]["method_name"] == "fetchFirst"
+    assert calls["/email"]["tables"] == [{"name": "authors"}]
+    assert calls["/stats"]["execution"]["method_name"] == "fetch"
+    assert calls["/stats"]["tables"] == [{"name": "authors"}, {"name": "books"}]
+
+
+@pytest.mark.parametrize(("config", "expected"), [
+    ("", [{"name": "user_account"}]),
+    ("spring.jpa.hibernate.naming.physical-strategy=other.CustomStrategy", None),
+    ("spring.jpa.hibernate.naming.implicit-strategy=other.CustomStrategy", None),
+])
+def test_boot_jpa_defaults_require_no_naming_overrides(config, expected):
+    edge, = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        @SpringBootApplication class App {}
+        @Entity @Table class UserAccount {}
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/accounts") Object accounts() {
+            QUserAccount account = QUserAccount.userAccount;
+            return factory.selectFrom(account).fetch();
+          }
+        }''', configured=False, extra={
+            "app/build.gradle": 'implementation "org.springframework.boot:spring-boot-starter-data-jpa"',
+            "app/src/main/resources/application.properties": config,
+        }))
+    assert edge["database"]["tables"] == expected
+
+
+def test_inverse_collection_and_referenced_path_projection_add_only_reached_tables():
+    edge, = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        @Entity @Table(name="users") class User {
+          @OneToMany(mappedBy="user") java.util.List<Post> posts;
+        }
+        @Entity @Table(name="posts") class Post {
+          @ManyToOne @JoinColumn(name="user_id") User user;
+          @ManyToOne Category category;
+          @ManyToOne Tag tag;
+        }
+        @Entity @Table(name="categories") class Category { String name; }
+        @Entity @Table(name="tags") class Tag { String name; }
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/counts") Object counts() {
+            QUser user = QUser.user;
+            QPost post = QPost.post;
+            var ignored = post.tag.name.lower();
+            NumberExpression<Integer> score = post.category
+                .name.lower().when("java").then(1).otherwise(0);
+            return factory.selectFrom(user).leftJoin(user.posts, post)
+                .select(user.name, score.sum(), post.count()).groupBy(user.id).fetch();
+          }
+        }'''))
+    assert edge["database"]["tables"] == [
+        {"name": "users"}, {"name": "posts"}, {"name": "categories"}]
+    assert edge["database"]["statements"][0]["tables_complete"]
+
+
+def test_lambda_parameter_shadows_inherited_factory():
+    assert not _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        class Base { protected JPAQueryFactory factory; }
+        @RestController class Users extends Base {
+          @GetMapping("/users") void users(List<other.Factory> factories) {
+            factories.forEach(factory -> factory.selectFrom(QUser.user).fetch());
+          }
+        }'''))
+
+
+@pytest.mark.parametrize("mapping", ["@Entity(name=Names.USER)", "@Entity @Table(name=Names.USER)"])
+def test_boot_defaults_do_not_replace_nonliteral_names(mapping):
+    edge, = _edges(_scan(f'''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        @SpringBootApplication class App {{}}
+        {mapping} class User {{}}
+        @RestController class Users {{
+          JPAQueryFactory factory;
+          @GetMapping("/users") Object users() {{
+            return factory.selectFrom(QUser.user).fetch();
+          }}
+        }}''', extra={
+            "app/build.gradle": 'implementation "org.springframework.boot:spring-boot-starter-data-jpa"',
+        }))
+    assert edge["database"]["tables"] is None
+
+
+@pytest.mark.parametrize("expression", [
+    ".select(user.team.id)",
+    ".select(user.team.missing)",
+    ".join(user.posts)",
+])
+def test_missing_inverse_or_unproven_implicit_join_remains_incomplete(expression):
+    edge, = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        @Entity @Table(name="users") class User {
+          @ManyToOne Team team;
+          @OneToMany(mappedBy="missing") java.util.List<Post> posts;
+        }
+        @Entity @Table(name="teams") class Team { @Id Long id; }
+        @Entity @Table(name="posts") class Post {}
+        @RestController class Users {
+          JPAQueryFactory factory;
+          @GetMapping("/users") Object users() {
+            QUser user = QUser.user;
+            return factory.selectFrom(user)%s.fetch();
+          }
+        }''' % expression))
+    assert edge["database"]["tables"] is None
+    assert not edge["database"]["statements"][0]["tables_complete"]
+
+
+def test_repository_method_implemented_by_superclass_reaches_only_matching_overload():
+    edges = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        @Entity @Table(name="users") class User {}
+        @Entity @Table(name="other") class Other {}
+        interface UsersRepository extends JpaRepository<User, Long> {
+          Object search(String name);
+        }
+        class BaseQueries {
+          protected JPAQueryFactory factory;
+          public Object search(String name) { return factory.selectFrom(QUser.user).fetch(); }
+          public Object search(Long id) { return factory.selectFrom(QOther.other).fetch(); }
+        }
+        class UsersRepositoryImpl extends BaseQueries implements UsersRepository {}
+        @RestController class Users {
+          UsersRepository repo;
+          @GetMapping("/users") Object users(String name) { return repo.search(name); }
+        }'''))
+    edge, = [edge for edge in edges if edge.get("entry_api")]
+    assert edge["database"]["execution"]["method_name"] == "fetch"
+    assert edge["database"]["tables"] == [{"name": "users"}]

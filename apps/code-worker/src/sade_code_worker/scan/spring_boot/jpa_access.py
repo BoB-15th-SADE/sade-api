@@ -92,6 +92,15 @@ def _association_target(classes: dict[tuple[str, str], JavaClass], source: JavaC
                 join_table["schema"] = join_schema
     # A collection may involve an implicit join table whose physical name is unknown.
     complete = join_table is not None or not (collection or join_annotation)
+    if candidate and "OneToMany" in annotations and not join_annotation:
+        # The foreign key may be on the child instead of in an intermediary table.
+        complete = bool(annotations & {"JoinColumn", "JoinColumns"})
+        inverse = next((value for name, raw, _ in field_annotations if name == "OneToMany"
+                        for value in _annotation_attribute(raw, "mappedBy")), None)
+        if inverse:
+            owning = {name for name, _, _ in candidate.field_annotations.get(inverse, [])}
+            complete = ("ManyToOne" in owning and "JoinTable" not in owning
+                        and _entity(classes, candidate, candidate.fields.get(inverse)) is source)
     return candidate, join_table, candidate is not None and complete
 
 

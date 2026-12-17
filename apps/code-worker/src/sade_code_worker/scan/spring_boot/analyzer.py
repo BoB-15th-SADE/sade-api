@@ -667,7 +667,8 @@ def _deprecated(declarations) -> dict | None:
 
 
 def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
-                    compose: ComposeIndex, profiles: ProfileContext | None = None) -> tuple[list[dict] | None, list[dict]]:
+                    compose: ComposeIndex, profiles: ProfileContext | None = None, *,
+                    boot_jpa: bool = False) -> tuple[list[dict] | None, list[dict]]:
     if entity is None:
         return None, []
     table = next((raw for name, raw, _ in entity.annotations if name == "Table"), None)
@@ -681,7 +682,8 @@ def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
     schema = _table_attribute(table, "schema") if table else None
     sources = [entity.source_ref()]
     if not name:
-        if not any(annotation == "Entity" for annotation, _, _ in entity.annotations):
+        entity_raw = next((raw for annotation, raw, _ in entity.annotations if annotation == "Entity"), None)
+        if not entity_raw:
             return None, []
         strategies = [resolve_property(config, compose, module, key, profiles) for key in (
             "spring.jpa.hibernate.naming.physical-strategy",
@@ -689,6 +691,11 @@ def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
         )]
         declared = [(value, evidence) for value, evidence in strategies if value or evidence]
         physical = {value for value, _ in declared}
+        if boot_jpa and not declared:
+            if any(re.search(r"\bname\s*=", raw) and not _table_attribute(raw, "name")
+                   for raw in (entity_raw, table or "")):
+                return None, []  # An explicit nonliteral name cannot fall back to a default.
+            physical = {"org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"}
         if len(physical) != 1 or next(iter(physical)) not in {
             "org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl",
             "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy",
@@ -703,7 +710,6 @@ def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
             return None, []
         sources.extend(source for _, evidence in declared for source in evidence if source not in sources)
         sources.extend(source for _, evidence in implicit for source in evidence if source not in sources)
-        entity_raw = next(raw for annotation, raw, _ in entity.annotations if annotation == "Entity")
         name = next(iter(_annotation_attribute(entity_raw, "name")), None) or entity.name
         if next(iter(physical)).endswith("CamelCaseToUnderscoresNamingStrategy"):
             # shortcut: Handle simple ASCII class names; leave other naming cases unresolved.
@@ -1384,7 +1390,7 @@ def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id
                       db_targets: list[tuple[str, list[dict]]], db_evidence: list[dict],
                       db_resolved: bool, via: list[dict], entry: dict | None,
                       nodes: dict[str, dict], edges: list[dict], config: ConfigIndex,
-                      compose: ComposeIndex, profiles: ProfileContext | None) -> None:
+                      compose: ComposeIndex, profiles: ProfileContext | None, *, boot_jpa: bool = False) -> None:
     tables, table_sources = _physical_table(fact.entity, module, config, compose, profiles)
     jpql_statement = None
     if fact.command or (fact.query and fact.query.get("language") == "jpql"):
@@ -1392,7 +1398,8 @@ def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id
         complete = fact.jpql_complete
         table_sources = []
         for entity, access in fact.jpql_refs:
-            physical, sources = _physical_table(entity, module, config, compose, profiles)
+            physical, sources = _physical_table(entity, module, config, compose, profiles,
+                                                boot_jpa=boot_jpa and fact.command is not None)
             if physical is None:
                 complete = False
                 continue
@@ -1592,8 +1599,8 @@ def _mapstruct_mapper(target: JavaClass) -> bool:
 
 
 def _call_targets(classes: dict[tuple[str, str], JavaClass], reachable: set[str], owner: JavaClass,
-                  current: JavaMethod, call: Node, compiler_calls: dict[tuple[str, int, str], CompilerCall]
-                  ) -> list[tuple[JavaClass, JavaMethod]]:
+                  current: JavaMethod, call: Node, compiler_calls: dict[tuple[str, int, str], CompilerCall],
+                  application: ApplicationContext | None = None) -> list[tuple[JavaClass, JavaMethod]]:
     """Methods a source call reaches, decided as the API traversal does: compiler binding when supplied, else the
     receiver type, the injected bean behind an interface, and the overload the argument types select."""
     receiver = call.child_by_field_name("object")
@@ -1610,7 +1617,7 @@ def _call_targets(classes: dict[tuple[str, str], JavaClass], reachable: set[str]
         return []
     owners = [target]
     if target.kind == "interface_declaration":
-        owners, _, _ = _implementations(target, owner, current, receiver, classes, reachable, None)
+        owners, _, _ = _implementations(target, owner, current, receiver, classes, reachable, application)
         owners = [types.declaring(item, target_method) or item for item in owners]
     found, missing = [], not owners
     for item in owners:
@@ -1695,6 +1702,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     project_classes = classes
     stores = data_stores(snapshot.files)
     applications, gradle_reachable = discover_applications(project_classes, snapshot.files)
+    boot_jpa_modules = {app.module for app in applications if "jpa" in stores.get(app.module, set())}
     json_modules = mvc_json_modules(snapshot.files, project_classes, gradle_reachable) if applications else set()
     from sade_code_worker.scan.spring_boot.ci_enrichment import pinned_library_classes
     classes = dict(project_classes)
@@ -1766,6 +1774,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     http_sends: dict[tuple[str, int], dict] = {}    # (file, call start byte) -> HTTP sink of a call made no edge here
     db_bindings: dict[tuple[str, int], tuple] = {}  # (file, call start byte) -> the column each SQL value is bound to
     expression_types = ExpressionTypes(classes)
+    implemented_interfaces = {interface.rsplit(".", 1)[-1] for clazz in classes.values() for interface in clazz.interfaces}
     flow_entries: list[tuple[int, dict, JavaClass, JavaMethod, JavaMethod, JavaClass, str]] = []
     code_declarations: list[tuple] = []
     library = LibraryEndpoints(snapshot.files, project_classes, config,
@@ -2363,7 +2372,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                 gradle_reachable.get(module, {module}), nodes)
                         _append_jpa_edges(jpa, owner.source_ref(call.start_point.row + 1), module,
                                           service_id, targets, evidence, resolved, next_via, entry,
-                                          nodes, edges, config, compose, profile_cache.get(module))
+                                          nodes, edges, config, compose, profile_cache.get(module),
+                                          boot_jpa=module in boot_jpa_modules)
                         continue
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
                             or raw_jdbc_call(call, owner, current, constants)
@@ -2432,6 +2442,19 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         # a privacy HTTP sink even when no edge is made here (_sinks)
                         http_sends.setdefault((owner.file, call.start_byte), {"kind": "http", "method": verb})
                     mybatis_mapper = mybatis_index.mapper_call(target, target_method, matches) if target else None
+                    repository_entity = _repository_entity(target) if target else None
+                    if (repository_entity and target.kind == "interface_declaration"
+                            and target.name in implemented_interfaces and len(matches) == 1
+                            and not any(name == "Query" for name, _, _ in matches[0].annotations)):
+                        # Follow a concrete Querydsl override through ordinary call traversal
+                        # instead of emitting a second, derived repository query.
+                        overrides = _call_targets(classes, gradle_reachable.get(module, {module}), owner,
+                                                  current, call, compiler_calls, application)
+                        if len(overrides) == 1:
+                            impl, override = overrides[0]
+                            if any(node.type == "method_invocation" and querydsl_call(node, impl, override, classes)
+                                   for node in _walk(override.node)):
+                                repository_entity = None
                     if mybatis_mapper:
                         covered_sites.add((owner.file, call.start_byte))
                         targets, evidence, resolved = db_targets, db_evidence, db_resolved
@@ -2444,8 +2467,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                 gradle_reachable.get(module, {module}), nodes)
                         _append_mybatis_edges(mybatis_mapper, call_ref, service_id,
                                               targets, evidence, resolved, next_via, entry, nodes, edges)
-                    elif target and _repository_entity(target):
-                        entity_name = _repository_entity(target)
+                    elif target and repository_entity:
+                        entity_name = repository_entity
                         entity = _resolve_class(classes, target, entity_name) if entity_name else None
                         query, query_operation, query_source = _repository_query(target, matches)
                         tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
@@ -2709,7 +2732,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             _append_jpa_edges(jpa, clazz.source_ref(call.start_point.row + 1),
                                               source_module, service_id, targets, db_evidence, db_resolved,
                                               via, None, nodes, edges, config, compose,
-                                              profile_cache.get(source_module))
+                                              profile_cache.get(source_module), boot_jpa=source_module in boot_jpa_modules)
                         else:
                             _append_jdbc_edges(jdbc, source_module, service_id, targets, db_evidence,
                                                db_resolved, via, None, nodes, edges)
