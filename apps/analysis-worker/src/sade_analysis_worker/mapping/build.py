@@ -243,7 +243,8 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
         if builder.spec_route_not_found(entry, api):
             api["sade.usage"]["reason"] = "route_not_found"
         deployments.gateway_usage(api, entry, builder)
-        annotate_state(api, deployments.service_windows.get(entry.group))
+        annotate_state(api, deployments.service_windows.get(entry.group),
+                       inputs.settings.get("zombie_min_observation_days") or 0)
         api.update(exposure.access_scope(entry, api.get("sade.path_template"), log_indices))
         api["sade.priority"] = normalize_priority(entry, api, inputs, exposure, log_indices=log_indices,
             api_edges=api_edges, official_path=(entry.group, entry.path_key) in official_paths)

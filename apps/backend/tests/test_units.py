@@ -312,4 +312,4 @@ def test_spec_route_with_only_failed_attempts_requires_scoped_state():
     usage = {"reason": "route_not_found", "calls": 7, "status_counts": {"404": 7}}
     sources = {"spec": True, "code": False, "log": True}
     state = api_state({"sade.usage": usage, "sade.service_sources": {"code": True, "log": True}}, sources)
-    assert state == {"value": None, "missing": ["code"], "days": None, "basis": True, "scope_status": "unconfirmed"}
+    assert state == {"value": None, "missing": ["code"], "days": None, "basis": True, "scope_status": "unconfirmed", "hold": None}

@@ -36,6 +36,7 @@
         "shadow":null,"zombie":null,"state":null,"reasons":["official_scope_unknown","observation_missing","calls_unknown"]}],
       "sade.state_value": null,                    // shadow | zombie | null. 상태 필터, 집계, 기본 정책, CSV가 공통으로 읽는 값
       "sade.state_scope_status": "unconfirmed",    // assessed | mixed | unconfirmed | service_logs (service-level comparison without conclusive deployment evidence)
+      // "sade.state_hold": "observation_too_short",  // only when no call would make it Zombie but the service's logs span less than settings zombie_min_observation_days
       "sade.service_log_window": {"first_seen": "...", "last_seen": "..."}, // optional actual service log bounds for a Zombie
       // 11-06: spec은 고객이 올린 명세(upload)만. 코드에서 생성한 명세는 code로 센다
       "sade.status": "<'documented' | 'not_in_spec' | 'shadow' | 'unknown'>",  // 필수  [화면: Not in Spec 배지]

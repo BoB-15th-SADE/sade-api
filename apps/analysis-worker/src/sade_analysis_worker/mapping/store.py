@@ -31,6 +31,7 @@ DEFAULT_SETTINGS: Json = {
     "gateway_rules": [],
     "context_paths": [],
     "address_services": [],
+    "zombie_min_observation_days": 0,
 }
 LATEST_LOCK = "sade.result.run.latest"
 

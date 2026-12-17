@@ -192,7 +192,7 @@ function createState(): PolicyState {
     builtinOverrides: {},
     custom: [{ id: 'custom-1', type_id: 'email', mode: 'field', names: ['cust_eml', 'receiver_email'], pattern: null, enabled: true }],
     settings: {
-      version: 3, updated_at: hoursAgo(30), address_services: [], context_paths: [], gateway_rules: [], service_aliases: [{ alias: 'orders', service: 'order-service' }],
+      version: 3, updated_at: hoursAgo(30), zombie_min_observation_days: 0, address_services: [], context_paths: [], gateway_rules: [], service_aliases: [{ alias: 'orders', service: 'order-service' }],
       internal_networks: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'],
       partner_ips: [{ name: 'PG Partner', cidr: '203.0.113.0/24' }, { name: 'PG Partner', cidr: '198.51.100.10/32' }],
     },

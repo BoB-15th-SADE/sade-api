@@ -2103,6 +2103,18 @@
             ],
             "title": "Days"
           },
+          "hold": {
+            "anyOf": [
+              {
+                "const": "observation_too_short",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold"
+          },
           "missing": {
             "items": {
               "enum": [
@@ -14521,6 +14533,13 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "zombie_min_observation_days": {
+            "default": 0,
+            "maximum": 365.0,
+            "minimum": 0.0,
+            "title": "Zombie Min Observation Days",
+            "type": "integer"
           }
         },
         "required": [
@@ -14601,6 +14620,12 @@
             "maxItems": 1000,
             "title": "Service Aliases",
             "type": "array"
+          },
+          "zombie_min_observation_days": {
+            "maximum": 365.0,
+            "minimum": 0.0,
+            "title": "Zombie Min Observation Days",
+            "type": "integer"
           }
         },
         "required": [
@@ -14679,6 +14704,13 @@
           },
           "version": {
             "title": "Version",
+            "type": "integer"
+          },
+          "zombie_min_observation_days": {
+            "default": 0,
+            "maximum": 365.0,
+            "minimum": 0.0,
+            "title": "Zombie Min Observation Days",
             "type": "integer"
           }
         },
