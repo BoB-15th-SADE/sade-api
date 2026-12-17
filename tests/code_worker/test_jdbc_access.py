@@ -504,3 +504,56 @@ def test_unrelated_connection_factory_chain_is_not_jdbc():
         }
     ''')
     assert _db_edges(flow) == []
+
+
+def test_jdbc_template_tracks_var_sql_in_nested_blocks_and_discards_conditional_tables():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          JdbcTemplate jdbc;
+          @GetMapping("/items") void items(boolean archived) {
+            var sql = "SELECT * FROM items";
+            jdbc.query(sql, mapper);
+            try { jdbc.queryForObject(sql, mapper, 1); } catch (Exception ignored) {}
+            if (archived) sql = "DELETE FROM archive";
+            jdbc.execute(sql);
+          }
+        }
+    ''')
+    first, nested, conditional = [edge["database"] for edge in _db_edges(flow)]
+    for detail in (first, nested):
+        assert detail["operation"] == "read"
+        assert detail["tables"] == [{"name": "items"}]
+    assert conditional["tables"] is None
+    assert conditional["operation"] is None
+
+
+@pytest.mark.parametrize(("scope", "extra", "expected"), [
+    ("runtime", "", "catalog"),
+    ("test", "", None),
+    ("runtime", "spring.datasource.generate-unique-name=true", None),
+    ("runtime", "spring.datasource.url=jdbc:h2:~/explicit", "explicit"),
+    ("runtime", "spring.datasource.url=${DB_URL}", None),
+    ("runtime", "spring.datasource.jndi-name=jdbc/External", None),
+])
+def test_named_embedded_h2_requires_runtime_driver_and_no_override(scope, extra, expected):
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          JdbcTemplate jdbc;
+          @GetMapping("/items") void items() { jdbc.queryForList("SELECT * FROM items"); }
+        }
+    ''', {
+        "app/pom.xml": f"""<project><dependencies><dependency>
+          <groupId>com.h2database</groupId><artifactId>h2</artifactId><scope>{scope}</scope>
+        </dependency></dependencies></project>""",
+        "app/src/main/resources/application.properties": (
+            "spring.datasource.name=catalog\nspring.datasource.generate-unique-name=false\n" + extra),
+    })
+    edge, = _db_edges(flow)
+    if expected:
+        assert edge["resolution"] == "resolved"
+        node = flow["nodes"][edge["to"]]
+        assert (node["system"], node["name"], node["host"]) == ("h2", expected, None)
+    else:
+        assert edge["to"] is None
