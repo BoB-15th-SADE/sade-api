@@ -557,3 +557,78 @@ def test_named_embedded_h2_requires_runtime_driver_and_no_override(scope, extra,
         assert (node["system"], node["name"], node["host"]) == ("h2", expected, None)
     else:
         assert edge["to"] is None
+
+
+@pytest.mark.parametrize("suffix", [
+    'if (term != null) sql += " AND title = ?";',
+    'if (term != null) { sql += " AND id > ?"; } sql += " ORDER BY id";',
+])
+def test_optional_filter_preserves_common_table_without_claiming_a_fixed_query(suffix):
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          JdbcTemplate db;
+          @GetMapping("/list") void list(String term) {
+            String sql = "SELECT * FROM books WHERE 1=1";
+            ''' + suffix + '''
+            db.query(sql, (r, i) -> 1);
+          }
+        }
+    ''')
+    access, = _db_edges(flow)
+    db = access["database"]
+    assert db["operation"] == "read"
+    assert db["tables"] == [{"name": "books"}]
+    assert not db.get("query")
+    assert db["statements"][0]["tables_complete"]
+
+
+@pytest.mark.parametrize("argument,prior,read", [
+    ("null", "row.setTitle(row.getTitle());", False),
+    ("key", "", True),
+    ("null", "row.setKey(42);", True),
+    ("null", "prepare(row);", True),
+    ("null", "row = load();", True),
+])
+def test_factory_value_can_exclude_only_provably_unreachable_id_check(argument, prior, read):
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          Store store;
+          @PostMapping("/save") void post(Form form, Integer key) {
+            store.save(form.convert(''' + argument + '''));
+          }
+        }
+        record Form(String title) {
+          Row convert(Integer key) {
+            Row row = new Row();
+            row.setKey(key);
+            row.setTitle(title);
+            return row;
+          }
+        }
+        class Row {
+          private Integer key;
+          private String title;
+          void setKey(Integer key) { this.key = key; }
+          Integer getKey() { return key; }
+          void setTitle(String title) { this.title = title; }
+          String getTitle() { return title; }
+        }
+        class Store {
+          JdbcTemplate db;
+          void save(Row row) {
+            ''' + prior + '''
+            if (row.getKey() != null) {
+              check(row.getKey());
+            }
+            db.update("INSERT INTO records(title) VALUES (?)", row.getTitle());
+          }
+          void check(Integer key) { db.queryForList("SELECT * FROM records WHERE id = ?", key); }
+        }
+    ''')
+    # An unreachable call is still inventoried, but must not be linked to this API.
+    assert sorted(edge["database"]["operation"] for edge in _db_edges(flow)) == ["read", "write"]
+    linked = [edge for edge in _db_edges(flow) if edge.get("entry_api")]
+    assert sorted(edge["database"]["operation"] for edge in linked) == (
+        ["read", "write"] if read else ["write"])

@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from tree_sitter import Node
 
 from sade_code_worker.github_source_reader import SourceSnapshot
+from sade_code_worker.scan.spring_boot.null_guards import unreachable_branches
 from sade_code_worker.scan.spring_boot.application_context import (
     ApplicationContext, discover_applications, embedded_h2_modules, mvc_json_modules,
 )
@@ -2119,18 +2120,18 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                      clazz, module))
             # Explore consumed publishers first, so an ignored invocation cannot mark the same
             # helper seen before a wrapper returns it. Still visit ignored calls for eager effects.
-            discarded: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = []
-            queue: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = [
-                (method_owner, method, [], frozenset())]
+            discarded: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str], frozenset[Node]]] = []
+            queue: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str], frozenset[Node]]] = [
+                (method_owner, method, [], frozenset(), frozenset())]
             # Kotlin top-level functions reached from source (auditEmail(r.email), r.email.normalized()) wait until the
             # rest is walked, so they take only what is left of the call limit and never push out a call followed before
-            later: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = []
-            seen: set[tuple[str, int, frozenset[str]]] = set()
+            later: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str], frozenset[Node]]] = []
+            seen: set[tuple[str, int, frozenset[str], frozenset[Node]]] = set()
             thrown_facts: list[tuple[str | None, JavaClass, Node]] = []
             while queue or later or discarded:
                 result_used = bool(queue or later)
-                owner, current, via, caught_context = (queue or later or discarded).pop(0)
-                key = (owner.file, current.node.start_byte, caught_context)
+                owner, current, via, caught_context, excluded = (queue or later or discarded).pop(0)
+                key = (owner.file, current.node.start_byte, caught_context, excluded)
                 if key in seen:
                     continue
                 seen.add(key)
@@ -2374,7 +2375,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                     # a callee's exception caught around this call is no response of the API
                                     (later if top_level else queue).append(
                                         (callee_owner, callee, [*next_via, *bean_evidence, *_bean_conditions(bean, target)],
-                                         caught_context | _kotlin_enclosing_catches(call_node, owner, current.node)))
+                                         caught_context | _kotlin_enclosing_catches(call_node, owner, current.node), frozenset()))
                     except Exception as error:
                         flow_issues.append({"code": "KOTLIN_ANALYSIS_ERROR", "at": "/edges",
                                             "detail": f"{owner.file}:{current.node.start_point.row + 1}: calls of "
@@ -2385,6 +2386,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     marked = _mark_sink_call(sink_calls, marked, edges, owner, call)
                     if call is None:
                         break
+                    if any(branch.start_byte <= call.start_byte < branch.end_byte for branch in excluded):
+                        continue
                     if call.type == "method_reference" and len(call.named_children) >= 2:
                         receiver, referred = call.named_children[:2]
                         if receiver.type == "this":
@@ -2394,7 +2397,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                             else "not_found", owner.file, call.start_point.row + 1, _text(call, owner.source))
                             if len(references) == 1:
                                 graph.call((owner, current), (owner, references[0]), call.start_point.row + 1, service_name)
-                                queue.append((owner, references[0], next_via, caught_context))
+                                queue.append((owner, references[0], next_via, caught_context, frozenset()))
                             elif len(references) > 1:
                                 flow_issues.append({"code": "CALL_AMBIGUOUS", "at": "/edges",
                                     "detail": f"Method reference ambiguous at {owner.file}:{call.start_point.row + 1}"})
@@ -2706,8 +2709,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                         *_bean_conditions(bean, target)]
                             ignored = is_publisher(callee_class, callee.returns) and not publisher_used(
                                 call, owner, returned=result_used)
+                            skipped = unreachable_branches(call, owner, current, callee_class, callee, classes)
                             (discarded if ignored else queue).append(
-                                (callee_class, callee, call_via, caught_context | frozenset(catches)))
+                                (callee_class, callee, call_via, caught_context | frozenset(catches), skipped))
                         if not followed:
                             flow_issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
                                 "detail": f"No matching method at {owner.file}:{call.start_point.row + 1}"})

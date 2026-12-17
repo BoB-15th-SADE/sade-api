@@ -361,9 +361,12 @@ def _sql_choices(value: Node) -> Iterator[Node]:
             yield node
 
 
-def _spring_statement(calls: list[Node], complete: bool, owner: JavaClass, method: JavaMethod,
-                      constants: JavaSymbols) -> tuple[str | None, str | None]:
-    """Keep the SQL or command shared by every reachable Spring JDBC statement."""
+_MAX_SQL_VARIANTS = 16
+
+
+def _spring_variants(calls: list[Node], complete: bool, owner: JavaClass, method: JavaMethod,
+                     constants: JavaSymbols) -> set[tuple[str | None, str | None]]:
+    """Keep both paths of optional appends. Bound combinations for long filter chains."""
     variants = set()
     for site in calls:
         args = _values(site.child_by_field_name("arguments"))
@@ -374,16 +377,10 @@ def _spring_statement(calls: list[Node], complete: bool, owner: JavaClass, metho
         for operator, value, unconditional in writes:
             if operator == "+=":
                 text = constants.value(value, owner.source, owner)
-                # An unknown or conditional suffix may introduce a JOIN or another statement.
-                # Preserve the leading command without treating the suffix as standalone SQL.
-                if unconditional and text is not None:
-                    local = {(sql + text, command_prefix(sql + text)) if sql is not None else (None, command)
-                             for sql, command in local}
-                elif text is not None:
-                    # A known suffix appended only sometimes, e.g. an optional WHERE condition: both forms can run.
-                    local |= {(sql + text, command_prefix(sql + text)) for sql, _ in local if sql is not None}
-                else:
-                    local = {(None, command) for _, command in local}
+                appended = {(sql + text, command_prefix(sql + text))
+                            if sql is not None and text is not None else (None, command)
+                            for sql, command in local}
+                local = appended if unconditional else local | appended
             else:
                 if unconditional:
                     local.clear()
@@ -391,22 +388,39 @@ def _spring_statement(calls: list[Node], complete: bool, owner: JavaClass, metho
                     text = constants.value(choice, owner.source, owner)
                     command = command_prefix(text) if text else _sql_command(site, owner, method, constants, choice)
                     local.add((text, command))
+            if len(local) > _MAX_SQL_VARIANTS:
+                local = {(None, command) for _, command in local}
         if local:
             variants.update(local)
         else:
             sql = _sql_expression(site, owner, constants, method)
             variants.add((sql, command_prefix(sql) if sql else _sql_command(site, owner, method, constants)))
-    if not complete:
+    if not complete or not variants:
         variants.add((None, None))
+    return variants
+
+
+def _spring_statement(calls: list[Node], complete: bool, owner: JavaClass, method: JavaMethod,
+                      constants: JavaSymbols) -> tuple[str | None, list[dict] | None, dict | None, list[dict]]:
+    """Report a concrete query only for one SQL, otherwise require agreement on table roles."""
+    variants = _spring_variants(calls, complete, owner, method, constants)
+    if len(variants) == 1:
+        sql, command = next(iter(variants))
+        if sql is not None:
+            return (*_sql_details(sql), analyze_sql(sql))
     commands = {command for _, command in variants}
-    sql = next(iter(variants))[0] if len(variants) == 1 else None
-    if sql is None and len(variants) > 1 and all(text is not None for text, _ in variants):
-        # Every SQL that can run here reads and writes the same tables: keep the shortest as the statement.
-        details = {text: _sql_details(text)[:2] for text, _ in variants}
-        if len(set(map(repr, details.values()))) == 1 and next(iter(details.values()))[1]:
-            sql = min(details, key=len)
     command = next(iter(commands)) if len(commands) == 1 else None
-    return sql, command
+    if len(variants) <= _MAX_SQL_VARIANTS and all(sql is not None for sql, _ in variants):
+        parsed = [analyze_sql(sql) for sql, _ in sorted(variants)]
+        first = parsed[0][0]
+        if (first["tables_complete"] and first["tables"]
+                and all(len(items) == 1 and items[0]["tables_complete"]
+                        and items[0]["tables"] == first["tables"]
+                        and operation_for(items[0]["command"]) == operation_for(first["command"])
+                        for items in parsed)):
+            return (operation_of_statements(parsed[0]), physical_tables(parsed[0]), None,
+                    [{**first, "command": command}])
+    return operation_for(command), None, None, [{"command": command, "tables_complete": False, "tables": None}]
 
 
 def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
@@ -419,17 +433,12 @@ def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
     if calls:
         template_type, technology = _CLIENT, "jdbc_client"
         receiver = calls[0].child_by_field_name("object")
-        sql, command = _spring_statement(calls, complete, owner, method, constants)
     elif name in _EXECUTIONS and (template_type := _template_type(receiver, owner, method)):
         technology = "jdbc_template"
-        sql, command = _spring_statement([call], True, owner, method, constants)
+        calls, complete = [call], True
     else:
         return None
-    operation, tables, query = _sql_details(sql)
-    statements = analyze_sql(sql) if sql is not None else [{
-        "command": command,
-        "tables_complete": False, "tables": None}]
-    operation = operation or operation_for(statements[0]["command"])
+    operation, tables, query, statements = _spring_statement(calls, complete, owner, method, constants)
     return JdbcCallFact(operation, tables, query,
                         owner.source_ref(call.start_point.row + 1, f"{template_type.rsplit('.', 1)[-1]}.{name}"),
                         technology, {"type_name": template_type, "method_name": name},
