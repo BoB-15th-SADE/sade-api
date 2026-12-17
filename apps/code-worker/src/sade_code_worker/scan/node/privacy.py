@@ -1541,6 +1541,24 @@ class _Review:
                 returned = self.body(body, inner)
         finally:
             self.stack.discard(key)
+        # A returned closure owns this invocation's locals. Replaying a value-only
+        # summary here would lose them or mix up two calls of the same factory.
+        if body is not None:
+            literal = body
+            if body.type == "statement_block":
+                statements = [s for s in body.named_children if s.type != "comment"]
+                if statements and statements[-1].type == "return_statement" and all(
+                        s.type in ("lexical_declaration", "variable_declaration", "expression_statement")
+                        for s in statements[:-1]):
+                    literal = next((v for v in statements[-1].named_children if v.type != "comment"), body)
+            if literal.type in FUNCTION_LITERALS:
+                self.cut = True
+                binding = node.parent
+                if binding is not None and binding.type == "variable_declarator" and binding.parent is not None:
+                    kind = binding.parent.child_by_field_name("kind")
+                    name = binding.child_by_field_name("name")
+                    if kind is not None and kind.type == "const" and name is not None and name.type == "identifier":
+                        frame.given[text(name, frame.file.src)] = (literal, inner)
         out = _join([*inner.exits, *([] if inner.dead else [inner.vars])])
         if scope is not None:                          # what it wrote to its scope's variables (it may run again)
             own = _declared(target.node, target.file.src)

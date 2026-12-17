@@ -148,3 +148,64 @@ class C { public function run(Request $request) {
 } }""")
     t = a["code_inventory.json"]["apis"][0]["code"]["privacy_taint"]
     assert t["status"] == "complete" and logs(t) == ["phone"], t
+
+
+def python_review(program):
+    from tests.code_worker.test_taint_accuracy import _scan
+    files = {"requirements.txt": "fastapi\nuvicorn\n",
+             "main.py": "from fastapi import FastAPI\napp = FastAPI()\n" + program}
+    return _scan(files)["code_inventory.json"]["apis"][0]["code"]["privacy_taint"]
+
+
+def test_delayed_functions_keep_separate_environments():
+    t = python_review("""
+def prepare(data):
+    def deliver():
+        print(data)
+    return deliver
+@app.get("/notify")
+def notify(phone: str):
+    first = prepare(phone)
+    second = prepare("public")
+    second()
+    first()
+    unused = lambda: print(phone)
+""")
+    assert t["status"] == "complete" and logs(t) == ["phone"], t
+
+
+def test_callback_parameter_field_and_lambda():
+    t = python_review("""
+class Config:
+    pass
+def submit(callback, data):
+    callback(data)
+def record(value):
+    print(value)
+@app.get("/notify")
+def notify(phone: str):
+    opts = Config()
+    opts.output = record
+    submit(opts.output, phone)
+    opts.output = lambda value: print("hidden")
+    opts.output(phone)
+    submit(lambda raw: print(raw), phone)
+""")
+    assert t["status"] == "complete" and logs(t) == ["phone", "phone"], t
+
+
+def test_returned_js_function_runs_only_when_called():
+    from tests.code_worker.test_node_privacy import _taint
+    t, _ = _taint({"package.json": '{"name":"orders","dependencies":{"express":"4"}}',
+                    "app.js": """const app = require('express')();
+function later(contact) {
+  const copy = contact;
+  return () => console.log(copy);
+}
+app.get('/store', (req,res) => {
+  const unused = later(req.query.email);
+  const send = later(req.query.phone);
+  send();
+});
+app.listen(8080);"""})
+    assert logs(t['GET', '/store']) == ["phone"]

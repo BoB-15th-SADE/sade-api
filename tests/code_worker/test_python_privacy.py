@@ -560,7 +560,7 @@ def health():
     assert taint["unresolved"] == []
 
 
-def test_a_nested_function_or_lambda_over_request_values_leaves_the_api_partial(on):
+def test_nested_function_is_followed_and_scheduled_lambda_remains_partial(on):
     files = {"svc/requirements.txt": "fastapi\n", "svc/main.py": '''import logging
 from fastapi import FastAPI, BackgroundTasks
 
@@ -585,8 +585,10 @@ def direct(email: str):
     return {"ok": True}
 '''}
     out = _scan(files)
-    for path in ("/nested", "/lambda"):
-        assert _taint(out, "POST", path) == {"status": "partial", "findings": [],
+    traced = _taint(out, "POST", "/nested")
+    assert traced["status"] == "complete"
+    assert [f["source"]["field"] for f in traced["findings"]] == ["email"]
+    assert _taint(out, "POST", "/lambda") == {"status": "partial", "findings": [],
                                              "unresolved": ["call_target_unresolved"]}
     assert _taint(out, "POST", "/direct")["status"] == "complete"
 
@@ -622,7 +624,8 @@ def with_argument(email: str):
     for path in ("/map", "/helper"):
         assert _taint(out, "POST", path)["status"] == "complete"
         assert _source_sinks(out, "POST", path) == {("email", "log")}
-    assert _taint(out, "POST", "/argument")["unresolved"] == ["call_target_unresolved"]
+    assert _taint(out, "POST", "/argument")["status"] == "complete"
+    assert _source_sinks(out, "POST", "/argument") == {("email", "response")}
 
 
 def test_dependencies_nested_too_deep_and_recursion_with_request_values_say_the_limit(on):

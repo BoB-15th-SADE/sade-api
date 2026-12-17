@@ -96,6 +96,13 @@ class Model:
     line: int
 
 
+@dataclass(eq=False)
+class Callback:
+    module: object
+    function: object
+    owner: "Frame | None" = None    # late binding, even after the defining frame has returned
+
+
 @dataclass
 class Value:
     sources: frozenset = frozenset()
@@ -105,15 +112,17 @@ class Value:
     #                                     "next" (a middleware's call_next)
     cls: tuple | None = None            # (module, class node) of a project object
 
+    callbacks: tuple[Callback, ...] = ()
+
     def merge(self, other: "Value") -> "Value":
         keys = dict(self.keys)
         for key, value in other.keys.items():
             keys[key] = keys[key].merge(value) if key in keys else value
         return Value(self.sources | other.sources, keys, self.model or other.model, self.request or other.request,
-                     self.cls or other.cls)
+                     self.cls or other.cls, tuple(dict.fromkeys(self.callbacks + other.callbacks)))
 
     def empty(self) -> bool:
-        return not self.sources and self.model is None and self.request is None and \
+        return not self.callbacks and not self.sources and self.model is None and self.request is None and \
             all(value.empty() for value in self.keys.values())
 
 
@@ -556,14 +565,16 @@ class Frame:
         self.returns = NONE
         self.scope = local_scope(module, function)
         self.name = module.text(function.child_by_field_name("name")) or "(lambda)"
-        # functions defined in this one and names given a lambda: not run (a call or a schedule of one is said)
+        # Also recognize local functions when the scheduler or call target is unresolved.
         self.local_functions = {module.text(node.child_by_field_name("name")) for node in walk(function)
                                 if node.type == "function_definition" and node is not function} | \
             {name for name, value in self.scope.items() if value is not None and value.type == "lambda"}
 
     def run(self) -> None:
         body = self.function.child_by_field_name("body")
-        if body is not None:
+        if self.function.type == "lambda":
+            self.returns = self.eval(body)
+        elif body is not None:
             self.block(body)
 
     # statements
@@ -633,11 +644,12 @@ class Frame:
                     else:
                         self.eval(value)
             self.block(node.child_by_field_name("body"))
-        elif kind in ("function_definition", "class_definition", "decorated_definition", "import_statement",
+        elif kind == "function_definition":
+            name = self.module.text(node.child_by_field_name("name"))
+            self.env[name] = Value(callbacks=(Callback(self.module, node, self),))
+        elif kind in ("class_definition", "decorated_definition", "import_statement",
                       "import_from_statement", "pass_statement", "comment", "global_statement",
                       "nonlocal_statement"):
-            # shortcut: nested functions and lambdas are not run (a call to one is call_target_unresolved),
-            # upgrade when closures over request values show up
             return
         else:
             self.generic(node)
@@ -689,7 +701,7 @@ class Frame:
             return value
         if path[0] is None:                     # a[i] = v: the container holds it somewhere
             return base.merge(Value(frozenset(self.trace.expand(value))))
-        result = Value(base.sources, dict(base.keys), base.model, base.request, base.cls)
+        result = Value(base.sources, dict(base.keys), base.model, base.request, base.cls, base.callbacks)
         result.keys[path[0]] = self.put(base.keys.get(path[0], NONE), path[1:], value)
         return result
 
@@ -701,8 +713,15 @@ class Frame:
         kind = node.type
         text = self.module.text
         if kind == "identifier":
-            return self.env.get(text(node), NONE)
-        if kind in ("integer", "float", "true", "false", "none", "ellipsis", "lambda", "comment"):
+            if text(node) in self.env:
+                return self.env[text(node)]
+            target = self.values.resolve(self.module, node)
+            if target and target[0] == "function":
+                return Value(callbacks=(Callback(target[1], target[2]),))
+            return NONE
+        if kind == "lambda":
+            return Value(callbacks=(Callback(self.module, node, self),))
+        if kind in ("integer", "float", "true", "false", "none", "ellipsis", "comment"):
             return NONE
         if kind in ("string", "concatenated_string"):
             pieces = [child for item in ([node] if kind == "string" else node.named_children)
@@ -789,7 +808,7 @@ class Frame:
 
     def element(self, value: Value) -> Value:
         """One element of a list, a dict or a request list (a list[Model] parameter is read as the model)."""
-        return union(value.keys.values()).merge(Value(value.sources, {}, value.model, value.request, value.cls))
+        return union(value.keys.values()).merge(Value(value.sources, {}, value.model, value.request, value.cls, value.callbacks))
 
     def member(self, base: Value, name: str | None, node) -> Value:
         if name in base.keys:
@@ -842,6 +861,22 @@ class Frame:
                 positional.append(self.eval(child))
         return positional, keywords, stars, doubles
 
+    def dispatch(self, targets, node, positional, keywords, stars, doubles):
+        results = []
+        for target in targets:
+            module, function = target.module, target.function
+            params = self.bind(module, function, positional, keywords, stars, doubles, None)
+            if target.owner is not None:
+                names = {module.text(item) for item in walk(function) if item.type == "identifier"}
+                for name in names - params.keys():
+                    if name in target.owner.env:
+                        params[name] = target.owner.env[name]
+                if any(item.type == "nonlocal_statement" for item in walk(function)):
+                    self.trace.unresolved.add("analysis_limit")
+            via = [*self.via, {"file": self.module.path, "line": self.module.line(node), "handler": self.name}]
+            results.append(self.trace.function(module, function, params, via, False)[0])
+        return union(results)
+
     def call(self, node) -> Value:
         module, values = self.module, self.values
         callee = _callee(node)
@@ -856,11 +891,18 @@ class Frame:
         positional, keywords, stars, doubles = self.args(node)
         everything = union([*positional, *keywords.values(), *stars, *doubles])
         carried = self.trace.expand(everything)
+        if callee.type in ("lambda", "subscript", "call") or (
+                callee.type == "identifier" and module.text(callee) in self.env):
+            targets = self.eval(callee).callbacks
+            if targets:
+                return self.dispatch(targets, node, positional, keywords, stars, doubles)
         if self.local(callee):
             if self.reaches(callee, carried):
                 self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda is not run
             return NONE
-        if any(self.reaches(item, carried) for item in scheduled):
+        local_target = values.resolve(module, callee) if scheduled else None
+        if not (local_target and local_target[0] == "function") and any(
+                self.reaches(item, carried) for item in scheduled):
             self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda scheduled
         name = module.text(callee)
         # sinks: the call itself sends what it is given
@@ -942,6 +984,9 @@ class Frame:
         if one_way(self.values, module, node, self.scope):
             return NONE
         receiver = self.eval(receiver_node)
+        targets = receiver.keys.get(verb, NONE).callbacks
+        if targets:
+            return self.dispatch(targets, node, positional, keywords, stars, doubles)
         if receiver.request == "request" and verb in ("json", "form", "body"):
             return Value(request="map:" + ("form" if verb == "form" else "body"))
         if verb == "get" and (receiver.request or receiver.keys or receiver.model):
@@ -957,7 +1002,8 @@ class Frame:
             return returned
         if verb in MUTATORS and receiver_node.type in ("identifier", "attribute", "subscript"):
             given = union([*positional, *keywords.values(), *stars, *doubles])
-            self.store(receiver_node, receiver.merge(given if verb == "update" else Value(frozenset(carried))))
+            self.store(receiver_node, receiver.merge(given if verb == "update" else Value(
+                frozenset(carried), callbacks=given.callbacks)))
             return NONE
         if verb in KEEP_METHODS:
             if any(re.fullmatch(r"by_alias\s*=\s*True", module.text(item))
