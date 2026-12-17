@@ -245,7 +245,8 @@ class _Tables:
                 column = _text(part.child_by_field_name("field"), owner.source)
                 if (_text(table, owner.source) == reference and re.fullmatch(r"[A-Z][A-Z0-9_]*", column)
                         and not _shadowed(table, owner, candidate)):
-                    self.sources.extend([source, owner.source_ref(part.start_point.row + 1)])
+                    self.sources.extend([source, owner.source_ref(
+                        part.start_point.row + 1, "inferred from jOOQ code generation")])
                     return {"name": name.lower()}
         return None
 

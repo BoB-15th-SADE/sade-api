@@ -361,6 +361,7 @@ def test_absent_codegen_uses_matching_generated_type_and_column_reference(target
         path, content = next(iter(build.items()))
         line = next(i for i, text in enumerate(content.splitlines(), 1) if "packageName" in text)
         assert {"file": path, "line": line} in edge["evidence"]
+        assert any(ref.get("handler") == "inferred from jOOQ code generation" for ref in edge["evidence"])
         assert edge["database"]["tables"] == [{"name": "order_items"}]
         assert edge["database"]["statements"][0]["tables_complete"]
 
