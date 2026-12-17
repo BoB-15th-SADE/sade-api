@@ -1200,7 +1200,7 @@ class _Review:
                 library = jdk.kind_of(self.library_type(frame.owner, declared)) if declared else None
                 if name == "get" and len(args) == 1 and library == jdk.MAP:
                     kind = "key"
-                    key = (_literal_strings(_text_of(args[0], frame)) or [None])[0] if args[0].type == "string_literal" else None
+                    key = self.map_key(args[0], frame)
                 elif name == "get" and len(args) == 1 and library == jdk.COLLECTION:
                     kind, key = "index", _position(args[0], frame.owner.source)
                 elif not args and declared:
@@ -1264,6 +1264,54 @@ class _Review:
             for field, targets in zip(fields, refs):
                 if field:
                     frame.heap.link(site, "field", field, targets)
+
+    def track_container_call(self, frame, receiver, name, args):
+        """Maintain reference slots even if the arguments currently carry no traces."""
+        if name not in {"put", "putFirst", "putLast", "putIfAbsent", "clear", "remove", "add", "set",
+                        "removeFirst", "removeLast", "poll", "pollFirst", "pollLast", "pop", "removeAll",
+                        "removeIf", "retainAll", "sort", "push", "addFirst", "offerFirst", "addAll"}:
+            return
+        sites = self.reference_sites(frame, receiver)
+        heap = frame.heap
+        for site in sites - {None}:
+            kind = jdk.kind_of(self.library_type(frame.owner, heap.types.get(site)))
+            if kind not in {jdk.COLLECTION, jdk.MAP}:
+                continue
+            if name == "clear" and len(sites) == 1:
+                heap.links = {k: v for k, v in heap.links.items() if k[0] != site}
+                if kind == jdk.COLLECTION:
+                    heap.lengths[site] = 0
+            elif kind == jdk.MAP and args:
+                key = self.map_key(args[0], frame)
+                if name in {"put", "putFirst", "putLast", "putIfAbsent"} and len(args) == 2:
+                    targets = self.reference_sites(frame, args[1])
+                    if name == "putIfAbsent" or len(sites) > 1:
+                        targets |= heap.targets(site, "key", key) | {None}
+                    heap.link(site, "key", key, targets)
+                elif name == "remove" and len(args) == 1 and len(sites) == 1 and key is not None:
+                    heap.link(site, "key", key, frozenset())
+            elif kind == jdk.COLLECTION:
+                if name == "add" and len(args) == 1:
+                    index = heap.lengths.get(site)
+                    if len(sites) > 1:
+                        heap.lengths.pop(site, None)
+                        index = None
+                    elif index is not None:
+                        heap.lengths[site] += 1
+                    heap.link(site, "index", index, self.reference_sites(frame, args[0]))
+                elif name in {"add", "set"} and len(args) == 2:
+                    index = _position(args[0], frame.owner.source) if len(sites) == 1 else None
+                    if name == "add":
+                        heap.shift(site, index, 1)
+                    heap.link(site, "index", index, self.reference_sites(frame, args[1]))
+                elif name == "remove" and len(args) == 1 and len(sites) == 1:
+                    heap.shift(site, _position(args[0], frame.owner.source), -1)
+                else:
+                    heap.shift(site, None, 0)
+
+    @staticmethod
+    def map_key(node, frame):
+        return (_literal_strings(_text_of(node, frame)) or [None])[0] if node.type == "string_literal" else None
 
     def update_positions(self, frame, node, value):
         if node is not None and node.type == "identifier":
@@ -1424,8 +1472,7 @@ class _Review:
         if kind == jdk.MAP:
             pair = jdk.type_arguments(written)
             if name in {"put", "putIfAbsent", "putFirst", "putLast"} and len(arguments) == 2:
-                key = (_literal_strings(_text(arguments[0], source)) or [None])[0] \
-                    if arguments[0].type == "string_literal" else None
+                key = self.map_key(arguments[0], frame)
                 added = tuple(replace(trace, path=(_Member(key, entry=True), *trace.path)) for trace in values[1]) \
                     if key is not None else self.merge(values[0], values[1])
                 local = _text(receiver, source)
@@ -1439,8 +1486,7 @@ class _Review:
                 self.add_to(receiver, flowing, frame)
                 return ()
             if name in {"get", "getOrDefault", "remove"} and arguments:
-                key = (_literal_strings(_text(arguments[0], source)) or [None])[0] \
-                    if arguments[0].type == "string_literal" else None
+                key = self.map_key(arguments[0], frame)
                 return self.merge(self.entry_values(received, key), *values[1:])
             if name in {"keySet", "sequencedKeySet"}:
                 return self.map_keys(received)
@@ -1944,6 +1990,7 @@ class _Review:
             elif not self.flows.sinks.get((owner.file, node.start_byte)):
                 return self.merge(*(self.walk_callee(target, callee, received, values, arguments, frame, node, depth,
                                                      bags=handed) for target, callee in targets))
+        self.track_container_call(frame, receiver, name, arguments)
         if not received and not any(values):
             return ()
         flowing = self.merge(*values)
