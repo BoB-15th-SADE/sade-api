@@ -52,6 +52,8 @@ def _read_order(path: str) -> tuple[int, str]:
     if name in {"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"} or (
             name.startswith(("application", "bootstrap")) and name.endswith((".yml", ".yaml", ".properties"))):
         return 0, path
+    if "/src/generated/java/" in f"/{path}":
+        return 3, path
     return (1 if name.endswith((".java", ".kt")) else 2), path
 
 
@@ -232,6 +234,9 @@ class GitHubSourceReader:
             return True
         if path.endswith(".java") and "/src/main/java/" in f"/{path}":
             return True
+        if path.endswith(".java") and "/src/generated/java/" in f"/{path}":
+            # Checked-in jOOQ table and schema declarations. Model classes are not needed.
+            return not any(part in {"records", "pojos", "daos"} for part in components)
         if path.endswith(".kt") and any(root in f"/{path}" for root in ("/src/main/kotlin/", "/src/main/java/")):
             return True
         if path.endswith(".xml") and any(f"/src/main/{directory}/" in f"/{path}"

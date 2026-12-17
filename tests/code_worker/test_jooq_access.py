@@ -409,3 +409,225 @@ def test_missing_or_custom_codegen_cannot_prove_physical_name(build):
     edge, = _edges(_scan("ctx.selectFrom(Tables.ORDERS).where(Tables.ORDERS.ID.eq(1)).fetch();",
                          imports="import gen.Tables; import gen.tables.pojos.Orders;", extra=build))
     assert edge["database"]["tables"] is None
+
+
+def test_returned_key_reused_as_scalar_does_not_make_the_next_insert_a_subquery():
+    edges = _edges(_scan("""
+        Long id = ctx.insertInto(DSL.table("purchases")).values(input).returning().fetchOne().getId();
+        ctx.insertInto(DSL.table("purchase_lines")).set(DSL.field("parent_id"), id).execute();
+    """))
+    assert [e["database"]["tables"] for e in edges] == [[{"name": "purchases"}], [{"name": "purchase_lines"}]]
+
+
+@pytest.mark.parametrize(("builder", "terminal", "operation"), [
+    ('select().from(DSL.table("lines"))', "fetchInto(String.class)", "read"),
+    ('update(DSL.table("lines")).set(DSL.field("name"), input)', "execute()", "write"),
+])
+def test_local_query_builder_executed_after_conditional_steps(builder, terminal, operation):
+    edge, = _edges(_scan(f"""
+        var query = ctx.{builder};
+        if (input != null) query.limit(1);
+        query.where(DSL.trueCondition()).{terminal};
+    """))
+    assert edge["database"]["tables"] == [{"name": "lines"}]
+    assert edge["database"]["operation"] == operation
+
+
+def test_local_builder_tracks_intervening_join_and_excludes_other_builders():
+    edge, = _edges(_scan("""
+        var query = ctx.select().from(DSL.table("lines"));
+        var unused = ctx.selectFrom(DSL.table("other"));
+        query.join(DSL.table("sales")).on(DSL.trueCondition());
+        query.fetch();
+    """))
+    assert edge["database"]["tables"] == [{"name": "lines"}, {"name": "sales"}]
+
+
+@pytest.mark.parametrize(("terminal", "command"), [
+    ("store", None), ("insert", "INSERT"), ("update", "UPDATE"), ("delete", "DELETE"),
+])
+def test_new_record_write_requires_execution_and_preserves_target(terminal, command):
+    edge, = _edges(_scan(f"""
+        var row = this.ctx.newRecord(Tables.ORDERS, input);
+        row.{terminal}();
+    """, imports="import gen.Tables;", extra=_GENERATED))
+    db = edge["database"]
+    assert db["execution"] == {"type_name": "org.jooq.UpdatableRecord", "method_name": terminal}
+    assert db["operation"] == "write"
+    assert db["tables"] == [{"name": "purchase_orders", "schema": "shop_sales"}]
+    assert db["statements"][0]["command"] == command
+    assert any(ref.get("handler") == "DSLContext.newRecord" for ref in edge["evidence"])
+
+
+def test_unexecuted_reassigned_and_unrelated_records_and_queries_do_not_create_access():
+    assert not _edges(_scan("""
+        var row = ctx.newRecord(Tables.ORDERS);
+        if (input != null) row = getOther();
+        row.store();
+        var unused = ctx.newRecord(Tables.ORDERS);
+        other.newRecord(Tables.ORDERS).insert();
+        var query = ctx.selectFrom(Tables.ORDERS);
+        query = getQuery();
+        query.fetch();
+    """, members="private example.DSLContext other;", imports="import gen.Tables;", extra=_GENERATED))
+
+
+@pytest.mark.parametrize("overload", ["", "T findOne(ID id, boolean cached);"])
+def test_inherited_custom_repository_call_reaches_jooq_implementation(overload):
+    edges = _edges(_scan("repo.findOne(1L);", members="private OrdersRepository repo;", extra={
+        "app/src/main/java/x/OrdersRepository.java": """package x;
+            interface StoreRepository<T, ID> { T findOne(ID id); OVERLOAD }
+            interface OrdersRepository extends StoreRepository<Order, Long> {}""".replace("OVERLOAD", overload),
+        "app/src/main/java/x/OrdersImpl.java": """package x;
+            import org.jooq.DSLContext;
+            import org.jooq.impl.DSL;
+            @Repository class OrdersImpl implements OrdersRepository {
+                DSLContext ctx;
+                public Order findOne(Long id) {
+                    return ctx.selectFrom(DSL.table("sales")).fetchOneInto(Order.class);
+                }
+            }""",
+    }))
+    edge, = edges
+    assert edge["entry_api"]["path"] == "/orders"
+    assert edge["database"]["technology"] == "jooq"
+    assert edge["database"]["tables"] == [{"name": "sales"}]
+
+
+def test_codegen_direct_table_import_with_columns_does_not_need_record_import():
+    edge, = _edges(_scan("""
+        var q = ctx.select(ORDER_LINES.ID).from(ORDER_LINES);
+        q.where(ORDER_LINES.NAME.eq(input)).fetch();
+    """, imports="import static gen.tables.OrderLines.ORDER_LINES;", extra={"app/pom.xml": _POM}))
+    assert edge["database"]["tables"] == [{"name": "order_lines"}]
+
+
+_MARKUP = """def xml = new groovy.xml.MarkupBuilder(writer)
+    .configuration('xmlns': 'http://www.jooq.org/xsd/jooq-codegen-3.10.0.xsd') {
+        generator() { target() { packageName('gen') } }
+    }
+    org.jooq.util.GenerationTool.generate(config)"""
+
+
+def test_generated_link_table_evidence_can_be_shared_between_repositories():
+    edges = _edges(_scan("""
+        ctx.select().from(Tables.ORDER_LINES).where(Tables.ORDER_LINES.ID.eq(1)).fetch();
+        links.create(input);
+    """, imports="import gen.shop.Tables;", members="private Links links;", extra={
+        "app/build.gradle": _MARKUP,
+        "app/src/main/java/x/Links.java": """package x;
+            import gen.shop.Tables;
+            import gen.shop.tables.records.OrderLinesRecord;
+            import org.jooq.DSLContext;
+            class Links {
+                DSLContext ctx;
+                void create(String value) {
+                    OrderLinesRecord row = ctx.newRecord(Tables.ORDER_LINES, value);
+                    row.insert();
+                }
+            }""",
+    }))
+    assert {e["database"]["operation"] for e in edges} == {"read", "write"}
+    for edge in edges:
+        assert edge["database"]["tables"] == [{"name": "order_lines"}]
+        assert {s["file"] for s in edge["evidence"]} >= {
+            "app/build.gradle", "app/src/main/java/x/Links.java", "app/src/main/java/x/OrdersApi.java"}
+
+
+@pytest.mark.parametrize("build", [
+    _MARKUP.replace("org.jooq.util.GenerationTool", "other.GenerationTool"),
+    _MARKUP.replace("target()", "strategy() { name('custom.Naming') } target()"),
+    _MARKUP.replace("target()", "name('custom.Generator')\n target()"),
+])
+def test_unproven_markup_generation_does_not_infer_tables(build):
+    edge, = _edges(_scan("ctx.selectFrom(Tables.ORDERS).where(Tables.ORDERS.ID.eq(1)).fetch();",
+                         imports="import gen.Tables; import gen.tables.pojos.Orders;", extra={"app/build.gradle": build}))
+    assert edge["database"]["tables"] is None
+
+
+def test_typed_local_dsl_context_remains_an_execution_root():
+    edge, = _edges(_scan("""
+        DSLContext context = getContext();
+        context.selectFrom(DSL.table("sales")).fetch();
+    """))
+    assert edge["database"]["tables"] == [{"name": "sales"}]
+
+
+@pytest.mark.parametrize(("module", "schema"), [("other", "shop"), ("app", "foreign")])
+def test_codegen_companions_cannot_cross_modules_or_schemas(module, schema):
+    edge, = _edges(_scan("ctx.selectFrom(Tables.LINES).where(Tables.LINES.ID.eq(1)).fetch();",
+                         imports="import gen.shop.Tables;", extra={
+        "app/build.gradle": _MARKUP,
+        f"{module}/src/main/java/x/Links.java": f"""package x;
+            import gen.{schema}.Tables;
+            import gen.{schema}.tables.records.LinesRecord;
+            class Links {{ LinesRecord row; }}""",
+    }))
+    assert edge["database"]["tables"] is None
+
+
+def test_direct_generated_import_requires_distinct_column_evidence_without_companion():
+    edge, = _edges(_scan("""
+        ctx.select(ORDER_LINES.ID).from(ORDER_LINES).where(ORDER_LINES.ID.eq(1)).fetch();
+    """, imports="import static gen.tables.OrderLines.ORDER_LINES;", extra={"app/pom.xml": _POM}))
+    assert edge["database"]["tables"] is None
+
+
+def test_local_query_unknown_join_preserves_only_known_sources():
+    edge, = _edges(_scan("""
+        var q = ctx.select().from(DSL.table("lines"));
+        q.join(DSL.table(input)).on(DSL.trueCondition());
+        q.fetch();
+    """))
+    assert edge["database"]["tables"] is None
+    assert edge["database"]["statements"][0]["tables"] == [{"name": "lines", "access": "read"}]
+
+
+def test_concrete_generic_repository_uses_explicit_jooq_body():
+    edges = _edges(_scan("store.findAll();", members="private InventoryStore store;", extra={
+        "app/src/main/java/x/InventoryStore.java": """package x;
+            import org.jooq.DSLContext;
+            import org.jooq.impl.DSL;
+            interface LocalRepository<T, ID> { Object findAll(); }
+            @Repository class InventoryStore implements LocalRepository<Inventory, Long> {
+                private DSLContext sql;
+                public Object findAll() { return sql.selectFrom(DSL.table("stock")).fetch(); }
+            }""",
+    }))
+    linked, = [edge for edge in edges if edge.get("entry_api")]
+    assert linked["database"]["technology"] == "jooq"
+    assert linked["database"]["tables"] == [{"name": "stock"}]
+
+
+@pytest.mark.parametrize("package,expected", [
+    ("gen", [{"name": "purchase_orders", "schema": "shop_sales"}]),
+    ("unrelated", None),
+])
+def test_checked_in_maven_codegen_is_table_evidence_only(package, expected):
+    from sade_code_worker.github_source_reader import GitHubSourceReader
+
+    generated = {path.replace("src/main/", "src/generated/"): text for path, text in _GENERATED.items()}
+    extra = {**generated, "app/pom.xml": f"""
+      <project><profiles><profile><build><plugins><plugin>
+        <groupId>org.jooq</groupId><artifactId>jooq-codegen-maven</artifactId>
+        <configuration><generator><target>
+          <packageName>{package}</packageName><directory>src/generated/java</directory>
+        </target></generator></configuration>
+      </plugin></plugins></build></profile></profiles></project>""",
+        "app/src/generated/java/gen/Unexpected.java": """package gen;
+            @RestController class Unexpected {
+                @GetMapping("/unrelated") void run() {}
+            }"""}
+    artifacts = _scan("ctx.selectFrom(Tables.ORDERS).fetch();", imports="import gen.Tables;", extra=extra)
+    edge, = _edges(artifacts)
+    assert edge["database"]["tables"] == expected
+    assert "/unrelated" not in str(artifacts["code_inventory.json"])
+    for path in generated:
+        assert GitHubSourceReader._wanted(path, "app")
+        assert not GitHubSourceReader._wanted(path, "elsewhere")
+
+
+def test_checked_in_metadata_does_not_displace_application_sources_at_fetch_limit():
+    from sade_code_worker.github_source_reader import _read_order
+
+    assert _read_order("app/src/main/java/x/Users.java") < _read_order("app/src/generated/java/gen/Tables.java")

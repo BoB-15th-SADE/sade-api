@@ -18,7 +18,9 @@ from collections.abc import Callable
 from tree_sitter import Node
 
 from sade_code_worker.scan.spring_boot import jdk_models as jdk
-from sade_code_worker.scan.spring_boot.java_mapping import JavaClass, JavaMethod, _receiver_type, _resolve_class, _text
+from sade_code_worker.scan.spring_boot.java_mapping import (
+    JavaClass, JavaMethod, _children, _receiver_type, _resolve_class, _text,
+)
 
 _MAX_DEPTH = 10
 _ELEMENT_CALLS = jdk.STREAM_SAME | jdk.STREAM_MAP | jdk.STREAM_EACH | jdk.STREAM_TEST | {
@@ -77,6 +79,12 @@ class ExpressionTypes:
             parents = [current.superclass] if current.superclass else []
             if interfaces or current.kind == "interface_declaration":
                 parents += current.interfaces
+            # JavaClass.interfaces contains implements clauses. Interface parents
+            # also declare inherited methods, but are not concrete bean candidates.
+            if current.kind == "interface_declaration" and current.language == "java" and current.node:
+                parents.extend(_text(base, current.source) for clause in _children(current.node, "extends_interfaces")
+                               for types in _children(clause, "type_list") for base in types.named_children
+                               if not base.is_extra)
             queue.extend(_resolve_class(self.classes, current, parent) for parent in parents)
 
     def declaring(self, target: JavaClass | None, name: str) -> JavaClass | None:
