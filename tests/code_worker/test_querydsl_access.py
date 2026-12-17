@@ -680,3 +680,24 @@ def test_count_fetch_uses_both_arms_of_an_exhaustive_assignment(first, expected)
         }}"""))
     assert edge["database"]["tables"] == expected
     assert edge["database"]["statements"][0]["tables_complete"] == bool(expected)
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("daily_totals", [{"name": "daily_totals"}]),
+    ("totals", [{"name": "totals"}]),
+    ("bad.identifier", None),
+])
+def test_boot_querydsl_explicit_logical_entity_name(name, expected):
+    edge, = _edges(_scan('''
+        import com.querydsl.jpa.impl.JPAQueryFactory;
+        @SpringBootApplication class App {}
+        @Entity(name="''' + name + '''") class DailyTotal {}
+        @RestController class Reports {
+          JPAQueryFactory factory;
+          @GetMapping("/reports") Object list() {
+            return factory.selectFrom(QDailyTotal.dailyTotal).fetch();
+          }
+        }''', configured=False, extra={
+            "app/build.gradle": 'implementation "org.springframework.boot:spring-boot-starter-data-jpa"',
+        }))
+    assert edge["database"]["tables"] == expected

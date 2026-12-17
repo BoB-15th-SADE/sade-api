@@ -775,8 +775,8 @@ def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
         sources.extend(source for _, evidence in implicit for source in evidence if source not in sources)
         name = next(iter(_annotation_attribute(entity_raw, "name")), None) or entity.name
         if next(iter(physical)).endswith("CamelCaseToUnderscoresNamingStrategy"):
-            # shortcut: Handle simple ASCII class names; leave other naming cases unresolved.
-            if not re.fullmatch(r"[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]*)*", name):
+            # A logical name already in lowercase snake case is unchanged by this strategy.
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+", name):
                 return None, []
             name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
     result = {"name": name}
