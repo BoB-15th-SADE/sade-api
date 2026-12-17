@@ -8,7 +8,7 @@ from tree_sitter import Node
 
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan.spring_boot.java_mapping import (
-    JavaClass, JavaMethod, _receiver_binding, _receiver_type, _resolve_class, _text,
+    JavaClass, JavaMethod, _children, _receiver_binding, _receiver_type, _resolve_class, _text,
 )
 
 _PRIMITIVES = {"boolean", "byte", "char", "short", "int", "long", "float", "double"}
@@ -49,8 +49,43 @@ def _annotation_string(raw: str) -> str | None:
         return None
 
 
+def _constructor_binding(owner: JavaClass, field: str, classes: dict) -> tuple[JavaClass, int] | None:
+    """A final field assigned directly from a parameter of the sole Java constructor."""
+    if owner.node is None or "final" not in owner.field_modifiers.get(field, set()):
+        return None
+    body = owner.node.child_by_field_name("body")
+    constructors = _children(body, "constructor_declaration") if body else []
+    if len(constructors) != 1:
+        return None
+    params = constructors[0].child_by_field_name("parameters")
+    block = constructors[0].child_by_field_name("body")
+    if not params or not block:
+        return None
+    source = owner.source
+    parameters = {_text(p.child_by_field_name("name"), source): p for p in _children(params, "formal_parameter")}
+    shadowed = field in parameters
+    for statement in block.named_children:
+        if statement.type == "local_variable_declaration":
+            shadowed |= any(_text(v.child_by_field_name("name"), source) == field
+                            for v in _children(statement, "variable_declarator"))
+        if statement.type != "expression_statement":
+            continue
+        for assignment in _children(statement, "assignment_expression"):
+            left = _text(assignment.child_by_field_name("left"), source)
+            if left != f"this.{field}" and (left != field or shadowed):
+                continue
+            right = assignment.child_by_field_name("right")
+            param = parameters.get(_text(right, source))
+            if param is None or param.child_by_field_name("dimensions"):
+                return None
+            target = _resolve_class(classes, owner, _text(param.child_by_field_name("type"), source))
+            if target and target.kind == "class_declaration":
+                return target, param.start_point.row + 1
+    return None
+
+
 def spring_field_candidate(owner: JavaClass, method: JavaMethod, receiver: Node,
-                           candidates: list[JavaClass]) -> tuple[JavaClass | None, list[dict], bool]:
+                           candidates: list[JavaClass], classes: dict) -> tuple[JavaClass | None, list[dict], bool]:
     """Read direct field injection, literal qualifiers and declared component preference. A @Profile / @Conditional
     bean is chosen too: the caller decides what else may run when it is not active."""
     if owner.language == "kotlin":
@@ -66,6 +101,11 @@ def spring_field_candidate(owner: JavaClass, method: JavaMethod, receiver: Node,
     if injected is None and owner.language == "kotlin" and field_name in owner.constructor_fields:
         injected = ("@KotlinConstructor", owner.line)
     if injected is None:
+        if owner.language == "java" and (binding := _constructor_binding(owner, field_name, classes)):
+            target, line = binding
+            if any(candidate is target for candidate in candidates):
+                return target, [owner.source_ref(line, f"constructor injection {field_name}"),
+                                target.source_ref(handler=f"Spring bean candidate {target.qualified_name}")], True
         return None, [], False
     qualifier = field.get(_QUALIFIER)
     requested = _annotation_string(qualifier[0]) if qualifier else None
