@@ -175,7 +175,8 @@ class Trace:
     uncertain: bool = False      # passed through code that may drop it, not read (a replacer that is not evaluated)
     # Private serializer identity does not change non-document trace hashes or output ordering.
     document_tag: DocumentTag | None = field(default=None, hash=False)
-    element: str | None = None  # known index in a fresh local array
+    # Equality distinguishes positions, but unindexed traces keep their old traversal order.
+    element: str | None = field(default=None, hash=False)
 
 
 @dataclass(frozen=True)
@@ -433,8 +434,21 @@ class _Review:
             self.assign(left, result, frame)
             return result
         if t == "array":                               # [req.body]: each element as it is (its members by name)
-            return frozenset().union(*(self.value(child, frame) for child in node.named_children)) \
-                if node.named_children else frozenset()
+            result = set()
+            offset = 0
+            for child in node.children:
+                if child.type == "," and offset is not None:
+                    offset += 1
+                if not child.is_named or child.type == "comment":
+                    continue
+                values = self.value(child, frame)
+                if child.type == "spread_element":
+                    values = _array_positions(values, (lambda i: i + offset) if offset is not None else None)
+                    offset = None  # the length of a spread is unknown
+                else:
+                    values = _array_positions(values)  # nested positions do not describe the outer array
+                result.update(values)
+            return frozenset(result)
         if t in ("template_string", "unary_expression", "template_substitution"):
             return frozenset().union(*(self.flatten(self.value(child, frame), child, frame.file.rel)
                                        for child in node.named_children)) if node.named_children else frozenset()
@@ -596,11 +610,10 @@ class _Review:
             if document:
                 placed = _documented(placed, document, path[:-len(document[2])] if document[2] else path)
             if values or old is not frame.vars.get(key):
-                frame.vars[key] = old | placed
-                if key in frame.allocations and not document:
-                    for alias, site in frame.allocations.items():
-                        if site == frame.allocations[key] and alias in frame.vars:
-                            frame.vars[alias] = frame.vars[key]
+                if document:
+                    frame.vars[key] = old | placed
+                else:
+                    _write_aliases(frame, key, old | placed)
             if key in frame.watched and path:
                 frame.watched[key] |= placed
 
@@ -777,15 +790,41 @@ class _Review:
             # an instance's own Map / Set / array: kept in memory, not a sink; what it held before this request is
             # not this request's value
             return frozenset()
+        indexed = any(isinstance(item, Trace) and item.element is not None for item in receiver)
+        if kind == "array" or indexed:
+            local = text(receiver_node, src) if receiver_node.type == "identifier" else None
+            if method == "slice":
+                return _array_slice(receiver, args, src)
+            if method in {"toReversed", "toSorted", "flat", "values", "entries", "with", "concat"}:
+                return _array_positions(receiver | carried)
+            if method in {"shift", "pop", "reverse", "sort", "unshift", "splice", "fill", "copyWithin", "push"}:
+                updated = _array_positions(receiver)
+                if method == "shift":
+                    updated = _array_positions(receiver, lambda i: i - 1)
+                elif method == "unshift" and not any(a.type == "spread_element" for a in args):
+                    updated = _array_positions(receiver, lambda i: i + len(args))
+                elif method == "push":
+                    updated = receiver
+                if method in {"push", "unshift", "fill", "splice"}:
+                    inserted = values[2:] if method == "splice" else values
+                    updated |= _array_positions(frozenset().union(*inserted))
+                if local is not None:
+                    _write_aliases(frame, local, updated)
+                if method == "shift":
+                    return _array_positions(frozenset(
+                        x for x in receiver if not isinstance(x, Trace) or x.element in (None, "0")))
+                if method in {"splice", "pop"}:
+                    # The last index and splice range can depend on an unknown length.
+                    return _array_positions(receiver)
+                if method in {"push", "unshift"}:
+                    return frozenset()
+                if method != "sort" or not args:
+                    return updated
         if kind is not None:
             local = text(receiver_node, src)
-            if method in COLLECTION_ADD[kind] or kind == "array" and method == "splice":
-                added = frozenset().union(*(values[2:] if method == "splice" else values)) if values else frozenset()
-                updated = frame.vars.get(local, frozenset()) | added
-                if kind == "array" and method != "push":
-                    updated = frozenset(replace(t, element=None) if isinstance(t, Trace) else t for t in updated)
-                frame.vars[local] = updated
-                return frame.vars[local] if method in ("set", "add", "splice") else frozenset()
+            if kind != "array" and method in COLLECTION_ADD[kind]:
+                frame.vars[local] = frame.vars.get(local, frozenset()) | carried
+                return frame.vars[local]
             if method in COLLECTION_READ[kind]:
                 return receiver
             if method in COLLECTION_TEST[kind]:
@@ -1396,6 +1435,15 @@ class _Review:
         # the same function called again with the same personal values (where they were read, not the call path) does
         # the same: its summary is replayed instead of reading it again
         arguments = node.child_by_field_name("arguments") if node.type in ("call_expression", "new_expression") else None
+        if direct and arguments is not None:
+            # A callee can reorder a mutable array. Forget the caller's old positions
+            # even when no new personal field is added to the argument.
+            for arg in arguments.named_children:
+                if arg.type == "identifier":
+                    name = text(arg, frame.file.src)
+                    held = frame.vars.get(name, ())
+                    if any(isinstance(t, Trace) and t.element is not None for t in held):
+                        _write_aliases(frame, name, _array_positions(held))
         callbacks = arguments is not None and any(
             child.type in FUNCTION_LITERALS or child.type == "identifier" and (
                 text(child, frame.file.src) in frame.given or self.closure(child, frame) is not None)
@@ -2436,6 +2484,39 @@ def _member_written(function, name: str, src) -> bool:
                 _root_name(left, src) == name:
             return True
     return False
+
+
+def _array_positions(values, move=None):
+    """Move known indexes, drop removed entries, or widen to unknown after a permutation."""
+    result = set()
+    for item in values:
+        if not isinstance(item, Trace) or item.element is None:
+            result.add(item)
+            continue
+        old = item.element
+        new = move(int(old)) if move and old.isdecimal() and len(old) <= 10 else None
+        if new is None or new >= 0:
+            result.add(replace(item, element=None if new is None else str(new)))
+    return frozenset(result)
+
+
+def _array_slice(values, args, src):
+    bounds = [text(arg, src) for arg in args]
+    if any(not re.fullmatch(r"0|[1-9]\d{0,9}", b) for b in bounds):
+        return _array_positions(values)
+    start = int(bounds[0]) if bounds else 0
+    end = int(bounds[1]) if len(bounds) >= 2 else None
+    if end is not None and start >= end:
+        return frozenset()
+    return _array_positions(values, lambda i: i - start if end is None or i < end else -1)
+
+
+def _write_aliases(frame, local, values):
+    frame.vars[local] = values
+    if local in frame.allocations:
+        for alias, site in frame.allocations.items():
+            if site == frame.allocations[local] and alias in frame.vars:
+                frame.vars[alias] = values
 
 
 def _grown(values: frozenset, bound: frozenset) -> frozenset:

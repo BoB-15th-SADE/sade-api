@@ -25,6 +25,8 @@ def check(result, expected):
     ('log.info(l.subList(0, 1).get(0));', False),
     ('log.info(l.get(0));', False),
     ('log.info(l.get(1));', True),
+    ('String[] b = Arrays.copyOfRange(a, 1, 2); log.info(a[0]);', False),
+    ('List<String> b = new ArrayList<>(l); b.remove(0); log.info(l.get(0));', False),
     ('drop(l); log.info(l.get(0));', True),
 ])
 def test_java_index_after_transfer(body, expected):
@@ -45,6 +47,11 @@ def test_java_index_after_transfer(body, expected):
     ("console.log(arr.shift());", False),
     ("arr.unshift('x'); console.log(arr[2]);", True),
     ("arr.unshift('x'); console.log(arr[1]);", False),
+    ("console.log(arr.pop());", True),
+    ("arr.splice(0, 1); console.log(arr[0]);", True),
+    ("console.log(arr.slice(-1)[0]);", True),
+    ("const c = [...arr]; console.log(c[0]);", False),
+    ("const c = ['y', ...arr]; console.log(arr[0]);", False),
     ("arr.reverse(); console.log(arr[0]);", True),
     ("arr.sort(); console.log(arr[0]);", True),
     ("const alias = arr; alias.shift(); console.log(arr[0]);", True),
