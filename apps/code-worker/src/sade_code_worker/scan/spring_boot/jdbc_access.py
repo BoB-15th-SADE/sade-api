@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from tree_sitter import Node
@@ -89,9 +90,9 @@ def _sql_expression(call: Node, owner: JavaClass, constants: JavaSymbols,
 
 
 def _sql_command(call: Node, owner: JavaClass, method: JavaMethod,
-                 constants: JavaSymbols) -> str | None:
+                 constants: JavaSymbols, expression: Node | None = None) -> str | None:
     args = call.child_by_field_name("arguments")
-    node = args.named_children[0] if args and args.named_children else None
+    node = expression or (args.named_children[0] if args and args.named_children else None)
     if node is None:
         return None
 
@@ -240,22 +241,162 @@ def _datasource_name(owner: JavaClass, method: JavaMethod,
     return None
 
 
+_CLIENT = "org.springframework.jdbc.core.simple.JdbcClient"
+_CLIENT_READS = {"single", "optional", "list", "set", "stream", "singleRow", "singleValue",
+                 "listOfRows", "singleColumn", "optionalValue"}
+
+
+def _matches_import(owner: JavaClass, written: str | None, expected: str) -> bool:
+    actual = _qualified_type(owner, written)
+    package, _, name = expected.rpartition(".")
+    return actual == expected or (actual == name and package in owner.wildcard_imports)
+
+
+def _local_writes(ref: Node, owner: JavaClass, method: JavaMethod) -> Iterator[tuple[str, Node, bool]]:
+    """Yield the operator, RHS and whether the write dominates this local use."""
+    name = _text(ref, owner.source)
+    scopes = set()
+    parent = ref.parent
+    while parent and parent != method.node:
+        scopes.add(parent)
+        parent = parent.parent
+    declared = False
+    for node in _walk(method.node):
+        if node.end_byte > ref.start_byte:
+            continue
+        if node.type == "variable_declarator" and node.parent.parent in scopes:
+            if _text(node.child_by_field_name("name"), owner.source) == name:
+                declared = True
+                value = node.child_by_field_name("value")
+                if value:
+                    yield "=", value, True
+        elif declared and node.type == "assignment_expression":
+            if _text(node.child_by_field_name("left"), owner.source) != name:
+                continue
+            value = node.child_by_field_name("right")
+            if not value:
+                continue
+            unconditional = (node.parent.type == "expression_statement" and node.parent.parent in scopes
+                             and node.parent.parent.type == "block")
+            yield _text(node.child_by_field_name("operator"), owner.source), value, unconditional
+
+
+def _local_values(ref: Node, owner: JavaClass, method: JavaMethod) -> list[Node]:
+    """Possible initializers at a use. Only unconditional assignments replace earlier values."""
+    values = []
+    for operator, value, unconditional in _local_writes(ref, owner, method):
+        if operator == "=" and unconditional:
+            values.clear()
+        values.append(value)
+    return values
+
+
+def _client_sql(receiver: Node, name: str, owner: JavaClass, method: JavaMethod) -> tuple[list[Node], bool]:
+    if name not in _CLIENT_READS and name != "update":
+        return [], False
+    pending = [(receiver, name in _CLIENT_READS)]
+    seen = set()
+    calls = []
+    complete = True
+    while pending:
+        step, needs_query = pending.pop()
+        if (step, needs_query) in seen:
+            continue
+        seen.add((step, needs_query))
+        if step.type == "identifier":
+            values = _local_values(step, owner, method)
+            if not values:
+                complete = False
+            pending.extend((value, needs_query) for value in values)
+        elif step.type == "ternary_expression":
+            pending.extend((step.child_by_field_name(key), needs_query)
+                           for key in ("consequence", "alternative") if step.child_by_field_name(key))
+        elif step.type == "parenthesized_expression" and len(step.named_children) == 1:
+            pending.append((step.named_children[0], needs_query))
+        elif step.type == "method_invocation" and (parent := step.child_by_field_name("object")):
+            action = _text(step.child_by_field_name("name"), owner.source)
+            if needs_query and action == "query":
+                pending.append((parent, False))
+            elif not needs_query and action in {"param", "params", "paramSource"}:
+                pending.append((parent, False))
+            elif (not needs_query and action == "sql"
+                  and _matches_import(owner, _receiver_type(owner, method, parent, owner.source), _CLIENT)):
+                calls.append(step)
+            else:
+                complete = False
+        else:
+            complete = False
+    return calls, complete
+
+
+def _spring_statement(calls: list[Node], complete: bool, owner: JavaClass, method: JavaMethod,
+                      constants: JavaSymbols) -> tuple[str | None, str | None]:
+    """Keep the SQL or command shared by every reachable Spring JDBC statement."""
+    variants = set()
+    for site in calls:
+        args = _values(site.child_by_field_name("arguments"))
+        writes = _local_writes(args[0], owner, method) if args and args[0].type == "identifier" else ()
+        local = set()
+        for operator, value, unconditional in writes:
+            text = constants.value(value, owner.source, owner)
+            if operator == "+=":
+                # An unknown or conditional suffix may introduce a JOIN or another statement.
+                # Preserve the leading command without treating the suffix as standalone SQL.
+                if unconditional and text is not None:
+                    local = {(sql + text, command_prefix(sql + text)) if sql is not None else (None, command)
+                             for sql, command in local}
+                elif text is not None:
+                    # A known suffix appended only sometimes, e.g. an optional WHERE condition: both forms can run.
+                    local |= {(sql + text, command_prefix(sql + text)) for sql, _ in local if sql is not None}
+                else:
+                    local = {(None, command) for _, command in local}
+            else:
+                if unconditional:
+                    local.clear()
+                command = command_prefix(text) if text else _sql_command(site, owner, method, constants, value)
+                local.add((text, command))
+        if local:
+            variants.update(local)
+        else:
+            sql = _sql_expression(site, owner, constants, method)
+            variants.add((sql, command_prefix(sql) if sql else _sql_command(site, owner, method, constants)))
+    if not complete:
+        variants.add((None, None))
+    commands = {command for _, command in variants}
+    sql = next(iter(variants))[0] if len(variants) == 1 else None
+    if sql is None and len(variants) > 1 and all(text is not None for text, _ in variants):
+        # Every SQL that can run here reads and writes the same tables: keep the shortest as the statement.
+        details = {text: _sql_details(text)[:2] for text, _ in variants}
+        if len(set(map(repr, details.values()))) == 1 and next(iter(details.values()))[1]:
+            sql = min(details, key=len)
+    command = next(iter(commands)) if len(commands) == 1 else None
+    return sql, command
+
+
 def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
                      constants: JavaSymbols) -> JdbcCallFact | None:
     receiver = call.child_by_field_name("object")
     name = _text(call.child_by_field_name("name"), owner.source)
-    template_type = _template_type(receiver, owner, method) if receiver else None
-    if name not in _EXECUTIONS or not template_type:
+    if receiver is None:
         return None
-    sql = _sql_expression(call, owner, constants, method)
+    calls, complete = _client_sql(receiver, name, owner, method)
+    if calls:
+        template_type, technology = _CLIENT, "jdbc_client"
+        receiver = calls[0].child_by_field_name("object")
+        sql, command = _spring_statement(calls, complete, owner, method, constants)
+    elif name in _EXECUTIONS and (template_type := _template_type(receiver, owner, method)):
+        technology = "jdbc_template"
+        sql, command = _spring_statement([call], True, owner, method, constants)
+    else:
+        return None
     operation, tables, query = _sql_details(sql)
     statements = analyze_sql(sql) if sql is not None else [{
-        "command": _sql_command(call, owner, method, constants),
+        "command": command,
         "tables_complete": False, "tables": None}]
     operation = operation or operation_for(statements[0]["command"])
     return JdbcCallFact(operation, tables, query,
                         owner.source_ref(call.start_point.row + 1, f"{template_type.rsplit('.', 1)[-1]}.{name}"),
-                        "jdbc_template", {"type_name": template_type, "method_name": name},
+                        technology, {"type_name": template_type, "method_name": name},
                         datasource_name=_datasource_name(owner, method, receiver), statements=statements)
 
 

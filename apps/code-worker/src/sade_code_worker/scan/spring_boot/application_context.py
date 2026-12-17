@@ -157,6 +157,22 @@ def _project_poms(files: dict[str, str]) -> dict[str, ElementTree.Element]:
     return poms
 
 
+def embedded_h2_modules(files: dict[str, str], classes: dict) -> set[str]:
+    """Require the embedded driver on the runtime classpath and no custom DataSource bean."""
+    modules = set()
+    for module, pom in _project_poms(files).items():
+        drivers = {(_pom_text(dep, "groupId"), _pom_text(dep, "artifactId"))
+                   for dep in pom.findall("dependencies/dependency")
+                   if _pom_text(dep, "scope") in {None, "compile", "runtime"}}
+        if ("com.h2database", "h2") in drivers:
+            modules.add(module)
+    for clazz in classes.values():
+        if clazz.module in modules and any(method.returns.endswith("DataSource")
+                                           for methods in clazz.methods.values() for method in methods):
+            modules.discard(clazz.module)
+    return modules
+
+
 def maven_runtime_modules(files: dict[str, str]) -> dict[str, set[str]]:
     """Follow Maven dependencies between modules of the same repository."""
     poms = _project_poms(files)
