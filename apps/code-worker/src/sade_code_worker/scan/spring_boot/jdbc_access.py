@@ -345,6 +345,9 @@ def _spring_statement(calls: list[Node], complete: bool, owner: JavaClass, metho
                 if unconditional and text is not None:
                     local = {(sql + text, command_prefix(sql + text)) if sql is not None else (None, command)
                              for sql, command in local}
+                elif text is not None:
+                    # A known suffix appended only sometimes, e.g. an optional WHERE condition: both forms can run.
+                    local |= {(sql + text, command_prefix(sql + text)) for sql, _ in local if sql is not None}
                 else:
                     local = {(None, command) for _, command in local}
             else:
@@ -361,6 +364,11 @@ def _spring_statement(calls: list[Node], complete: bool, owner: JavaClass, metho
         variants.add((None, None))
     commands = {command for _, command in variants}
     sql = next(iter(variants))[0] if len(variants) == 1 else None
+    if sql is None and len(variants) > 1 and all(text is not None for text, _ in variants):
+        # Every SQL that can run here reads and writes the same tables: keep the shortest as the statement.
+        details = {text: _sql_details(text)[:2] for text, _ in variants}
+        if len(set(map(repr, details.values()))) == 1 and next(iter(details.values()))[1]:
+            sql = min(details, key=len)
     command = next(iter(commands)) if len(commands) == 1 else None
     return sql, command
 
