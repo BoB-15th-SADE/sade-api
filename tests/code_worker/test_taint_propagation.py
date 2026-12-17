@@ -119,3 +119,32 @@ app.get('/store', (req,res) => {
 });
 app.listen(8080);"""})
     assert logs(t['GET', '/store']) == ["phone"]
+
+
+def test_allocated_override_wins_over_declared_type():
+    t = review("""Base renderer = new Hide();
+        Base alias = renderer;
+        log.info(alias.render(phone));""", types="""
+        class Base { String render(String raw) { return raw; } }
+        class Hide extends Base { String render(String raw) { return "-"; } }
+        """)
+    assert t["status"] == "complete" and not logs(t), t
+    t = review("""Base renderer = new Show();
+        log.info(renderer.render(phone));""", types="""
+        class Base { String render(String raw) { return "-"; } }
+        class Show extends Base { String render(String raw) { return raw; } }
+        """)
+    assert t["status"] == "complete" and logs(t) == ["phone"], t
+
+
+def test_php_named_local_function_dispatch():
+    from tests.code_worker.test_php_privacy import laravel
+    a = laravel("Route::post('/order', [C::class, 'run']);", """
+function choose($left, $right) { return $right; }
+class C { public function run(Request $request) {
+    $raw = $request->input('phone');
+    error_log(choose(right: $raw, left: 'x'));
+    error_log(choose($raw, 'x'));
+} }""")
+    t = a["code_inventory.json"]["apis"][0]["code"]["privacy_taint"]
+    assert t["status"] == "complete" and logs(t) == ["phone"], t

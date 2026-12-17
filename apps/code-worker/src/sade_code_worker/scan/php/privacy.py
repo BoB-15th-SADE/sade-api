@@ -1105,6 +1105,26 @@ class Frame:
             env["$" + param_name(file, param)] = value
         return env
 
+    def call_local(self, target, node):
+        params = parameters(target)
+        names = ["$" + param_name(self.file, p) for p in params]
+        env = {}
+        for i, (label, arg) in enumerate(arguments(self.file, node)):
+            value = self.eval(arg)
+            dest = "$" + label if label else names[i] if i < len(names) else None
+            if dest not in names or arg.type == "variadic_unpacking":
+                self.trace.unresolved.add("call_target_unresolved")
+            else:
+                env[dest] = value
+        if any(p.type == "variadic_parameter" or p.child_by_field_name("reference_modifier")
+               for p in params) or (self.file.path, target.start_byte) in self.trace.stack:
+            self.trace.unresolved.add("call_target_unresolved")
+        if any(value.cls for value in env.values()) and any(
+                n.type == "assignment_expression" and n.child_by_field_name("left") is not None
+                and n.child_by_field_name("left").type == "member_access_expression" for n in walk(target)):
+            self.trace.unresolved.add("object_mutation_unresolved")
+        return self.trace.function(None, self.file, target, env, [*self.via, self.file.site(node)], False)
+
     def function_call(self, node: Node) -> Value:
         file = self.file
         function = node.child_by_field_name("function")
@@ -1119,6 +1139,10 @@ class Frame:
             if self.carried(values, node):
                 self.trace.unresolved.add("call_target_unresolved")
             return NONE
+        if function is not None and function.type == "name":
+            target = self.trace.privacy.local_function(file, lname)
+            if target is not None:
+                return self.call_local(target, node)
         if lname == "request":
             first = string_value(file, args[0]) if args else None
             if not args:
@@ -1291,12 +1315,26 @@ class Frame:
 
 
 class PhpPrivacy:
+    def local_function(self, file, name):
+        """Unqualified PHP functions declared at file scope in a single namespace."""
+        if file.path not in self.local_functions:
+            table = {}
+            roots = file.root.named_children
+            if sum(n.type == "namespace_definition" for n in roots) <= 1:
+                for item in roots:
+                    if item.type == "function_definition":
+                        key = file.text(item.child_by_field_name("name")).lower()
+                        table[key] = item if key not in table else None
+            self.local_functions[file.path] = table
+        return self.local_functions[file.path].get(name)
+
     MODELS = {"Illuminate\\Database\\Eloquent\\Model", "Illuminate\\Foundation\\Auth\\User"}
 
     def __init__(self, index: Index, calls: Calls, edges: list[dict], nodes: dict[str, dict],
                  saved_rules: dict | None = None):
         from sade_common.sensitive import effective, name_key
         self.index, self.calls = index, calls
+        self.local_functions = {}
         self.name_key = name_key
         self.ruleset = effective(saved_rules)
         self.origin = "sade_common.sensitive" + (" + saved rules" if saved_rules else "")

@@ -301,7 +301,10 @@ class _Frame:
 def _created(frame: _Frame, name: str, value: Node | None) -> None:
     if value is not None and value.type in {"object_creation_expression", "array_creation_expression", "array_initializer"}:
         frame.created.add(name)
-        frame.heap.allocate(name, value.start_byte, _text(value.child_by_field_name("type"), frame.owner.source))
+        declared = _text(value.child_by_field_name("type"), frame.owner.source)
+        concrete = value.type == "object_creation_expression" and not any(
+            c.type == "class_body" for c in value.named_children)
+        frame.heap.allocate(name, value.start_byte, declared if concrete else "")
     else:
         frame.heap.bind(name, _text_of(value, frame) if value and value.type == "identifier" else None)
         frame.created.discard(name)
@@ -1744,6 +1747,17 @@ class _Review:
                 owner, self.type_of(receiver, frame) or "") in _EVENT_PUBLISHERS:
             return self.publish(arguments[0], values[0], frame, node, depth)
         targets = self.flows.resolve(owner, method, node, self.module)
+        # A definitely allocated receiver can disambiguate virtual dispatch.
+        # Never pick the first same-arity overload, or infer the class of an
+        # anonymous instance from the interface after "new".
+        concrete = frame.heap.types.get(frame.heap.sites.get(receiver_name))
+        exact = self.resolve(owner, concrete) if concrete else None
+        if exact is not None:
+            candidates = [(cls, method) for cls in self.expression_types.chain(exact, interfaces=True)
+                          for method in cls.methods.get(name, ()) if len(method.params) == len(values)]
+            signatures = {tuple(p[1] for p in method.params) for _, method in candidates}
+            if candidates and len(signatures) == 1 and candidates[0][0] is exact:
+                targets = [candidates[0]]
         if not targets:
             modelled = self.library_call(node, name, receiver, received, values, arguments, frame, depth)
             if modelled is None and receiver is None:
@@ -1809,8 +1823,8 @@ class _Review:
                 self.invalidate_objects(frame)
             return ()
         # several implementations / overloads the call may mean: each is walked and what any of them does counts
-        results = [self.walk_callee(target, callee, received, values, arguments, frame, node, depth)
-                   for target, callee in targets]
+        results = [self.walk_callee(target, callee, received, values, arguments, frame, node, depth,
+                                    exact_receiver=target is exact) for target, callee in targets]
         return self.merge(*results)
 
     @staticmethod
@@ -1857,10 +1871,12 @@ class _Review:
         return ()
 
     def walk_callee(self, target: JavaClass, callee: JavaMethod, received: _Value, values: list[_Value],
-                    arguments: list[Node], frame: _Frame, node: Node, depth: int, bags: Collection[int] = ()) -> _Value:
+                    arguments: list[Node], frame: _Frame, node: Node, depth: int, bags: Collection[int] = (),
+                    *, exact_receiver: bool = False) -> _Value:
         owner, method = frame.owner, frame.method
         identity = (target.file, callee.node.start_byte)
-        if identity in self.stack or depth >= _MAX_CHAIN or self.flows.may_override(target, callee, self.module):
+        if identity in self.stack or depth >= _MAX_CHAIN or (
+                not exact_receiver and self.flows.may_override(target, callee, self.module)):
             self.unresolved.add("call_target_unresolved")
             if any(trace.path for trace in self.merge(received, *values)):
                 self.invalidate_objects(frame)
