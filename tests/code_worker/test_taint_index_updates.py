@@ -165,3 +165,15 @@ def test_kotlin_collection_positions(factory, operation, expected):
         }}
     """)
     check(result, expected)
+
+
+def test_fresh_nested_array_retains_independent_inner_positions():
+    result = _java("""
+        @GetMapping("/test") String test(@RequestParam String email, @RequestParam String phone) {
+            String[][] matrix = new String[2][2];
+            matrix[1] = new String[] { email, phone };
+            log.info(matrix[1][0]);
+            return "";
+        }
+    """)["/test"]
+    assert _kinds(result) == [("email", "log")], result

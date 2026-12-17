@@ -1182,6 +1182,16 @@ class _Review:
                 if alias in frame.variables:
                     frame.variables[alias] = value
 
+    def escape_positions(self, frame, node, value):
+        """An untracked reference can change the order observed by every local alias."""
+        if not any(t.indices for t in value):
+            return value
+        while node is not None and node.type in {"parenthesized_expression", "cast_expression"}:
+            node = node.child_by_field_name("value") or _first_expression(node)
+        widened = _reindex(value)
+        self.update_positions(frame, node, widened)
+        return widened
+
     def static_sequence(self, full, name, arguments, values, frame):
         source = frame.owner.source
         if (full, name) in {("java.util.List", "of"), ("java.util.Arrays", "asList")}:
@@ -1271,9 +1281,10 @@ class _Review:
             if name == "get" and len(arguments) == 1:
                 return _element(received, _index(_text(arguments[0], source)))
             if name == "subList" and len(arguments) == 2:
+                self.escape_positions(frame, receiver, received)  # backed by the source
                 return _range_value(received, arguments, source)
             if name == "reversed":
-                return _reindex(received)
+                return self.escape_positions(frame, receiver, received)
             if name in {"add", "set", "remove"} and len(arguments) == (1 if name == "remove" else 2):
                 index = _position(arguments[0], source)
                 if index is not None and full in {"java.util.List", "java.util.ArrayList", "java.util.LinkedList",
@@ -1298,7 +1309,14 @@ class _Review:
                 self.add_to(receiver, _reindex(flowing), frame)
                 return received if name == "set" else ()
             if name in jdk.COLLECTION_KEEP:
-                return self.rendered(received, "object_rendering_unresolved") if name == "toString" else received
+                if name == "toString":
+                    return self.rendered(received, "object_rendering_unresolved")
+                if name in {"iterator", "listIterator", "descendingIterator", "headSet", "tailSet", "subSet"}:
+                    # A view or iterator may mutate its backing collection later.
+                    return self.escape_positions(frame, receiver, received)
+                if name in {"stream", "parallelStream", "toArray"}:
+                    return received
+                return _element(received, None)
             if name in {"forEach", "removeIf"} and arguments:
                 self.apply(arguments[0], received, element, frame, depth)
                 return ()
@@ -1339,15 +1357,28 @@ class _Review:
         if kind == jdk.ENTRY:
             return received if name in jdk.ENTRY_KEEP else None
         if kind == jdk.ITERATOR:
-            return received if name in jdk.ITERATOR_KEEP else () if name in jdk.ITERATOR_TEST else None
+            if name in jdk.ITERATOR_KEEP:
+                return _element(received, None)
+            if name == "remove" or name in jdk.ITERATOR_TEST:
+                return ()
+            return None
         if kind == jdk.STREAM:
             function = arguments[0] if arguments else None
             if name in jdk.STREAM_SAME:
                 if function is not None and function.type in {"lambda_expression", "method_reference"}:
-                    self.apply(function, received, element, frame, depth)          # a predicate may log too
-                return received
+                    self.apply(function, _element(received, None), element, frame, depth)
+                if name in {"skip", "limit"} and function is not None:
+                    count = _position(function, source)
+                    if count is not None:
+                        if name == "skip":
+                            return _reindex(received, lambda i: i - count)
+                        return _reindex(received, lambda i: i if i < count else -1) if count else ()
+                if name in {"peek", "boxed", "parallel", "sequential", "onClose"}:
+                    return received
+                # A stream transformation need not preserve cardinality or order.
+                return _reindex(received)
             if name in jdk.STREAM_MAP and function is not None:
-                return self.apply(function, received, element, frame, depth)
+                return _reindex(self.apply(function, _element(received, None), element, frame, depth))
             if name in jdk.STREAM_EACH and function is not None:
                 self.apply(function, received, element, frame, depth)
                 return ()
@@ -1356,8 +1387,12 @@ class _Review:
                     self.apply(function, received, element, frame, depth)
                 return ()
             if name == "collect":
-                return self.collect(function, received, element, frame, depth)
+                collected = self.collect(function, received, element, frame, depth)
+                return _reindex(collected) if collected is not None else None
             if name in jdk.STREAM_KEEP:
+                if name in {"toList", "toArray"}:
+                    return received
+                received = _reindex(received)
                 if name == "reduce" and arguments and arguments[-1].type in {"lambda_expression", "method_reference"}:
                     return self.merge(received, self.apply(arguments[-1], received, element, frame, depth, arity=2))
                 return received
@@ -1906,10 +1941,9 @@ class _Review:
         # An escaped argument may be reordered through another reference.
         # The callee sees the original order on entry, the caller cannot assume it on return.
         for arg, value in zip(arguments, values):
-            if any(t.indices for t in value):
-                self.update_positions(frame, arg, _reindex(value))
+            self.escape_positions(frame, arg, value)
+        self.escape_positions(frame, receiver, received)
         if not targets:
-            self.update_positions(frame, receiver, _reindex(received))
             self.unresolved.add("call_target_unresolved")
             if any(trace.path for trace in self.merge(received, *values)):
                 self.invalidate_objects(frame)
@@ -2089,6 +2123,11 @@ class _Review:
                 value = frame.variables.get(_text(right, source), ()) if right.type == "identifier" else ()
             else:
                 value = self.expression(right, frame, depth)
+            if left is not None and not local and operator == "=" and right is not None:
+                # Storing a reference exposes a local to writes through another path.
+                # A freshly allocated row has no previous owner and keeps its inner indices.
+                if left.type != "array_access" or right.type != "array_creation_expression":
+                    value = self.escape_positions(frame, right, value)
             if left is not None and left.type == "identifier":
                 frame.nulls = frame.nulls - {name}            # reassigned: no longer the null it was given
             if left is not None and left.type == "array_access":
