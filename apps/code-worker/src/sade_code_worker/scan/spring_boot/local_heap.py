@@ -51,7 +51,6 @@ class LocalHeap:
         elif site in self.lengths:
             self.lengths[site] += delta
 
-
     def allocate(self, name, site, declared):
         for old in [n for n, previous in self.sites.items() if previous == site]:
             self.sites.pop(old, None)

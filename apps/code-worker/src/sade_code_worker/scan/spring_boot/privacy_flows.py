@@ -1174,13 +1174,109 @@ class _Review:
     def lambda_parameters(function: Node, source: bytes) -> list[str]:
         return lambda_parameters(function, source)
 
+    def reference_sites(self, frame, node, depth=0):
+        """Resolve local references without evaluating a call or its arguments a second time."""
+        if node is None or depth >= 12:
+            return frozenset()
+        if node.type == "identifier":
+            site = frame.heap.sites.get(_text_of(node, frame))
+            return frozenset({site}) if site is not None else frozenset()
+        if node.type in {"cast_expression", "parenthesized_expression"}:
+            return self.reference_sites(frame, node.child_by_field_name("value") or _first_expression(node), depth + 1)
+        if not frame.heap.links or node.type not in {"field_access", "method_invocation"}:
+            return frozenset()
+        bases = self.reference_sites(frame, node.child_by_field_name("object"), depth + 1)
+        result = set()
+        for site in bases:
+            if site is None:
+                result.add(None)
+                continue
+            if node.type == "field_access":
+                kind, key = "field", _text_of(node.child_by_field_name("field"), frame)
+            else:
+                name = _text_of(node.child_by_field_name("name"), frame)
+                args = invocation_arguments(node)
+                declared = frame.heap.types.get(site)
+                library = jdk.kind_of(self.library_type(frame.owner, declared)) if declared else None
+                if name == "get" and len(args) == 1 and library == jdk.MAP:
+                    kind = "key"
+                    key = (_literal_strings(_text_of(args[0], frame)) or [None])[0] if args[0].type == "string_literal" else None
+                elif name == "get" and len(args) == 1 and library == jdk.COLLECTION:
+                    kind, key = "index", _position(args[0], frame.owner.source)
+                elif not args and declared:
+                    target = self.resolve(frame.owner, declared)
+                    key = self.returned_field(target, name) if target else None
+                    if not key:
+                        continue
+                    kind = "field"
+                else:
+                    continue
+            targets = frame.heap.targets(site, kind, key)
+            if len(bases) > 1 and not targets:
+                result.add(None)
+            result.update(targets)
+        return frozenset(result) if result - {None} else frozenset()
+
     @staticmethod
-    def update_positions(frame, node, value):
+    def returned_field(target, name):
+        """Only a single direct field return proves that a method exposes the same object."""
+        methods = [m for m in target.methods.get(name, ()) if not m.params]
+        if not methods:
+            return getter_field(target, name)
+        if len(methods) != 1:
+            return None
+        body = methods[0].node.child_by_field_name("body")
+        statements = [c for c in body.named_children if not c.is_extra] if body else []
+        if len(statements) != 1 or statements[0].type != "return_statement":
+            return None
+        value = _first_expression(statements[0])
+        if value is not None and value.type == "field_access" and value.child_by_field_name("object").type == "this":
+            value = value.child_by_field_name("field")
+        field = _text(value, target.source) if value and value.type == "identifier" else None
+        return field if field in target.fields else None
+
+    def bind_reference(self, frame, name, node):
+        sites = self.reference_sites(frame, node)
+        _created(frame, name, node)
+        if len(sites) == 1 and None not in sites:
+            frame.heap.sites[name] = next(iter(sites))
+        if node is None or node.type != "object_creation_expression":
+            return
+        site = frame.heap.sites[name]
+        declared = frame.heap.types.get(site)
+        if not declared:
+            return
+        args = invocation_arguments(node)
+        if not args:
+            if jdk.kind_of(self.library_type(frame.owner, declared)) == jdk.COLLECTION:
+                frame.heap.lengths[site] = 0
+            return
+        refs = [self.reference_sites(frame, arg) for arg in args]
+        if not any(refs):
+            return
+        target = self.resolve(frame.owner, declared)
+        body = target.node.child_by_field_name("body") if target and target.node else None
+        constructors = [c for c in body.named_children if c.type == "constructor_declaration" and
+                        len([p for p in c.child_by_field_name("parameters").named_children
+                             if p.type == "formal_parameter"]) == len(args)] if body else []
+        fields = self.assigned_fields(constructors[0], target.source) if len(constructors) == 1 else None
+        if fields is not None:
+            for field, targets in zip(fields, refs):
+                if field:
+                    frame.heap.link(site, "field", field, targets)
+
+    def update_positions(self, frame, node, value):
         if node is not None and node.type == "identifier":
             local = _text_of(node, frame)
             for alias in frame.heap.aliases(local):
                 if alias in frame.variables:
                     frame.variables[alias] = value
+            return
+        sites = self.reference_sites(frame, node)
+        for alias, site in frame.heap.sites.items():
+            if site in sites and alias in frame.variables:
+                current = frame.variables[alias]
+                frame.variables[alias] = value if len(sites) == 1 else self.merge(current, _reindex(current))
 
     def escape_positions(self, frame, node, value):
         """An untracked reference can change the order observed by every local alias."""
@@ -2095,6 +2191,13 @@ class _Review:
                 return self.run_held(name, frame, depth)
             value = frame.variables.get(name)
             return value if value is not None else _member(frame.receiver, name)
+        if kind in {"field_access", "method_invocation"} and frame.heap.links:
+            # A read through a proven reference sees subsequent writes, not the stored snapshot.
+            sites = self.reference_sites(frame, node)
+            if len(sites) == 1 and None not in sites:
+                for alias, site in frame.heap.sites.items():
+                    if site in sites and alias in frame.variables:
+                        return frame.variables[alias]
         if kind == "field_access":
             return _member(self.expression(node.child_by_field_name("object"), frame, depth),
                            _text(node.child_by_field_name("field"), source))
@@ -2130,7 +2233,12 @@ class _Review:
             if left is not None and not local and operator == "=" and right is not None:
                 # Storing a reference exposes a local to writes through another path.
                 # A freshly allocated row has no previous owner and keeps its inner indices.
-                if left.type != "array_access" or right.type != "array_creation_expression":
+                base = left.child_by_field_name("object") if left.type == "field_access" else None
+                holder = frame.heap.sites.get(_text(base, source)) if base and base.type == "identifier" else None
+                if holder is not None:
+                    frame.heap.link(holder, "field", _text(left.child_by_field_name("field"), source),
+                                    self.reference_sites(frame, right))
+                elif left.type != "array_access" or right.type != "array_creation_expression":
                     value = self.escape_positions(frame, right, value)
             if left is not None and left.type == "identifier":
                 frame.nulls = frame.nulls - {name}            # reassigned: no longer the null it was given
@@ -2145,7 +2253,7 @@ class _Review:
                     value, self.expression(left, frame, depth) if operator != "=" else ()), frame)
                 return value
             if left and left.type == "identifier" and name in frame.variables and operator == "=":
-                _created(frame, name, node.child_by_field_name("right"))
+                self.bind_reference(frame, name, right)
                 frame.variables[name] = tuple(trace.step(frame.owner, frame.method, node) for trace in value)
                 return frame.variables[name]
             if left is not None and left.type == "field_access" and operator == "=":
@@ -2257,7 +2365,7 @@ class _Review:
             return frozenset(replace(trace, via=()) for trace in value)
         functions = {name: frozenset((held.function, frozenset((item, shape(value)) for item, value in held.captured))
                                      for held in helds) for name, helds in frame.callables.items()}
-        return {name: shape(value) for name, value in frame.variables.items()}, shape(frame.receiver), functions
+        return {name: shape(value) for name, value in frame.variables.items()}, shape(frame.receiver), functions, frame.heap.links.copy()
 
     def join(self, frame: _Frame, forks: list[_Frame]) -> None:
         """What forks that may each have run assigned, added to the frame (which also stands for none of them)."""
@@ -2452,7 +2560,7 @@ class _Review:
                                      if initial.type == "identifier" else ())
                         else:
                             value = self.expression(initial, frame, depth)
-                        _created(frame, _text(child.child_by_field_name("name"), source), child.child_by_field_name("value"))
+                        self.bind_reference(frame, _text(child.child_by_field_name("name"), source), initial)
                         frame.variables[_text(child.child_by_field_name("name"), source)] = tuple(
                             trace.step(frame.owner, frame.method, child) for trace in value)
             elif kind == "return_statement":
