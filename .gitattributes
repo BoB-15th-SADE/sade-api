@@ -20,3 +20,6 @@ tests/code_worker/ir_baseline/** text eol=lf
 
 # Judgement samples are copied byte for byte from upstream (line numbers are the answer): never convert line endings.
 tests/code_worker/fixtures/ir_judgement/** -text
+
+# Benchmark adapter bytes are pinned by the scoring CLI.
+docs/taint-benchmark/*.py text eol=lf

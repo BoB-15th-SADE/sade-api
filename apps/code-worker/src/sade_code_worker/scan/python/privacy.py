@@ -32,6 +32,7 @@ Nothing of a value is written: flows name fields, types, files and lines.
 import re
 from dataclasses import dataclass, field, replace
 
+from sade_code_worker.scan.return_summary import return_indices
 from sade_code_worker.scan.ir.sanitize import safe_env, safe_text
 from sade_code_worker.scan.python import access
 from sade_code_worker.scan.python.source import arguments, local_scope, parameters, string_value, walk
@@ -96,6 +97,13 @@ class Model:
     line: int
 
 
+@dataclass(eq=False)
+class Callback:
+    module: object
+    function: object
+    owner: "Frame | None" = None    # late binding, even after the defining frame has returned
+
+
 @dataclass
 class Value:
     sources: frozenset = frozenset()
@@ -105,15 +113,17 @@ class Value:
     #                                     "next" (a middleware's call_next)
     cls: tuple | None = None            # (module, class node) of a project object
 
+    callbacks: tuple[Callback, ...] = ()
+
     def merge(self, other: "Value") -> "Value":
         keys = dict(self.keys)
         for key, value in other.keys.items():
             keys[key] = keys[key].merge(value) if key in keys else value
         return Value(self.sources | other.sources, keys, self.model or other.model, self.request or other.request,
-                     self.cls or other.cls)
+                     self.cls or other.cls, tuple(dict.fromkeys(self.callbacks + other.callbacks)))
 
     def empty(self) -> bool:
-        return not self.sources and self.model is None and self.request is None and \
+        return not self.callbacks and not self.sources and self.model is None and self.request is None and \
             all(value.empty() for value in self.keys.values())
 
 
@@ -556,14 +566,16 @@ class Frame:
         self.returns = NONE
         self.scope = local_scope(module, function)
         self.name = module.text(function.child_by_field_name("name")) or "(lambda)"
-        # functions defined in this one and names given a lambda: not run (a call or a schedule of one is said)
+        # Also recognize local functions when the scheduler or call target is unresolved.
         self.local_functions = {module.text(node.child_by_field_name("name")) for node in walk(function)
                                 if node.type == "function_definition" and node is not function} | \
             {name for name, value in self.scope.items() if value is not None and value.type == "lambda"}
 
     def run(self) -> None:
         body = self.function.child_by_field_name("body")
-        if body is not None:
+        if self.function.type == "lambda":
+            self.returns = self.eval(body)
+        elif body is not None:
             self.block(body)
 
     # statements
@@ -582,19 +594,24 @@ class Frame:
                 self.sink({"kind": "response"}, node, self.trace.sent(value, model, keep) if model is not None
                           else self.trace.expand(value))
         elif kind == "if_statement":
-            self.eval(node.child_by_field_name("condition"))
-            before, outs, otherwise = self.env, [], False
-            for part in [node.child_by_field_name("consequence"), *node.children_by_field_name("alternative")]:
+            outs = []
+            for part in [node, *node.children_by_field_name("alternative")]:
+                condition = part.child_by_field_name("condition")
+                self.eval(condition)
+                if condition is not None and condition.type == "false":
+                    continue
+                before = self.env
                 self.env = dict(before)
-                if part.type == "elif_clause":
-                    self.eval(part.child_by_field_name("condition"))
-                    part = part.child_by_field_name("consequence")
-                elif part.type == "else_clause":
-                    otherwise, part = True, part.child_by_field_name("body")
-                if part is not None:
-                    self.block(part)
+                body = part.child_by_field_name("body" if condition is None else "consequence")
+                if body is not None:
+                    self.block(body)
                 outs.append(self.env)
-            self.env = join(outs + ([] if otherwise else [before]))
+                if condition is None or condition.type == "true":
+                    break
+                self.env = before
+            else:
+                outs.append(self.env)
+            self.env = join(outs)
         elif kind in ("for_statement", "while_statement"):
             items = self.eval(node.child_by_field_name("right") if kind == "for_statement"
                               else node.child_by_field_name("condition"))
@@ -633,11 +650,12 @@ class Frame:
                     else:
                         self.eval(value)
             self.block(node.child_by_field_name("body"))
-        elif kind in ("function_definition", "class_definition", "decorated_definition", "import_statement",
+        elif kind == "function_definition":
+            name = self.module.text(node.child_by_field_name("name"))
+            self.env[name] = Value(callbacks=(Callback(self.module, node, self),))
+        elif kind in ("class_definition", "decorated_definition", "import_statement",
                       "import_from_statement", "pass_statement", "comment", "global_statement",
                       "nonlocal_statement"):
-            # shortcut: nested functions and lambdas are not run (a call to one is call_target_unresolved),
-            # upgrade when closures over request values show up
             return
         else:
             self.generic(node)
@@ -673,14 +691,23 @@ class Frame:
                     target = target.child_by_field_name("value")
             if target.type == "identifier":
                 name = self.module.text(target)
-                self.env[name] = self.put(self.env.get(name, NONE), path, value)
+                old = self.env.get(name, NONE)
+                self.update_object(name, old, self.put(old, path, value))
+
+    def update_object(self, name, old, updated):
+        # Values are persistent. A write creates a new snapshot for this branch
+        # and every local pointing to this exact project instance, never NONE.
+        for alias, held in self.env.items():
+            if old.cls is not None and held is old:
+                self.env[alias] = updated
+        self.env[name] = updated
 
     def put(self, base: Value, path: list, value: Value) -> Value:
         if not path:
             return value
         if path[0] is None:                     # a[i] = v: the container holds it somewhere
             return base.merge(Value(frozenset(self.trace.expand(value))))
-        result = Value(base.sources, dict(base.keys), base.model, base.request, base.cls)
+        result = Value(base.sources, dict(base.keys), base.model, base.request, base.cls, base.callbacks)
         result.keys[path[0]] = self.put(base.keys.get(path[0], NONE), path[1:], value)
         return result
 
@@ -692,8 +719,15 @@ class Frame:
         kind = node.type
         text = self.module.text
         if kind == "identifier":
-            return self.env.get(text(node), NONE)
-        if kind in ("integer", "float", "true", "false", "none", "ellipsis", "lambda", "comment"):
+            if text(node) in self.env:
+                return self.env[text(node)]
+            target = self.values.resolve(self.module, node)
+            if target and target[0] == "function":
+                return Value(callbacks=(Callback(target[1], target[2]),))
+            return NONE
+        if kind == "lambda":
+            return Value(callbacks=(Callback(self.module, node, self),))
+        if kind in ("integer", "float", "true", "false", "none", "ellipsis", "comment"):
             return NONE
         if kind in ("string", "concatenated_string"):
             pieces = [child for item in ([node] if kind == "string" else node.named_children)
@@ -780,7 +814,7 @@ class Frame:
 
     def element(self, value: Value) -> Value:
         """One element of a list, a dict or a request list (a list[Model] parameter is read as the model)."""
-        return union(value.keys.values()).merge(Value(value.sources, {}, value.model, value.request, value.cls))
+        return union(value.keys.values()).merge(Value(value.sources, {}, value.model, value.request, value.cls, value.callbacks))
 
     def member(self, base: Value, name: str | None, node) -> Value:
         if name in base.keys:
@@ -833,6 +867,22 @@ class Frame:
                 positional.append(self.eval(child))
         return positional, keywords, stars, doubles
 
+    def dispatch(self, targets, node, positional, keywords, stars, doubles):
+        results = []
+        for target in targets:
+            module, function = target.module, target.function
+            params = self.bind(module, function, positional, keywords, stars, doubles, None)
+            if target.owner is not None:
+                names = {module.text(item) for item in walk(function) if item.type == "identifier"}
+                for name in names - params.keys():
+                    if name in target.owner.env:
+                        params[name] = target.owner.env[name]
+                if any(item.type == "nonlocal_statement" for item in walk(function)):
+                    self.trace.unresolved.add("analysis_limit")
+            via = [*self.via, {"file": self.module.path, "line": self.module.line(node), "handler": self.name}]
+            results.append(self.trace.function(module, function, params, via, False)[0])
+        return union(results)
+
     def call(self, node) -> Value:
         module, values = self.module, self.values
         callee = _callee(node)
@@ -847,11 +897,18 @@ class Frame:
         positional, keywords, stars, doubles = self.args(node)
         everything = union([*positional, *keywords.values(), *stars, *doubles])
         carried = self.trace.expand(everything)
+        if callee.type in ("lambda", "subscript", "call") or (
+                callee.type == "identifier" and module.text(callee) in self.env):
+            targets = self.eval(callee).callbacks
+            if targets:
+                return self.dispatch(targets, node, positional, keywords, stars, doubles)
         if self.local(callee):
             if self.reaches(callee, carried):
                 self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda is not run
             return NONE
-        if any(self.reaches(item, carried) for item in scheduled):
+        local_target = values.resolve(module, callee) if scheduled else None
+        if not (local_target and local_target[0] == "function") and any(
+                self.reaches(item, carried) for item in scheduled):
             self.trace.unresolved.add("call_target_unresolved")     # a nested function / lambda scheduled
         name = module.text(callee)
         # sinks: the call itself sends what it is given
@@ -877,6 +934,15 @@ class Frame:
                 else resolved[1]
             return self.outside(outside, node, everything, carried, doubles)
         if resolved and resolved[0] == "function":
+            if positional and not (keywords or stars or doubles):
+                target, function = resolved[1:3]
+                params = _parameter_names(target, function)
+                if (target.path, function.start_byte) not in self.trace.stack and not any(kind for _, kind in params):
+                    actuals = [module.text(arg) for arg in node.child_by_field_name("arguments").named_children
+                               if arg.type != "comment"]
+                    selected = return_indices(function, [name for name, _ in params], actuals, target.text)
+                    if selected is not None and len(actuals) == len(positional):
+                        return union(positional[i] for i in selected)
             return self.invoke(resolved[1], resolved[2], node, positional, keywords, stars, doubles)
         if resolved and resolved[0] == "class":
             return self.construct(resolved[1], resolved[2], node, positional, keywords, stars, doubles)
@@ -933,6 +999,9 @@ class Frame:
         if one_way(self.values, module, node, self.scope):
             return NONE
         receiver = self.eval(receiver_node)
+        targets = receiver.keys.get(verb, NONE).callbacks
+        if targets:
+            return self.dispatch(targets, node, positional, keywords, stars, doubles)
         if receiver.request == "request" and verb in ("json", "form", "body"):
             return Value(request="map:" + ("form" if verb == "form" else "body"))
         if verb == "get" and (receiver.request or receiver.keys or receiver.model):
@@ -944,11 +1013,12 @@ class Frame:
             returned, out = self.invoke(target[0], target[1], node, positional, keywords, stars, doubles,
                                         receiver=receiver, out=True)
             if receiver_node.type == "identifier" and out is not None:
-                self.env[module.text(receiver_node)] = out       # what the method set on the object
+                self.update_object(module.text(receiver_node), receiver, out)
             return returned
         if verb in MUTATORS and receiver_node.type in ("identifier", "attribute", "subscript"):
             given = union([*positional, *keywords.values(), *stars, *doubles])
-            self.store(receiver_node, receiver.merge(given if verb == "update" else Value(frozenset(carried))))
+            self.store(receiver_node, receiver.merge(given if verb == "update" else Value(
+                frozenset(carried), callbacks=given.callbacks)))
             return NONE
         if verb in KEEP_METHODS:
             if any(re.fullmatch(r"by_alias\s*=\s*True", module.text(item))

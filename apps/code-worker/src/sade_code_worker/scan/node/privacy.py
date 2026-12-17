@@ -34,6 +34,7 @@ from dataclasses import dataclass, field, replace
 from sqlglot import exp, parse
 from sqlglot.errors import ParseError, TokenError
 
+from sade_code_worker.scan.control_flow import literal_boolean, loop_entry
 from sade_code_worker.scan.node.engine.node_eval import ArrV, CallV, ClassV, Const, ExtV, FuncV, InstV, MemberV, ObjV
 from sade_code_worker.scan.node.engine.node_nest import NEST_NOT_TRACED, NEST_QUIET
 from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, param_patterns, pattern_names, \
@@ -85,6 +86,8 @@ QUIET_MIDDLEWARE = {"cors", "helmet", "compression", "cookie-parser", "body-pars
 REQUEST_LOGGERS = {"morgan", "pino-http", "express-winston", "express-pino-logger", "express-requests-logger",
                    "express-bunyan-logger"}
 REQUEST_HOOKS = r"onRequest|preParsing|preValidation|preHandler|preSerialization|onSend|onResponse|onError|onTimeout|onRequestAbort"
+# A container element at an unknown position still has array semantics.
+_ANY_INDEX = "*"
 ARRAY_CALLBACKS = {"map", "forEach", "filter", "find", "some", "every", "flatMap", "reduce", "then", "finally"}
 STRING_METHODS = {"trim", "toLowerCase", "toUpperCase", "slice", "substring", "substr", "replace", "replaceAll",
                   "split", "concat", "padStart", "padEnd", "normalize", "toString", "valueOf", "join", "at", "charAt",
@@ -174,6 +177,8 @@ class Trace:
     uncertain: bool = False      # passed through code that may drop it, not read (a replacer that is not evaluated)
     # Private serializer identity does not change non-document trace hashes or output ordering.
     document_tag: DocumentTag | None = field(default=None, hash=False)
+    # Equality distinguishes positions, but unindexed traces keep their old traversal order.
+    element: str | None = field(default=None, hash=False)
 
 
 @dataclass(frozen=True)
@@ -378,6 +383,9 @@ class _Review:
                     _at_split(node.child_by_field_name("object"), src) is not None:
                 return _domain_only(base)                  # email.split("@")[1]
             if base and index is not None and index.type == "number":
+                position = text(index, src)
+                if any(isinstance(item, Trace) and item.element is not None for item in base):
+                    return _array_element(base, position)
                 # email[0]: a character of a personal value, followed as a fragment; an element of an array of
                 # objects (users[0].email) or of a request array keeps the member shape
                 return frozenset(replace(item, fragment=True) if isinstance(item, Trace) and not item.path else item
@@ -427,8 +435,21 @@ class _Review:
             self.assign(left, result, frame)
             return result
         if t == "array":                               # [req.body]: each element as it is (its members by name)
-            return frozenset().union(*(self.value(child, frame) for child in node.named_children)) \
-                if node.named_children else frozenset()
+            result = set()
+            offset = 0
+            for child in node.children:
+                if child.type == "," and offset is not None:
+                    offset += 1
+                if not child.is_named or child.type == "comment":
+                    continue
+                values = self.value(child, frame)
+                if child.type == "spread_element":
+                    values = _array_positions(values, (lambda i: i + offset) if offset is not None else None)
+                    offset = None  # the length of a spread is unknown
+                else:
+                    values = _array_positions(_escape_array(child, values, frame))
+                result.update(values)
+            return frozenset(result)
         if t in ("template_string", "unary_expression", "template_substitution"):
             return frozenset().union(*(self.flatten(self.value(child, frame), child, frame.file.rel)
                                        for child in node.named_children)) if node.named_children else frozenset()
@@ -438,7 +459,8 @@ class _Review:
                 if pair.type == "pair":
                     key = pair.child_by_field_name("key")
                     name = string_value(key, src) or text(key, src)
-                    found = self.value(pair.child_by_field_name("value"), frame)
+                    value_node = pair.child_by_field_name("value")
+                    found = _escape_array(value_node, self.value(value_node, frame), frame)
                     if key.type != "computed_property_name":
                         out = set(_without(frozenset(out), name))   # { ...dto, password: hash }: the later key wins
                     for item in found:
@@ -446,7 +468,7 @@ class _Review:
                 elif pair.type == "shorthand_property_identifier":
                     name = text(pair, src)
                     out = set(_without(frozenset(out), name))
-                    for item in frame.vars.get(name, frozenset()):
+                    for item in _escape_array(pair, frame.vars.get(name, frozenset()), frame):
                         out.add(_prefixed(item, name))
                 elif pair.type == "spread_element":
                     out |= self.value(pair, frame)
@@ -456,8 +478,11 @@ class _Review:
                 out = set(_without(frozenset(out), name)) | {_prefixed(item, name) for item in found}
             return frozenset(out)
         if t == "assignment_expression":
-            result = self.value(node.child_by_field_name("right"), frame)
-            self.assign(node.child_by_field_name("left"), result, frame)
+            right, left = node.child_by_field_name("right"), node.child_by_field_name("left")
+            result = self.value(right, frame)
+            if left is not None and left.type in {"member_expression", "subscript_expression"}:
+                result = _escape_array(right, result, frame)
+            self.assign(left, result, frame)
             return result
         if t == "spread_element":
             values = frozenset().union(*(self.value(child, frame) for child in node.named_children))
@@ -503,6 +528,14 @@ class _Review:
                     frame.plain_documents.discard(name)
                 elif self.e.mongoose_plain_local(right, frame) or serializer or old_tag:
                     frame.plain_documents.add(name)
+            # Only track stable lexical bindings to fresh aggregate literals.
+            frame.allocations.pop(name, None)
+            if parent is not None and parent.type == "variable_declarator" and right is not None and \
+                    parent.parent is not None and parent.parent.children[0].type == "const":
+                if right.type in ("object", "array", "new_expression"):
+                    frame.allocations[name] = right.start_byte
+                elif right.type == "identifier" and text(right, src) in frame.allocations:
+                    frame.allocations[name] = frame.allocations[text(right, src)]
             frame.vars[name] = values
             frame.getters.pop(name, None)
             if REQUEST in values:
@@ -564,13 +597,31 @@ class _Review:
                 if document:
                     self.document_serializers.add((document[0].file.rel, document[0].node.id))
             old = frame.vars.get(key, frozenset())
-            if old and len(path) == 1 and self.overwrites(target, key, path[0], frame):
+            slot = None
+            first = target
+            while first.type == "member_expression":
+                first = first.child_by_field_name("object")
+            if first.type == "subscript_expression" and frame.kinds.get(key) == "array" and not document:
+                index = first.child_by_field_name("index")
+                if index is not None and index.type == "number" and text(first.child_by_field_name("object"), src) == key:
+                    if frame.allocations.get(key) in frame.escaped_arrays:
+                        slot = _ANY_INDEX  # unseen aliases can reorder even future writes
+                    else:
+                        slot = text(index, src)
+                        old = frozenset(t for t in old if not isinstance(t, Trace) or t.element != slot or
+                                        (path and t.path[:len(path)] != path))
+            if slot is None and old and len(path) == 1 and self.overwrites(target, key, path[0], frame):
                 old = _without(old, path[0])            # obj.password = hash: the earlier value is gone from obj
             placed = _placed(values, path)
+            if slot is not None:
+                placed = frozenset(replace(t, element=slot) if isinstance(t, Trace) else t for t in placed)
             if document:
                 placed = _documented(placed, document, path[:-len(document[2])] if document[2] else path)
             if values or old is not frame.vars.get(key):
-                frame.vars[key] = old | placed
+                if document:
+                    frame.vars[key] = old | placed
+                else:
+                    _write_aliases(frame, key, old | placed)
             if key in frame.watched and path:
                 frame.watched[key] |= placed
 
@@ -747,12 +798,47 @@ class _Review:
             # an instance's own Map / Set / array: kept in memory, not a sink; what it held before this request is
             # not this request's value
             return frozenset()
+        indexed = any(isinstance(item, Trace) and item.element is not None for item in receiver)
+        if kind == "array" or indexed:
+            local = text(receiver_node, src) if receiver_node.type == "identifier" else None
+            if method == "slice":
+                return _array_slice(receiver, args, src)
+            if method in {"toReversed", "toSorted", "flat", "values", "entries", "with", "concat"}:
+                return _array_positions(receiver | carried)
+            if method in {"shift", "pop", "reverse", "sort", "unshift", "splice", "fill", "copyWithin", "push"}:
+                updated = _array_positions(receiver)
+                if method == "shift":
+                    updated = _array_positions(receiver, lambda i: i - 1)
+                elif method == "unshift" and not any(a.type == "spread_element" for a in args):
+                    updated = _array_positions(receiver, lambda i: i + len(args))
+                elif method == "push":
+                    updated = receiver
+                if method in {"push", "unshift", "fill", "splice"}:
+                    inserted = values[2:] if method == "splice" else values
+                    # h.push(arr): arr can now be edited through h[i] as well.
+                    for arg, held in zip(args[2:] if method == "splice" else args, inserted):
+                        _escape_array(arg, held, frame)
+                    updated |= _array_positions(frozenset().union(*inserted))
+                if local is not None:
+                    _write_aliases(frame, local, updated)
+                if method == "shift":
+                    return _array_element(receiver, "0")
+                if method in {"splice", "pop"}:
+                    # The last index and splice range can depend on an unknown length.
+                    return _array_positions(receiver)
+                if method in {"push", "unshift"}:
+                    return frozenset()
+                if method != "sort" or not args:
+                    return updated
         if kind is not None:
             local = text(receiver_node, src)
-            if method in COLLECTION_ADD[kind] or kind == "array" and method == "splice":
-                added = frozenset().union(*(values[2:] if method == "splice" else values)) if values else frozenset()
-                frame.vars[local] = frame.vars.get(local, frozenset()) | added
-                return frame.vars[local] if method in ("set", "add", "splice") else frozenset()
+            if kind != "array" and method in COLLECTION_ADD[kind]:
+                # m.set('k', arr): arr is now reachable through m as well, so later edits through m.get('k') can move
+                # its elements. Forget its positions like any other escape.
+                for arg, held in zip(args, values):
+                    carried = (carried - held) | _escape_array(arg, held, frame)
+                frame.vars[local] = frame.vars.get(local, frozenset()) | carried
+                return frame.vars[local]
             if method in COLLECTION_READ[kind]:
                 return receiver
             if method in COLLECTION_TEST[kind]:
@@ -760,6 +846,10 @@ class _Review:
             if method == "forEach" and kind in ("map", "set") and args and args[0].type in (
                     "arrow_function", "function_expression", "function"):
                 return self.callback(args[0], receiver, frame)
+        if method in ARRAY_CALLBACKS and indexed:
+            # The callback sees an element, not its slot. A filter or flatMap
+            # creates a different sequence without changing the source order.
+            receiver = _array_element(receiver)
         if method in ARRAY_CALLBACKS and args and args[0].type in ("arrow_function", "function_expression", "function"):
             return self.callback(args[0], receiver, frame) | (receiver if method in ("filter", "find") else frozenset())
         if method in ARRAY_CALLBACKS and args and receiver:
@@ -874,6 +964,10 @@ class _Review:
                     self.record(self.flatten(carried | receiver, node, frame.file.rel), live, frame, node)
                 return frozenset()
         if callee not in PURE:
+            # Unmodelled code may reorder an argument or its receiver.
+            for arg, held in zip(args, values):
+                _escape_array(arg, held, frame)
+            _escape_array(receiver_node, receiver, frame)
             self.opaque_documents |= {item.document_tag.identity for item in carried | receiver
                                       if isinstance(item, Trace) and item.document_tag}
             for argument in [*args, *([receiver_node] if receiver_node is not None else [])]:
@@ -1363,6 +1457,12 @@ class _Review:
         # the same function called again with the same personal values (where they were read, not the call path) does
         # the same: its summary is replayed instead of reading it again
         arguments = node.child_by_field_name("arguments") if node.type in ("call_expression", "new_expression") else None
+        if direct and arguments is not None:
+            # A callee can reorder a mutable array. Forget the caller's old positions
+            # even when no new personal field is added to the argument.
+            args = [c for c in arguments.named_children if c.type != "comment"]
+            for arg, held in zip(args, values):
+                _escape_array(arg, held, frame)
         callbacks = arguments is not None and any(
             child.type in FUNCTION_LITERALS or child.type == "identifier" and (
                 text(child, frame.file.src) in frame.given or self.closure(child, frame) is not None)
@@ -1509,6 +1609,24 @@ class _Review:
                 returned = self.body(body, inner)
         finally:
             self.stack.discard(key)
+        # A returned closure owns this invocation's locals. Replaying a value-only
+        # summary here would lose them or mix up two calls of the same factory.
+        if body is not None:
+            literal = body
+            if body.type == "statement_block":
+                statements = [s for s in body.named_children if s.type != "comment"]
+                if statements and statements[-1].type == "return_statement" and all(
+                        s.type in ("lexical_declaration", "variable_declaration", "expression_statement")
+                        for s in statements[:-1]):
+                    literal = next((v for v in statements[-1].named_children if v.type != "comment"), body)
+            if literal.type in FUNCTION_LITERALS:
+                self.cut = True
+                binding = node.parent
+                if binding is not None and binding.type == "variable_declarator" and binding.parent is not None:
+                    kind = binding.parent.child_by_field_name("kind")
+                    name = binding.child_by_field_name("name")
+                    if kind is not None and kind.type == "const" and name is not None and name.type == "identifier":
+                        frame.given[text(name, frame.file.src)] = (literal, inner)
         out = _join([*inner.exits, *([] if inner.dead else [inner.vars])])
         if scope is not None:                          # what it wrote to its scope's variables (it may run again)
             own = _declared(target.node, target.file.src)
@@ -1670,6 +1788,12 @@ class _Review:
             self.value(node.child_by_field_name("condition"), frame)
             before = dict(frame.vars)
             consequence = node.child_by_field_name("consequence")
+            known = literal_boolean(text(node.child_by_field_name("condition"), frame.file.src))
+            if known is True:
+                return self.statement(consequence, frame) if consequence is not None else frozenset()
+            if known is False:
+                alternative = node.child_by_field_name("alternative")
+                return self.statements(alternative.named_children, frame) if alternative is not None else frozenset()
             returned = self.statement(consequence, frame) if consequence is not None else frozenset()
             ends = [] if frame.dead else [frame.vars]
             frame.vars, frame.dead = dict(before), False
@@ -1847,6 +1971,9 @@ class _Review:
             elements = self.value(node.child_by_field_name("right"), frame)
             if not any(child.type == "of" for child in node.children):
                 elements = frozenset()
+        first = loop_entry(node, lambda item: text(item, src), "initializer")
+        if first is False:
+            return frozenset()
         target = _Target(label, "loop")
         frame.targets.append(target)
         head, returned = dict(frame.vars), frozenset()
@@ -1861,7 +1988,8 @@ class _Review:
                         self.statement(condition, frame)
                     else:
                         self.value(condition, frame)
-                    target.breaks.append(dict(frame.vars))      # the condition is false: the loop ends here
+                    if not first:
+                        target.breaks.append(dict(frame.vars))      # the condition can be false
                 if t == "for_in_statement" and node.child_by_field_name("left") is not None:
                     self.assign(node.child_by_field_name("left"), elements, frame)
                 inner = node.child_by_field_name("body")
@@ -1877,6 +2005,11 @@ class _Review:
                     ends = [frame.vars]
                     if t == "do_statement":
                         tested.append(dict(frame.vars))
+                if first:
+                    if not ends:
+                        break
+                    first, head = False, _join(ends)
+                    continue
                 joined = _join([head, *ends])
                 if joined == head:
                     break
@@ -1975,6 +2108,8 @@ class _Frame:
     caller: object = None                       # the frame this one was entered from (closures read their scope's)
     getters: dict = field(default_factory=dict) # local -> {member: getter function} of an object literal it holds
     watched: dict = field(default_factory=dict) # parameter the function also assigns -> what was written to its members
+    allocations: dict[str, int] = field(default_factory=dict)
+    escaped_arrays: set[int] = field(default_factory=set)
     plain_documents: set = field(default_factory=set) # runtime plain results override an old static document binding
 
     def function_name(self) -> str:
@@ -2369,6 +2504,73 @@ def _member_written(function, name: str, src) -> bool:
                 _root_name(left, src) == name:
             return True
     return False
+
+
+def _array_element(values, position=None):
+    return frozenset(replace(t, element=None) if isinstance(t, Trace) else t for t in values
+                     if position is None or not isinstance(t, Trace) or t.element in (None, _ANY_INDEX, position))
+
+
+def _escape_array(node, values, frame):
+    """A nested reference can be mutated without a write to its original local."""
+    while node is not None and node.type in {"parenthesized_expression", "as_expression", "non_null_expression"}:
+        node = next(iter(node.named_children), None)
+    # { a: x ? arr : other }, arr || fallback: every array the expression may give escapes.
+    branches = ()
+    if node is not None and node.type == "ternary_expression":
+        branches = (node.child_by_field_name("consequence"), node.child_by_field_name("alternative"))
+    elif node is not None and node.type == "binary_expression" and text(
+            node.child_by_field_name("operator"), frame.file.src) in {"||", "&&", "??"}:
+        branches = (node.child_by_field_name("left"), node.child_by_field_name("right"))
+    if branches:
+        for branch in branches:
+            values = _escape_array(branch, values, frame)
+        return values
+    name = text(node, frame.file.src) if node is not None and node.type in {
+        "identifier", "shorthand_property_identifier"} else None
+    if name in frame.allocations:
+        frame.escaped_arrays.add(frame.allocations[name])
+    if not any(isinstance(t, Trace) and t.element is not None for t in values):
+        return values
+    widened = frozenset(replace(t, element=_ANY_INDEX) if isinstance(t, Trace) and t.element is not None
+                        else t for t in values)
+    if name in frame.vars:
+        current = frame.vars[name]
+        _write_aliases(frame, name, widened if current == values else _array_positions(current))
+    return widened
+
+
+def _array_positions(values, move=None):
+    """Move known indexes, drop removed entries, or widen to unknown after a permutation."""
+    result = set()
+    for item in values:
+        if not isinstance(item, Trace) or item.element is None:
+            result.add(item)
+            continue
+        old = item.element
+        new = move(int(old)) if move and old.isdecimal() and len(old) <= 10 else None
+        if new is None or new >= 0:
+            result.add(replace(item, element=None if new is None else str(new)))
+    return frozenset(result)
+
+
+def _array_slice(values, args, src):
+    bounds = [text(arg, src) for arg in args]
+    if any(not re.fullmatch(r"0|[1-9]\d{0,9}", b) for b in bounds):
+        return _array_positions(values)
+    start = int(bounds[0]) if bounds else 0
+    end = int(bounds[1]) if len(bounds) >= 2 else None
+    if end is not None and start >= end:
+        return frozenset()
+    return _array_positions(values, lambda i: i - start if end is None or i < end else -1)
+
+
+def _write_aliases(frame, local, values):
+    frame.vars[local] = values
+    if local in frame.allocations:
+        for alias, site in frame.allocations.items():
+            if site == frame.allocations[local] and alias in frame.vars:
+                frame.vars[alias] = values
 
 
 def _grown(values: frozenset, bound: frozenset) -> frozenset:

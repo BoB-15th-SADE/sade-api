@@ -3,6 +3,8 @@
 import re
 from dataclasses import replace
 
+from sade_code_worker.scan.return_summary import return_indices
+from sade_code_worker.scan.control_flow import literal_boolean, range_entry
 from sade_code_worker.scan.spring_boot.java_mapping import JavaMethod, _resolve_class
 from sade_code_worker.scan.spring_boot import jdk_models
 from sade_code_worker.scan.spring_boot.kotlin_native import (
@@ -11,7 +13,7 @@ from sade_code_worker.scan.spring_boot.kotlin_native import (
 )
 from sade_code_worker.scan.spring_boot.privacy_flows import (
     _BAG_READS, _BAG_SAFE, _BAG_SAFE_CONSUMERS, _BAG_VIEWS, _LOG_METHODS, _LOG_TYPES, _MAP_TYPES, _RESPONSE_TYPES,
-    _Frame, _Member, _Review, _Trace, _member, _type_name,
+    _Frame, _Member, _Review, _Trace, _member, _type_name, _element, _index, _position, _reindex,
 )
 
 # a value read through these is not the value: a size, a position, a boolean
@@ -222,25 +224,25 @@ class KotlinPrivacy:
     def state(frame):
         return dict(frame.variables), frame.receiver, frame.bags
 
-    def join(self, frame, forks, skip=frozenset(), receiver=True):
-        """What forks that may each have run assigned, added to the frame (which also stands for none of them)."""
+    def join(self, frame, forks, skip=frozenset(), receiver=True, exhaustive=False):
+        paths = forks if exhaustive else [frame, *forks]
         for name in frame.variables:
             if name not in skip:
-                frame.variables[name] = self.review.merge(frame.variables[name],
-                                                          *(fork.variables.get(name, ()) for fork in forks))
+                frame.variables[name] = self.review.merge(*(p.variables.get(name, ()) for p in paths))
+        frame.heap = frame.heap.join([p.heap for p in paths], self.review.merge)
         if receiver:
-            frame.receiver = self.review.merge(frame.receiver, *(fork.receiver for fork in forks))
-        frame.bags = frame.bags | frozenset(name for fork in forks for name in fork.bags
-                                            if name in frame.variables and name not in skip)
+            frame.receiver = self.review.merge(*(p.receiver for p in paths))
+        frame.bags = (frame.bags & skip) | frozenset(name for p in paths for name in p.bags
+                                                    if name in frame.variables and name not in skip)
 
-    def branches(self, frame, depth, nodes):
+    def branches(self, frame, depth, nodes, exhaustive=False):
         """Branches that may each run: their values, and what they assign, merged into the frame."""
         results, forks = [], []
         for item in nodes:
             fork = frame.branch()
             results.append(self.expression(item, fork, depth))
             forks.append(fork)
-        self.join(frame, forks)
+        self.join(frame, forks, exhaustive=exhaustive)
         return self.review.merge(*results)
 
     def loop(self, frame, run, skip=frozenset()):
@@ -476,6 +478,7 @@ class KotlinPrivacy:
         held = value
         while held is not None and held.type == "parenthesized_expression":
             held = next(iter(held.named_children), None)
+        self.bind_local(frame, name, held)
         key = self.local(frame, name)
         if held is not None and held.type in {"lambda_literal", "anonymous_function"}:
             self.callables[key] = (held, frozenset())
@@ -486,6 +489,15 @@ class KotlinPrivacy:
             self.callables.pop(key, None)
         if value is not None and value.type == "object_literal":
             self.local_objects[key] = value
+
+    def bind_local(self, frame, name, node):
+        if node and node.type == "call_expression" and node.named_children:
+            target = text(node.named_children[0], frame.owner.source)
+            if _resolve_class(self.flows.classes, frame.owner, target) or re.fullmatch(
+                    r"(?:Int|Byte|Short|Char|Long|Float|Double|Boolean)?Array|arrayOf|mutableListOf", target):
+                frame.heap.allocate(name, node.start_byte, target)
+                return
+        frame.heap.bind(name, text(node, frame.owner.source) if node and node.type == "identifier" else None)
 
     # ----- classes -----
     @staticmethod
@@ -768,7 +780,13 @@ class KotlinPrivacy:
                     fork.variables[name] = item
                 fork.bags = fork.bags - set(names)
                 self.expression(body, fork, depth)
-            self.loop(frame, run, frozenset(names))
+            first = range_entry(text(iterable, owner.source)) if iterable else None
+            if first:
+                fork = frame.branch()
+                run(fork)
+                self.join(frame, [fork], frozenset(names), exhaustive=True)
+            if first is not False:
+                self.loop(frame, run, frozenset(names))
             return ()
         if kind in {"while_statement", "do_while_statement"}:
             def repeat(fork):
@@ -793,7 +811,11 @@ class KotlinPrivacy:
         if kind == "if_expression":
             condition = node.child_by_field_name("condition")
             self.expression(condition, frame, depth)
-            return self.branches(frame, depth, [part for part in node.named_children if part != condition])
+            arms = [part for part in node.named_children if part != condition and "comment" not in part.type]
+            known = literal_boolean(text(condition, owner.source)) if condition else None
+            if known is not None:
+                arms = arms[:1] if known else arms[1:]
+            return self.branches(frame, depth, arms, exhaustive=bool(arms) and (known is not None or len(arms) == 2))
         if kind == "try_expression":
             attempt = frame.branch()
             results = [self.expression(child(node, "block"), attempt, depth)]
@@ -845,7 +867,9 @@ class KotlinPrivacy:
                 self.expression(key, frame, depth)
             literal = text(keys[0], owner.source).strip('"') if len(keys) == 1 and keys[0].type == "string_literal" \
                 and all(part.type == "string_content" for part in keys[0].named_children) else None
-            return self.review.entry_values(base, literal)   # list[0] an element, map["k"] the entry under "k"
+            if len(keys) == 1 and literal is None:
+                base = _element(base, _index(text(keys[0], owner.source)))
+            return self.review.entry_values(base, literal)
         if kind == "infix_expression":
             parts = node.named_children
             operator = text(parts[1], owner.source) if len(parts) == 3 else ""
@@ -896,9 +920,11 @@ class KotlinPrivacy:
                 return ()
             value = self.expression(parts[-1], frame, depth)
             frame.bags = frame.bags - {name}
+            self.bind_local(frame, name, None if compound else parts[-1])
             frame.variables[name] = self.review.merge(frame.variables.get(name, ()), value) if compound else value
             return frame.variables[name]
         value = self.expression(parts[-1], frame, depth)
+        value = self.review.escape_positions(frame, parts[-1], value)
         if target.type == "identifier":
             # a member of the implicit receiver: the object a scope function or an initializer builds, else this
             name = text(target, owner.source)
@@ -912,6 +938,14 @@ class KotlinPrivacy:
         base = target.named_children[0] if target.type in {"navigation_expression", "index_expression"} \
             and target.named_children else None
         local = text(base, owner.source) if base is not None and base.type == "identifier" else None
+        if local in frame.heap.sites and target.type == "index_expression" and not compound and len(target.named_children) == 2:
+            key = _index(text(target.named_children[1], owner.source))
+            if key is not None:
+                self.review.put_element(frame, local, key, value)
+                return value
+        if local in frame.heap.sites and target.type == "navigation_expression" and not compound:
+            self.review.write_field(frame, local, _Member(text(target.named_children[-1], owner.source)), value, node)
+            return value
         if local in frame.variables and value:
             # m.email = v / m["k"] = v on a local: the object now holds v at that member or key
             if target.type == "navigation_expression":
@@ -1053,8 +1087,14 @@ class KotlinPrivacy:
                     self.mutated(holder, added, frame, iterated=own is None and name not in _RUN_ONCE)
             if name in _LAMBDA_TEST:
                 return ()
-            return self.review.merge(received, added) if name in {"also", "apply"} else \
-                received if name in _LAMBDA_KEEP else result
+            if name in {"also", "apply"}:
+                return self.review.merge(received, added)
+            value = received if name in _LAMBDA_KEEP else result
+            # Predicates, sort keys and flattened callbacks can change positions
+            # in the result. They do not permute the original receiver.
+            if name in _RUN_ONCE or name in {"onEach", "onEachIndexed"}:
+                return value
+            return _reindex(value)
         if received and name in _MAP_READS and any(trace.path and trace.path[0].entry for trace in received):
             key = args[0] if args else None
             literal_key = text(key, owner.source).strip('"') if key is not None and key.type == "string_literal" \
@@ -1062,6 +1102,27 @@ class KotlinPrivacy:
             return self.review.merge(self.review.entry_values(received, literal_key), *values[1:])
         if name in {"await", "awaitAll", "toList", "asFlow", "asSequence"}:
             return received
+        if receiver is not None and receiver.type == "identifier" and literal is None:
+            local_name = text(receiver, owner.source)
+            factory = frame.heap.types.get(frame.heap.sites.get(local_name))
+            if factory in {"arrayOf", "mutableListOf"}:
+                if name in {"reverse", "sort", "sortDescending", "shuffle"} and not args:
+                    self.review.update_positions(frame, receiver, _reindex(received))
+                    return ()
+                if name in {"reversed", "sorted", "sortedDescending", "shuffled", "distinct"} and not args:
+                    return _reindex(received)
+                if name in {"drop", "take"} and len(args) == 1:
+                    count = _position(args[0], owner.source)
+                    if count is None:
+                        return _reindex(received)
+                    if name == "drop":
+                        return _reindex(received, lambda i: i - count)
+                    return _reindex(received, lambda i: i if i < count else -1) if count else ()
+                if factory == "mutableListOf" and name in {"add", "removeAt", "set"} and (
+                        len(args) == (1 if name == "removeAt" else 2) and not any(argument_names or ())):
+                    index = _position(args[0], owner.source)
+                    if index is not None:
+                        return self.review.edit_sequence(frame, receiver, received, name, index, values)
         constructed = _resolve_class(self.flows.classes, owner, declared) if declared else None
         if name == "copy" and constructed and constructed.record_fields:
             made = JavaMethod("<init>", constructed.name, constructed.node, [],
@@ -1099,6 +1160,11 @@ class KotlinPrivacy:
         if text(receiver, owner.source) == "ResponseEntity" and name in {
                 "ok", "created", "accepted", "status"} and flowing:
             return flowing
+        # Unknown methods and project extensions can write through the receiver
+        # or an argument. Only explicit sequence models above preserve slots.
+        self.review.escape_positions(frame, receiver, received)
+        for arg, value in zip(args, values):
+            self.review.escape_positions(frame, arg, value)
         target = constructed
         targets = [target] if target else []
         if target and target.kind == "interface_declaration" and self.flows.kotlin_beans:
@@ -1164,7 +1230,18 @@ class KotlinPrivacy:
                     taken_back = False
                 elif len(bags) < len(handed):
                     self.review.unresolved.add("request_map_unresolved")
-                returned.append(self.method(_Frame(target, callee, variables, received, bags), depth + 1))
+                selected = None
+                names = [p[0] for p in callee.params]
+                if not received and not bags and argument_nodes and all(p in argument_nodes for p in names) and (
+                        len(target.methods.get(callee.name, [])) == 1 and
+                        (target.file, callee.node.start_byte) not in self.active):
+                    selected = return_indices(callee.node, names,
+                                              [text(argument_nodes[p], owner.source) for p in names],
+                                              lambda part: text(part, target.source))
+                if selected is None:
+                    returned.append(self.method(_Frame(target, callee, variables, received, bags), depth + 1))
+                else:
+                    returned.append(self.review.merge(*(variables[names[i]] for i in selected)))
             if matches:
                 if len(matches) != 1:
                     self.review.unresolved.add("call_target_unresolved")

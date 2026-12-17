@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 
 from tree_sitter import Node
 
+from sade_code_worker.scan.return_summary import return_indices
+from sade_code_worker.scan.control_flow import literal_boolean, loop_entry
 from sade_code_worker.scan.php.handlers import FORM_REQUEST, REQUESTS, Calls, rules_schema
 from sade_code_worker.scan.php.source import (CALLS, FUNCTIONS, Index, PhpClass, PhpFile, arguments, chain,
                                               param_name, param_type, parameters, string_value, walk)
@@ -412,7 +414,10 @@ class Frame:
         before = self.env
         outs: list[dict] = []
         self.env = dict(before)
-        if self.exec(node.child_by_field_name("body")):
+        known = literal_boolean(self.file.text(node.child_by_field_name("condition")).lower())
+        if known is True:
+            return self.exec(node.child_by_field_name("body"))
+        if known is None and self.exec(node.child_by_field_name("body")):
             outs.append(self.env)
         otherwise = False
         for alternative in node.children_by_field_name("alternative"):
@@ -437,6 +442,10 @@ class Frame:
             else None
         before = self.env
         head = dict(before)
+        first = loop_entry(node, self.file.text, "initialize")
+        if first is False:
+            return True
+        breaks = []
         body = node.child_by_field_name("body")
         jumps: dict[str, list] = {"break": [], "continue": []}
         for _ in range(LOOP_PASSES):
@@ -450,7 +459,11 @@ class Frame:
             self.jumps.append(jumps)
             through = self.exec(body)
             self.jumps.pop()
+            breaks.extend(jumps["break"])
             ends = ([self.env] if through else []) + jumps["continue"]
+            if first and not ends:
+                self.env = join(breaks) if breaks else before
+                return bool(breaks)
             following = dict(head)
             if ends:
                 self.env = join(ends)
@@ -458,14 +471,15 @@ class Frame:
                     self.eval(child)
                 if kind == "do_statement":
                     self.eval(node.child_by_field_name("condition"))
-                following = join([head, self.env])
+                following = self.env if first else join([head, self.env])
+                first = False
             done = signature(following) == signature(head)
             head = following
             if done:
                 break
         else:
             self.trace.unresolved.add("analysis_limit")
-        self.env = join([head] + jumps["break"])
+        self.env = join([head] + breaks)
         return True
 
     def bind_foreach(self, node: Node, collection: Value) -> None:
@@ -619,7 +633,13 @@ class Frame:
             if not path:
                 self.env[name] = value
                 return
-            holder = current = self.env.get(name, NONE).copy()
+            previous = self.env.get(name, NONE)
+            holder = current = previous.copy()
+            # PHP object handles alias, ordinary arrays retain copy-on-write.
+            if previous.cls and previous.cls in self.trace.privacy.index.classes:
+                for alias, held in self.env.items():
+                    if held is previous:
+                        self.env[alias] = holder
             self.env[name] = holder
         for position, key in enumerate(path):
             if key is None:                               # $a[] = $x / $a[$i] = $x: the array holds it
@@ -1099,6 +1119,32 @@ class Frame:
             env["$" + param_name(file, param)] = value
         return env
 
+    def call_local(self, target, node):
+        params = parameters(target)
+        names = ["$" + param_name(self.file, p) for p in params]
+        env = {}
+        args = list(arguments(self.file, node))
+        for i, (label, arg) in enumerate(args):
+            value = self.eval(arg)
+            dest = "$" + label if label else names[i] if i < len(names) else None
+            if dest not in names or arg.type == "variadic_unpacking":
+                self.trace.unresolved.add("call_target_unresolved")
+            else:
+                env[dest] = value
+        special = any(p.type == "variadic_parameter" or p.child_by_field_name("reference_modifier") for p in params)
+        if not special and len(env) == len(names) and not any(label for label, _ in args) and (
+                self.file.path, target.start_byte) not in self.trace.stack:
+            selected = return_indices(target, names, [self.file.text(arg) for _, arg in args], self.file.text)
+            if selected is not None:
+                return self._union_values([env[names[i]] for i in selected])
+        if special or (self.file.path, target.start_byte) in self.trace.stack:
+            self.trace.unresolved.add("call_target_unresolved")
+        if any(value.cls for value in env.values()) and any(
+                n.type == "assignment_expression" and n.child_by_field_name("left") is not None
+                and n.child_by_field_name("left").type == "member_access_expression" for n in walk(target)):
+            self.trace.unresolved.add("object_mutation_unresolved")
+        return self.trace.function(None, self.file, target, env, [*self.via, self.file.site(node)], False)
+
     def function_call(self, node: Node) -> Value:
         file = self.file
         function = node.child_by_field_name("function")
@@ -1113,6 +1159,10 @@ class Frame:
             if self.carried(values, node):
                 self.trace.unresolved.add("call_target_unresolved")
             return NONE
+        if function is not None and function.type == "name":
+            target = self.trace.privacy.local_function(file, lname)
+            if target is not None:
+                return self.call_local(target, node)
         if lname == "request":
             first = string_value(file, args[0]) if args else None
             if not args:
@@ -1285,12 +1335,26 @@ class Frame:
 
 
 class PhpPrivacy:
+    def local_function(self, file, name):
+        """Unqualified PHP functions declared at file scope in a single namespace."""
+        if file.path not in self.local_functions:
+            table = {}
+            roots = file.root.named_children
+            if sum(n.type == "namespace_definition" for n in roots) <= 1:
+                for item in roots:
+                    if item.type == "function_definition":
+                        key = file.text(item.child_by_field_name("name")).lower()
+                        table[key] = item if key not in table else None
+            self.local_functions[file.path] = table
+        return self.local_functions[file.path].get(name)
+
     MODELS = {"Illuminate\\Database\\Eloquent\\Model", "Illuminate\\Foundation\\Auth\\User"}
 
     def __init__(self, index: Index, calls: Calls, edges: list[dict], nodes: dict[str, dict],
                  saved_rules: dict | None = None):
         from sade_common.sensitive import effective, name_key
         self.index, self.calls = index, calls
+        self.local_functions = {}
         self.name_key = name_key
         self.ruleset = effective(saved_rules)
         self.origin = "sade_common.sensitive" + (" + saved rules" if saved_rules else "")

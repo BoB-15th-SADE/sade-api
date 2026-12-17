@@ -340,6 +340,6 @@ def test_java_writes_into_a_container_are_not_lost():
         }
         """)
     assert ("email", "log") in _kinds(got["/replace"]) and got["/replace"]["status"] == "complete"
-    for path in ("/param", "/alias"):          # written through a parameter or an alias: not followed, said
-        assert got[path]["status"] == "partial" and "object_mutation_unresolved" in got[path]["unresolved"]
+    assert got["/param"]["status"] == "partial" and "object_mutation_unresolved" in got["/param"]["unresolved"]
+    assert _state(got["/alias"]) == ("complete", [("email", "log")], [])
     assert _state(got["/own"])[0] == "complete"

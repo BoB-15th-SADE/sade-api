@@ -22,6 +22,10 @@ from typing import Any, Literal
 
 from tree_sitter import Node
 
+from sade_code_worker.scan.return_summary import return_indices
+from sade_code_worker.scan.control_flow import loop_entry
+from sade_code_worker.scan.spring_boot.local_heap import LocalHeap
+
 from sade_code_worker.scan.spring_boot import jdk_models as jdk
 from sade_code_worker.scan.spring_boot.call_resolution import invocation_arguments
 from sade_code_worker.scan.spring_boot.expression_types import ExpressionTypes, getter_field, lambda_parameters
@@ -35,6 +39,8 @@ _MAX_STEPS = 1800
 _LOOP_PASSES = 6           # a loop body (or a lambda that may run again) is run until what it assigns stops growing,
                            # this often at most: past that the result is partial (analysis_limit)
 _MAX_CHAIN = 14
+_INDEXED_LISTS = {"java.util.List", "java.util.ArrayList", "java.util.LinkedList",
+                  "java.util.concurrent.CopyOnWriteArrayList"}
 _MAX_FLOWS = 32            # per API
 _MAX_SCAN_FLOWS = 2000
 
@@ -244,6 +250,7 @@ class _Trace:
     path: tuple[_Member, ...] = ()           # the value is this member path inside the traced object
     via: tuple[tuple[str, int, str], ...] = ()
     fragment: bool = False                   # only a part of the value is left (substring, charAt, replace ...)
+    indices: tuple[str | None, ...] = ()  # outermost first, None may match any index
     rejectable: bool = False                 # a request field with a constraint a non-empty value can fail (@Email ..)
 
     def step(self, owner: JavaClass, method: JavaMethod, node: Node) -> "_Trace":
@@ -288,14 +295,22 @@ class _Frame:
     # locals that may hold a lambda or method reference: each one a path may leave there (a join keeps them all)
     callables: dict[str, tuple[_Held, ...]] = field(default_factory=dict)
 
+    heap: LocalHeap = field(default_factory=LocalHeap)
+
     def branch(self) -> "_Frame":
-        return replace(self, variables=self.variables.copy(), types=self.types.copy(), callables=self.callables.copy())
+        return replace(self, heap=self.heap.fork(), created=self.created.copy(), cleared=self.cleared.copy(),
+                       variables=self.variables.copy(), types=self.types.copy(), callables=self.callables.copy())
 
 
 def _created(frame: _Frame, name: str, value: Node | None) -> None:
     if value is not None and value.type in {"object_creation_expression", "array_creation_expression", "array_initializer"}:
         frame.created.add(name)
+        declared = _text(value.child_by_field_name("type"), frame.owner.source)
+        concrete = value.type == "object_creation_expression" and not any(
+            c.type == "class_body" for c in value.named_children)
+        frame.heap.allocate(name, value.start_byte, declared if concrete else "")
     else:
+        frame.heap.bind(name, _text_of(value, frame) if value and value.type == "identifier" else None)
         frame.created.discard(name)
     held = _held(frame, value)
     if held:
@@ -330,6 +345,50 @@ def _text_of(node: Node, frame: _Frame) -> str:
 
 def _fragments(value: _Value) -> _Value:
     return tuple(replace(trace, fragment=True) for trace in value)
+
+
+def _indexed(value: _Value, key: str | None) -> _Value:
+    return tuple(replace(t, indices=(key, *t.indices[:7])) for t in value)
+
+
+def _element(value: _Value, key: str | None) -> _Value:
+    return tuple(replace(t, indices=t.indices[1:]) for t in value
+                 if key is None or not t.indices or t.indices[0] in (None, key))
+
+
+def _reindex(value: _Value, move: Callable[[int], int] | None = None) -> _Value:
+    """Transform only the outer index. A negative target drops a removed element.
+    Unknown positions may match any read, including after an unknown permutation.
+    """
+    result = []
+    for trace in value:
+        if not trace.indices or trace.indices[0] is None:
+            result.append(trace)
+            continue
+        old = trace.indices[0]
+        index = move(int(old)) if move and old.isdecimal() and len(old) <= 10 else None
+        if index is None or index >= 0:
+            key = None if index is None else str(index)
+            result.append(replace(trace, indices=(key, *trace.indices[1:])))
+    return tuple(result)
+
+
+def _position(node, source):
+    key = _index(_text(node, source))
+    return int(key) if key is not None and len(key) <= 10 else None
+
+
+def _range_value(value, bounds, source):
+    start, end = (_position(arg, source) for arg in bounds)
+    if start is None or end is None:
+        return _reindex(value)
+    if start >= end:
+        return ()
+    return _reindex(value, lambda i: i - start if i < end else -1)
+
+
+def _index(raw: str) -> str | None:
+    return raw if re.fullmatch(r"0|[1-9][0-9]*", raw) else None
 
 
 def _member(value: _Value, name: str) -> _Value:
@@ -865,6 +924,7 @@ class _Review:
     def invalidate_objects(self, frame: _Frame) -> None:
         # Object mutations are outside the value model. Do not carry stale claims across them.
         frame.objects_invalidated = True
+        frame.heap = LocalHeap()
         frame.receiver = ()
         for name, value in frame.variables.items():
             frame.variables[name] = tuple(trace for trace in value if not trace.path)
@@ -1116,6 +1176,227 @@ class _Review:
     def lambda_parameters(function: Node, source: bytes) -> list[str]:
         return lambda_parameters(function, source)
 
+    def reference_sites(self, frame, node, depth=0):
+        """Resolve local references without evaluating a call or its arguments a second time."""
+        if node is None or depth >= _MAX_CHAIN:
+            return frozenset()
+        if node.type == "identifier":
+            site = frame.heap.sites.get(_text_of(node, frame))
+            return frozenset({site}) if site is not None else frozenset()
+        if node.type in {"cast_expression", "parenthesized_expression"}:
+            return self.reference_sites(frame, node.child_by_field_name("value") or _first_expression(node), depth + 1)
+        if node.type == "ternary_expression":
+            # c ? l : other: either object may be the one stored or edited; None keeps the choice unproven.
+            sites = {None}
+            for part in (node.child_by_field_name("consequence"), node.child_by_field_name("alternative")):
+                sites |= self.reference_sites(frame, part, depth + 1)
+            return frozenset(sites) if sites - {None} else frozenset()
+        if not frame.heap.links or node.type not in {"field_access", "method_invocation"}:
+            return frozenset()
+        bases = self.reference_sites(frame, node.child_by_field_name("object"), depth + 1)
+        result = set()
+        for site in bases:
+            if site is None:
+                result.add(None)
+                continue
+            if node.type == "field_access":
+                kind, key = "field", _text_of(node.child_by_field_name("field"), frame)
+            else:
+                name = _text_of(node.child_by_field_name("name"), frame)
+                args = invocation_arguments(node)
+                declared = frame.heap.types.get(site)
+                library = jdk.kind_of(self.library_type(frame.owner, declared)) if declared else None
+                if name == "get" and len(args) == 1 and library == jdk.MAP:
+                    kind = "key"
+                    key = self.map_key(args[0], frame)
+                elif name == "get" and len(args) == 1 and library == jdk.COLLECTION:
+                    kind, key = "index", _position(args[0], frame.owner.source)
+                elif not args and declared:
+                    target = self.resolve(frame.owner, declared)
+                    key = self.returned_field(target, name) if target else None
+                    if not key:
+                        continue
+                    kind = "field"
+                else:
+                    continue
+            targets = frame.heap.targets(site, kind, key)
+            if len(bases) > 1 and not targets:
+                result.add(None)
+            result.update(targets)
+        return frozenset(result) if result - {None} else frozenset()
+
+    @staticmethod
+    def returned_field(target, name):
+        """Only a single direct field return proves that a method exposes the same object."""
+        methods = [m for m in target.methods.get(name, ()) if not m.params]
+        if not methods:
+            return getter_field(target, name)
+        if len(methods) != 1:
+            return None
+        body = methods[0].node.child_by_field_name("body")
+        statements = [c for c in body.named_children if not c.is_extra] if body else []
+        if len(statements) != 1 or statements[0].type != "return_statement":
+            return None
+        value = _first_expression(statements[0])
+        if value is not None and value.type == "field_access" and value.child_by_field_name("object").type == "this":
+            value = value.child_by_field_name("field")
+        field = _text(value, target.source) if value and value.type == "identifier" else None
+        return field if field in target.fields else None
+
+    def bind_reference(self, frame, name, node):
+        sites = self.reference_sites(frame, node)
+        _created(frame, name, node)
+        if len(sites) == 1 and None not in sites:
+            frame.heap.sites[name] = next(iter(sites))
+        if node is None or node.type != "object_creation_expression":
+            return
+        site = frame.heap.sites[name]
+        declared = frame.heap.types.get(site)
+        if not declared:
+            return
+        args = invocation_arguments(node)
+        if not args:
+            if self.library_type(frame.owner, declared) in _INDEXED_LISTS:
+                frame.heap.lengths[site] = 0
+            return
+        refs = [self.reference_sites(frame, arg) for arg in args]
+        if not any(refs):
+            return
+        target = self.resolve(frame.owner, declared)
+        body = target.node.child_by_field_name("body") if target and target.node else None
+        constructors = [c for c in body.named_children if c.type == "constructor_declaration" and
+                        len([p for p in c.child_by_field_name("parameters").named_children
+                             if p.type == "formal_parameter"]) == len(args)] if body else []
+        fields = self.assigned_fields(constructors[0], target.source) if len(constructors) == 1 else None
+        if fields is not None:
+            for field, targets in zip(fields, refs):
+                if field:
+                    frame.heap.link(site, "field", field, targets)
+
+    def track_container_call(self, frame, receiver, name, args):
+        """Maintain reference slots even if the arguments currently carry no traces."""
+        if name not in {"put", "putFirst", "putLast", "putIfAbsent", "clear", "remove", "add", "set",
+                        "removeFirst", "removeLast", "poll", "pollFirst", "pollLast", "pop", "removeAll",
+                        "removeIf", "retainAll", "sort", "push", "addFirst", "offerFirst", "addAll"}:
+            return
+        sites = self.reference_sites(frame, receiver)
+        heap = frame.heap
+        for site in sites - {None}:
+            full = self.library_type(frame.owner, heap.types.get(site))
+            kind = jdk.kind_of(full)
+            if full not in _INDEXED_LISTS and kind != jdk.MAP:
+                continue
+            if name == "clear" and len(sites) == 1:
+                heap.links = {k: v for k, v in heap.links.items() if k[0] != site}
+                if kind == jdk.COLLECTION:
+                    heap.lengths[site] = 0
+            elif kind == jdk.MAP and args:
+                key = self.map_key(args[0], frame)
+                if name in {"put", "putFirst", "putLast", "putIfAbsent"} and len(args) == 2:
+                    targets = self.reference_sites(frame, args[1])
+                    if name == "putIfAbsent" or len(sites) > 1:
+                        targets |= heap.targets(site, "key", key) | {None}
+                    heap.link(site, "key", key, targets)
+                elif name == "remove" and len(args) == 1 and len(sites) == 1 and key is not None:
+                    heap.link(site, "key", key, frozenset())
+            elif kind == jdk.COLLECTION:
+                if name == "add" and len(args) == 1:
+                    index = heap.lengths.get(site)
+                    if len(sites) > 1:
+                        heap.lengths.pop(site, None)
+                        index = None
+                    elif index is not None:
+                        heap.lengths[site] += 1
+                    heap.link(site, "index", index, self.reference_sites(frame, args[0]))
+                elif name in {"add", "set"} and len(args) == 2:
+                    index = _position(args[0], frame.owner.source) if len(sites) == 1 else None
+                    if name == "add":
+                        heap.shift(site, index, 1)
+                    heap.link(site, "index", index, self.reference_sites(frame, args[1]))
+                elif name == "remove" and len(args) == 1 and len(sites) == 1:
+                    heap.shift(site, _position(args[0], frame.owner.source), -1)
+                else:
+                    heap.shift(site, None, 0)
+
+    @staticmethod
+    def map_key(node, frame):
+        return (_literal_strings(_text_of(node, frame)) or [None])[0] if node.type == "string_literal" else None
+
+    def update_positions(self, frame, node, value):
+        if node is not None and node.type == "identifier":
+            local = _text_of(node, frame)
+            for alias in frame.heap.aliases(local):
+                if alias in frame.variables:
+                    frame.variables[alias] = value
+            return
+        sites = self.reference_sites(frame, node)
+        for alias, site in frame.heap.sites.items():
+            if site in sites and alias in frame.variables:
+                current = frame.variables[alias]
+                frame.variables[alias] = value if len(sites) == 1 else self.merge(current, _reindex(current))
+
+    def escape_positions(self, frame, node, value):
+        """An untracked reference can change the order observed by every local alias."""
+        if frame.heap.links:
+            sites = frame.heap.reachable(self.reference_sites(frame, node))
+            for name, site in frame.heap.sites.items():
+                if site in sites and name in frame.variables:
+                    frame.variables[name] = _reindex(frame.variables[name])
+            for site in sites:
+                frame.heap.reorder(site)
+        if not any(t.indices for t in value):
+            return value
+        while node is not None and node.type in {"parenthesized_expression", "cast_expression"}:
+            node = node.child_by_field_name("value") or _first_expression(node)
+        widened = _reindex(value)
+        self.update_positions(frame, node, widened)
+        return widened
+
+    def edit_sequence(self, frame, receiver, received, name, index, values):
+        """A proven positional add, removal or replacement on a mutable list."""
+        def edit(current):
+            if name == "add":
+                moved = _reindex(current, lambda i: i + (i >= index))
+            elif name in {"remove", "removeAt"}:
+                return _reindex(current, lambda i: -1 if i == index else i - (i > index))
+            else:
+                moved = _reindex(current, lambda i: -1 if i == index else i)
+            return self.merge(moved, _indexed(values[1], str(index)))
+
+        previous = _element(received, str(index))
+        sites = self.reference_sites(frame, receiver)
+        if len(sites) > 1:
+            # Each possible target retains its own unchanged path and its own edited path.
+            for alias, site in frame.heap.sites.items():
+                if site in sites and alias in frame.variables:
+                    current = frame.variables[alias]
+                    frame.variables[alias] = self.merge(current, edit(current))
+        else:
+            self.update_positions(frame, receiver, edit(received))
+        return () if name == "add" else previous
+
+    def static_sequence(self, full, name, arguments, values, frame):
+        source = frame.owner.source
+        if (full, name) in {("java.util.List", "of"), ("java.util.Arrays", "asList")}:
+            # A single array can supply the varargs directly.
+            if len(values) == 1 and any(t.indices for t in values[0]):
+                return _reindex(values[0])
+            return self.merge(*(_indexed(v, str(i)) for i, v in enumerate(values)))
+        if full == "java.util.Arrays" and name == "copyOfRange" and len(arguments) >= 3:
+            return _range_value(values[0], arguments[1:3], source)
+        if arguments and (full == "java.util.Collections" and name in {
+                "reverse", "swap", "shuffle", "rotate", "sort"} or
+                full == "java.util.Arrays" and name in {"sort", "parallelSort"}):
+            sites = self.reference_sites(frame, arguments[0])
+            for site in sites - {None}:
+                frame.heap.reorder(site, reverse=name == "reverse" and len(sites) == 1)
+            self.update_positions(frame, arguments[0], _reindex(values[0]))
+            # A user comparator can have effects. Let the ordinary reader handle it.
+            if name not in {"sort", "parallelSort"} or len(arguments) == 1 or (
+                    full == "java.util.Arrays" and len(arguments) == 3):
+                return ()
+        return None
+
     def library_call(self, node: Node, name: str, receiver: Node | None, received: _Value, values: list[_Value],
                      arguments: list[Node], frame: _Frame, depth: int) -> _Value | None:
         """What a JDK call does with the values (jdk_models), or None when the receiver is not such a type or the
@@ -1143,10 +1424,13 @@ class _Review:
                     else:
                         found.extend((*values[index], *values[index + 1]))
                 return self.merge(tuple(found))
+            sequence = self.static_sequence(full, name, arguments, values, frame)
+            if sequence is not None:
+                return sequence
             if (full, name) in jdk.STATIC_KEEP:
                 if (full, name) in {("java.util.Objects", "toString"), ("java.util.Arrays", "toString")}:
                     return self.rendered(flowing, "object_rendering_unresolved")
-                return flowing
+                return self.kept_arguments(frame, arguments, values)
             return None
         full = self.library_type(owner, written)
         kind, element = jdk.kind_of(full), jdk.element_type(written)
@@ -1180,11 +1464,43 @@ class _Review:
                 return _fragments(received) if name in jdk.BUILDER_KEEP_FRAGMENT else received
             return () if name in jdk.BUILDER_TEST else None
         if kind == jdk.COLLECTION:
+            if name == "get" and len(arguments) == 1:
+                return _element(received, _index(_text(arguments[0], source)))
+            if name == "subList" and len(arguments) == 2:
+                self.escape_positions(frame, receiver, received)  # backed by the source
+                return _range_value(received, arguments, source)
+            if name == "reversed":
+                return self.escape_positions(frame, receiver, received)
+            if name in {"add", "set", "remove"} and len(arguments) == (1 if name == "remove" else 2):
+                index = _position(arguments[0], source)
+                if index is not None and full in _INDEXED_LISTS:
+                    return self.edit_sequence(frame, receiver, received, name, index, values)
+            if name in {"remove", "removeFirst", "removeLast", "poll", "pollFirst", "pollLast", "pop",
+                        "removeAll", "removeIf", "retainAll", "sort", "push", "addFirst", "offerFirst",
+                        "addAll"} or (name in {"add", "set"} and len(arguments) == 2):
+                self.update_positions(frame, receiver, _reindex(received))
+                received = _reindex(received)
             if name in jdk.COLLECTION_ADD:
-                self.add_to(receiver, flowing, frame)
+                sites = self.reference_sites(frame, receiver)
+                if sites and name == "add" and len(values) == 1 and any(
+                        site in sites and alias in frame.variables for alias, site in frame.heap.sites.items()):
+                    for alias, site in frame.heap.sites.items():
+                        if site in sites and alias in frame.variables:
+                            size = frame.heap.lengths.get(site)
+                            added = _indexed(flowing, str(size - 1) if size else None)
+                            frame.variables[alias] = self.merge(frame.variables[alias], added)
+                    return ()
+                self.add_to(receiver, _reindex(flowing), frame)
                 return received if name == "set" else ()
             if name in jdk.COLLECTION_KEEP:
-                return self.rendered(received, "object_rendering_unresolved") if name == "toString" else received
+                if name == "toString":
+                    return self.rendered(received, "object_rendering_unresolved")
+                if name in {"iterator", "listIterator", "descendingIterator", "headSet", "tailSet", "subSet"}:
+                    # A view or iterator may mutate its backing collection later.
+                    return self.escape_positions(frame, receiver, received)
+                if name in {"stream", "parallelStream", "toArray"}:
+                    return received
+                return _element(received, None)
             if name in {"forEach", "removeIf"} and arguments:
                 self.apply(arguments[0], received, element, frame, depth)
                 return ()
@@ -1192,18 +1508,21 @@ class _Review:
         if kind == jdk.MAP:
             pair = jdk.type_arguments(written)
             if name in {"put", "putIfAbsent", "putFirst", "putLast"} and len(arguments) == 2:
-                key = (_literal_strings(_text(arguments[0], source)) or [None])[0] \
-                    if arguments[0].type == "string_literal" else None
+                key = self.map_key(arguments[0], frame)
                 added = tuple(replace(trace, path=(_Member(key, entry=True), *trace.path)) for trace in values[1]) \
                     if key is not None else self.merge(values[0], values[1])
+                local = _text(receiver, source)
+                if key is not None and name == "put" and local in frame.heap.sites:
+                    previous = self.entry_values(received, key)
+                    self.write_field(frame, local, _Member(key, entry=True), values[1], node)
+                    return previous
                 self.add_to(receiver, added, frame)
                 return ()
             if name in {"putAll", "merge"}:
                 self.add_to(receiver, flowing, frame)
                 return ()
             if name in {"get", "getOrDefault", "remove"} and arguments:
-                key = (_literal_strings(_text(arguments[0], source)) or [None])[0] \
-                    if arguments[0].type == "string_literal" else None
+                key = self.map_key(arguments[0], frame)
                 return self.merge(self.entry_values(received, key), *values[1:])
             if name in {"keySet", "sequencedKeySet"}:
                 return self.map_keys(received)
@@ -1220,15 +1539,28 @@ class _Review:
         if kind == jdk.ENTRY:
             return received if name in jdk.ENTRY_KEEP else None
         if kind == jdk.ITERATOR:
-            return received if name in jdk.ITERATOR_KEEP else () if name in jdk.ITERATOR_TEST else None
+            if name in jdk.ITERATOR_KEEP:
+                return _element(received, None)
+            if name == "remove" or name in jdk.ITERATOR_TEST:
+                return ()
+            return None
         if kind == jdk.STREAM:
             function = arguments[0] if arguments else None
             if name in jdk.STREAM_SAME:
                 if function is not None and function.type in {"lambda_expression", "method_reference"}:
-                    self.apply(function, received, element, frame, depth)          # a predicate may log too
-                return received
+                    self.apply(function, _element(received, None), element, frame, depth)
+                if name in {"skip", "limit"} and function is not None:
+                    count = _position(function, source)
+                    if count is not None:
+                        if name == "skip":
+                            return _reindex(received, lambda i: i - count)
+                        return _reindex(received, lambda i: i if i < count else -1) if count else ()
+                if name in {"peek", "boxed", "parallel", "sequential", "onClose"}:
+                    return received
+                # A stream transformation need not preserve cardinality or order.
+                return _reindex(received)
             if name in jdk.STREAM_MAP and function is not None:
-                return self.apply(function, received, element, frame, depth)
+                return _reindex(self.apply(function, _element(received, None), element, frame, depth))
             if name in jdk.STREAM_EACH and function is not None:
                 self.apply(function, received, element, frame, depth)
                 return ()
@@ -1237,8 +1569,12 @@ class _Review:
                     self.apply(function, received, element, frame, depth)
                 return ()
             if name == "collect":
-                return self.collect(function, received, element, frame, depth)
+                collected = self.collect(function, received, element, frame, depth)
+                return _reindex(collected) if collected is not None else None
             if name in jdk.STREAM_KEEP:
+                if name in {"toList", "toArray"}:
+                    return received
+                received = _reindex(received)
                 if name == "reduce" and arguments and arguments[-1].type in {"lambda_expression", "method_reference"}:
                     return self.merge(received, self.apply(arguments[-1], received, element, frame, depth, arity=2))
                 return received
@@ -1506,7 +1842,7 @@ class _Review:
         target = self.resolve(owner, declared) if declared else None
         return target is not None and (name in target.fields or any(field == name for field, _ in target.record_fields))
 
-    def static_imported(self, owner: JavaClass, name: str, flowing: _Value) -> _Value | None:
+    def static_imported(self, owner: JavaClass, name: str, flowing: _Value, arguments, values, frame) -> _Value | None:
         """valueOf(x) / ofNullable(x) / isNotBlank(x) imported with `import static`: the library static it names."""
         for declaration in owner.static_imports.get(name, []):
             full = declaration.rsplit(".", 1)[0]
@@ -1515,9 +1851,17 @@ class _Review:
             if full == "java.lang.String" and name in {"valueOf", "format", "join", "copyValueOf"} or (
                     full, name) in {("java.util.Objects", "toString"), ("java.util.Arrays", "toString")}:
                 return self.rendered(flowing, "object_rendering_unresolved")
+            sequence = self.static_sequence(full, name, arguments, values, frame)
+            if sequence is not None:
+                return sequence
             if (full, name) in jdk.STATIC_KEEP:
-                return flowing
+                return self.kept_arguments(frame, arguments, values)
         return None
+
+    def kept_arguments(self, frame, arguments, values):
+        """Optional.of(list), Objects.requireNonNull(list): the result is the argument object itself, now also reachable
+        through a reference this frame does not track, so later edits through it may move its elements."""
+        return self.merge(*(self.escape_positions(frame, arg, value) for arg, value in zip(arguments, values)))
 
     def lombok_builder(self, node: Node, received: _Value, values: list[_Value], frame: _Frame) -> _Value | None:
         """Type.builder().email(x).phone(y).build() / object.toBuilder()...build() on a class of the scan Lombok gives
@@ -1687,8 +2031,12 @@ class _Review:
             elif not self.flows.sinks.get((owner.file, node.start_byte)):
                 return self.merge(*(self.walk_callee(target, callee, received, values, arguments, frame, node, depth,
                                                      bags=handed) for target, callee in targets))
+        self.track_container_call(frame, receiver, name, arguments)
         if not received and not any(values):
-            return ()
+            # A clean list stored now can receive a traced value later.
+            if not (name.startswith("set") and len(arguments) == 1 and
+                    self.reference_sites(frame, receiver) and self.reference_sites(frame, arguments[0])):
+                return ()
         flowing = self.merge(*values)
         sink = self.flows.sinks.get((owner.file, node.start_byte))   # this call node, not any call on its line
         if sink:                                  # a call the analyzer linked to a database or an outbound HTTP target
@@ -1711,10 +2059,21 @@ class _Review:
                 owner, self.type_of(receiver, frame) or "") in _EVENT_PUBLISHERS:
             return self.publish(arguments[0], values[0], frame, node, depth)
         targets = self.flows.resolve(owner, method, node, self.module)
+        # A definitely allocated receiver can disambiguate virtual dispatch.
+        # Never pick the first same-arity overload, or infer the class of an
+        # anonymous instance from the interface after "new".
+        concrete = frame.heap.types.get(frame.heap.sites.get(receiver_name))
+        exact = self.resolve(owner, concrete) if concrete else None
+        if exact is not None:
+            candidates = [(cls, method) for cls in self.expression_types.chain(exact, interfaces=True)
+                          for method in cls.methods.get(name, ()) if len(method.params) == len(values)]
+            signatures = {tuple(p[1] for p in method.params) for _, method in candidates}
+            if candidates and len(signatures) == 1 and candidates[0][0] is exact:
+                targets = [candidates[0]]
         if not targets:
             modelled = self.library_call(node, name, receiver, received, values, arguments, frame, depth)
             if modelled is None and receiver is None:
-                modelled = self.static_imported(owner, name, flowing)
+                modelled = self.static_imported(owner, name, flowing, arguments, values, frame)
             if modelled is not None:
                 return modelled
             built = self.lombok_builder(node, received, values, frame)
@@ -1733,6 +2092,11 @@ class _Review:
                 and all(_plain_setter(target, callee) for target, callee in targets)):
             # user.setEmail(dto.getEmail()): a plain or Lombok setter stores the value in that member
             member = _Member(name[3].lower() + name[4:])
+            if receiver_name in frame.heap.sites:
+                frame.heap.link(frame.heap.sites[receiver_name], "field", member.name,
+                                self.reference_sites(frame, arguments[0]))
+                self.write_field(frame, receiver_name, member, values[0], node)
+                return ()
             kept = frame.variables[receiver_name] if values[0] else tuple(      # setPassword(hash): replaced
                 trace for trace in frame.variables[receiver_name] if not trace.path or trace.path[0].name != member.name)
             frame.variables[receiver_name] = self.merge(kept, tuple(
@@ -1767,14 +2131,19 @@ class _Review:
             # ProblemDetail.forStatusAndDetail(status, ex.getMessage()), ResponseEntity.status(..).body(..): a value
             # built from the message still shows it; an instance of unread code given the exception is not known
             return self.merge(received, *values)
+        # An escaped argument may be reordered through another reference.
+        # The callee sees the original order on entry, the caller cannot assume it on return.
+        for arg, value in zip(arguments, values):
+            self.escape_positions(frame, arg, value)
+        self.escape_positions(frame, receiver, received)
         if not targets:
             self.unresolved.add("call_target_unresolved")
             if any(trace.path for trace in self.merge(received, *values)):
                 self.invalidate_objects(frame)
             return ()
         # several implementations / overloads the call may mean: each is walked and what any of them does counts
-        results = [self.walk_callee(target, callee, received, values, arguments, frame, node, depth)
-                   for target, callee in targets]
+        results = [self.walk_callee(target, callee, received, values, arguments, frame, node, depth,
+                                    exact_receiver=target is exact) for target, callee in targets]
         return self.merge(*results)
 
     @staticmethod
@@ -1821,14 +2190,22 @@ class _Review:
         return ()
 
     def walk_callee(self, target: JavaClass, callee: JavaMethod, received: _Value, values: list[_Value],
-                    arguments: list[Node], frame: _Frame, node: Node, depth: int, bags: Collection[int] = ()) -> _Value:
+                    arguments: list[Node], frame: _Frame, node: Node, depth: int, bags: Collection[int] = (),
+                    *, exact_receiver: bool = False) -> _Value:
         owner, method = frame.owner, frame.method
         identity = (target.file, callee.node.start_byte)
-        if identity in self.stack or depth >= _MAX_CHAIN or self.flows.may_override(target, callee, self.module):
+        if identity in self.stack or depth >= _MAX_CHAIN or (
+                not exact_receiver and self.flows.may_override(target, callee, self.module)):
             self.unresolved.add("call_target_unresolved")
             if any(trace.path for trace in self.merge(received, *values)):
                 self.invalidate_objects(frame)
             return ()
+        if not received and not bags and target.language == "java" and len(target.methods.get(callee.name, [])) == 1:
+            selected = return_indices(callee.node, [p[0] for p in callee.params],
+                                      [_text(a, owner.source) for a in arguments],
+                                      lambda part: _text(part, target.source))
+            if selected is not None and len(values) == len(arguments):
+                return tuple(t.step(owner, method, node) for t in self.merge(*(values[i] for i in selected)))
         if target.language == "kotlin":
             from sade_code_worker.scan.spring_boot.kotlin_privacy import KotlinPrivacy
             parameters = {param[0]: tuple(trace.step(owner, method, node) for trace in value)
@@ -1864,16 +2241,32 @@ class _Review:
             holder = node.child_by_field_name("object")
             variable = _text(holder, owner.source) if holder.type == "identifier" else None
             if variable in frame.variables:
-                frame.variables[variable] = tuple(trace for trace in frame.variables[variable]
-                                                  if not trace.path or trace.path[0].name not in callee_frame.cleared)
+                for alias in frame.heap.aliases(variable):
+                    frame.variables[alias] = tuple(trace for trace in frame.variables[alias]
+                                                   if not trace.path or trace.path[0].name not in callee_frame.cleared)
         if not callee_frame.objects_invalidated:
             # mapper.map(owner, request) fills the owner it was given: the caller's object holds those values too
             for (param, _, _), argument in zip(callee.params, arguments):
                 variable = _text(argument, owner.source) if argument.type == "identifier" else None
                 filled = tuple(trace for trace in callee_frame.variables.get(param, ()) if trace.path)
                 if variable in frame.variables and filled:
-                    frame.variables[variable] = self.merge(frame.variables[variable], filled)
+                    for alias in frame.heap.aliases(variable):
+                        frame.variables[alias] = self.merge(frame.variables[alias], filled)
         return result
+
+    def put_element(self, frame, name, key, value):
+        for alias in frame.heap.aliases(name):
+            kept = tuple(t for t in frame.variables[alias] if key is None or t.indices[:1] != (key,))
+            frame.variables[alias] = self.merge(kept, _indexed(value, key))
+
+    def write_field(self, frame, name, member, value, node):
+        field_value = tuple(trace.step(frame.owner, frame.method, node) for trace in value)
+        frame.heap.write(name, member.name, field_value)
+        placed = tuple(replace(t, path=(member, *t.path)) for t in field_value)
+        for alias in frame.heap.aliases(name):
+            current = frame.variables[alias]
+            kept = tuple(t for t in current if not t.path or t.path[0].name != member.name)
+            frame.variables[alias] = self.merge(kept, placed)
 
     def expression(self, node: Node | None, frame: _Frame, depth: int) -> _Value:
         if node is None:
@@ -1891,6 +2284,13 @@ class _Review:
                 return self.run_held(name, frame, depth)
             value = frame.variables.get(name)
             return value if value is not None else _member(frame.receiver, name)
+        if kind in {"field_access", "method_invocation"} and frame.heap.links:
+            # A read through a proven reference sees subsequent writes, not the stored snapshot.
+            sites = self.reference_sites(frame, node)
+            if len(sites) == 1 and None not in sites:
+                for alias, site in frame.heap.sites.items():
+                    if site in sites and alias in frame.variables:
+                        return frame.variables[alias]
         if kind == "field_access":
             return _member(self.expression(node.child_by_field_name("object"), frame, depth),
                            _text(node.child_by_field_name("field"), source))
@@ -1923,18 +2323,41 @@ class _Review:
                 value = frame.variables.get(_text(right, source), ()) if right.type == "identifier" else ()
             else:
                 value = self.expression(right, frame, depth)
+            if left is not None and not local and operator == "=" and right is not None:
+                # Storing a reference exposes a local to writes through another path.
+                # A freshly allocated row has no previous owner and keeps its inner indices.
+                base = left.child_by_field_name("object") if left.type == "field_access" else None
+                holder = frame.heap.sites.get(_text(base, source)) if base and base.type == "identifier" else None
+                refs = self.reference_sites(frame, right)
+                if holder is not None:
+                    frame.heap.link(holder, "field", _text(left.child_by_field_name("field"), source), refs)
+                    if not refs:
+                        value = self.escape_positions(frame, right, value)
+                elif left.type != "array_access" or right.type != "array_creation_expression":
+                    value = self.escape_positions(frame, right, value)
             if left is not None and left.type == "identifier":
                 frame.nulls = frame.nulls - {name}            # reassigned: no longer the null it was given
             if left is not None and left.type == "array_access":
-                # h[i] = v: the array local holds its elements together; an array others may hold is partial
+                # Only replace a known index of a local allocation.
                 self.expression(left.child_by_field_name("index"), frame, depth)
+                local_array = _text(left.child_by_field_name("array"), source)
+                if local_array in frame.heap.sites and operator == "=":
+                    self.put_element(frame, local_array, _index(_text(left.child_by_field_name("index"), source)), value)
+                    return value
                 self.add_to(left.child_by_field_name("array"), self.merge(
                     value, self.expression(left, frame, depth) if operator != "=" else ()), frame)
                 return value
             if left and left.type == "identifier" and name in frame.variables and operator == "=":
-                _created(frame, name, node.child_by_field_name("right"))
+                self.bind_reference(frame, name, right)
                 frame.variables[name] = tuple(trace.step(frame.owner, frame.method, node) for trace in value)
                 return frame.variables[name]
+            if left is not None and left.type == "field_access" and operator == "=":
+                base = left.child_by_field_name("object")
+                local_name = _text(base, source)
+                if base.type == "identifier" and local_name in frame.heap.sites:
+                    key = _text(left.child_by_field_name("field"), source)
+                    self.write_field(frame, local_name, _Member(key), value, node)
+                    return value
             own = operator == "=" and left is not None and (
                     left.type == "field_access" and _text(left.child_by_field_name("object"), source) == "this"
                     or left.type == "identifier" and name not in frame.variables)
@@ -1986,16 +2409,19 @@ class _Review:
             return self.merge(*arms)
         if kind == "array_creation_expression":
             values = node.child_by_field_name("value")
-            return self.merge(*(self.expression(child, frame, depth) for child in (values.named_children if values else ())))
+            return self.expression(values, frame, depth)
         if kind == "lambda_expression":
             # handed to code the model does not read: the body may run later, any number of times, or not at all;
             # what it assigns outside is joined into the frame, what it returns is the lambda's value
             return self.run_function(node, None, frame, depth, again=True)
         if kind == "array_access":
             self.expression(node.child_by_field_name("index"), frame, depth)
-            return self.expression(node.child_by_field_name("array"), frame, depth)   # an array holds its elements
+            array = self.expression(node.child_by_field_name("array"), frame, depth)
+            return _element(array, _index(_text(node.child_by_field_name("index"), source)))
         if kind == "array_initializer":
-            return self.merge(*(self.expression(child, frame, depth) for child in node.named_children))
+            elements = (child for child in node.named_children if not child.is_extra)
+            return self.merge(*(_indexed(self.expression(child, frame, depth), str(i))
+                                for i, child in enumerate(elements)))
         if kind.endswith("_literal") or kind in {"true", "false", "null_literal"} or kind in _QUIET:
             return ()
         self.unresolved.add("expression_unresolved")
@@ -2019,6 +2445,8 @@ class _Review:
                 outcomes.append(fork)
         if not outcomes:
             return returned, False
+        frame.heap = LocalHeap.join([fork.heap for fork in outcomes], self.merge)
+        frame.created.intersection_update(*(fork.created for fork in outcomes))
         frame.variables = {name: self.merge(*(fork.variables.get(name, ()) for fork in outcomes)) for name in frame.variables}
         frame.receiver = self.merge(*(fork.receiver for fork in outcomes))
         frame.callables = self.join_callables(frame.variables, [fork.callables for fork in outcomes])
@@ -2032,12 +2460,15 @@ class _Review:
             return frozenset(replace(trace, via=()) for trace in value)
         functions = {name: frozenset((held.function, frozenset((item, shape(value)) for item, value in held.captured))
                                      for held in helds) for name, helds in frame.callables.items()}
-        return {name: shape(value) for name, value in frame.variables.items()}, shape(frame.receiver), functions
+        return ({name: shape(value) for name, value in frame.variables.items()}, shape(frame.receiver),
+                functions, frame.heap.links.copy())
 
     def join(self, frame: _Frame, forks: list[_Frame]) -> None:
         """What forks that may each have run assigned, added to the frame (which also stands for none of them)."""
         for name in frame.variables:
             frame.variables[name] = self.merge(frame.variables[name], *(fork.variables.get(name, ()) for fork in forks))
+        frame.heap = LocalHeap.join([frame.heap, *(fork.heap for fork in forks)], self.merge)
+        frame.created.intersection_update(*(fork.created for fork in forks))
         frame.receiver = self.merge(frame.receiver, *(fork.receiver for fork in forks))
         frame.callables = self.join_callables(frame.variables, [frame.callables, *(fork.callables for fork in forks)])
         for fork in forks:
@@ -2086,6 +2517,12 @@ class _Review:
                 for item in (*updates, condition):
                     self.expression(item, fork, depth)
             return result, continues
+        first = loop_entry(statement, lambda item: _text(item, source), "init")
+        if first is False:
+            return ()
+        if first:
+            initial, continues = run(frame)
+            return self.merge(initial, self.repeat(frame, run)) if continues else initial
         return self.repeat(frame, run)
 
     def joined(self, frame: _Frame, states: list[tuple[dict[str, _Value], _Value, dict]]) -> _Frame:
@@ -2166,6 +2603,19 @@ class _Review:
                           for arm in arms for label in arm.named_children if label.type == "switch_label")
         return self.branches(frame, depth, arms, response, may_skip=not has_default)
 
+    @staticmethod
+    def opposite_guards(left, right, frame):
+        # Two adjacent ifs on the same boolean local form one exhaustive choice
+        # only if the first arm cannot change that local.
+        if right.type != "if_statement" or any(s.child_by_field_name("alternative") for s in (left, right)):
+            return False
+        source = frame.owner.source
+        a, b = (re.fullmatch(r"\(\s*(!?)\s*(\w+)\s*\)", _text(s.child_by_field_name("condition"), source))
+                for s in (left, right))
+        if not a or not b or a[1] == b[1] or a[2] != b[2] or a[2] not in frame.variables:
+            return False
+        return not re.search(rf"\b{re.escape(a[2])}\b", _text(left.child_by_field_name("consequence"), source))
+
     def statements(self, block: Node, frame: _Frame, depth: int,
                    *, response: Literal["json", "other"] | None = None) -> tuple[_Value, bool]:
         returned: _Value = ()
@@ -2174,7 +2624,11 @@ class _Review:
             children = [child for child in block.named_children if child.type != "switch_label"]
         else:
             children = block.named_children if block.type in {"block", "constructor_body"} else (block,)
-        for statement in children:
+        skip_next = False
+        for index, statement in enumerate(children):
+            if skip_next:
+                skip_next = False
+                continue
             self.steps += 1
             if self.steps > _MAX_STEPS:
                 self.unresolved.add("analysis_limit")
@@ -2202,7 +2656,7 @@ class _Review:
                                      if initial.type == "identifier" else ())
                         else:
                             value = self.expression(initial, frame, depth)
-                        _created(frame, _text(child.child_by_field_name("name"), source), child.child_by_field_name("value"))
+                        self.bind_reference(frame, _text(child.child_by_field_name("name"), source), initial)
                         frame.variables[_text(child.child_by_field_name("name"), source)] = tuple(
                             trace.step(frame.owner, frame.method, child) for trace in value)
             elif kind == "return_statement":
@@ -2224,8 +2678,12 @@ class _Review:
                     constant = _null_check(condition, frame.nulls, source)
                 names = ("consequence", "alternative") if constant is None else (
                     ("consequence",) if constant else ("alternative",))
-                result, continues = self.branches(frame, depth, [statement.child_by_field_name(n) for n in names],
-                                                  response, may_skip=False)
+                arms = [statement.child_by_field_name(n) for n in names]
+                if constant is None and index + 1 < len(children) and self.opposite_guards(
+                        statement, children[index + 1], frame):
+                    arms[1] = children[index + 1].child_by_field_name("consequence")
+                    skip_next = True
+                result, continues = self.branches(frame, depth, arms, response, may_skip=False)
                 returned = self.merge(returned, result)
                 if not continues:
                     return returned, False
