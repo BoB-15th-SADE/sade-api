@@ -100,3 +100,18 @@ def test_reference_join_and_reallocation():
     assert joined.targets(3, "field", "list") == {1, 2}
     joined.allocate("left", 1, "")
     assert joined.targets(3, "field", "list") == {None, 2}
+
+
+def test_indexed_links_shift_and_dynamic_keys_remain_possible():
+    from sade_code_worker.scan.spring_boot.local_heap import LocalHeap
+    heap = LocalHeap()
+    heap.link(1, "index", 0, frozenset({2}))
+    heap.link(1, "index", 1, frozenset({3}))
+    heap.shift(1, 0, -1)
+    assert heap.targets(1, "index", 0) == {3}
+    heap.shift(1, 0, 1)
+    assert not heap.targets(1, "index", 0)
+    assert heap.targets(1, "index", 1) == {3}
+    heap.link(1, "key", None, frozenset({4}))
+    assert heap.targets(1, "key", "name") == {4, None}
+    assert heap.targets(1, "index", 1) == {3}
