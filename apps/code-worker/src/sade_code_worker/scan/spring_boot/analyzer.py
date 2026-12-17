@@ -42,7 +42,7 @@ from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, 
 from sade_code_worker.scan.spring_boot.querydsl_access import querydsl_call
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
 from sade_code_worker.scan.spring_boot.r2dbc_access import (
-    R2dbcIndex, ReactiveRepositoryFact, is_publisher, publisher_used, r2dbc_database, r2dbc_databases,
+    REACTIVE_BASE, R2dbcIndex, ReactiveRepositoryFact, is_publisher, publisher_used, r2dbc_database, r2dbc_databases,
 )
 from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, operation_of_statements, physical_tables
 from sade_code_worker.scan.spring_boot.spring_config import (
@@ -616,7 +616,7 @@ def _database_targets(module: str, nodes: dict[str, dict], configured: list[dict
 
 
 def _repository_entity(clazz: JavaClass) -> str | None:
-    if clazz.language == "java" and re.search(r"\b(?:R2dbcRepository|ReactiveCrudRepository)\s*<", clazz.extends):
+    if clazz.language == "java" and REACTIVE_BASE.search(clazz.extends):
         return None  # Reactive repositories have their own execution and destination checks.
     match = re.search(r"(?:JpaRepositoryImplementation|JpaRepository|MongoRepository|CrudRepository|Repository)<\s*([A-Za-z_][A-Za-z0-9_]*)", clazz.extends)
     return match.group(1) if match else None

@@ -557,3 +557,86 @@ def test_conditional_sql_argument_shares_only_the_command():
     edge, = edges
     assert edge["database"]["statements"] == [
         {"command": "DELETE", "tables_complete": False, "tables": None}]
+
+
+def _derived_repository(model, base="R2dbcRepository", package="org.springframework.data.repository.reactive"):
+    return f"""
+        import org.springframework.data.r2dbc.repository.R2dbcRepository;
+        import {package}.ReactiveSortingRepository;
+        import org.springframework.data.domain.Sort;
+        import org.springframework.data.annotation.Id;
+        import org.springframework.data.relational.core.mapping.Table;
+        import reactor.core.publisher.Flux;
+        {model}
+        interface Orders extends {base}<OrderLine, Long> {{}}
+        @RestController class Catalog {{
+          Orders orders;
+          @GetMapping("/lines") Flux<OrderLine> list(Sort sort) {{
+            orders.findById(1L);
+            return orders.findAll(sort);
+          }}
+        }}
+    """
+
+
+@pytest.mark.parametrize("model,expected", [
+    ("class OrderLine { @Id long id; }", [{"name": "order_line"}]),
+    ("record OrderLine(@Id Long id) {}", [{"name": "order_line"}]),
+    ("@Table class OrderLine {}", [{"name": "order_line"}]),
+    ('@Table(schema="sales") class OrderLine {}', [{"name": "order_line", "schema": "sales"}]),
+    ('@Table("#{tenant.name}") class OrderLine { @Id long id; }', None),
+    ('@Table(name=UNKNOWN) class OrderLine { @Id long id; }', None),
+    ('@example.Table("ignored") class OrderLine { @Id long id; }', None),
+    ("class OrderLine { @example.Id long id; }", None),
+])
+def test_default_relational_name_needs_spring_mapping_evidence(model, expected):
+    _, edges = _scan(_derived_repository(model))
+    edge, = edges
+    assert edge["database"]["tables"] == expected
+    assert edge["database"]["statements"][0]["tables_complete"] is False
+
+
+def test_sorting_repository_uses_only_the_consumed_publisher_and_reactive_target():
+    source = _derived_repository("@Table class OrderLine {}", "ReactiveSortingRepository")
+    flow, edges = _scan(source, _URL + "\nspring.datasource.url=jdbc:mysql://blocking/legacy")
+    edge, = edges
+    assert edge["database"]["technology"] == "r2dbc"
+    assert edge["database"]["tables"] == [{"name": "order_line"}]
+    assert edge["database"]["repository_call"]["method_name"] == "findAll"
+    assert flow["nodes"][edge["to"]]["host"] == "reactive"
+
+
+def test_sorting_repository_does_not_reuse_jdbc_or_assume_a_foreign_base():
+    config = "spring.datasource.url=jdbc:mysql://blocking/legacy"
+    assert not _scan(_derived_repository("class OrderLine { @Id long id; }", "ReactiveSortingRepository"), config)[1]
+    assert not _scan(_derived_repository("@Table class OrderLine {}", "ReactiveSortingRepository", "example"))[1]
+    source = _derived_repository("@Table class OrderLine {}", "ReactiveSortingRepository")
+    _, edges = _scan(source, config + "\nspring.r2dbc.url=r2dbc:postgresql:////db:5432/test")
+    edge, = edges
+    assert edge["database"]["technology"] == "r2dbc"
+    assert edge["resolution"] == "unresolved" and edge["to"] is None
+
+
+def test_sorting_repository_document_in_mixed_application_keeps_its_mongo_destination():
+    source = _derived_repository(
+        '@org.springframework.data.mongodb.core.mapping.Document("lines") class OrderLine {}',
+        "ReactiveSortingRepository")
+    flow, edges = _scan(source, _URL + "\nspring.data.mongodb.uri=mongodb://mongo/store")
+    edge, = edges
+    assert edge["database"]["technology"] == "mongodb"
+    assert edge["database"]["tables"] == [{"name": "lines"}]
+    assert flow["nodes"][edge["to"]]["host"] == "mongo"
+
+
+@pytest.mark.parametrize("mapping,expected", [("@Table", None), ('@Table("lines")', [{"name": "lines"}])])
+def test_custom_naming_strategy_only_blocks_implicit_tables(mapping, expected):
+    source = _derived_repository(mapping + " class OrderLine {}") + """
+        @Configuration class Config {
+          @Bean org.springframework.data.relational.core.mapping.NamingStrategy namingStrategy() {
+            return new CustomNamingStrategy();
+          }
+        }
+    """
+    _, edges = _scan(source)
+    edge, = edges
+    assert edge["database"]["tables"] == expected

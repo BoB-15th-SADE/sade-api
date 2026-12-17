@@ -306,11 +306,15 @@ def _client_call(call: Node, owner: JavaClass, method: JavaMethod,
                         connection_evidence=source, direct_connection=source is not None, statements=statements)
 
 
-_REPOSITORIES = {"R2dbcRepository": "org.springframework.data.r2dbc.repository.R2dbcRepository",
-                 "ReactiveCrudRepository": "org.springframework.data.repository.reactive.ReactiveCrudRepository"}
+_REPOSITORIES = {
+    "R2dbcRepository": "org.springframework.data.r2dbc.repository.R2dbcRepository",
+    "ReactiveCrudRepository": "org.springframework.data.repository.reactive.ReactiveCrudRepository",
+    "ReactiveSortingRepository": "org.springframework.data.repository.reactive.ReactiveSortingRepository",
+}
 _QUERY = "org.springframework.data.r2dbc.repository.Query"
 _TABLE = "org.springframework.data.relational.core.mapping.Table"
-_BASE = re.compile(r"\b((?:[\w.]+\.)?(R2dbcRepository|ReactiveCrudRepository))\s*<\s*([\w.]+)\s*,")
+REACTIVE_BASE = re.compile(r"\b(?:" + "|".join(_REPOSITORIES) + r")\s*<")
+_BASE = re.compile(r"\b((?:[\w.]+\.)?(" + "|".join(_REPOSITORIES) + r"))\s*<\s*([\w.]+)\s*,")
 
 
 @dataclass(frozen=True)
@@ -325,10 +329,43 @@ def _annotation(owner: JavaClass, declaration: Node, name: str) -> Node | None:
     return None
 
 
-def _table(entity: JavaClass, annotation: Node, constants: JavaSymbols) -> list[dict] | None:
-    attributes = _attributes(annotation, entity)
+def default_relational_name(entity: JavaClass) -> str | None:
+    if not re.fullmatch(r"[A-Z][a-zA-Z0-9]*", entity.name):
+        return None
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", entity.name).lower()
+
+
+def custom_naming_modules(classes: dict) -> set[str]:
+    return {clazz.module for clazz in classes.values()
+            if "NamingStrategy" in clazz.extends or any(
+                method.returns.endswith("NamingStrategy") for group in clazz.methods.values() for method in group)}
+
+
+def _has_spring_id(entity: JavaClass) -> bool:
+    for entries in entity.field_annotations.values():
+        for name, raw, _ in entries:
+            written = raw.partition("(")[0].lstrip("@").strip()
+            if name == "Id" and _matches_import(entity, written, "org.springframework.data.annotation.Id"):
+                return True
+    return False
+
+
+def _table(entity: JavaClass, annotation: Node | None, constants: JavaSymbols, *,
+           allow_default: bool) -> list[dict] | None:
+    attributes = _attributes(annotation, entity) if annotation else {}
     name = attributes.get("value") or attributes.get("name")
-    table = constants.value(name, entity.source, entity) if name else None
+    if name:
+        table = constants.value(name, entity.source, entity)
+    elif allow_default:
+        if not annotation:
+            # A plain DTO or a foreign mapping is not evidence of a relational table.
+            if any(key in {"Table", "Document", "Entity"} for key, _, _ in entity.annotations):
+                return None
+            if not _has_spring_id(entity):
+                return None
+        table = default_relational_name(entity)
+    else:
+        return None
     if not table or "#{" in table or "${" in table:
         return None
     result = {"name": table}
@@ -352,6 +389,7 @@ def _query_sql(annotation: Node, repository: JavaClass, constants: JavaSymbols) 
 class R2dbcIndex:
     def __init__(self, classes: dict[tuple[str, str], JavaClass], constants: JavaSymbols,
                  config: ConfigIndex, compose: ComposeIndex, operation: Callable[[str], str | None]):
+        self.custom_naming = custom_naming_modules(classes)
         self.constants = constants
         self.classes = classes
         self.operation = operation
@@ -419,7 +457,7 @@ class R2dbcIndex:
             return None
         annotation = _annotation(repository, matches[0].node, _QUERY) if matches else None
         technology = "r2dbc"
-        if base == "ReactiveCrudRepository" and not annotation:
+        if base != "R2dbcRepository" and not annotation:
             # A document repository must not inherit a relational address, even in a mixed module.
             if entity and entity.node and _annotation(
                     entity, entity.node, "org.springframework.data.mongodb.core.mapping.Document"):
@@ -440,9 +478,13 @@ class R2dbcIndex:
                 collection, sources = document_collection(entity)
                 tables = [{"name": collection}] if collection else None
                 source = sources[0] if sources else entity.source_ref()
+            elif entity:
+                allow_default = not self.custom_naming.intersection({module, repository.module, entity.module})
+                tables = _table(entity, mapping, self.constants, allow_default=allow_default)
+                source = entity.source_ref(mapping.start_point.row + 1, "@Table") if mapping else entity.source_ref()
             else:
-                tables = _table(entity, mapping, self.constants) if mapping else None
-                source = entity.source_ref(mapping.start_point.row + 1, "@Table") if mapping else repository.source_ref()
+                tables = None
+                source = repository.source_ref()
             statements = [{"command": None, "tables_complete": False, "tables": None}]
             if tables:
                 statements[0].update(tables=[{**table, "access": operation} for table in tables],
