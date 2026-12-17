@@ -40,7 +40,7 @@ def current(conn: psycopg.Connection) -> dict[str, Any]:
     return to_response(row)
 
 
-def update(conn: psycopg.Connection, base_version: int, changes: dict[str, list[Any]]) -> dict[str, Any]:
+def update(conn: psycopg.Connection, base_version: int, changes: dict[str, Any]) -> dict[str, Any]:
     """Store a new version with `changes` replacing those fields and queue `mapping` (`job_id`, else None).
     Caller owns the transaction.
 

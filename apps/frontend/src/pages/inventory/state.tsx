@@ -37,6 +37,12 @@ export function stateNote(a: Pick<ApiListItem, 'state' | 'sources'> & Partial<Pi
   if (!value && a.usage?.reason === 'route_not_found') {
     return { what: [[MISSING.code], ['Only 404 or 405 responses were observed.']], todo: 'Review the deployment evidence' };
   }
+  if (!value && a.state.hold === 'observation_too_short') {
+    const window = a.state.service_log_window;
+    return { what: [['Service logs cover less than the minimum observation period'],
+      ...(window?.first_seen && window.last_seen ? [['Service logs from {start} to {end}', { start: window.first_seen, end: window.last_seen }] as Phrase] : [])],
+      todo: 'Wait for more logs, or lower the minimum in Access Scope' };
+  }
   if (!value && a.state.scope_status === 'unconfirmed') {
     return { what: [['Insufficient scoped evidence']], todo: 'Review the deployment evidence' };
   }

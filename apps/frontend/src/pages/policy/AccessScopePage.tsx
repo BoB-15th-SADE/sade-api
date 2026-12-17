@@ -160,6 +160,47 @@ function ScopeEditor({ settings, saved, onSaved }: { settings: Settings; saved: 
   );
 }
 
+// Zombie (12-17): how many days a service's logs must span before an API with no call counts as Zombie.
+// 0 keeps no minimum. A deprecated API that is still called is Zombie whatever the span.
+const ZOMBIE_WORDS = {
+  done: 'Saved. Results now use the new minimum.',
+  running: 'Saved. Recalculating the results with the new minimum ({status}).',
+  stale: 'Results are being recalculated with the new minimum.',
+};
+
+function ZombieWindow({ settings }: { settings: Settings }) {
+  const t = useT();
+  const stored = settings.zombie_min_observation_days ?? 0;
+  const [days, setDays] = useState(String(stored));
+  const [saved, setSaved] = useState<Saved | null>(null);
+  const save = useSaveSettings();
+  const value = Number(days);
+  const valid = /^\d+$/.test(days.trim()) && value <= 365;
+  const changed = valid && value !== stored;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (changed) save.mutate({ base_version: settings.version, zombie_min_observation_days: value }, { onSuccess: setSaved });
+  };
+  return (
+    <Section title={t('Zombie judgment')}>
+      <form onSubmit={submit} className="flex flex-col gap-3 px-5 py-3.5" data-zombie-window="">
+        <Field label="Minimum observation period (days)">
+          <Input type="number" min={0} max={365} className="w-28 tabular-nums" value={days} aria-invalid={!valid}
+            onChange={e => { setDays(e.target.value); setSaved(null); }} />
+        </Field>
+        <p className="m-0 text-[13px] text-muted-foreground">
+          {t('An API with no call becomes Zombie only after its service has logs for this many days. 0: no minimum.')}
+        </p>
+        <WriteError error={save.error} />
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {saved && <SaveOutcome saved={saved} version={settings.version} words={ZOMBIE_WORDS} />}
+          <Button type="submit" variant="outline" disabled={!changed || save.isPending}>{t(save.isPending ? 'Saving…' : 'Save minimum')}</Button>
+        </div>
+      </form>
+    </Section>
+  );
+}
+
 function ScopeTester() {
   const t = useT(), scopeName = useScopeName(), [ip, setIp] = useState(''), [xff, setXff] = useState('');
   const test = usePolicyWrite<ScopeTestResult, ScopeTest>('POST', '/settings/scope/test', false);
@@ -201,6 +242,7 @@ export function AccessScopePage() {
         <ScopeEditor key={settings.data.version} settings={settings.data} saved={saved && (saved.jobId || saved.version === settings.data.version) ? saved : null} onSaved={setSaved} />
         <div className="flex flex-col gap-4">
           <ScopeTester />
+          <ZombieWindow settings={settings.data} />
         </div>
       </div>}
   </>;

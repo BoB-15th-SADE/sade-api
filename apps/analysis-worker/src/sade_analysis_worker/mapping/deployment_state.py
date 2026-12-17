@@ -33,7 +33,18 @@ def _service_state(row):
     return None
 
 
-def annotate_state(row, service_window=None):
+def _window_days(window):
+    """Days between the first and the last log of the service, or None when either is missing."""
+    try:
+        first, last = (datetime.fromisoformat(window[key].replace("Z", "+00:00")) for key in ("first_seen", "last_seen"))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    return (last - first).total_seconds() / 86400
+
+
+def annotate_state(row, service_window=None, min_days=0):
+    """min_days: the service's logs must span at least this many days before no call counts as Zombie (settings
+    zombie_min_observation_days, 0 = no minimum). A deprecated API still called is Zombie whatever the span."""
     scopes = row.get("sade.deployment_evidence") or []
     values = []
     for scope in scopes:
@@ -79,6 +90,9 @@ def annotate_state(row, service_window=None):
     baseline = _service_state(row)
     attested = any(s.get("deployed") is not None or s.get("official") is not None or
                    s.get("observation") for s in scopes)
+    if baseline == "zombie" and min_days > 0 and ((span := _window_days(service_window)) is None or span < min_days):
+        row["sade.state_hold"] = "observation_too_short"
+        baseline = None
     if baseline and not row["sade.state_value"] and not mixed and not (incomplete and attested):
         contradicted = any(s.get("deployed") is False or s.get(baseline) is False or
                            (baseline == "shadow" and s.get("official") is True) for s in scopes)
@@ -91,6 +105,8 @@ def annotate_state(row, service_window=None):
         row["sade.state_value"] = "zombie"
     if row.get("sade.row_kind", "api") != "api" or (row.get("sade.usage") or {}).get("reason") == "route_not_found":
         row["sade.state_value"] = None
-    if row["sade.state_value"] == "zombie" and service_window:
+    if row["sade.state_value"] or row.get("sade.row_kind", "api") != "api":
+        row.pop("sade.state_hold", None)
+    if (row["sade.state_value"] == "zombie" or row.get("sade.state_hold")) and service_window:
         row["sade.service_log_window"] = service_window
     row["sade.state_scope_status"] = status

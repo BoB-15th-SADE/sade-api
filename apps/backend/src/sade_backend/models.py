@@ -481,7 +481,8 @@ def api_state(payload: dict[str, Any], sources: dict[str, bool]) -> dict[str, An
     window = payload.get("sade.service_log_window")
     return {**({"service_log_window": window} if window else {}),
             "value": value, "missing": missing, "days": days, "basis": basis,
-            "scope_status": payload.get("sade.state_scope_status", "unconfirmed")}
+            "scope_status": payload.get("sade.state_scope_status", "unconfirmed"),
+            "hold": payload.get("sade.state_hold")}
 
 
 class ApiHistory(Model):
@@ -512,6 +513,8 @@ class ApiState(Model):
     basis: bool
     scope_status: Literal["unconfirmed", "mixed", "assessed", "service_logs"] = "unconfirmed"
     service_log_window: ServiceLogWindow | None = None
+    # 12-17: not Zombie yet, because the service's logs span less than zombie_min_observation_days
+    hold: Literal["observation_too_short"] | None = None
 
 
 class ScopedUsage(Model):
@@ -1705,12 +1708,15 @@ UNIQUE_KEY = {"service_aliases": "alias", "gateway_rules": "prefix", "context_pa
 
 SETTING_FIELDS = (
     "internal_networks", "partner_ips", "service_aliases", "gateway_rules", "context_paths", "address_services",
-    "deployment_scopes",
+    "deployment_scopes", "zombie_min_observation_days",
 )
 
 
 class SettingsBody(Model):
     deployment_scopes: list[DeploymentScope] = Field(default_factory=list)
+    # 12-17: a service's logs must span at least this many days before an API with no call is Zombie. 0: no minimum.
+    # Settings saved before have none; they read as 0
+    zombie_min_observation_days: int = Field(default=0, ge=0, le=365)
     internal_networks: list[str]
     partner_ips: list[PartnerIp]
     service_aliases: list[ServiceAlias]
@@ -1740,6 +1746,7 @@ class SettingsPatch(Model):
 
     base_version: int = Field(ge=1)
     deployment_scopes: list[DeploymentScope] = Field(default=None, max_length=MAX_SETTING_ITEMS)
+    zombie_min_observation_days: int = Field(default=None, ge=0, le=365)
 
     @field_validator("deployment_scopes")
     @classmethod
@@ -1760,8 +1767,8 @@ class SettingsPatch(Model):
     def _no_duplicates(cls, items: list[Any], info: ValidationInfo) -> list[Any]:
         return _unique(items, UNIQUE_KEY[info.field_name])
 
-    def changes(self) -> dict[str, list[Any]]:
-        """The sent fields, as JSON-ready lists."""
+    def changes(self) -> dict[str, Any]:
+        """The sent fields, as JSON-ready values."""
         dumped = self.model_dump(mode="json", by_alias=True, exclude_unset=True)
         return {name: dumped[name] for name in SETTING_FIELDS if name in dumped}
 

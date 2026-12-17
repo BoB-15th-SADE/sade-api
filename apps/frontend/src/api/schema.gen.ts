@@ -1298,6 +1298,8 @@ export interface components {
       basis: boolean;
       /** Days */
       days: number | null;
+      /** Hold */
+      hold?: "observation_too_short" | null;
       /** Missing */
       missing: ("spec" | "code" | "log")[];
       /**
@@ -5047,6 +5049,11 @@ export interface components {
       updated_at: string;
       /** Version */
       version: number;
+      /**
+       * Zombie Min Observation Days
+       * @default 0
+       */
+      zombie_min_observation_days?: number;
     };
     /**
      * SettingsPatch
@@ -5071,6 +5078,8 @@ export interface components {
       partner_ips?: components["schemas"]["PartnerIp"][];
       /** Service Aliases */
       service_aliases?: components["schemas"]["ServiceAlias"][];
+      /** Zombie Min Observation Days */
+      zombie_min_observation_days?: number;
     };
     /**
      * SettingsSaved
@@ -5100,6 +5109,11 @@ export interface components {
       updated_at: string;
       /** Version */
       version: number;
+      /**
+       * Zombie Min Observation Days
+       * @default 0
+       */
+      zombie_min_observation_days?: number;
     };
     /** SeverityCounts */
     SeverityCounts: {
