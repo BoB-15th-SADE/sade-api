@@ -22,6 +22,8 @@ from typing import Any, Literal
 
 from tree_sitter import Node
 
+from sade_code_worker.scan.spring_boot.local_heap import LocalHeap
+
 from sade_code_worker.scan.spring_boot import jdk_models as jdk
 from sade_code_worker.scan.spring_boot.call_resolution import invocation_arguments
 from sade_code_worker.scan.spring_boot.expression_types import ExpressionTypes, getter_field, lambda_parameters
@@ -288,14 +290,19 @@ class _Frame:
     # locals that may hold a lambda or method reference: each one a path may leave there (a join keeps them all)
     callables: dict[str, tuple[_Held, ...]] = field(default_factory=dict)
 
+    heap: LocalHeap = field(default_factory=LocalHeap)
+
     def branch(self) -> "_Frame":
-        return replace(self, variables=self.variables.copy(), types=self.types.copy(), callables=self.callables.copy())
+        return replace(self, heap=self.heap.fork(), created=self.created.copy(), cleared=self.cleared.copy(),
+                       variables=self.variables.copy(), types=self.types.copy(), callables=self.callables.copy())
 
 
 def _created(frame: _Frame, name: str, value: Node | None) -> None:
     if value is not None and value.type in {"object_creation_expression", "array_creation_expression", "array_initializer"}:
         frame.created.add(name)
+        frame.heap.allocate(name, value.start_byte, _text(value.child_by_field_name("type"), frame.owner.source))
     else:
+        frame.heap.sites.pop(name, None)
         frame.created.discard(name)
     held = _held(frame, value)
     if held:
@@ -865,6 +872,7 @@ class _Review:
     def invalidate_objects(self, frame: _Frame) -> None:
         # Object mutations are outside the value model. Do not carry stale claims across them.
         frame.objects_invalidated = True
+        frame.heap = LocalHeap()
         frame.receiver = ()
         for name, value in frame.variables.items():
             frame.variables[name] = tuple(trace for trace in value if not trace.path)
@@ -1733,6 +1741,9 @@ class _Review:
                 and all(_plain_setter(target, callee) for target, callee in targets)):
             # user.setEmail(dto.getEmail()): a plain or Lombok setter stores the value in that member
             member = _Member(name[3].lower() + name[4:])
+            if receiver_name in frame.heap.sites:
+                self.write_field(frame, receiver_name, member, values[0], node)
+                return ()
             kept = frame.variables[receiver_name] if values[0] else tuple(      # setPassword(hash): replaced
                 trace for trace in frame.variables[receiver_name] if not trace.path or trace.path[0].name != member.name)
             frame.variables[receiver_name] = self.merge(kept, tuple(
@@ -1875,6 +1886,14 @@ class _Review:
                     frame.variables[variable] = self.merge(frame.variables[variable], filled)
         return result
 
+    def write_field(self, frame, name, member, value, node):
+        current = frame.variables[name]
+        field_value = tuple(trace.step(frame.owner, frame.method, node) for trace in value)
+        frame.heap.write(name, member.name, field_value)
+        kept = tuple(t for t in current if not t.path or t.path[0].name != member.name)
+        placed = tuple(replace(t, path=(member, *t.path)) for t in field_value)
+        frame.variables[name] = self.merge(kept, placed)
+
     def expression(self, node: Node | None, frame: _Frame, depth: int) -> _Value:
         if node is None:
             return ()
@@ -1935,6 +1954,13 @@ class _Review:
                 _created(frame, name, node.child_by_field_name("right"))
                 frame.variables[name] = tuple(trace.step(frame.owner, frame.method, node) for trace in value)
                 return frame.variables[name]
+            if left is not None and left.type == "field_access" and operator == "=":
+                base = left.child_by_field_name("object")
+                local_name = _text(base, source)
+                if base.type == "identifier" and local_name in frame.heap.sites:
+                    key = _text(left.child_by_field_name("field"), source)
+                    self.write_field(frame, local_name, _Member(key), value, node)
+                    return value
             own = operator == "=" and left is not None and (
                     left.type == "field_access" and _text(left.child_by_field_name("object"), source) == "this"
                     or left.type == "identifier" and name not in frame.variables)
@@ -2019,6 +2045,8 @@ class _Review:
                 outcomes.append(fork)
         if not outcomes:
             return returned, False
+        frame.heap = LocalHeap.join([fork.heap for fork in outcomes], self.merge)
+        frame.created.intersection_update(*(fork.created for fork in outcomes))
         frame.variables = {name: self.merge(*(fork.variables.get(name, ()) for fork in outcomes)) for name in frame.variables}
         frame.receiver = self.merge(*(fork.receiver for fork in outcomes))
         frame.callables = self.join_callables(frame.variables, [fork.callables for fork in outcomes])
@@ -2038,6 +2066,8 @@ class _Review:
         """What forks that may each have run assigned, added to the frame (which also stands for none of them)."""
         for name in frame.variables:
             frame.variables[name] = self.merge(frame.variables[name], *(fork.variables.get(name, ()) for fork in forks))
+        frame.heap = LocalHeap.join([frame.heap, *(fork.heap for fork in forks)], self.merge)
+        frame.created.intersection_update(*(fork.created for fork in forks))
         frame.receiver = self.merge(frame.receiver, *(fork.receiver for fork in forks))
         frame.callables = self.join_callables(frame.variables, [frame.callables, *(fork.callables for fork in forks)])
         for fork in forks:
