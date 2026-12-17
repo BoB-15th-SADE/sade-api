@@ -31,7 +31,8 @@ from sade_code_worker.scan.spring_boot.http_client import (
     _webclient_call, rest_template_verb,
 )
 from sade_code_worker.scan.spring_boot.data_jdbc_access import (
-    aggregate_members, data_stores, is_data_jdbc, jdbc_query, relational_table,
+    aggregate_members, custom_naming_modules, data_stores, default_relational_name, inherited_jdbc_query,
+    is_data_jdbc, jdbc_query, relational_table,
 )
 from sade_code_worker.scan.spring_boot.jdbc_access import (
     JdbcCallFact, _datasource_name, _sql_details, placeholder_bindings, raw_jdbc_call, spring_jdbc_call,
@@ -1687,6 +1688,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         snapshot, (lambda fraction: on_progress(0.25 * fraction)) if on_progress else None, extra)
     project_classes = classes
     stores = data_stores(snapshot.files)
+    custom_naming = custom_naming_modules(project_classes)
     applications, gradle_reachable = discover_applications(project_classes, snapshot.files)
     h2_modules = (embedded_h2_modules(snapshot.files, project_classes)
                   if any(f.key == "spring.datasource.name" for f in config.facts) else set())
@@ -2437,12 +2439,28 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     elif target and _repository_entity(target):
                         entity_name = _repository_entity(target)
                         entity = _resolve_class(classes, target, entity_name) if entity_name else None
-                        query, query_operation, query_source = _repository_query(target, matches)
-                        tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
-                        statements = _statement_details(query, query_operation if query_source else _operation(target_method), tables)
                         technology = _repository_technology(target)
                         if is_data_jdbc(target, entity, stores.get(target.module, set())):
                             technology = "spring_data_jdbc"
+                        query, query_operation, query_source = _repository_query(target, matches)
+                        if not matches and technology == "spring_data_jdbc":
+                            inherited = inherited_jdbc_query(target, classes, lambda parent: overload_candidates(
+                                call, owner, current, parent, target_method, classes, expression_types))
+                            if inherited:
+                                declaring, declaration = inherited
+                                if declaration:
+                                    query, query_operation, query_source = _repository_query(declaring, [declaration])
+                                else:
+                                    query_source = declaring.source_ref()
+                        tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
+                        if technology == "spring_data_jdbc":
+                            if query_source and not query:
+                                tables, table_sources = None, []
+                            elif (not query_source and not tables and entity
+                                  and not custom_naming.intersection(gradle_reachable.get(module, {module}))
+                                  and (default_name := default_relational_name(entity))):
+                                tables, table_sources = [{"name": default_name}], [entity.source_ref()]
+                        statements = _statement_details(query, query_operation if query_source else _operation(target_method), tables)
                         if (technology == "spring_data_jdbc" and not query_source and entity and tables
                                 and _operation(target_method) == "write"):
                             children, complete = aggregate_members(entity, classes)
