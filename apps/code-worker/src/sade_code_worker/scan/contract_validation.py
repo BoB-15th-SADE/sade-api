@@ -321,7 +321,7 @@ def check_edge(where: str, edge, nodes: dict) -> None:
     else:
         _require(edge["to"] is None or nodes[edge["to"]]["kind"] == "database", where + "/to")
         if "technology" in detail:
-            _require(detail["technology"] in {"jdbc", "jdbc_template", "spring_data_jdbc", "jdbc_client", "mybatis", "jpa", "hibernate", "mongodb", "sqlalchemy", "sqlmodel",
+            _require(detail["technology"] in {"jdbc", "jdbc_template", "jooq", "spring_data_jdbc", "jdbc_client", "mybatis", "jpa", "hibernate", "mongodb", "sqlalchemy", "sqlmodel",
                                              "psycopg", "asyncpg", "redis", None},
                      where + "/database/technology")
         if "execution" in detail:
