@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 
 from tree_sitter import Node
 
+from sade_code_worker.scan.return_summary import return_indices
 from sade_code_worker.scan.control_flow import literal_boolean, loop_entry
 from sade_code_worker.scan.php.handlers import FORM_REQUEST, REQUESTS, Calls, rules_schema
 from sade_code_worker.scan.php.source import (CALLS, FUNCTIONS, Index, PhpClass, PhpFile, arguments, chain,
@@ -1122,15 +1123,21 @@ class Frame:
         params = parameters(target)
         names = ["$" + param_name(self.file, p) for p in params]
         env = {}
-        for i, (label, arg) in enumerate(arguments(self.file, node)):
+        args = list(arguments(self.file, node))
+        for i, (label, arg) in enumerate(args):
             value = self.eval(arg)
             dest = "$" + label if label else names[i] if i < len(names) else None
             if dest not in names or arg.type == "variadic_unpacking":
                 self.trace.unresolved.add("call_target_unresolved")
             else:
                 env[dest] = value
-        if any(p.type == "variadic_parameter" or p.child_by_field_name("reference_modifier")
-               for p in params) or (self.file.path, target.start_byte) in self.trace.stack:
+        special = any(p.type == "variadic_parameter" or p.child_by_field_name("reference_modifier") for p in params)
+        if not special and len(env) == len(names) and not any(label for label, _ in args) and (
+                self.file.path, target.start_byte) not in self.trace.stack:
+            selected = return_indices(target, names, [self.file.text(arg) for _, arg in args], self.file.text)
+            if selected is not None:
+                return self._union_values([env[names[i]] for i in selected])
+        if special or (self.file.path, target.start_byte) in self.trace.stack:
             self.trace.unresolved.add("call_target_unresolved")
         if any(value.cls for value in env.values()) and any(
                 n.type == "assignment_expression" and n.child_by_field_name("left") is not None

@@ -32,6 +32,7 @@ Nothing of a value is written: flows name fields, types, files and lines.
 import re
 from dataclasses import dataclass, field, replace
 
+from sade_code_worker.scan.return_summary import return_indices
 from sade_code_worker.scan.ir.sanitize import safe_env, safe_text
 from sade_code_worker.scan.python import access
 from sade_code_worker.scan.python.source import arguments, local_scope, parameters, string_value, walk
@@ -933,6 +934,15 @@ class Frame:
                 else resolved[1]
             return self.outside(outside, node, everything, carried, doubles)
         if resolved and resolved[0] == "function":
+            if positional and not (keywords or stars or doubles):
+                target, function = resolved[1:3]
+                params = _parameter_names(target, function)
+                if (target.path, function.start_byte) not in self.trace.stack and not any(kind for _, kind in params):
+                    actuals = [module.text(arg) for arg in node.child_by_field_name("arguments").named_children
+                               if arg.type != "comment"]
+                    selected = return_indices(function, [name for name, _ in params], actuals, target.text)
+                    if selected is not None and len(actuals) == len(positional):
+                        return union(positional[i] for i in selected)
             return self.invoke(resolved[1], resolved[2], node, positional, keywords, stars, doubles)
         if resolved and resolved[0] == "class":
             return self.construct(resolved[1], resolved[2], node, positional, keywords, stars, doubles)

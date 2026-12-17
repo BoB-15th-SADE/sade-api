@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from tree_sitter import Node
 
+from sade_code_worker.scan.return_summary import return_indices
 from sade_code_worker.scan.control_flow import loop_entry
 from sade_code_worker.scan.spring_boot.local_heap import LocalHeap
 
@@ -1882,6 +1883,12 @@ class _Review:
             if any(trace.path for trace in self.merge(received, *values)):
                 self.invalidate_objects(frame)
             return ()
+        if not received and not bags and target.language == "java" and len(target.methods.get(callee.name, [])) == 1:
+            selected = return_indices(callee.node, [p[0] for p in callee.params],
+                                      [_text(a, owner.source) for a in arguments],
+                                      lambda part: _text(part, target.source))
+            if selected is not None and len(values) == len(arguments):
+                return tuple(t.step(owner, method, node) for t in self.merge(*(values[i] for i in selected)))
         if target.language == "kotlin":
             from sade_code_worker.scan.spring_boot.kotlin_privacy import KotlinPrivacy
             parameters = {param[0]: tuple(trace.step(owner, method, node) for trace in value)

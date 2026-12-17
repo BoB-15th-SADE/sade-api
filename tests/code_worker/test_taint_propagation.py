@@ -274,3 +274,41 @@ def test_typed_loop_initializer():
     parser = Parser(Language(tree_sitter_typescript.language_typescript()))
     node = parser.parse(b"for (let j: number = 8; j >= 2; j--) {}").root_node.named_children[0]
     assert loop_entry(node, lambda n: n.text.decode(), "initializer") is True
+
+
+def test_recursive_summary_distinguishes_arguments_and_depth():
+    t = python_review("""
+def rotate(a, b, remaining):
+    if remaining <= 0:
+        return a
+    return rotate(b, a, remaining - 1)
+@app.get("/x")
+def route(phone: str):
+    print(rotate(phone, "", 4))
+    print(rotate(phone, "", 3))
+    print(rotate("", phone, 3))
+""")
+    assert t["status"] == "complete" and logs(t) == ["phone", "phone"], t
+    assert [f["sink"]["line"] for f in t["findings"]] == [10, 12]
+
+
+def test_recursive_cycle_with_unknown_depth_and_alternative_base():
+    t = review("""log.info(pick("", phone, flag ? 1 : 2));""", """
+    private String pick(String a, String b, int more) {
+        if (more == 0) return a;
+        return pick(b, a, more - 1);
+    }""")
+    assert t["status"] == "complete" and logs(t) == ["phone"], t
+
+
+def test_recursive_effects_and_divergence_are_not_summarized_as_clean():
+    for body in ('print(value)\n    return walk(value, remaining - 1)',
+                 'if remaining == 0:\n        return value\n    return walk(value, remaining + 1)'):
+        t = python_review("""
+def walk(value, remaining):
+    """ + body + """
+@app.get("/x")
+def route(phone: str):
+    print(walk(phone, 1))
+""")
+        assert t["status"] == "partial", t

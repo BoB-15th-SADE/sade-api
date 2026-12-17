@@ -3,6 +3,7 @@
 import re
 from dataclasses import replace
 
+from sade_code_worker.scan.return_summary import return_indices
 from sade_code_worker.scan.control_flow import literal_boolean, range_entry
 from sade_code_worker.scan.spring_boot.java_mapping import JavaMethod, _resolve_class
 from sade_code_worker.scan.spring_boot import jdk_models
@@ -1196,7 +1197,18 @@ class KotlinPrivacy:
                     taken_back = False
                 elif len(bags) < len(handed):
                     self.review.unresolved.add("request_map_unresolved")
-                returned.append(self.method(_Frame(target, callee, variables, received, bags), depth + 1))
+                selected = None
+                names = [p[0] for p in callee.params]
+                if not received and not bags and argument_nodes and all(p in argument_nodes for p in names) and (
+                        len(target.methods.get(callee.name, [])) == 1 and
+                        (target.file, callee.node.start_byte) not in self.active):
+                    selected = return_indices(callee.node, names,
+                                              [text(argument_nodes[p], owner.source) for p in names],
+                                              lambda part: text(part, target.source))
+                if selected is None:
+                    returned.append(self.method(_Frame(target, callee, variables, received, bags), depth + 1))
+                else:
+                    returned.append(self.review.merge(*(variables[names[i]] for i in selected)))
             if matches:
                 if len(matches) != 1:
                     self.review.unresolved.add("call_target_unresolved")
