@@ -302,7 +302,7 @@ def _created(frame: _Frame, name: str, value: Node | None) -> None:
         frame.created.add(name)
         frame.heap.allocate(name, value.start_byte, _text(value.child_by_field_name("type"), frame.owner.source))
     else:
-        frame.heap.sites.pop(name, None)
+        frame.heap.bind(name, _text_of(value, frame) if value and value.type == "identifier" else None)
         frame.created.discard(name)
     held = _held(frame, value)
     if held:
@@ -1875,24 +1875,27 @@ class _Review:
             holder = node.child_by_field_name("object")
             variable = _text(holder, owner.source) if holder.type == "identifier" else None
             if variable in frame.variables:
-                frame.variables[variable] = tuple(trace for trace in frame.variables[variable]
-                                                  if not trace.path or trace.path[0].name not in callee_frame.cleared)
+                for alias in frame.heap.aliases(variable):
+                    frame.variables[alias] = tuple(trace for trace in frame.variables[alias]
+                                                   if not trace.path or trace.path[0].name not in callee_frame.cleared)
         if not callee_frame.objects_invalidated:
             # mapper.map(owner, request) fills the owner it was given: the caller's object holds those values too
             for (param, _, _), argument in zip(callee.params, arguments):
                 variable = _text(argument, owner.source) if argument.type == "identifier" else None
                 filled = tuple(trace for trace in callee_frame.variables.get(param, ()) if trace.path)
                 if variable in frame.variables and filled:
-                    frame.variables[variable] = self.merge(frame.variables[variable], filled)
+                    for alias in frame.heap.aliases(variable):
+                        frame.variables[alias] = self.merge(frame.variables[alias], filled)
         return result
 
     def write_field(self, frame, name, member, value, node):
-        current = frame.variables[name]
         field_value = tuple(trace.step(frame.owner, frame.method, node) for trace in value)
         frame.heap.write(name, member.name, field_value)
-        kept = tuple(t for t in current if not t.path or t.path[0].name != member.name)
         placed = tuple(replace(t, path=(member, *t.path)) for t in field_value)
-        frame.variables[name] = self.merge(kept, placed)
+        for alias in frame.heap.aliases(name):
+            current = frame.variables[alias]
+            kept = tuple(t for t in current if not t.path or t.path[0].name != member.name)
+            frame.variables[alias] = self.merge(kept, placed)
 
     def expression(self, node: Node | None, frame: _Frame, depth: int) -> _Value:
         if node is None:

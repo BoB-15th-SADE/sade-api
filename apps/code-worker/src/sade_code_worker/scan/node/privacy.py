@@ -503,6 +503,14 @@ class _Review:
                     frame.plain_documents.discard(name)
                 elif self.e.mongoose_plain_local(right, frame) or serializer or old_tag:
                     frame.plain_documents.add(name)
+            # Only track stable lexical bindings to fresh aggregate literals.
+            frame.allocations.pop(name, None)
+            if parent is not None and parent.type == "variable_declarator" and right is not None and \
+                    parent.parent is not None and parent.parent.children[0].type == "const":
+                if right.type in ("object", "array", "new_expression"):
+                    frame.allocations[name] = right.start_byte
+                elif right.type == "identifier" and text(right, src) in frame.allocations:
+                    frame.allocations[name] = frame.allocations[text(right, src)]
             frame.vars[name] = values
             frame.getters.pop(name, None)
             if REQUEST in values:
@@ -571,6 +579,10 @@ class _Review:
                 placed = _documented(placed, document, path[:-len(document[2])] if document[2] else path)
             if values or old is not frame.vars.get(key):
                 frame.vars[key] = old | placed
+                if key in frame.allocations and not document:
+                    for alias, site in frame.allocations.items():
+                        if site == frame.allocations[key] and alias in frame.vars:
+                            frame.vars[alias] = frame.vars[key]
             if key in frame.watched and path:
                 frame.watched[key] |= placed
 
@@ -1975,6 +1987,7 @@ class _Frame:
     caller: object = None                       # the frame this one was entered from (closures read their scope's)
     getters: dict = field(default_factory=dict) # local -> {member: getter function} of an object literal it holds
     watched: dict = field(default_factory=dict) # parameter the function also assigns -> what was written to its members
+    allocations: dict[str, int] = field(default_factory=dict)
     plain_documents: set = field(default_factory=set) # runtime plain results override an old static document binding
 
     def function_name(self) -> str:

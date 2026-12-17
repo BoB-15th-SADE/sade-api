@@ -228,6 +228,7 @@ class KotlinPrivacy:
             if name not in skip:
                 frame.variables[name] = self.review.merge(frame.variables[name],
                                                           *(fork.variables.get(name, ()) for fork in forks))
+        frame.heap = frame.heap.join([frame.heap, *(fork.heap for fork in forks)], self.review.merge)
         if receiver:
             frame.receiver = self.review.merge(frame.receiver, *(fork.receiver for fork in forks))
         frame.bags = frame.bags | frozenset(name for fork in forks for name in fork.bags
@@ -476,6 +477,7 @@ class KotlinPrivacy:
         held = value
         while held is not None and held.type == "parenthesized_expression":
             held = next(iter(held.named_children), None)
+        self.bind_local(frame, name, held)
         key = self.local(frame, name)
         if held is not None and held.type in {"lambda_literal", "anonymous_function"}:
             self.callables[key] = (held, frozenset())
@@ -486,6 +488,14 @@ class KotlinPrivacy:
             self.callables.pop(key, None)
         if value is not None and value.type == "object_literal":
             self.local_objects[key] = value
+
+    def bind_local(self, frame, name, node):
+        if node and node.type == "call_expression" and node.named_children:
+            target = text(node.named_children[0], frame.owner.source)
+            if _resolve_class(self.flows.classes, frame.owner, target):
+                frame.heap.allocate(name, node.start_byte, target)
+                return
+        frame.heap.bind(name, text(node, frame.owner.source) if node and node.type == "identifier" else None)
 
     # ----- classes -----
     @staticmethod
@@ -896,6 +906,7 @@ class KotlinPrivacy:
                 return ()
             value = self.expression(parts[-1], frame, depth)
             frame.bags = frame.bags - {name}
+            self.bind_local(frame, name, None if compound else parts[-1])
             frame.variables[name] = self.review.merge(frame.variables.get(name, ()), value) if compound else value
             return frame.variables[name]
         value = self.expression(parts[-1], frame, depth)
@@ -912,6 +923,9 @@ class KotlinPrivacy:
         base = target.named_children[0] if target.type in {"navigation_expression", "index_expression"} \
             and target.named_children else None
         local = text(base, owner.source) if base is not None and base.type == "identifier" else None
+        if local in frame.heap.sites and target.type == "navigation_expression" and not compound:
+            self.review.write_field(frame, local, _Member(text(target.named_children[-1], owner.source)), value, node)
+            return value
         if local in frame.variables and value:
             # m.email = v / m["k"] = v on a local: the object now holds v at that member or key
             if target.type == "navigation_expression":

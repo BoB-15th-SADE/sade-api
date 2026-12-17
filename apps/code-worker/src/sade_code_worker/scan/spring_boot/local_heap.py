@@ -17,10 +17,23 @@ class LocalHeap:
         return LocalHeap(self.sites.copy(), self.slots.copy(), self.types.copy())
 
     def allocate(self, name, site, declared):
+        for old in [n for n, previous in self.sites.items() if previous == site]:
+            self.sites.pop(old, None)
         self.sites[name] = site
         self.types[site] = declared
         # Re-entering an allocation in a loop creates a fresh object.
         self.slots = {k: v for k, v in self.slots.items() if k[0] != site}
+
+    def bind(self, name, source):
+        if source in self.sites:
+            self.sites[name] = self.sites[source]
+        else:
+            self.sites.pop(name, None)
+
+    def aliases(self, name):
+        if name not in self.sites:
+            return [name]
+        return [other for other, site in self.sites.items() if site == self.sites[name]]
 
     def write(self, name, key, traces):
         self.slots[self.sites[name], key] = traces

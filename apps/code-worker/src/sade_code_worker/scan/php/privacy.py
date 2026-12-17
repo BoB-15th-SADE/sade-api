@@ -619,7 +619,13 @@ class Frame:
             if not path:
                 self.env[name] = value
                 return
-            holder = current = self.env.get(name, NONE).copy()
+            previous = self.env.get(name, NONE)
+            holder = current = previous.copy()
+            # PHP object handles alias, ordinary arrays retain copy-on-write.
+            if previous.cls and previous.cls in self.trace.privacy.index.classes:
+                for alias, held in self.env.items():
+                    if held is previous:
+                        self.env[alias] = holder
             self.env[name] = holder
         for position, key in enumerate(path):
             if key is None:                               # $a[] = $x / $a[$i] = $x: the array holds it

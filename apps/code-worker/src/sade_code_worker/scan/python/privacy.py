@@ -673,7 +673,16 @@ class Frame:
                     target = target.child_by_field_name("value")
             if target.type == "identifier":
                 name = self.module.text(target)
-                self.env[name] = self.put(self.env.get(name, NONE), path, value)
+                old = self.env.get(name, NONE)
+                self.update_object(name, old, self.put(old, path, value))
+
+    def update_object(self, name, old, updated):
+        # Values are persistent. A write creates a new snapshot for this branch
+        # and every local pointing to this exact project instance, never NONE.
+        for alias, held in self.env.items():
+            if old.cls is not None and held is old:
+                self.env[alias] = updated
+        self.env[name] = updated
 
     def put(self, base: Value, path: list, value: Value) -> Value:
         if not path:
@@ -944,7 +953,7 @@ class Frame:
             returned, out = self.invoke(target[0], target[1], node, positional, keywords, stars, doubles,
                                         receiver=receiver, out=True)
             if receiver_node.type == "identifier" and out is not None:
-                self.env[module.text(receiver_node)] = out       # what the method set on the object
+                self.update_object(module.text(receiver_node), receiver, out)
             return returned
         if verb in MUTATORS and receiver_node.type in ("identifier", "attribute", "subscript"):
             given = union([*positional, *keywords.values(), *stars, *doubles])
