@@ -90,7 +90,7 @@ def test_a_public_api_answering_card_numbers_fails_response_minimisation():
                   fields=[field("response", "body", ["card"], "str", labels=("card_number",))])
     payload.update({"sade.external": "public", "sade.exposure": "public"})
     check = _find(checks.evaluate([_detail(payload)]), "3.5.1-2")
-    assert check["status"] == "fail" and "card(카드번호)" in check["findings"][0]["evidence"]
+    assert check["status"] == "unknown" and "card(카드번호)" in check["findings"][0]["evidence"]
 
 
 @pytest.mark.parametrize(("sources", "spec_auth", "effective_security", "conflict", "status", "reason"), [
@@ -217,9 +217,9 @@ def test_spec_metadata_is_checked_on_the_selected_upload(conn, client):
     try:
         result = client.get("/api/v1/framework-checks", params={"run_id": run}).json()
         check = _find(result, "3.2.1-3")
-        assert check["counts"] == {"targets": 2, "pass": 1, "unknown": 1, "fail": 0}
+        assert check["counts"] == {"targets": 2, "pass": 0, "unknown": 2, "fail": 0}
         assert check["findings"][0]["path"] == "/dev"
-        assert "운영" in check["findings"][0]["evidence"]
+        assert "버전 1" in check["findings"][0]["evidence"]
     finally:
         with conn.transaction():
             conn.execute("DELETE FROM result.run WHERE run_id = %s", (run,))

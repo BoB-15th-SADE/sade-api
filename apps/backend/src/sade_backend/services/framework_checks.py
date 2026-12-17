@@ -9,7 +9,6 @@ import re
 from collections.abc import Callable
 from datetime import UTC
 from pathlib import Path
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import psycopg
@@ -33,6 +32,7 @@ LABELS = {
 }
 CREDENTIALS = {"password", "access_token", "refresh_token", "api_key", "session_cookie", "secret"}
 # Test, debug and documentation paths that should not be open in production (3.3.3 ①). A narrow name heuristic.
+UNUSED_DAYS = 90
 DEBUG_PATH = re.compile(r"/(actuator|debug|test|tests|swagger-ui|swagger|api-docs|v3/api-docs|h2-console|\.git|phpinfo)(/|$)",
                         re.IGNORECASE)
 
@@ -101,22 +101,6 @@ def _text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
-def _production_server(servers):
-    for server in servers:
-        if not isinstance(server, dict):
-            continue
-        environment = _text(server.get("x-environment") or server.get("description")).casefold()
-        if environment not in {"prod", "production", "production server", "운영", "운영 서버", "운영 환경"}:
-            continue
-        try:
-            address = urlsplit(_text(server.get("url")))
-        except ValueError:
-            continue
-        if address.scheme in {"https", "http"} and address.hostname and "{" not in address.netloc:
-            return True
-    return False
-
-
 def r_spec_metadata(api, ctx):                                        # 3.2.1-3
     reference = next((e for e in api.priority.evidence if e.code == "SPEC_EFFECTIVE_SECURITY"
                       and e.source == "spec" and e.input_ref and e.pointer), None)
@@ -131,20 +115,10 @@ def r_spec_metadata(api, ctx):                                        # 3.2.1-3
     operation = operations.get((path, pointer[3].upper()))
     if operation is None:
         return "unknown", "원본 명세에서 이 API의 위치를 확인할 수 없습니다."
-    info = document.get("info") or {}
-    missing = [label for value, label in (
-        (info.get("version"), "버전(info.version)"),
-        ((info.get("contact") or {}).get("name"), "담당자 또는 팀(info.contact.name)"),
-    ) if not _text(value)]
-    if missing:
-        return "fail", f"명세에 빠진 정보: {', '.join(missing)}"
-    path_item = document["paths"][path]
-    if "$ref" in path_item and "servers" not in operation and "servers" not in path_item:
-        return "unknown", "경로가 참조하는 명세의 운영 서버를 확인할 수 없습니다."
-    servers = operation.get("servers", path_item.get("servers", document.get("servers"))) or []
-    if not _production_server(servers):
-        return "unknown", "명세에서 운영으로 명시된 서버 주소를 확인할 수 없습니다."
-    return "pass", "명세에 운영 서버, 버전과 담당자 또는 팀이 기록돼 있습니다."
+    version = _text((document.get("info") or {}).get("version"))
+    if not version:
+        return "fail", "명세에 버전(info.version)이 없어 배포한 버전별로 명세를 구분할 수 없습니다."
+    return "unknown", f"명세에 버전 {version}이 기록돼 있습니다. 이전 배포 버전의 명세가 보관되는지는 저장소 태그 등으로 확인하세요."
 
 
 def r_spec_matches(api, ctx):                                          # 3.2.1-2
@@ -189,12 +163,24 @@ def r_shadow(api, ctx):                                                # 3.2.2-3
     return None
 
 
+def _log_days(api):
+    window = api.state.service_log_window
+    first, last = ((window.first_seen, window.last_seen) if window
+                   else (api.history.service_first_called_at, api.history.service_last_called_at))
+    return (last - first).days if first and last else None
+
+
 def r_unused(api, ctx):                                                # 3.2.4-3
+    days = _log_days(api)
+    short = (f"서비스 로그 관측 기간이 {days}일이라 {UNUSED_DAYS}일 미호출 기준으로 판단할 수 없습니다." if days is not None
+             else f"서비스 로그 관측 기간을 알 수 없어 {UNUSED_DAYS}일 미호출 기준으로 판단할 수 없습니다.")
     unused = [s.environment for s in api.deployment_evidence if s.zombie is True and s.environment]
-    if unused:
-        return "fail", f"충분한 관측 기간 동안 호출이 없는 배포 환경: {', '.join(unused)}"
-    if api.state.value == "zombie":
-        return "fail", "서비스 로그 관측 기간에 이 API의 호출이 없습니다. 현재 사용 여부를 확인하세요."
+    no_call = not api.usage.calls
+    if no_call and (unused or api.state.value == "zombie" or api.state.hold == "observation_too_short"):
+        if days is None or days < UNUSED_DAYS:
+            return "unknown", short
+        where = f" 배포 환경: {', '.join(unused)}" if unused else ""
+        return "fail", f"서비스 로그 {days}일 동안 이 API의 호출이 없습니다.{where}"
     if api.usage.reason == "no_logs_for_service":
         return None
     if api.usage.reason == "undetermined":
@@ -203,7 +189,10 @@ def r_unused(api, ctx):                                                # 3.2.4-3
         return "unknown", f"관측된 {api.usage.calls}건이 모두 404 또는 405 응답입니다. 명세 경로의 사용 여부를 확인하세요."
     if api.usage.reason in ("not_called", "gateway_not_called", "gateway_scope_incomplete"):
         return "unknown", "배포 환경과 관측 기간의 수집 범위를 확인해야 합니다."
-    return "pass", f"최근 호출 {_when(api.usage.last_seen)}"
+    last, end = api.usage.last_seen, api.history.service_last_called_at
+    if last and end and (end - last).days >= UNUSED_DAYS:
+        return "fail", f"마지막 호출 {_when(last)} 뒤 {(end - last).days}일 동안 호출이 없습니다."
+    return "pass", f"최근 호출 {_when(last)}"
 
 
 def r_bypass(api, ctx):                                                # 3.3.2-2
@@ -298,7 +287,7 @@ def r_public_response(api, ctx):                                       # 3.5.1-2
         return None
     found = _fields(api, direction="response")
     if found:
-        return "fail", _short(found)
+        return "unknown", f"응답 중요 필드: {_short(found)}. 화면이나 호출자가 쓰지 않는 필드인지 확인하세요."
     if any(f.direction == "response" for f in api.fields):
         return "pass", "응답 중요 필드 미검출"
     return "unknown", "응답 필드 정보 없음"
@@ -319,7 +308,7 @@ def r_plain_http(api, ctx):                                            # 3.5.3-1
 
 def r_rrn(api, ctx):                                                   # 3.5.4-2
     found = _fields(api, direction="request", labels={"rrn"})
-    return ("fail", _short(found)) if found else None
+    return ("unknown", f"요청 주민등록번호 필드: {_short(found)}. 받을 법령상 근거가 있는지 확인하세요.") if found else None
 
 
 def r_log_credentials(api, ctx):                                       # 3.6.1-5
@@ -348,7 +337,8 @@ RULES: dict[str, tuple[Rule, ...]] = {
 }
 EVIDENCE_SCOPE = {
     "3.1.1-1": "연결된 코드, 명세의 필드 분석 범위와 분류 결과가 필드 경로에 연결됐는지 확인합니다. 실제 요청, 응답 전체와 사내 중요정보 분류 기준은 별도로 확인합니다.",
-    "3.2.1-3": "선택한 명세의 운영 서버 표시, info.version, info.contact.name을 확인합니다. 실제 배포 버전과의 일치는 별도로 확인합니다.",
+    "3.2.1-3": "선택한 명세에 버전(info.version)이 있는지 확인합니다. 이전 배포 버전의 명세 보관은 저장소 태그 등으로 확인합니다.",
+    "3.2.4-3": "서비스 로그가 90일 이상 쌓였을 때 그 기간에 호출이 없는 API를 찾습니다. 로그가 90일보다 짧으면 확인 필요로 둡니다.",
     "3.5.1-2": "외부에 공개된 API의 응답에서 중요 필드를 찾습니다. 그 필드를 실제로 쓰는지는 회사가 화면과 연동 문서로 확인합니다.",
     "3.5.4-2": "주민등록번호를 받는 API를 찾습니다. 처리할 법령상 근거는 회사 자료로 확인합니다.",
     "3.4.2-1": "연결된 명세의 인증 요구와 확인된 코드 선언의 불일치를 점검합니다. 호출자 범위와 인증 예외 사유는 회사 기준으로 확인합니다.",
