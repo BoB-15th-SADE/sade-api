@@ -35,7 +35,7 @@ from sade_code_worker.scan.spring_boot.data_jdbc_access import (
     aggregate_members, custom_naming_modules, data_stores, default_relational_name, inherited_jdbc_query,
     is_data_jdbc, jdbc_query, relational_table,
 )
-from sade_code_worker.scan.spring_boot.mongo_access import mongo_call
+from sade_code_worker.scan.spring_boot.mongo_access import mongo_call, template_endpoints
 from sade_code_worker.scan.spring_boot.jdbc_access import (
     JdbcCallFact, _datasource_name, _sql_details, placeholder_bindings, raw_jdbc_call, spring_jdbc_call,
 )
@@ -567,9 +567,14 @@ def _mongodb_database(module: str, all_facts: list[ConfigFact], service: Compose
         if raw_port and (not re.fullmatch(r"[0-9]{1,5}", raw_port) or not 1 <= int(raw_port) <= 65535):
             return [], sources, False
         return [{"kind": "database", "system": "mongodb", "name": values.get("database"),
-                 "host": host, "port": int(raw_port) if raw_port else None, "evidence": sources}], sources, True
+                 "host": host, "port": int(raw_port) if raw_port else None, "evidence": sources}], sources, bool(values.get("database"))
 
-    profile_sources = pctx.sources
+    database = settings("database")
+    explicit_name, known = pctx.select(database, env)
+    if database and (not known or not explicit_name or any(f.value is None for f in database)
+                     or (pctx.unknown and not (env and env.get("SPRING_DATA_MONGODB_DATABASE")))):
+        return [], [{"file": f.file, "line": f.line} for f in database], False
+    profile_sources = [*pctx.sources, *({"file": f.file, "line": f.line} for f in database)]
     sources = [*profile_sources, *({"file": fact.file, "line": fact.line} for fact in applicable)]
     if pctx.unknown and not (env and env.get("SPRING_DATA_MONGODB_URI")):
         return [], sources, False
@@ -592,7 +597,10 @@ def _mongodb_database(module: str, all_facts: list[ConfigFact], service: Compose
         evidence = [{"file": fact.file, "line": fact.line}, *profile_sources]
         if service:
             evidence.append({"file": service.file, "line": service.line})
-        name = parsed.path.lstrip("/") or None
+        # Spring Boot uses the separate database property ahead of the URI path.
+        name = explicit_name or parsed.path.lstrip("/") or None
+        if not name or "," in parsed.netloc:
+            complete = False
         key = (parsed.hostname, port, name)
         nodes.setdefault(key, {"kind": "database", "system": "mongodb", "name": name,
                                "host": parsed.hostname, "port": port, "evidence": evidence})
@@ -623,7 +631,13 @@ def _database_node_id(module: str, node: dict, nodes: dict[str, dict]) -> str:
 
 
 def _mongo_targets(module: str, config: ConfigIndex, compose: ComposeIndex, reachable: set[str],
-                   nodes: dict[str, dict], profiles: ProfileContext | None):
+                   nodes: dict[str, dict], profiles: ProfileContext | None,
+                   templates: dict[str, dict | None] | None = None):
+    custom = [templates[key] for key in reachable if templates and key in templates]
+    if custom:
+        if len(custom) != 1 or not custom[0]:
+            return [], [], False
+        return _database_targets(module, nodes, custom), custom[0]["evidence"], True
     configured, evidence, resolved = _database(
         module, config, compose, reachable, pctx=profiles, mongo_only=True)
     return _database_targets(module, nodes, configured), evidence, resolved
@@ -1789,6 +1803,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         on_progress(0.25)
     constants = JavaSymbols(classes)
     jooq_targets = jooq_codegen_targets(snapshot.files)
+    mongo_templates = template_endpoints(project_classes, constants)
     http_clients = SpringHttpClients(project_classes, constants)
     unread_auth = UnreadAuth(snapshot.files, classes)
     security_rules = SecurityRules(classes, constants, config, unread_auth)
@@ -2458,7 +2473,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         targets, evidence, resolved = db_targets, db_evidence, db_resolved
                         if jdbc.technology == "mongodb":
                             targets, evidence, resolved = _mongo_targets(
-                                module, config, compose, gradle_reachable.get(module, {module}), nodes, pctx)
+                                module, config, compose, gradle_reachable.get(module, {module}), nodes, pctx, mongo_templates)
                         elif jdbc.technology == "r2dbc" and not jdbc.direct_connection:
                             targets, evidence, resolved = _r2dbc_targets(
                                 module, config, compose, gradle_reachable.get(module, {module}), pctx, nodes)
@@ -2806,11 +2821,14 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             targets, db_evidence, db_resolved = _r2dbc_targets(
                                 source_module, config, compose, gradle_reachable.get(source_module, {source_module}),
                                 profiles, nodes)
+                        elif jdbc is not None and jdbc.technology == "mongodb":
+                            targets, db_evidence, db_resolved = _mongo_targets(
+                                source_module, config, compose, gradle_reachable.get(source_module, {source_module}),
+                                nodes, profile_cache.get(source_module), mongo_templates)
                         else:
                             db_nodes, db_evidence, db_resolved = _database(
                                 source_module, config, compose, gradle_reachable.get(source_module, {source_module}),
-                                embedded_h2=source_module in h2_modules,
-                                mongo_only=jdbc is not None and jdbc.technology == "mongodb")
+                                embedded_h2=source_module in h2_modules)
                             targets = _database_targets(source_module, nodes, db_nodes)
                         if jdbc is not None and jdbc.datasource_name is not None and not jdbc.direct_connection:
                             targets, db_evidence, db_resolved = _named_jdbc_targets(

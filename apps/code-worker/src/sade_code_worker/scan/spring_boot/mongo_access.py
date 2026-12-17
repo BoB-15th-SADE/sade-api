@@ -1,6 +1,7 @@
 """Imperative Spring Data MongoDB execution sites."""
 
 import re
+from urllib.parse import urlparse
 
 from tree_sitter import Node
 
@@ -94,3 +95,84 @@ def mongo_call(call: Node, owner: JavaClass, method: JavaMethod, constants: Java
     return JdbcCallFact(operation, tables, None, owner.source_ref(call.start_point.row + 1, name),
                         "mongodb", {"type_name": client, "method_name": name},
                         statements=statements, table_sources=sources)
+
+
+def _constructor_args(owner: JavaClass, expr: Node, expected: str) -> list[Node]:
+    if (expr.type == "object_creation_expression"
+            and _matches_import(owner, _text(expr.child_by_field_name("type"), owner.source), expected)):
+        return _values(expr.child_by_field_name("arguments"))
+    return []
+
+
+def _bean_body(method: JavaMethod) -> list[Node]:
+    steps = _values(method.node.child_by_field_name("body"))
+    if not steps or steps[-1].type != "return_statement" or not steps[-1].named_children:
+        return []
+    if any(n.type != "local_variable_declaration" for n in steps[:-1]):
+        return []
+    return steps
+
+
+def _bean_endpoint(owner: JavaClass, template: JavaMethod, constants: JavaSymbols) -> dict | None:
+    """Follow a direct MongoTemplate(clientBean(), name) to its literal MongoClientURI."""
+    steps = _bean_body(template)
+    if len(steps) != 1 or template.params:
+        return None
+    args = _constructor_args(owner, steps[-1].named_children[0], "org.springframework.data.mongodb.core.MongoTemplate")
+    if len(args) != 2 or args[0].type != "method_invocation" or args[0].child_by_field_name("object"):
+        return None
+    database = constants.value(args[1], owner.source, owner)
+    clients = owner.methods.get(_text(args[0].child_by_field_name("name"), owner.source), [])
+    if not database or not re.fullmatch(r"[\w-]+", database) or len(clients) != 1:
+        return None
+    client, = clients
+    if client.params or not _matches_import(owner, client.returns, "com.mongodb.MongoClient"):
+        return None
+    if any(name == "Profile" or name.startswith("Conditional") for name, _, _ in (
+            *owner.annotations, *template.annotations, *client.annotations)):
+        return None
+    steps = _bean_body(client)
+    if not steps or len(steps) > 2:
+        return None
+    args = _constructor_args(owner, steps[-1].named_children[0], "com.mongodb.MongoClient")
+    if len(args) != 1:
+        return None
+    args = _constructor_args(owner, args[0], "com.mongodb.MongoClientURI")
+    if len(args) != 1:
+        return None
+    value = args[0]
+    if len(steps) == 2:
+        variables = [n for n in steps[0].named_children if n.type == "variable_declarator"]
+        if len(variables) != 1 or _text(variables[0].child_by_field_name("name"), owner.source) != _text(value, owner.source):
+            return None
+        value = variables[0].child_by_field_name("value")
+    uri = constants.value(value, owner.source, owner) if value else None
+    if not uri or "$" in uri:
+        return None
+    try:
+        parsed = urlparse(uri)
+        port = parsed.port
+    except ValueError:
+        return None
+    if (parsed.scheme not in {"mongodb", "mongodb+srv"} or not parsed.hostname
+            or "," in parsed.netloc or not re.fullmatch(r"[\w.-]+", parsed.hostname)):
+        return None
+    return {"kind": "database", "system": "mongodb", "name": database,
+            "host": parsed.hostname, "port": port,
+            "evidence": [owner.source_ref(n.start_point.row + 1) for n in (value, template.node)]}
+
+
+def template_endpoints(classes: dict, constants: JavaSymbols) -> dict[str, dict | None]:
+    """A custom template can bypass Boot connection properties. Do not guess between beans."""
+    result = {}
+    for owner in classes.values():
+        if owner.language != "java" or not any(name == "Configuration" for name, _, _ in owner.annotations):
+            continue
+        for methods in owner.methods.values():
+            for method in methods:
+                if not any(name == "Bean" for name, _, _ in method.annotations):
+                    continue
+                if any(_matches_import(owner, method.returns, kind) for kind in _CLIENTS):
+                    result[owner.module] = (None if owner.module in result
+                                            else _bean_endpoint(owner, method, constants))
+    return result

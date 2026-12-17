@@ -171,3 +171,60 @@ def test_separate_mongo_properties_resolve_in_a_mixed_application():
 def test_separate_mongo_properties_do_not_guess_a_destination(settings):
     edge, = _edges(_scan("db.findAll(Order.class);", properties="spring.data.mongodb.database=shop\n" + settings))
     assert edge["resolution"] == "unresolved" and edge["to"] is None
+
+
+@pytest.mark.parametrize("uri", ["mongodb://db", "mongodb+srv://db/auth?authSource=admin"])
+def test_explicit_database_overrides_uri_path_and_preserves_both_sources(uri):
+    artifacts = _scan("db.findAll(Order.class);", properties=(
+        f"spring.data.mongodb.uri={uri}\nspring.data.mongodb.database=${{DB_NAME:retail}}"))
+    edge, = _edges(artifacts)
+    assert edge["resolution"] == "resolved"
+    target = artifacts["code_flow.json"]["nodes"][edge["to"]]
+    assert (target["host"], target["name"]) == ("db", "retail")
+    assert {s["line"] for s in target["evidence"] if s["file"].endswith("application.properties")} == {2, 3}
+
+
+@pytest.mark.parametrize("properties", [
+    "spring.data.mongodb.host=db\nspring.data.mongodb.port=27018",
+    "spring.data.mongodb.uri=mongodb://db",
+    "spring.data.mongodb.uri=mongodb://db/wrong\nspring.data.mongodb.database=${UNKNOWN}",
+])
+def test_missing_or_unknown_database_cannot_be_resolved(properties):
+    artifacts = _scan("db.findAll(Order.class);", properties=properties)
+    edge, = _edges(artifacts)
+    assert edge["resolution"] != "resolved"
+    if edge["to"]:
+        assert artifacts["code_flow.json"]["nodes"][edge["to"]]["name"] is None
+
+
+def _configured_template(extra="", uri_arg="address"):
+    return _scan("db.findAll(Order.class);", mongo=False, model='''
+        @org.springframework.context.annotation.Configuration class Settings {
+          @org.springframework.context.annotation.Bean
+          public com.mongodb.MongoClient client() {
+            String address = "mongodb://db:27017/auth?replicaSet=private";
+            return new com.mongodb.MongoClient(new com.mongodb.MongoClientURI(''' + uri_arg + '''));
+          }
+          @org.springframework.context.annotation.Bean
+          public MongoTemplate template() { return new MongoTemplate(client(), "retail"); }
+          ''' + extra + '''
+        }
+    ''')
+
+
+def test_single_template_bean_with_explicit_database_uses_client_address():
+    artifacts = _configured_template()
+    edge, = _edges(artifacts)
+    assert edge["resolution"] == "resolved"
+    target = artifacts["code_flow.json"]["nodes"][edge["to"]]
+    assert (target["host"], target["port"], target["name"]) == ("db", 27017, "retail")
+    assert "replicaSet" not in str(target)
+
+
+def test_ambiguous_template_beans_or_dynamic_client_address_do_not_resolve():
+    for artifacts in (_configured_template(uri_arg="external()"), _configured_template(extra='''
+            @org.springframework.context.annotation.Bean
+            MongoTemplate other() { return new MongoTemplate(client(), "wholesale"); }
+    ''')):
+        edge, = _edges(artifacts)
+        assert edge["resolution"] == "unresolved"
